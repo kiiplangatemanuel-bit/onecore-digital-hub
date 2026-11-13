@@ -7,6 +7,9 @@ It provides the shared platform foundation, a tenant-aware generic module API, i
 
 > **Important delivery boundary:** this is an executable foundation and module scaffold, not a claim that all 75 enterprise domains are already production-complete, legally certified, or connected to providers. The specification itself says each feature must pass database, backend, frontend, permissions, validation, tests, monitoring, documentation and deployment checks before being marked complete. Domain workflows that need specialist rules (clinical, financial, tax, payroll, education, etc.) require implementation and UAT before production use.
 
+## Production database security
+See [Production PostgreSQL and tenant-runtime setup](docs/PRODUCTION_DATABASE_SETUP.md) for separate migration-owner and NOBYPASSRLS runtime credentials.
+
 ## Stack
 - Python 3.12, FastAPI, SQLAlchemy 2, Pydantic settings
 - Supabase-managed PostgreSQL as the production system of record; SQLite for local development and tests\n- SQLAlchemy + psycopg 3 connects directly to Supabase Postgres; Alembic migrations and background workers use the same connection\n- Supabase credentials remain server-side; the React frontend accesses data only through authenticated OneCore APIs
