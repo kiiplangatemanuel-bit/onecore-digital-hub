@@ -9,13 +9,13 @@ This matrix prevents the frontend project from being declared complete based onl
 | Public corporate website, products, solutions, pricing | Existing pages | Verify every CTA, form, responsive state and SEO metadata |
 | Authentication, registration, verification, password recovery, MFA | Existing flows | End-to-end test against deployed API and email delivery |
 | Customer workspace and organization selector | Existing | Add settings, organization lifecycle, memberships, invitations and permissions |
-| CRM | Live contacts read; contact create | Leads, accounts, activities, quotes, pipeline, update/delete and analytics |
+| CRM | Live contacts read/create; live leads and activities; lead stage transitions and activity completion; communication templates read | Accounts, quotes, sales orders, campaign editing/dispatch, attribution and full pipeline analytics workflows |
 | Billing and invoices | Invoice read view | Plans, subscriptions, invoice lifecycle, payment execution, refunds and reconciliation |
 | Finance and accounting | Chart-of-accounts read view | Journals, posting, trial balance, statements, budgets, FX and close workflows |
 | HR and payroll | Employee read view | Employee lifecycle, attendance, leave, payroll runs, payslips, statutory returns and remittances |
 | Inventory | Product read; product create | Update/archive, stock movements, reservations, transfers, counts and valuation |
-| Procurement | Purchase-order read view | Suppliers, requisitions, RFQs, approvals, receipts, supplier invoices and settlement |
-| POS | Current shift read view | Open/close shift, checkout, payment, returns, cash controls and reconciliation |
+| Procurement | Purchase orders and suppliers read; goods receipts and supplier settlements read | Supplier/requisition/RFQ create, approvals, receipt inspection, invoice matching, settlement verification and remittance |
+| POS | Current shift read view | Open/close shift, checkout, payment, returns, cash controls, device management and reconciliation |
 | Reports and audit | Audit read view | Filtered reports, analytics, exports, saved reports and access controls |
 | Support | Ticket read view / public support form | Authenticated ticket creation, replies, attachments and lifecycle actions |
 | Files and documents | Not yet implemented as a workspace | Upload, list, preview, download, versioning, sharing, retention and access audit |
@@ -23,6 +23,7 @@ This matrix prevents the frontend project from being declared complete based onl
 | Customer administration | Organization selection only | User invites, memberships, role changes, branch access and audit trail |
 | Superadmin | Private overview and notice publishing only | Full platform administration after backend scaffold is replaced by audited services |
 | OneCore AI | Implemented in PR #5 against verified AI endpoints | See AI capability section below |
+| School management | Live school dashboard summary | Learner/class CRUD, attendance, assessments, exam scheduling, fees, report cards, guardian/teacher/staff workflows and reconciliation |\n| Hospital operations | Live ward listing | Admissions, beds, patient care, nursing, doctor orders, billing, insurance, pharmacy/lab integration and privacy workflows |\n| Pharmacy | Live medicine catalogue | Batch receiving, expiry/recall, prescriptions, dispensing, returns, replenishment and controlled medicine workflows |\n| Laboratory | Live test catalogue | Panels, orders, sample custody, results, validation, instruments and critical alerts |\n| SACCO/microfinance | Live member listing | KYC review, savings/share ledger, withdrawal approvals, loan products/applications, guarantors, collateral, disbursements and repayments |
 
 ## Additional backend module catalogue requiring frontend integration
 
