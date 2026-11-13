@@ -473,7 +473,7 @@ function ModulePage() {
             </div>
             {current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
-              <p className="mt-1 text-xs text-muted-foreground">POST /api/v1{current.createPath} · The backend validates the request and applies tenant permissions.</p>
+              <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
               <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
             </div>}
             {actions.length>0 && <div className="rounded-xl border bg-card p-5">
