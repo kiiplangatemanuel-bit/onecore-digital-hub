@@ -9,7 +9,7 @@ const resolves = (path: string) => router.matchRoutes(path).at(-1)?.routeId !== 
 
 describe("private workspace routes", () => {
   it("registers the customer workspace and its module routes", () => {
-    for (const path of ["/app", "/app/crm", "/app/billing", "/app/finance", "/app/hr", "/app/inventory", "/app/procurement", "/app/pos", "/app/reports", "/app/support"]) {
+    for (const path of ["/app", "/app/crm", "/app/billing", "/app/finance", "/app/hr", "/app/inventory", "/app/procurement", "/app/pos", "/app/reports", "/app/support", "/app/ai"]) {
       expect(resolves(path), path).toBe(true);
     }
   });

@@ -17,6 +17,7 @@ The module routes are:
 | `/app/pos` | `GET /api/v1/pos/shifts/current` |
 | `/app/reports` | `GET /api/v1/operations/audit` |
 | `/app/support` | `GET /api/v1/support/tickets` |
+| `/app/ai` | `GET /api/v1/ai/status`, `/sessions`, `/usage`; `POST /chat`, `/analyze-file`; `DELETE /sessions/{id}` |
 
 The initial create forms are wired to the existing CRM contact and inventory product POST endpoints. Other modules currently provide live read views; write workflows must be added against each endpoint's exact request schema and maker/checker rules before those actions are enabled. The UI never fills a module with fabricated example records.
 
@@ -41,3 +42,8 @@ Production deployment remains blocked until:
 3. Backend CORS allows the exact production frontend origin.
 4. The production API is tested with an authorized customer tenant and a separate platform administrator account.
 5. Lovable/hosting deployment and post-deploy health checks are verified.
+
+
+## OneCore AI
+
+The dedicated `/app/ai` interface is connected to the existing tenant-scoped AI gateway. It supports live provider status, saved conversation history, chat tasks (chat, summarize, explain, analyze, draft and code), multilingual prompts, usage totals, PDF/XLSX/CSV/TXT/Markdown upload analysis and conversation deletion. Provider credentials remain server-side. Capability flags such as voice, image generation, image understanding, autonomous tool execution and human-approved actions are shown as unavailable until the backend enables them. See [AI workspace integration](./AI_WORKSPACE.md).
