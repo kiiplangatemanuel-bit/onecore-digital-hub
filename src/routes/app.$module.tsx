@@ -205,7 +205,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("audit","Platform Audit Log","/admin/platform/audit")
   ]},
   school: { title:"School Management", description:"Admissions, student records, class registers, fees, assessments, timetables and guardian communications.", resources:[
-    resource("students","Students","/school/learners",{admission_number:"ADM-001",first_name:"Student",last_name:"Name",date_of_birth:"2015-01-01",gender:"unspecified",class_id:1,guardian_name:"Guardian",guardian_phone:"+254700000000"}),
+    resource("students","Students","/school/learners",undefined,{admission_number:"ADM-001",first_name:"Student",last_name:"Name",date_of_birth:"2015-01-01",gender:"unspecified",class_id:1,guardian_name:"Guardian",guardian_phone:"+254700000000"}),
     resource("admissions","Admissions","/school/dashboard","/school/admissions",{applicant_name:"Applicant Name",date_of_birth:"2015-01-01",entry_class:"Grade 1",guardian_name:"Guardian",guardian_phone:"+254700000000"},[]),
     resource("classes","Classes & Streams","/school/classes","/school/classes",{name:"Grade 1",stream:"A",academic_year:"2027",capacity:40,teacher_id:1}),
     resource("attendance","Student Attendance","/school/attendance","/school/attendance",{class_id:1,attendance_date:"2026-11-14",entries:[{student_id:1,status:"present",note:""}]}),
