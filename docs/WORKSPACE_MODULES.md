@@ -27,7 +27,7 @@ The module routes are:
 | `/app/hr-attendance` | `GET /api/v1/hr/attendance`; `POST /api/v1/hr/attendance/{id}/decision` |
 | `/app/payroll-payment-batches` | `GET /api/v1/payroll/payment-batches` |
 | `/app/payroll-statutory` | `GET /api/v1/payroll/statutory-batches` |
-| `/app/payroll-operations` | `GET /api/v1/hr/employees`, `/payroll/runs`, `/payroll/runs/{id}/payslips`, `/payroll/payment-batches`, `/payroll/statutory-batches`, `/payroll/bank-statements`; `POST /payroll/runs`, run submit/approve, payment-batch create/submit/approve/settle, statutory-batch create/submit/approve/record-payment, bank-statement import |
+| `/app/payroll-operations` | `GET /api/v1/hr/employees`, `/payroll/runs`, `/payroll/runs/{id}/payslips`, `/payroll/payment-batches`, `/payroll/statutory-batches`, `/payroll/bank-statements`; `POST /payroll/runs`, run submit/approve and `/post-to-accounting`, `GET/PUT /payroll/accounting-mapping`, payment-batch create/submit/approve/settle, statutory-batch create/submit/approve/record-payment/return, bank-statement import/list/resolve |
 | `/app/inventory-stock` | `GET /api/v1/inventory/stock` |
 | `/app/inventory-reservations` | `GET /api/v1/inventory/reservations` |
 | `/app/inventory-stocktakes` | `GET /api/v1/inventory/stocktakes`; `POST /api/v1/inventory/stocktakes/{id}/approve` |
