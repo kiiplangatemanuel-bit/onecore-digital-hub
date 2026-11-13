@@ -80,6 +80,7 @@ export const api = {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
+    setActiveOrganizationId(null);
     const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password });
     const res = await fetch(`${base}/api/v1/auth/login`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
     return persistAuth(await parseResponse<AuthResponse>(res));
