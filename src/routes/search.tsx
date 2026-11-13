@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Section } from "@/components/site/blocks";
-import { pageHead, searchSite } from "@/lib/site";
+import { pageHead, searchSite, type StaticPath } from "@/lib/site";
 
 export const Route = createFileRoute("/search")({
   validateSearch: (s: Record<string, unknown>): { q?: string } => (typeof s.q === "string" && s.q ? { q: s.q.slice(0, 200) } : {}),
@@ -46,11 +46,15 @@ function SearchPage() {
               <ul className="mt-4 divide-y rounded-xl border bg-card">
                 {results.map((r) => (
                   <li key={r.to}>
-                    <Link to={r.to} className="block p-4 hover:bg-muted/50">
-                      <p className="font-medium">{r.title}</p>
-                      <p className="text-sm text-muted-foreground">{r.description}</p>
-                      <p className="mt-1 font-mono text-xs text-muted-foreground">onecore.co.ke{r.to}</p>
-                    </Link>
+                    {r.slug ? (
+                      <Link to="/products/$slug" params={{ slug: r.slug }} className="block p-4 hover:bg-muted/50">
+                        <ResultBody title={r.title} description={r.description} path={r.to} />
+                      </Link>
+                    ) : (
+                      <Link to={r.to as StaticPath} className="block p-4 hover:bg-muted/50">
+                        <ResultBody title={r.title} description={r.description} path={r.to} />
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -59,5 +63,15 @@ function SearchPage() {
         </div>
       </Section>
     </SiteLayout>
+  );
+}
+
+function ResultBody({ title, description, path }: { title: string; description: string; path: string }) {
+  return (
+    <>
+      <p className="font-medium">{title}</p>
+      <p className="text-sm text-muted-foreground">{description}</p>
+      <p className="mt-1 font-mono text-xs text-muted-foreground">onecore.co.ke{path}</p>
+    </>
   );
 }

@@ -3,7 +3,7 @@ import { BookOpen, Code2, MessagesSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { pageHead } from "@/lib/site";
+import { pageHead, type StaticPath } from "@/lib/site";
 
 export const Route = createFileRoute("/community")({
   head: () => pageHead({ title: "Community", description: "The OneCore community of clients, developers and partners.", path: "/community" }),
@@ -11,7 +11,7 @@ export const Route = createFileRoute("/community")({
 });
 
 function Community() {
-  const items = [
+  const items: { icon: typeof Code2; t: string; b: string; to: StaticPath; cta: string }[] = [
     { icon: Code2, t: "Developers", b: "Integration conventions and API resources.", to: "/developers", cta: "Developer hub" },
     { icon: BookOpen, t: "Learn", b: "Guides on payments, compliance and infrastructure.", to: "/docs", cta: "Documentation" },
     { icon: MessagesSquare, t: "Meet us", b: "Briefings and workshops with the OneCore team.", to: "/events", cta: "Events" },

@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { COMPANY, companyNav, offerings } from "@/lib/site";
+import { COMPANY, companyNav, offerings, type NavLink } from "@/lib/site";
 import { Logo } from "./Logo";
 
-const platform = [
+const platform: NavLink[] = [
   { label: "Solutions", to: "/solutions" },
   { label: "Pricing", to: "/pricing" },
   { label: "Developers", to: "/developers" },
@@ -10,22 +10,28 @@ const platform = [
   { label: "Search", to: "/search" },
 ];
 
-const account = [
+const account: NavLink[] = [
   { label: "Log in", to: "/login" },
   { label: "Create an account", to: "/register" },
   { label: "Support centre", to: "/support" },
 ];
 
-function Column({ title, links }: { title: string; links: { label: string; to: string }[] }) {
+function Column({ title, links }: { title: string; links: { label: string; to: string; slug?: string }[] }) {
   return (
     <div>
       <h3 className="eyebrow text-ink-muted">{title}</h3>
       <ul className="mt-4 space-y-2.5">
         {links.map((l) => (
           <li key={l.to}>
-            <Link to={l.to} className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground">
-              {l.label}
-            </Link>
+            {l.slug ? (
+              <Link to="/products/$slug" params={{ slug: l.slug }} className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground">
+                {l.label}
+              </Link>
+            ) : (
+              <Link to={l.to as NavLink["to"]} className="text-sm text-ink-foreground/80 transition-colors hover:text-ink-foreground">
+                {l.label}
+              </Link>
+            )}
           </li>
         ))}
       </ul>
@@ -43,7 +49,7 @@ export function SiteFooter() {
             Infrastructure, security, mobile, data and financial integrations — delivered by one accountable team.
           </p>
         </div>
-        <Column title="Services" links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}` }))} />
+        <Column title="Services" links={offerings.map((o) => ({ label: o.name, to: `/products/${o.slug}`, slug: o.slug }))} />
         <Column title="Platform" links={platform} />
         <Column title="Company" links={companyNav.map((c) => ({ label: c.label, to: c.to }))} />
         <Column title="Account" links={account} />

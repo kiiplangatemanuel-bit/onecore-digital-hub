@@ -5,11 +5,15 @@
  */
 import type { LucideIcon } from "lucide-react";
 import { Server, ShieldCheck, Smartphone, BarChart3, Landmark } from "lucide-react";
+import type { FileRoutesByTo } from "@/routeTree.gen";
+
+/** Static (non-parameterised) public paths known to the router. */
+export type StaticPath = Exclude<keyof FileRoutesByTo, `${string}$${string}`>;
 
 export const SITE_URL = "https://onecore.co.ke";
 export const COMPANY = "OneCore Technologies Ltd";
 
-export type NavLink = { label: string; to: string; description?: string };
+export type NavLink = { label: string; to: StaticPath; description?: string };
 
 export const primaryNav: NavLink[] = [
   { label: "Home", to: "/" },
@@ -174,7 +178,7 @@ export const solutions: Solution[] = [
 ];
 
 /** Public pages indexed by on-site search. Private areas are never included. */
-export type SearchEntry = { title: string; to: string; description: string; keywords: string };
+export type SearchEntry = { title: string; to: StaticPath | `/products/${string}`; slug?: string; description: string; keywords: string };
 
 export const searchIndex: SearchEntry[] = [
   { title: "Home", to: "/", description: "OneCore Technologies overview", keywords: "onecore home company" },
@@ -195,7 +199,8 @@ export const searchIndex: SearchEntry[] = [
   { title: "Create an account", to: "/register", description: "Register your organisation", keywords: "register sign up get started" },
   ...offerings.map((o) => ({
     title: o.name,
-    to: `/products/${o.slug}`,
+    to: `/products/${o.slug}` as const,
+    slug: o.slug,
     description: o.short,
     keywords: o.capabilities.join(" ").toLowerCase(),
   })),

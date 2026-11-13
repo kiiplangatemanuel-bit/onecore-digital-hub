@@ -11,7 +11,7 @@ import { ApiPendingNotice, PageHero, Section } from "@/components/site/blocks";
 import { Field, TextareaField, fieldErrors } from "@/components/site/Field";
 import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { supportSchema } from "@/lib/validation";
-import { pageHead } from "@/lib/site";
+import { pageHead, type StaticPath } from "@/lib/site";
 
 export const Route = createFileRoute("/support")({
   head: () =>
@@ -53,7 +53,7 @@ function Support() {
             { icon: Activity, t: "Service availability", b: "Check current platform status before reporting an outage.", to: "/status", cta: "System status" },
             { icon: Receipt, t: "Pricing questions", b: "See how our engagements are priced.", to: "/pricing", cta: "Pricing" },
             { icon: ShieldAlert, t: "Security issues", b: "Read how to report a vulnerability responsibly.", to: "/trust", cta: "Trust and security" },
-          ].map((c) => (
+          ].map((c: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; cta: string }) => (
             <div key={c.t} className="flex gap-4 rounded-xl border bg-card p-5">
               <c.icon className="mt-0.5 size-5 shrink-0 text-primary" />
               <div>
