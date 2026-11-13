@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, HandCoins } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -27,6 +27,11 @@ const workspaceModules = [
   { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
   { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
+  { slug:"school", title:"School Management", description:"Learners, classes, assessments, fees, attendance and report workflows.", icon:GraduationCap },
+  { slug:"healthcare", title:"Hospital Operations", description:"Patient access, wards, admissions, beds, clinical care and privacy.", icon:Hospital },
+  { slug:"pharmacy", title:"Pharmacy", description:"Medicine catalogue, batches, prescriptions, dispensing and returns.", icon:Pill },
+  { slug:"laboratory", title:"Laboratory", description:"Tests, panels, orders, samples, results, validation and critical alerts.", icon:Microscope },
+  { slug:"sacco", title:"SACCO & Microfinance", description:"Member onboarding, KYC, savings, shares and governed loan lifecycle.", icon:HandCoins },
 ];
 
 function Workspace() {
