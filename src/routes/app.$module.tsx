@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, FolderPlus, KeyRound, Users, FileText } from "lucide-react";
+import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -189,10 +189,10 @@ function ModulePage() {
   const org = getActiveOrganizationId() ?? "";
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
-  const [payload, setPayload] = useState("{}");
+  const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
   const [targetId, setTargetId] = useState("");
-  const [selectedAction, setSelectedAction] = useState("");
-  const [actionPayload, setActionPayload] = useState("{}");
+  const [selectedAction, setSelectedAction] = useState(config?.resources[0]?.actions?.[0]?.label ?? "");
+  const [actionPayload, setActionPayload] = useState(config?.resources[0]?.actions?.[0]?.body ?? "{}");
   const [file, setFile] = useState<File | null>(null);
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [versionTargetId, setVersionTargetId] = useState("");
