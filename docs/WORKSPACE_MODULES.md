@@ -8,9 +8,9 @@ All workspace modules use the authenticated API client and the selected `X-Organ
 - `/app/finance`: chart of accounts, journals, trial balance, statements, cash flow, FX rates/postings/revaluations, bank statements and fiscal periods.
 - `/app/hr`: employees, leave, attendance, payroll rules/runs, payment batches and statutory remittance batches with submit/approve/record-payment actions.
 - `/app/crm`: contacts, leads/stages, activities, quotes/issue/accept/conversion, orders, campaigns and forecast.
-- `/app/inventory`: products, stock, movements, warehouses, transfers, reservations, batches, stocktakes, replenishment, valuation and alerts.
-- `/app/pos`: catalog, current/open/close/review shift, operations, customers, devices, offline sync and conflicts.
-- `/app/procurement`: suppliers, purchase orders/approval/cancellation/goods receipt, requisitions, supplier settlements, delegations and reconciliation.
+- `/app/inventory`: products, stock ledger movements, warehouse transfers, reservations and consumption/release, batch receipt/issue, stocktakes with approval, replenishment, demand forecast, valuation, dashboard and alerts.
+- `/app/pos`: catalog, cashier-owned shifts, server-priced checkout, payment allocations, returns/refunds, cash-in/cash-out/safe drops, cash-count close, independent shift review, reconciliation, customers, devices, offline sync and conflicts.
+- `/app/procurement`: suppliers, requisitions and review, RFQ creation and supplier invitations, quotation comparison/award, purchase orders and tiered approvals, inspected goods receipts, supplier invoice matching and AP integration, returns/credit notes, settlements/remittance, supplier statements, delegations, supplier performance and accounting reconciliation.
 - `/app/documents`: folders, private uploads, classification, downloads, shares, revoke, version history and version uploads.
 - `/app/reports`: live audit, financial statements, invoice aging, cash flow, inventory valuation, POS operations, campaign ROI, forecast and supplier performance.
 - `/app/developer`: organization API key issuance, usage and revocation.
@@ -36,3 +36,14 @@ The manually accessed `/superadmin` route is not linked from public navigation a
 ## OneCore AI
 
 The dedicated `/app/ai` interface is connected to the existing tenant-scoped AI gateway. It supports live provider status, saved conversation history, chat tasks (chat, summarize, explain, analyze, draft and code), multilingual prompts, usage totals, PDF/XLSX/CSV/TXT/Markdown upload analysis and conversation deletion. Provider credentials remain server-side. Capability flags such as voice, image generation, image understanding, autonomous tool execution and human-approved actions are shown as unavailable until the backend enables them. See [AI workspace integration](./AI_WORKSPACE.md).
+
+
+## Inventory, procurement and POS workflow integration
+
+The workspace exposes the existing tenant-scoped API workflows. Inventory movements are append-only and idempotent; transfer dispatch/receipt, reservation consume/release, batch controls and stocktake approval use backend workflow actions. Valuation and demand/warehouse reporting are read from live API endpoints.
+
+Procurement RFQs create supplier invitations and product lines. Quote comparison is read from the RFQ comparison endpoint and award creates a draft purchase order that still requires the configured PO approval tiers. Supplier invoice creation validates PO identity, exact unit prices and accepted, non-returned, uninvoiced inspected receipt quantities. Integration to accounts payable is a separate explicit action. Supplier settlement verification and remittance are separate from provider payment initiation; M-Pesa supplier payout requires approved Daraja B2C credentials, public callbacks and provider UAT.
+
+POS checkout posts to the server-side sync endpoint. The backend calculates catalogue prices and atomically records the sale, stock issues and payment tenders. Returns/refunds reference original sale lines; cash controls are recorded against a cashier shift and shift closure includes denomination counts, reconciliation and independent review. Provider-confirmed payment/refund outcomes must not be inferred from a submitted reference.
+
+The current generic workspace resource editor still includes JSON payload editing for nested/multi-line operations. It is API-connected rather than mock-driven, but specialized guided multi-line forms and full API-backed register reads for every workflow are a separate frontend refinement. The backend remains authoritative for validation, permissions, branch scope, idempotency and state transitions.
