@@ -23,9 +23,11 @@ The module routes are:
 | `/app/finance-journals` | `GET /api/v1/accounting/journals` |
 | `/app/finance-trial-balance` | `GET /api/v1/accounting/trial-balance` |
 | `/app/finance-bank-statements` | `GET /api/v1/accounting/bank-statements` |
+| `/app/finance-operations` | `GET /api/v1/accounting/accounts`, `/journals`, `/bank-statements`, `/fiscal-periods`, `/financial-statements`, `/fx/rates`; `POST /journals`, `/bank-statements`, `/budgets`, `/fx/rates`, `/fx/revaluations`, `/fx/settlements`; `GET /budgets/{id}/performance` |
 | `/app/hr-attendance` | `GET /api/v1/hr/attendance`; `POST /api/v1/hr/attendance/{id}/decision` |
 | `/app/payroll-payment-batches` | `GET /api/v1/payroll/payment-batches` |
 | `/app/payroll-statutory` | `GET /api/v1/payroll/statutory-batches` |
+| `/app/payroll-operations` | `GET /api/v1/hr/employees`, `/payroll/runs`, `/payroll/runs/{id}/payslips`, `/payroll/payment-batches`, `/payroll/statutory-batches`, `/payroll/bank-statements`; `POST /payroll/runs`, run submit/approve, payment-batch create/submit/approve/settle, statutory-batch create/submit/approve/record-payment, bank-statement import |
 | `/app/inventory-stock` | `GET /api/v1/inventory/stock` |
 | `/app/inventory-reservations` | `GET /api/v1/inventory/reservations` |
 | `/app/inventory-stocktakes` | `GET /api/v1/inventory/stocktakes`; `POST /api/v1/inventory/stocktakes/{id}/approve` |
