@@ -9,13 +9,15 @@ import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrgan
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Action = { label: string; method?: string; path: string; body?: string };
-type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
+type Action = { label: string; method?: string; path: string; body?: string; requiresReason?: boolean };
+type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[]; branchScoped?: boolean; requiresReason?: boolean };
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
+const branchResource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
+  ({ ...resource(id,label,endpoint,createPath,payload,actions), branchScoped:true });
 const modules: Record<string, ModuleConfig> = {
   billing: { title: "Billing & Subscriptions", description: "Manage subscriptions, invoice approvals, receivables, payables and payment records.", resources: [
     resource("invoices","Invoices","/accounting/invoices","/accounting/invoices",{invoice_type:"receivable",contact_id:1,invoice_number:"INV-2026-001",issue_date:"2026-11-13",due_date:"2026-12-13",currency:"KES",control_account_id:1,lines:[{description:"Service",quantity:"1",unit_price:"1000",account_id:1,tax_rate:"0"}]},[
@@ -168,6 +170,142 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Verify DNS",path:"/domains/{id}/verify"},{label:"Set as primary",path:"/domains/{id}/primary"}
     ])
   ]},
+  school: { title:"School Management", description:"Live school administration and CBC academic workflows with branch-scoped records and backend approval rules.", resources:[
+    resource("dashboard","School Dashboard","/school/dashboard"),
+    resource("classes","Classes & Streams","/school/classes","/school/classes",{name:"",stream:"",academic_year:0,branch_id:""},[
+      {label:"Record daily attendance",path:"/school/attendance",body:json({class_id:0,attendance_date:"",entries:[{learner_id:0,status:"present",note:""}]})},
+      {label:"List class report cards",method:"GET",path:"/school/classes/{id}/report-cards"},
+      {label:"Bulk learner promotion or transfer",path:"/school/promotions/bulk",body:json({source_class_id:0,target_class_id:0,effective_date:"",learner_ids:[],reason:"",change_type:"promotion",skip_ineligible:false})}
+    ]),
+    resource("learners","Learners & Admissions","/school/learners","/school/admissions",{admission_number:"",first_name:"",last_name:"",branch_id:"",class_id:null,guardian_name:"",guardian_phone:""},[
+      {label:"Admit learner",path:"/school/learners/{id}/admit"},
+      {label:"View learner transcript",method:"GET",path:"/school/transcripts/{id}"}
+    ]),
+    resource("subjects","Subjects","/school/subjects","/school/subjects",{code:"",name:""}),
+    resource("assessments","Assessments & Marks","/school/assessments","/school/assessments",{class_id:0,subject_id:0,title:"",academic_year:0,term:"",maximum_score:"",weight:"1"},[
+      {label:"Enter or update marks",method:"PUT",path:"/school/assessments/{id}/marks",body:json({marks:[{learner_id:0,score:0,comment:""}]})},
+      {label:"Moderate assessment",path:"/school/assessments/{id}/moderation",body:json({assessment_id:0,decision:"approve",reason:"",mark_ids:[]})},
+      {label:"Publish assessment results",path:"/school/assessments/{id}/publish"},
+      {label:"Get assessment results",method:"GET",path:"/school/assessments/{id}/results"}
+    ]),
+    resource("exam-timetables","Exam Timetables","/school/exam-timetables","/school/exam-timetables",{title:"",academic_year:0,term:"",class_id:0,branch_id:null,sessions:[]},[
+      {label:"Publish exam timetable",path:"/school/exam-timetables/{id}/publish"},
+      {label:"Create exam session",path:"/school/exam-sessions",body:json({timetable_id:0,subject_id:0,exam_date:"",starts_at:"",ends_at:"",venue:"",invigilators:[]})}
+    ]),
+    resource("curriculum","CBC Curriculum Nodes","/school/curriculum/nodes","/school/curriculum/nodes",{academic_year:0,grade:"",learning_area:"",strand:"",sub_strand:"",outcome_code:"",outcome:"",indicators:[]}),
+    resource("rankings","Academic Rankings","/school/rankings"),
+    resource("fees","Fees & Collections","/school/reconciliation","/school/fees/charges",{learner_id:0,academic_year:0,term:"",description:"",amount:"",due_date:"",reference:""},[
+      {label:"Record fee payment",path:"/school/fees/payments",body:json({learner_id:0,amount:"",payment_date:"",method:"mpesa",reference:"",idempotency_key:""})},
+      {label:"Allocate fee payment",path:"/school/fees/payments/{id}/allocate",body:json({allocations:[{charge_id:0,amount:""}]})},
+      {label:"View learner fee statement",method:"GET",path:"/school/fees/learners/{id}/statement"}
+    ]),
+    resource("guardians","Guardian Links & Portal","/school/guardian/portal","/school/guardians/links",{guardian_user_id:0,learner_id:0,relationship:"",permissions:["academic","fees","attendance"]}),
+    resource("teacher-portal","Teacher Portal","/school/teacher/portal"),
+    resource("staff-portal","Staff & Administration Portal","/school/staff/portal","/school/staff/profiles",{user_id:0,staff_type:"teacher",employee_number:"",branch_id:null,class_ids:[],subject_ids:[]}),
+    resource("reconciliation","School Reconciliation","/school/reconciliation"),
+    resource("notifications","School Notifications","/school/dashboard","/school/notifications",{recipient_user_id:0,learner_id:null,channel:"in_app",title:"",message:""})
+  ]},
+  healthcare: { title:"Hospital Operations", description:"Branch-scoped hospital operations. Patient-linked records remain encrypted, access-controlled and audited by the healthcare API.", resources:[
+    { ...resource("patients","Patient Directory","/healthcare/patients","/healthcare/patients",{branch_id:"",medical_record_number:"",profile:{full_name:"",date_of_birth:"",sex:"",phone:""}},[
+      {label:"Read patient encounters",method:"GET",path:"/healthcare/patients/{id}/encounters",requiresReason:true},
+      {label:"Create clinical encounter",path:"/healthcare/patients/{id}/encounters",body:json({encounter_type:"consultation",clinical_note:{}}),requiresReason:true},
+      {label:"Schedule appointment",path:"/healthcare/patients/{id}/appointments",body:json({provider_user_id:0,starts_at:"",ends_at:""})},
+      {label:"List patient invoices",method:"GET",path:"/healthcare/patients/{id}/invoices"},
+      {label:"Create patient document",path:"/healthcare/patients/{id}/documents",body:json({document_type:"",title:"",content:"",classification:"internal"})}
+    ]),requiresReason:true },
+    branchResource("wards","Wards & Rooms","/healthcare/wards","/healthcare/wards",{branch_id:"",name:"",code:"",specialty:"general"},[
+      {label:"List rooms in ward",method:"GET",path:"/healthcare/wards/{id}/rooms"},
+      {label:"Create room in ward",path:"/healthcare/wards/{id}/rooms",body:json({name:"",code:"",room_type:"standard",floor:""})},
+      {label:"Update ward",method:"PUT",path:"/healthcare/wards/{id}",body:json({name:"",specialty:""})}
+    ]),
+    branchResource("admissions","Inpatient Admissions","/healthcare/admissions?status=all","/healthcare/admissions",{patient_id:0,bed_id:0,admission_reason:"",diagnosis_code:"",idempotency_key:""},[
+      {label:"Discharge patient",path:"/healthcare/admissions/{id}/discharge",body:json({discharge_summary:"",follow_up_instructions:""})},
+      {label:"Transfer patient",path:"/healthcare/admissions/{id}/transfer",body:json({bed_id:0,reason:""})}
+    ]),
+    branchResource("beds","Beds & Availability","/healthcare/beds","",{},[
+      {label:"Change bed status",path:"/healthcare/beds/{id}/status",body:json({status:"blocked",reason:""})}
+    ]),
+    branchResource("occupancy","Bed Occupancy","/healthcare/occupancy"),
+    branchResource("dashboard","Hospital Dashboard","/healthcare/dashboard"),
+    resource("privacy","Privacy & Access Monitor","/healthcare/privacy/monitor"),
+    resource("access-roles","Healthcare Role Assignments","/healthcare/access/roles","/healthcare/access/roles",{user_id:0,role:"clinician",branch_id:null},[
+      {label:"Revoke healthcare role",path:"/healthcare/access/roles/{id}/revoke"}
+    ]),
+    resource("audit","Healthcare Access Audit","/healthcare/audit"),
+    resource("retention","Retention & Recovery Controls","/healthcare/privacy/monitor","",{},[
+      {label:"Update retention policy",method:"PUT",path:"/healthcare/retention/policy",body:json({retention_days:0,reason:""})},
+      {label:"Run recovery drill",path:"/healthcare/recovery/drills",body:json({reason:"",idempotency_key:""})}
+    ])
+  ]},
+  pharmacy: { title:"Pharmacy Operations", description:"Medicine catalogue, batch inventory, prescription dispensing, returns and traceability with pharmacy-role enforcement.", resources:[
+    resource("medicines","Medicine Catalogue","/pharmacy/medicines","/pharmacy/medicines",{sku:"",generic_name:"",brand_name:"",active_ingredient:"",strength:"",dosage_form:"",route:"",unit:"",sale_price:"",is_controlled:false},[
+      {label:"Receive medicine batch",path:"/pharmacy/medicines/{id}/batches",body:json({branch_id:"",batch_number:"",expiry_date:"",received_quantity:"",unit_cost:"",selling_price:"",client_batch_id:""})}
+    ]),
+    resource("batches","Medicine Batches","/pharmacy/batches","",{},[
+      {label:"Quarantine batch",path:"/pharmacy/batches/{id}/quarantine",body:json({reason:""})},
+      {label:"Recall batch",path:"/pharmacy/batches/{id}/recall",body:json({reason:""})},
+      {label:"Adjust batch quantity",path:"/pharmacy/batches/{id}/adjust",body:json({quantity_delta:"",reason:"",idempotency_key:""})}
+    ]),
+    resource("prescriptions","Prescriptions","/pharmacy/prescriptions","/pharmacy/prescriptions",{encounter_id:0,prescription_number:"",valid_until:"",idempotency_key:"",lines:[{medicine_id:0,dose:"",frequency:"",duration_days:0,quantity:"",refills_allowed:0}]},[
+      {label:"Dispense prescription line",path:"/pharmacy/prescriptions/{id}/dispense",body:json({line_index:0,verifier_id:0,quantity:"",batch_id:null,idempotency_key:""})},
+      {label:"Refill prescription",path:"/pharmacy/prescriptions/{id}/refill",body:json({line_index:0,quantity:"",verifier_id:0,idempotency_key:""})},
+      {label:"Cancel prescription",path:"/pharmacy/prescriptions/{id}/cancel",body:json({reason:""})}
+    ]),
+    resource("stock-report","Pharmacy Stock & Expiry Report","/pharmacy/reports/stock"),
+    resource("traceability","Pharmacy & Laboratory Traceability","/pharmacy-lab/traceability"),
+    resource("replenishment","Pharmacy Replenishment","/pharmacy/reports/stock","/pharmacy/replenishment",{branch_id:"",lines:[]},[
+      {label:"Convert replenishment request",path:"/pharmacy/replenishment/{id}/convert",body:json({supplier_id:0,notes:""})}
+    ])
+  ]},
+  laboratory: { title:"Laboratory Operations", description:"Manage test catalogues, panels, orders, specimen custody, results, validation, delivery and critical alerts.", resources:[
+    resource("tests","Test Catalogue","/lab/tests","/lab/tests",{code:"",name:"",specimen_type:"",unit:"",reference_range:"",critical_low:null,critical_high:null,turnaround_hours:24,price:"0"},[
+      {label:"Update test",method:"PUT",path:"/lab/tests/{id}",body:json({name:"",specimen_type:"",unit:"",reference_range:"",price:"",turnaround_hours:24,critical_low:null,critical_high:null})},
+      {label:"Deactivate test",path:"/lab/tests/{id}/deactivate",body:json({reason:""})}
+    ]),
+    resource("panels","Test Panels","/lab/panels","/lab/panels",{code:"",name:"",description:"",test_ids:[]}),
+    resource("orders","Laboratory Orders","/lab/orders","/lab/orders",{encounter_id:0,test_ids:[],panel_id:null,client_order_id:""},[
+      {label:"View order details and samples",method:"GET",path:"/lab/orders/{id}"},
+      {label:"Start processing",path:"/lab/orders/{id}/start-processing",body:"{}"},
+      {label:"Collect specimen",path:"/lab/orders/{id}/samples",body:json({accession_number:"",specimen_type:""})},
+      {label:"Enter test results",path:"/lab/orders/{id}/results",body:json({results:[{test_id:0,result_value:"",result_notes:""}]})},
+      {label:"Validate results",path:"/lab/orders/{id}/validate",body:json({decision:"approve",note:""})},
+      {label:"Deliver results",path:"/lab/orders/{id}/deliver",body:json({channel:"portal",recipient:""})}
+    ]),
+    resource("critical-alerts","Critical Result Alerts","/lab/critical-alerts","",{},[
+      {label:"Acknowledge critical alert",path:"/lab/critical-alerts/{id}/acknowledge",body:json({note:""})}
+    ]),
+    resource("operations","Laboratory Operations Report","/lab/reports/operations"),
+    resource("pharmacy-lab-billing","Pharmacy & Lab Billing","/pharmacy-lab/traceability","/pharmacy-lab/billing",{source_type:"",source_id:0,payment_account_id:0,payment_date:"",reference:"",idempotency_key:""})
+  ]},
+  sacco: { title:"SACCO & Microfinance", description:"Tenant-scoped member onboarding, protected KYC, savings/share ledger, loan origination, guarantors, collateral, credit decisions and settlement verification.", resources:[
+    resource("members","SACCO Members","/sacco/members","/sacco/members",{member_number:"",full_name:"",phone:"",email:null,branch_id:null,national_id:"",date_of_birth:"",postal_address:"",idempotency_key:""},[
+      {label:"Read protected KYC details",method:"GET",path:"/sacco/members/{id}/kyc-details",requiresReason:true},
+      {label:"Review KYC",path:"/sacco/members/{id}/kyc-review",body:json({decision:"verify",note:""})},
+      {label:"View savings and shares balances",method:"GET",path:"/sacco/members/{id}/balances"},
+      {label:"List member transactions",method:"GET",path:"/sacco/members/{id}/transactions"},
+      {label:"Record deposit, withdrawal or share contribution",path:"/sacco/members/{id}/transactions",body:json({account_type:"savings",transaction_type:"deposit",amount:"",reference:"",idempotency_key:""})}
+    ]),
+    resource("loan-products","Loan Products","/sacco/loan-products","/sacco/loan-products",{code:"",name:"",branch_id:null,currency:"KES",minimum_principal:"",maximum_principal:"",annual_interest_rate_bps:0,minimum_term_months:1,maximum_term_months:1,minimum_guarantors:0,maximum_debt_service_ratio_bps:4000,requires_collateral:false}),
+    resource("loan-applications","Loan Applications","/sacco/loan-applications","/sacco/loan-applications",{member_id:0,product_id:0,principal:"",term_months:1,purpose:"",monthly_net_income:"",monthly_existing_debt:"0",first_repayment_date:"",idempotency_key:""},[
+      {label:"List guarantors",method:"GET",path:"/sacco/loan-applications/{id}/guarantors"},
+      {label:"Add guarantor",path:"/sacco/loan-applications/{id}/guarantors",body:json({member_id:0,guaranteed_amount:""})},
+      {label:"Record guarantor consent",path:"/sacco/loan-guarantors/{id}/consent",body:json({decision:"accept",consent_reference:"",note:""})},
+      {label:"List collateral",method:"GET",path:"/sacco/loan-applications/{id}/collateral"},
+      {label:"Add collateral",path:"/sacco/loan-applications/{id}/collateral",body:json({collateral_type:"",description:"",declared_value:"",document_reference:""})},
+      {label:"Verify collateral",path:"/sacco/loan-collateral/{id}/verification",body:json({decision:"verify",note:""})},
+      {label:"Assess credit application",path:"/sacco/loan-applications/{id}/assessment",body:json({note:""})},
+      {label:"Approve or reject loan",path:"/sacco/loan-applications/{id}/decision",body:json({decision:"approve",note:""})},
+      {label:"View repayment schedule",method:"GET",path:"/sacco/loan-applications/{id}/schedule"},
+      {label:"View loan summary",method:"GET",path:"/sacco/loan-applications/{id}/summary"},
+      {label:"Request loan disbursement",path:"/sacco/loan-applications/{id}/disbursements",body:json({amount:"",currency:"KES",channel:"bank_transfer",external_reference:"",value_date:"",request_note:"",idempotency_key:""})},
+      {label:"List disbursements",method:"GET",path:"/sacco/loan-applications/{id}/disbursements"},
+      {label:"Verify disbursement",path:"/sacco/loan-disbursements/{id}/verification",body:json({decision:"verify",note:""})},
+      {label:"View loan balance",method:"GET",path:"/sacco/loan-applications/{id}/balance"},
+      {label:"Record loan repayment",path:"/sacco/loan-applications/{id}/repayments",body:json({amount:"",currency:"KES",channel:"bank_transfer",external_reference:"",value_date:"",request_note:"",idempotency_key:""})},
+      {label:"List repayments",method:"GET",path:"/sacco/loan-applications/{id}/repayments"},
+      {label:"Verify repayment",path:"/sacco/loan-repayments/{id}/verification",body:json({decision:"verify",note:""})}
+    ])
+  ]},
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]}
@@ -205,12 +343,20 @@ function ModulePage() {
   const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
+  const [branchId, setBranchId] = useState("");
+  const [auditReason, setAuditReason] = useState("");
+  const [actionReason, setActionReason] = useState("");
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
-  const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const branches = useQuery({ queryKey:["workspace-branches",org], queryFn:()=>apiRequest<{id:string;name:string;code?:string}[]>("/branches"), enabled:!!token&&!!org&&module==="healthcare", retry:false });
+  const baseEndpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const queryParams = new URLSearchParams();
+  if (current?.branchScoped && branchId) queryParams.set("branch_id",branchId);
+  if (current?.requiresReason && auditReason.trim()) queryParams.set("reason",auditReason.trim());
+  const endpoint = baseEndpoint + (queryParams.size ? (baseEndpoint.includes("?")?"&":"?")+queryParams.toString() : "");
   const query = useQuery({
-    queryKey: ["workspace-module", module, current?.id, org, folderId],
+    queryKey: ["workspace-module", module, current?.id, org, folderId, branchId, auditReason],
     queryFn: () => apiRequest<unknown>(endpoint),
-    enabled: !!token && !!current && !!org,
+    enabled: !!token && !!current && !!org && (!current.branchScoped || !!branchId) && (!current.requiresReason || auditReason.trim().length >= 5),
     retry: false,
   });
   const rows = useMemo(() => rowsFrom(query.data), [query.data]);
@@ -235,7 +381,11 @@ function ModulePage() {
     try {
       const ids = targetId.split(",").map(x=>x.trim());
       if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
-      const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
+      let path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
+      if (action.requiresReason) {
+        if (actionReason.trim().length < 5) { toast.error("Enter an audit/workflow reason of at least five characters."); return; }
+        path += (path.includes("?")?"&":"?") + "reason=" + encodeURIComponent(actionReason.trim());
+      }
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
@@ -281,6 +431,8 @@ function ModulePage() {
             {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
           <div className="min-w-0 space-y-5">
+            {current?.branchScoped && <div className="rounded-xl border bg-card p-4"><label className="block text-sm font-medium">Active branch<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Select a branch to load records</option>{(branches.data??[]).map(b=><option key={b.id} value={b.id}>{b.name} {b.code?(`· ${b.code}`):""}</option>)}</select></label>{branches.isError&&<p role="alert" className="mt-2 text-xs text-destructive">{describeApiError(branches.error)}</p>}</div>}
+            {current?.requiresReason && <div className="rounded-xl border bg-card p-4"><label className="block text-sm font-medium">Patient directory access reason<input value={auditReason} onChange={e=>setAuditReason(e.target.value)} minLength={5} placeholder="State the clinical or audit purpose" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>}
             <div className="rounded-xl border bg-card p-5">
               <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-semibold">{current?.label}</h2><p className="mt-1 break-all text-xs text-muted-foreground">GET /api/v1{endpoint}</p></div><span className="rounded-full bg-muted px-3 py-1 text-xs">Live records</span></div>
               {query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
@@ -298,7 +450,7 @@ function ModulePage() {
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
                 <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{line_id}")?"Statement ID, line ID":action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-                {action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={actionPayload} onChange={e=>setActionPayload(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
+                {action?.requiresReason && <label className="block text-sm">Audit/workflow reason<input required minLength={5} value={actionReason} onChange={e=>setActionReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="Explain why this access or action is required"/></label>}{action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={actionPayload} onChange={e=>setActionPayload(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
                 <Button type="submit">Run workflow action</Button>
               </form>
             </div>}
