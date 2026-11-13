@@ -215,7 +215,7 @@ const choiceFields: Record<string,string[]> = {
 };
 const numericKey = (key:string) => /(^id$|_id$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary|number$)/i.test(key);
 const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
-function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
+export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
   const write = (next:GuidedValue) => onChange(json(next));
   const scalar = (key:string,current:unknown,update:(v:unknown)=>void) => {
