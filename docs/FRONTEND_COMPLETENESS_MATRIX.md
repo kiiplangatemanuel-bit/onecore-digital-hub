@@ -1,50 +1,59 @@
 # Frontend completeness matrix
 
-This matrix prevents the frontend project from being declared complete based only on route presence or a successful build. The existing OneCore backend repository contains a broader module catalogue than the current Digital Hub frontend. Feature completion requires a working screen, verified API contract, real persistence, authorization, validation, loading/empty/error/success states and tests.
+This matrix distinguishes connected features from remaining work. A route or successful build alone does not mean a module is complete. Every finished feature must use a verified backend contract, real persistence, tenant/branch/role enforcement, validation, and tested loading, empty, error and success states.
 
-## Current Digital Hub coverage
+## Customer and business workspaces
 
-| Area | Current state in this repository | Completion requirement |
+| Area | Connected in this implementation branch | Remaining implementation |
 |---|---|---|
-| Public corporate website, products, solutions, pricing | Existing pages | Verify every CTA, form, responsive state and SEO metadata |
-| Authentication, registration, verification, password recovery, MFA | Existing flows | End-to-end test against deployed API and email delivery |
-| Customer workspace and organization selector | Existing | Add settings, organization lifecycle, memberships, invitations and permissions |
-| CRM | Live contacts read/create; live leads and activities; lead stage transitions and activity completion; communication templates read | Accounts, quotes, sales orders, campaign editing/dispatch, attribution and full pipeline analytics workflows |
-| Billing and invoices | Invoice read view | Plans, subscriptions, invoice lifecycle, payment execution, refunds and reconciliation |
-| Finance and accounting | Chart-of-accounts read view | Journals, posting, trial balance, statements, budgets, FX and close workflows |
-| HR and payroll | Employee read view | Employee lifecycle, attendance, leave, payroll runs, payslips, statutory returns and remittances |
-| Inventory | Product read; product create | Update/archive, stock movements, reservations, transfers, counts and valuation |
-| Procurement | Purchase orders and suppliers read; goods receipts and supplier settlements read | Supplier/requisition/RFQ create, approvals, receipt inspection, invoice matching, settlement verification and remittance |
-| POS | Current shift read view | Open/close shift, checkout, payment, returns, cash controls, device management and reconciliation |
-| Reports and audit | Audit read view | Filtered reports, analytics, exports, saved reports and access controls |
-| Support | Ticket read view / public support form | Authenticated ticket creation, replies, attachments and lifecycle actions |
-| Files and documents | Not yet implemented as a workspace | Upload, list, preview, download, versioning, sharing, retention and access audit |
-| Developer API keys and webhooks | Public developer information only | Authenticated key issue/list/rotate/revoke and webhook endpoint/delivery management |
-| Customer administration | Organization selection only | User invites, memberships, role changes, branch access and audit trail |
-| Superadmin | Private overview and notice publishing only | Full platform administration after backend scaffold is replaced by audited services |
-| OneCore AI | Implemented in PR #5 against verified AI endpoints | See AI capability section below |
-| School management | Live school dashboard summary | Learner/class CRUD, attendance, assessments, exam scheduling, fees, report cards, guardian/teacher/staff workflows and reconciliation |\n| Hospital operations | Live ward listing | Admissions, beds, patient care, nursing, doctor orders, billing, insurance, pharmacy/lab integration and privacy workflows |\n| Pharmacy | Live medicine catalogue | Batch receiving, expiry/recall, prescriptions, dispensing, returns, replenishment and controlled medicine workflows |\n| Laboratory | Live test catalogue | Panels, orders, sample custody, results, validation, instruments and critical alerts |\n| SACCO/microfinance | Live member listing | KYC review, savings/share ledger, withdrawal approvals, loan products/applications, guarantors, collateral, disbursements and repayments |
+| CRM | Contacts read/create; leads and activities read; lead-stage update; activity completion; CRM templates read | Accounts, quotes, sales orders, campaign editing/dispatch, attribution and full pipeline analytics |
+| Billing and subscriptions | Invoice read and approval/post lifecycle; invoice payment posting; credit-note/refund reads and refund posting; subscription plans read, subscription start/cancel, payment-reference submission and history | Invoice/credit-note creation forms, external payment execution, automated M-Pesa/card/bank settlement, recurring mandates, proration, dunning and centralized entitlement enforcement |
+| Finance | Accounts, posted journals, trial balance, bank statements and FX rates read | Journal entry form, financial statement views, budget create/approve/performance, bank statement import/matching/reconciliation, FX posting/revaluation/settlement forms and fiscal close |
+| HR and payroll | Employee read; leave request read and approve/reject; attendance read and approve/reject; payroll run read/submit/approve; payment batch and statutory batch reads | Employee create/update/status UI, leave request form, attendance entry, payroll preparation, payslips, payment batch creation/approval/settlement, statutory batch preparation/approval/payment and bank statement resolution |
+| Inventory | Product read/create; stock ledger; warehouses; transfers; reservations; stocktakes; valuation; transfer dispatch/receive; stocktake approval | Warehouse/product editing, stock movement and batch receipt/issue, reservation create/consume/release, stocktake creation, replenishment and cost-price adjustment |
+| Procurement | Supplier/order/receipt/settlement/requisition reads; requisition submit/approve; supplier accounting reconciliation and supplier statement reads | Requisition creation, RFQ/quote lifecycle, order approval detail, goods receipt inspection, supplier invoice matching/discrepancy resolution and settlement verification/remittance |
+| POS | Current shift, operations report and POS sale/tender reads | Shift open, checkout/sale creation, payment capture/verification, returns/refunds, cash movements, shift close/review and device management |
+| Reports and audit | Tenant-scoped audit read | Filtered reports, analytics, exports, saved reports and role-aware report builder |
+| Support | Ticket read and public support form | Authenticated ticket creation, replies, attachments and full lifecycle actions |
+| Files and documents | Tenant-scoped file/folder listing, folder creation, 20 MB multipart upload, malware-scan result, download, delete, immutable version listing/upload/download, expiring limited-download shares and share revocation | Rename/move UI, search/filter controls, preview, retention/legal hold, classification administration and end-to-end restore/retention testing |
+| Developer credentials | Organization-scoped API key list, issue (one-time secret display) and revoke | Usage detail and webhook management UI |
+| Customer administration | Organization invitations create/list/revoke; active member listing; role, branch-scope and active-membership updates | Invitation email delivery automation, advanced branch administration and account recovery/lifecycle UI |
+| Superadmin | Private route with protected overview, organization/user status controls, subscription plans, subscription payment verification, subscription overview, platform audit and notice publishing | Full CMS/operations control plane, maintenance/release management, emergency rollback, high-risk dual approval and broader security governance |
 
-## Additional backend module catalogue requiring frontend integration
+## Industry workspaces
 
-The existing OneCore backend/frontend catalogue also includes campaign automation, sales forecasting, school management, school administration portal, hospital operations, hospital portal, healthcare privacy, pharmacy/laboratory, finance portal, HR portal, property management, hotel management, restaurant operations, services operations, SACCO/microfinance, SACCO loans, content management, media library, SEO, integrations, analytics, subscriptions, security/access, operations centre, platform control plane and organization domains.
+| Industry | Connected in this implementation branch | Remaining implementation |
+|---|---|---|
+| School management | Dashboard, classes, learners and assessments read; applicant admission and assessment publication actions | Admission creation, marks entry/moderation, attendance registers, fee charges/payments/allocation, report cards, guardian/teacher/staff portals and reconciliation |
+| Hospital operations | Ward listing; backend has admissions, beds, occupancy, nursing, doctor orders, invoices/payments, insurance, emergency, theatre, procedures and clinical documents | Branch-aware patient/admission/care workflows, billing, insurance and privacy monitoring UI. PHI must remain encrypted and role-checked by the backend |
+| Pharmacy | Medicine, batch and prescription reads; backend has receiving, quarantine/recall, dispensing, refill, returns and replenishment | Batch receiving/adjustment, prescription issue/dispense, returns/disposition, replenishment and controlled medicine workflows |
+| Laboratory | Test catalogue, orders and critical alert reads; start-processing action; backend has sample custody, results, validation, delivery and alert acknowledgement | Panel management, sample intake/custody, result entry/validation, instrument QC/calibration, critical alert acknowledgement and delivery |
+| SACCO and microfinance | Member, loan product and loan application reads; backend has KYC review, savings/share ledger, guarantors, collateral, assessment, decisions, disbursement and repayment verification | KYC review, member transactions and withdrawal approval, guarantor/collateral verification, credit assessment/decision, disbursement and repayment workflows |
+| Property, hotel, restaurant and services | Catalogue/scaffold specifications only; no dedicated operational API contracts and domain permissions have been verified | Build tenant/branch-scoped domain models, migrations, APIs, permissions, audit events, operational workflows and tests before exposing actions |
 
-These must be brought into the single Digital Hub route system as their own module experiences or clearly grouped workflows. Reuse the existing backend contracts and workflow implementations; do not iframe or link users to independent portal domains. Clinical, payroll, financial and member data require particularly strict role, tenant and branch checks.
+## Backend dependencies and release conditions
 
-## OneCore AI capability status
+- Backend PR #138 adds dedicated subscription billing, private files, organization-member management, POS sales listing, supplier statement listing and protected platform-admin APIs. This frontend branch is intentionally integrated against those contracts. The backend PR is still open; merge and deploy it before enabling these frontend screens in production.
+- Subscription payments: the customer submits an external payment reference. A platform administrator verifies or rejects it. The backend does not initiate an M-Pesa STK push or recurring card charge. Automatic renewal remains disabled until a mandate exists; plan entitlements are stored but not yet enforced centrally.
+- Private files: uploads fail closed unless private S3-compatible object storage and ClamAV scanning are configured. Required backend settings include INTEGRATION_OBJECT_STORAGE_ENABLED, S3_ENDPOINT_URL, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET, S3_REGION, SUPPORT_ATTACHMENT_SCANNING_ENABLED, CLAMAV_HOST and scanner port/timeout. Do not expose the bucket publicly.
+- Customer administration: member changes are restricted to organization administrators by the backend; the backend prevents removing/demoting the last active organization administrator and validates branch scope.
+- Developer credentials: key issuance returns the secret once; store it in a secret manager. The frontend does not persist or re-display the secret.
+- Platform administration: Superadmin remains absent from public navigation. The backend requires platform-admin authorization; user suspension invalidates existing access tokens and protects root Superadmin accounts.
+- Payments and reconciliation: invoice payment/refund operations post to the accounting ledger; subscription payment references require platform verification. Neither should be represented as an automatically executed provider transaction unless the provider adapter and settlement feed are configured and verified.
 
-The Digital Hub AI workspace consumes the backend's `/api/v1/ai/status` capability response. The current backend implementation supports authenticated text chat, summarize/explain/analyze/draft/code tasks, multilingual prompts, per-user conversation history, usage metering and bounded PDF/XLSX/CSV/TXT/Markdown document analysis.
+## AI capability status
 
-The backend currently reports the following as unavailable: voice/speech, image generation, image understanding, agents/tool execution, human-approved transactional actions and private deployment. These are not to be represented as completed frontend features. They require backend providers/endpoints, policy controls, authorization, tenant isolation, approval UX, audit events and tests before activation.
+The OneCore AI workspace consumes the backend capability response. Current support includes authenticated text chat, summarize/explain/analyze/draft/code tasks, multilingual prompts, user/organization-scoped sessions, usage metering and bounded PDF/XLSX/CSV/TXT/Markdown analysis. Voice, image generation/understanding, agents/tool execution, human-approved transactional actions and private deployment remain unavailable until implemented and reported as enabled by the backend.
 
 ## Release gate
 
 A module may be marked complete only when:
-1. Every visible action is wired to a verified backend operation or is explicitly disabled with a reason.
-2. Real records are shown; no hardcoded/demo data is presented as live.
-3. Create/read/update/delete or workflow actions match the backend's supported operations and validation schemas.
-4. Authentication, tenant, branch and role permissions are tested server-side.
+
+1. Every visible action maps to a verified backend operation; unavailable operations are not represented as working controls.
+2. Real tenant data is shown; no demonstration records or simulated success are used.
+3. Request schemas, business rules, approval sequencing and idempotency match the backend.
+4. Authentication, tenant, branch and role checks are enforced and tested server-side.
 5. Loading, empty, validation, success, network failure and permission-denied states are covered.
-6. Keyboard, screen-reader, mobile and desktop behavior are tested without changing the established visual identity.
+6. Keyboard, screen-reader, mobile and desktop behavior preserve the existing design identity.
 7. Unit/contract tests, production build, API integration tests and post-deploy smoke tests pass.
-8. Deployment environment variables and backend provider/integration configuration are verified; secrets remain server-side.
+8. Provider configuration and deployment environment are verified; secrets remain server-side.

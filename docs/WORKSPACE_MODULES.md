@@ -18,6 +18,36 @@ The module routes are:
 | `/app/reports` | `GET /api/v1/operations/audit` |
 | `/app/support` | `GET /api/v1/support/tickets` |
 | `/app/ai` | `GET /api/v1/ai/status`, `/sessions`, `/usage`; `POST /chat`, `/analyze-file`; `DELETE /sessions/{id}` |
+| `/app/billing-credit-notes` | `GET /api/v1/accounting/credit-notes`; `POST /api/v1/accounting/credit-notes/{id}/refund` |
+| `/app/billing-refunds` | `GET /api/v1/accounting/refunds` |
+| `/app/finance-journals` | `GET /api/v1/accounting/journals` |
+| `/app/finance-trial-balance` | `GET /api/v1/accounting/trial-balance` |
+| `/app/finance-bank-statements` | `GET /api/v1/accounting/bank-statements` |
+| `/app/hr-attendance` | `GET /api/v1/hr/attendance`; `POST /api/v1/hr/attendance/{id}/decision` |
+| `/app/payroll-payment-batches` | `GET /api/v1/payroll/payment-batches` |
+| `/app/payroll-statutory` | `GET /api/v1/payroll/statutory-batches` |
+| `/app/inventory-stock` | `GET /api/v1/inventory/stock` |
+| `/app/inventory-reservations` | `GET /api/v1/inventory/reservations` |
+| `/app/inventory-stocktakes` | `GET /api/v1/inventory/stocktakes`; `POST /api/v1/inventory/stocktakes/{id}/approve` |
+| `/app/inventory-valuation` | `GET /api/v1/inventory/valuation` |
+| `/app/procurement-requisitions` | `GET /api/v1/procurement/requisitions`; submit/approve workflow POST routes |
+| `/app/procurement-reconciliation` | `GET /api/v1/procurement/accounting-reconciliation` |
+| `/app/pos-report` | `GET /api/v1/pos/operations/report` |
+| `/app/school-classes` | `GET /api/v1/school/classes` |
+| `/app/school-learners` | `GET /api/v1/school/learners`; `POST /api/v1/school/learners/{id}/admit` |
+| `/app/school-assessments` | `GET /api/v1/school/assessments`; `POST /api/v1/school/assessments/{id}/publish` |
+| `/app/pharmacy-batches` | `GET /api/v1/pharmacy/batches` |
+| `/app/pharmacy-prescriptions` | `GET /api/v1/pharmacy/prescriptions` |
+| `/app/lab-orders` | `GET /api/v1/lab/orders`; `POST /api/v1/lab/orders/{id}/start-processing` |
+| `/app/lab-critical-alerts` | `GET /api/v1/lab/critical-alerts` |
+| `/app/sacco-loan-products` | `GET /api/v1/sacco/loan-products` |
+| `/app/sacco-loan-applications` | `GET /api/v1/sacco/loan-applications` |
+| `/app/developer-api-keys` | `GET /api/v1/developer/api-keys?organization_id={activeOrganizationId}`; `POST /api/v1/developer/api-keys`; `POST /api/v1/developer/api-keys/{id}/revoke` |
+| `/app/subscription-plans` | `GET /api/v1/subscription-plans` |\n| `/app/subscriptions` | `GET /api/v1/subscriptions/current`, `/subscriptions/payments`; `POST /api/v1/subscriptions`, `/subscriptions/{id}/payments`, `/subscriptions/{id}/cancel` |
+| `/app/files` | `GET /api/v1/files`, `/files/{id}/versions`, `/files/shares`; `POST /files/folders`, `/files/upload`, `/files/{id}/versions`, `/files/{id}/shares`; `GET /files/{id}/download`; `DELETE /files/{id}`; `POST /files/shares/{id}/revoke` |
+| `/app/customer-members` | `GET /api/v1/members`; `PATCH /api/v1/members/{membership_id}` |
+| `/app/pos-sales` | `GET /api/v1/pos/sales` |
+| `/app/procurement-supplier-statements` | `GET /api/v1/procurement/supplier-statements` |\n| `/app/customer-invitations` | `GET`, `POST /api/v1/invitations`; `DELETE /api/v1/invitations/{id}` |
 | `/app/crm-leads` | `GET /api/v1/crm/leads` |
 | `/app/crm-activities` | `GET /api/v1/crm/activities` |
 | `/app/crm-campaigns` | `GET /api/v1/crm/templates` |
@@ -35,18 +65,13 @@ The module routes are:
 | `/app/laboratory` | `GET /api/v1/lab/tests` |
 | `/app/sacco` | `GET /api/v1/sacco/members` |
 
-The existing create forms are wired to the CRM contact and inventory product POST endpoints. The additional CRM, finance, HR/payroll, inventory, procurement and industry workspaces in this phase are live read views only. Write actions remain unavailable until exact request schemas, role requirements, approval rules and tests are integrated. The SACCO list response is unwrapped from its API pagination envelope; no sample records are inserted. The UI never fills a module with fabricated example records.
+Create forms are connected to CRM contacts, inventory products, subscription plan/subscription records, organization invitations and developer API-key issuance. Workflow actions use the backend's exact routes for invoice approval/posting/payments/refunds, HR leave and attendance decisions, payroll run submission/approval, inventory transfer dispatch/receive, stocktake approval, procurement requisition submission/approval, learner admission, assessment publication, laboratory processing and lifecycle transitions. The SACCO and loan APIs return paginated `items` envelopes, which the UI unwraps. No module is populated with fabricated example records. Remaining operations without a dedicated form are explicitly listed in the completeness matrix.
 
 ## Superadmin
 
-The restricted route is `/superadmin`. It is intentionally absent from public navigation and search and is marked noindex. This is only obscurity for the public UI: security is enforced by the backend.
+The restricted route is `/superadmin`. It is intentionally absent from public navigation and search and is marked noindex. Security is enforced by the backend, not by URL secrecy.
 
-The current server-side controls used by the page are:
-
-- `GET /api/v1/admin/overview` — requires `root_superadmin` or `platform_admin`.
-- `POST /api/v1/admin/notices` and `POST /api/v1/admin/notices/{id}/publish` — protected platform notice workflow.
-
-The central Superadmin CMS/administration module in the backend currently documents itself as scaffold-only. Therefore this frontend does not claim to provide platform-wide user suspension, tenant lifecycle management, CMS publishing, security policy controls, audit exports, maintenance controls or complete governance workflows. Those capabilities require corresponding backend services, persistence, authorization and audit endpoints before they can safely be exposed.
+The expanded page consumes the protected `/api/v1/admin/platform/*` APIs for overview, organization/user listing and status changes, subscription plans, subscription payment verification, subscriptions and platform audit. Notice creation/publication remains on `/api/v1/admin/notices`. Every action requires platform-admin authorization and backend audit logging. Full CMS, maintenance, release management and emergency rollback remain separate scope.
 
 ## Verification and deployment
 
