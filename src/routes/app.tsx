@@ -68,6 +68,10 @@ const workspaceModules = [
   { slug:"subscription-plans", title:"Subscription Plans", description:"Tenant-scoped plan configuration and publishing lifecycle.", icon:Receipt },
   { slug:"subscriptions", title:"Subscriptions", description:"Tenant-scoped trial, active, grace, suspension and cancellation lifecycle.", icon:Receipt },
   { slug:"customer-invitations", title:"Customer Administration", description:"Invite organization members with role and branch scope controls.", icon:Users },
+  { slug:"customer-members", title:"Organization Members", description:"Manage member roles, branch scopes and active access.", icon:Users },
+  { slug:"files", title:"Files & Documents", description:"Private organization files, folders, versions and controlled sharing.", icon:Receipt },
+  { slug:"pos-sales", title:"POS Sales", description:"Live sales, tender records and transaction status.", icon:ShoppingCart },
+  { slug:"procurement-supplier-statements", title:"Supplier Statements", description:"Supplier statement imports and reconciliation status.", icon:ClipboardList },
 ];
 
 function Workspace() {
