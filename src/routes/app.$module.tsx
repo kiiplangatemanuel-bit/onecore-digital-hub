@@ -119,9 +119,9 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
     ]),
     resource("receipts","Goods Receipts","/procurement/goods-receipts"),
-    resource("settlements","Supplier Settlements","/supplier-settlements","/supplier-settlements",{supplier_id:1,amount:"1000",currency:"KES",payment_method:"bank",reference:"PAY-001"}),
-    resource("delegations","Approval Delegations","/approval-delegations","/approval-delegations",{delegate_user_id:1,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",scope:"purchase_order"}),
-    resource("reconciliation","Procurement Reconciliation","/accounting-reconciliation")
+    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,amount:"1000",currency:"KES",payment_method:"bank",reference:"PAY-001"}),
+    resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{delegate_user_id:1,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",scope:"purchase_order"}),
+    resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation")
   ]},
   documents: { title:"Files & Document Management", description:"Private organization folders and files with malware scanning, controlled downloads and expiring share links.", resources:[
     resource("files","Files & Folders","/files","/files/folders",{name:"New folder",parent_id:null},[
@@ -190,6 +190,7 @@ function ModulePage() {
   const [payload, setPayload] = useState("{}");
   const [targetId, setTargetId] = useState("");
   const [selectedAction, setSelectedAction] = useState("");
+  const [actionPayload, setActionPayload] = useState("{}");
   const [file, setFile] = useState<File | null>(null);
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
@@ -221,7 +222,7 @@ function ModulePage() {
     if (!action || !targetId.trim()) return;
     try {
       const path = action.path.replace("{id}",encodeURIComponent(targetId.trim()));
-      const body = action.body === undefined ? undefined : JSON.parse(action.body);
+      const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
@@ -257,7 +258,7 @@ function ModulePage() {
         </div>
         <div className="grid gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
-            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
+            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
           <div className="min-w-0 space-y-5">
             <div className="rounded-xl border bg-card p-5">
@@ -275,9 +276,9 @@ function ModulePage() {
             {actions.length>0 && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
-                <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>setSelectedAction(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
+                <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
                 <label className="block text-sm">Record ID<input required value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder="Enter the record ID" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-                {action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={action.body} onChange={e=>{const next=actions.map(x=>x.label===action.label?{...x,body:e.target.value}:x);setSelectedAction(action.label);setPayload(payload);(action as Action).body=e.target.value;}} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
+                {action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={actionPayload} onChange={e=>setActionPayload(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
                 <Button type="submit">Run workflow action</Button>
               </form>
             </div>}
