@@ -46,7 +46,7 @@ The module routes are:
 | `/app/subscription-plans` | `GET /api/v1/subscription-plans` |\n| `/app/subscriptions` | `GET /api/v1/subscriptions/current`, `/subscriptions/payments`; `POST /api/v1/subscriptions`, `/subscriptions/{id}/payments`, `/subscriptions/{id}/cancel` |
 | `/app/files` | `GET /api/v1/files`, `/files/{id}/versions`, `/files/shares`; `POST /files/folders`, `/files/upload`, `/files/{id}/versions`, `/files/{id}/shares`; `GET /files/{id}/download`; `DELETE /files/{id}`; `POST /files/shares/{id}/revoke` |
 | `/app/customer-members` | `GET /api/v1/members`; `PATCH /api/v1/members/{membership_id}` |
-| `/app/pos-sales` | `GET /api/v1/pos/sales` |
+| `/app/hr-operations` | `GET /api/v1/hr/employees`, `/hr/leave-requests`, `/hr/attendance`; `POST /hr/employees`, `/hr/employees/{id}/employment-status`, `/hr/employees/{id}/leave`, `/hr/attendance`, `/hr/leave-requests/{id}/decision`, `/hr/attendance/{id}/decision` |\n| `/app/pos-sales` | `GET /api/v1/pos/sales` |
 | `/app/procurement-supplier-statements` | `GET /api/v1/procurement/supplier-statements` |\n| `/app/customer-invitations` | `GET`, `POST /api/v1/invitations`; `DELETE /api/v1/invitations/{id}` |
 | `/app/crm-leads` | `GET /api/v1/crm/leads` |
 | `/app/crm-activities` | `GET /api/v1/crm/activities` |
