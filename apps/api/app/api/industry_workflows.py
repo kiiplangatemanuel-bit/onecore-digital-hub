@@ -1,0 +1,163 @@
+"""Tenant-isolated operational registers for property, hospitality, restaurant and field industries.
+
+The register keeps organization-owned operational records in the shared records table.
+Lifecycle changes are explicit, validated and audited; this is not a substitute for
+specialist accounting, food-safety, lodging-tax or statutory integrations.
+"""
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import AuditEvent, Record, User
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.core.authorization import require_permission, can_access_branch
+
+router = APIRouter(prefix="/api/v1/industry", tags=["industry operations"])
+
+RESOURCE_TYPES = {
+    "property": {"properties", "units", "tenants", "leases", "rent_invoices", "maintenance", "inspections"},
+    "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios"},
+    "restaurant": {"menu", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
+    "industry": {"work_orders", "assets", "maintenance", "quality_inspections", "field_activities", "sites"},
+}
+TRANSITIONS = {
+    "properties": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
+    "units": {"draft": {"available", "maintenance"}, "available": {"occupied", "maintenance", "inactive"}, "occupied": {"available", "maintenance"}, "maintenance": {"available", "inactive"}},
+    "tenants": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+    "leases": {"draft": {"pending_approval", "active", "cancelled"}, "pending_approval": {"active", "rejected"}, "active": {"terminated", "expired"}},
+    "rent_invoices": {"draft": {"issued", "cancelled"}, "issued": {"part_paid", "paid", "overdue"}, "part_paid": {"paid", "overdue"}, "overdue": {"part_paid", "paid"}},
+    "maintenance": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "on_hold"}, "on_hold": {"in_progress", "cancelled"}},
+    "inspections": {"draft": {"scheduled", "cancelled"}, "scheduled": {"completed"}, "completed": {"approved", "rejected"}},
+    "rooms": {"draft": {"available", "out_of_service"}, "available": {"occupied", "dirty", "out_of_service"}, "occupied": {"dirty", "available"}, "dirty": {"cleaning"}, "cleaning": {"available", "out_of_service"}, "out_of_service": {"available"}},
+    "guests": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+    "reservations": {"draft": {"confirmed", "cancelled"}, "confirmed": {"checked_in", "cancelled", "no_show"}, "checked_in": {"checked_out"},},
+    "housekeeping": {"draft": {"assigned"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "inspection_required"}, "inspection_required": {"completed", "rework"}},
+    "folios": {"draft": {"open"}, "open": {"part_paid", "settled"}, "part_paid": {"settled"}},
+    "menu": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+    "tables": {"draft": {"available"}, "available": {"seated", "reserved", "inactive"}, "reserved": {"seated", "available"}, "seated": {"available"}},
+    "orders": {"draft": {"submitted", "cancelled"}, "submitted": {"in_kitchen", "cancelled"}, "in_kitchen": {"ready", "cancelled"}, "ready": {"served"}, "served": {"settled"}},
+    "kitchen_tickets": {"queued": {"preparing", "cancelled"}, "preparing": {"ready", "cancelled"}, "ready": {"collected"}},
+    "shifts": {"draft": {"open"}, "open": {"closing"}, "closing": {"closed"}},
+    "waste": {"draft": {"recorded", "rejected"}},
+    "work_orders": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "on_hold"}, "on_hold": {"in_progress", "cancelled"}},
+    "assets": {"draft": {"active", "retired"}, "active": {"maintenance", "retired"}, "maintenance": {"active", "retired"}},
+    "quality_inspections": {"draft": {"in_review", "rejected"}, "in_review": {"approved", "rejected"}},
+    "field_activities": {"draft": {"scheduled", "cancelled"}, "scheduled": {"in_progress", "cancelled"}, "in_progress": {"completed"}},
+    "sites": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+}
+
+
+def _kind(domain: str, resource_type: str):
+    if domain not in RESOURCE_TYPES or resource_type not in RESOURCE_TYPES[domain]:
+        raise HTTPException(404, "Unknown industry resource")
+    return resource_type
+
+
+def _view(row: Record):
+    return {"id": row.id, "organization_id": row.organization_id, "branch_id": row.branch_id,
+            **(row.data or {}), "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat()}
+
+
+def _audit(db: Session, user: User, org_id: int, action: str, kind: str, row_id: int, detail: str = ""):
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=org_id, action=action,
+                      resource_type=kind, resource_id=str(row_id), detail=detail[:1000]))
+
+
+@router.get("/{domain}/{resource_type}")
+def list_industry_records(domain: str, resource_type: str,
+                          status: str | None = Query(default=None, max_length=40),
+                          branch_id: str | None = Query(default=None, max_length=100),
+                          membership=Depends(active_membership), db: Session = Depends(get_db)):
+    kind = _kind(domain, resource_type)
+    require_permission(membership, "read")
+    query = db.query(Record).filter_by(organization_id=membership.organization_id,
+                                       module_key="industry_operations", record_type=f"{domain}.{kind}")
+    if branch_id:
+        if not can_access_branch(membership, branch_id):
+            raise HTTPException(404, "Resource not found")
+        query = query.filter_by(branch_id=branch_id)
+    if status:
+        query = query.filter(Record.data["status"].as_string() == status)
+    return [_view(row) for row in query.order_by(Record.id.desc()).limit(500).all()]
+
+
+@router.post("/{domain}/{resource_type}", status_code=201)
+def create_industry_record(domain: str, resource_type: str, payload: dict[str, Any] = Body(...),
+                           membership=Depends(active_membership), user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    kind = _kind(domain, resource_type)
+    require_permission(membership, "manage")
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(422, "A non-empty operational record is required")
+    data = dict(payload)
+    branch_id = data.pop("branch_id", None)
+    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
+        raise HTTPException(404, "Branch not found")
+    data.setdefault("status", "draft")
+    if not isinstance(data["status"], str) or len(data["status"]) > 40:
+        raise HTTPException(422, "Invalid initial status")
+    row = Record(organization_id=membership.organization_id, module_key="industry_operations",
+                 record_type=f"{domain}.{kind}", data=data, branch_id=str(branch_id) if branch_id else None,
+                 created_by=user.id)
+    db.add(row)
+    db.flush()
+    _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.created", f"{domain}.{kind}", row.id)
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.patch("/{domain}/{resource_type}/{record_id}")
+def update_industry_record(domain: str, resource_type: str, record_id: int,
+                           payload: dict[str, Any] = Body(...),
+                           membership=Depends(active_membership), user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    kind = _kind(domain, resource_type)
+    require_permission(membership, "manage")
+    row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Resource not found")
+    if "status" in payload:
+        raise HTTPException(422, "Use the lifecycle transition endpoint to change status")
+    row.data = {**(row.data or {}), **payload}
+    row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.updated", f"{domain}.{kind}", row.id)
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.post("/{domain}/{resource_type}/{record_id}/transition")
+def transition_industry_record(domain: str, resource_type: str, record_id: int,
+                               payload: dict[str, str] = Body(...),
+                               membership=Depends(active_membership), user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    kind = _kind(domain, resource_type)
+    require_permission(membership, "manage")
+    target = str(payload.get("status", "")).strip()
+    reason = str(payload.get("reason", "")).strip()
+    if not target or len(target) > 40 or len(reason) < 3 or len(reason) > 1000:
+        raise HTTPException(422, "Provide a valid target status and an audit reason of at least three characters")
+    row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Resource not found")
+    current = str((row.data or {}).get("status", "draft"))
+    allowed = TRANSITIONS.get(kind, {}).get(current, set())
+    if target not in allowed:
+        raise HTTPException(409, f"Invalid {kind} transition: {current} -> {target}")
+    row.data = {**(row.data or {}), "status": target,
+                "status_reason": reason, "status_changed_at": datetime.now(timezone.utc).isoformat(),
+                "status_changed_by": user.id}
+    row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.{target}",
+           f"{domain}.{kind}", row.id, reason)
+    db.commit()
+    db.refresh(row)
+    return _view(row)
