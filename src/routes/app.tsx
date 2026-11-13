@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, FolderOpen, KeyRound, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -21,7 +21,10 @@ const workspaceModules = [
   { slug:"inventory", title:"Inventory", description:"Products, stock and inventory operations.", icon:Boxes },
   { slug:"procurement", title:"Procurement", description:"Suppliers, requisitions and purchase orders.", icon:ShoppingCart },
   { slug:"pos", title:"Point of Sale", description:"Current shifts and retail catalogue.", icon:Wallet },
-  { slug:"reports", title:"Reports & Audit", description:"Organization-scoped activity and audit records.", icon:BarChart3 },
+  { slug:"documents", title:"Files & Documents", description:"Private files, folders, downloads and expiring shares.", icon:FolderOpen },
+  { slug:"developer", title:"Developer API Keys", description:"Issue, inspect and revoke organization API credentials.", icon:KeyRound },
+  { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
+  { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
 ];
 
