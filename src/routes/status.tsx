@@ -39,10 +39,10 @@ function Status() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="System status" title="Platform availability." intro="Current status of OneCore services, refreshed every minute." />
+      <PageHero eyebrow="System status" title="Platform availability." intro="Live API and database readiness checks, refreshed every minute. Historical incidents and uptime reporting are not yet connected." />
       <Section>
         {!configured ? (
-          <EmptyNotice title="Live status feed not connected" body="The status page will show real-time availability once it's linked to OneCore's monitoring service. No status is shown until then." />
+          <EmptyNotice title="Live status feed not connected" body="The status page will show API and database readiness once the OneCore API URL is configured. No status is shown until then." />
         ) : q.isPending ? (
           <div className="space-y-3"><Skeleton className="h-20 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
         ) : q.isError ? (
