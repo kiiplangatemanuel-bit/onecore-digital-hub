@@ -44,7 +44,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
     resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Match statement line",path:"/accounting/bank-statements/{id}/match",body:json({statement_line_id:1,journal_line_id:1})},{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
-    resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"12000",settlement_rate:"129.50",settlement_rate_source:"Treasury",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",idempotency_key:"fx-settlement-001"}),
+    resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
@@ -62,7 +62,7 @@ const modules: Record<string, ModuleConfig> = {
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
-      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record confirmed settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001",paid_amount:"50000",currency:"KES"}]})}
+      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record confirmed settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
     ]),
     resource("payroll-bank-statements","Payroll Bank Statements & Reconciliation","/payroll/bank-statements","/payroll/bank-statements/import",{lines:[{transaction_date:"2026-11-30",reference:"BANK-REF-001",amount:"50000",currency:"KES"}]},[
       {label:"Resolve reconciliation exception (enter statement line ID)",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Exact reference, amount and currency match"})}
@@ -415,8 +415,9 @@ function ModulePage() {
       const snapshot = row.snapshot && typeof row.snapshot === "object" ? JSON.stringify(row.snapshot,null,2) : "";
       return `<article><h2>Payslip ${index+1}: ${escapeHtml(row.employee_name)}</h2><table>${body}</table>${snapshot ? `<details><summary>Pay calculation detail</summary><pre>${escapeHtml(snapshot)}</pre></details>` : ""}</article>`;
     }).join("");
-    const printWindow = window.open("","_blank","noopener,noreferrer");
+    const printWindow = window.open("","_blank");
     if (!printWindow) { toast.error("Allow pop-ups to print payslips"); return; }
+    printWindow.opener = null;
     printWindow.document.write(`<!doctype html><html><head><title>OneCore Payslips</title><style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}article{page-break-after:always;break-after:page;margin:0 0 28px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border:1px solid #ccc}th{width:42%;background:#f5f5f5}pre{white-space:pre-wrap;font-size:10px}@media print{button{display:none}}</style></head><body><h1>OneCore Payroll Payslips</h1><p>Generated from the authenticated payroll API response.</p>${sections}<script>window.onload=()=>window.print()<\/script></body></html>`);
     printWindow.document.close();
   }
@@ -462,7 +463,7 @@ function ModulePage() {
           </nav>
           <div className="min-w-0 space-y-5">
             <div className="rounded-xl border bg-card p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-semibold">{current?.label}</h2><p className="mt-1 break-all text-xs text-muted-foreground">GET /api/v1{endpoint}</p></div><span className="rounded-full bg-muted px-3 py-1 text-xs">Live records</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-semibold">{current?.label}</h2><p className="mt-1 break-all text-xs text-muted-foreground">GET {endpoint.startsWith("/api/v1/") ? endpoint : "/api/v1" + endpoint}</p></div><span className="rounded-full bg-muted px-3 py-1 text-xs">Live records</span></div>
               {query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
                query.isError ? <div role="alert" className="mt-5 rounded-lg border border-destructive/30 p-4"><p className="font-semibold">The API request failed</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p><p className="mt-2 text-xs text-muted-foreground">Check your organization role, module entitlement and API configuration. No sample records are substituted.</p></div> :
                rows.length===0 ? <p className="mt-5 rounded-lg bg-muted/40 p-5 text-sm text-muted-foreground">The OneCore API returned no records for this organization.</p> :
