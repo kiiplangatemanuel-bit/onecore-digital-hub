@@ -1263,6 +1263,23 @@ def validate_laboratory_order(order_id:int,payload:dict,m=Depends(active_members
     return {"order_id":order.id,"status":"validated","validated_lines":len(od["lines"])}
 
 
+
+
+@router.get("/lab/samples")
+def list_laboratory_samples(m=Depends(active_membership), u:User=Depends(current_user),
+    db:Session=Depends(get_db), limit:int=Query(500,ge=1,le=1000)):
+    _need_any(db,m,u,"lab.manage")
+    rows=_resource_list(db,m,"lab_sample",limit=limit)
+    return [{"id":row.id,**_payload(row)} for row in rows]
+
+
+@router.get("/lab/instruments")
+def list_laboratory_instruments(m=Depends(active_membership), u:User=Depends(current_user),
+    db:Session=Depends(get_db), limit:int=Query(500,ge=1,le=1000)):
+    _need_any(db,m,u,"lab.manage")
+    rows=_resource_list(db,m,"lab_instrument",limit=limit)
+    return [{"id":row.id,**_payload(row),"status":row.status} for row in rows]
+
 # ---------------- Analyzer equipment, QC and calibration ----------------
 
 @router.post("/lab/instruments",status_code=201)
