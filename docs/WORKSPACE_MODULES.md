@@ -16,8 +16,17 @@ All workspace modules use the authenticated API client and the selected `X-Organ
 - `/app/developer`: organization API key issuance, usage and revocation.
 - `/app/customer-admin`: members/roles/branch scopes, invitations, branches and custom domains.
 - `/app/support`: organization support tickets.
+- `/app/school`: admissions, student and guardian records, classes, attendance, assessments, fees and timetables.
+- `/app/hospital`: patient registration, appointments/triage, clinical encounters, clinical orders, admissions, wards/beds, billing and discharge.
+- `/app/pharmacy`: medicine catalogue, prescriptions, validation/dispensing, batch/expiry controls, purchasing, stock and alerts.
+- `/app/laboratory`: test catalogue, laboratory orders, specimen collection/accessioning, results validation/release, quality control and reports.
+- `/app/sacco`: member onboarding/KYC, share capital, savings, deposits/withdrawals, loan assessment/approval/disbursement, repayments, dividends and reports.
+- `/app/property`: properties/units, tenants, leases, rent invoices/collections, maintenance and inspections.
+- `/app/hotel`: room inventory, reservations, guest check-in/out, housekeeping, folios/charges and occupancy reports.
+- `/app/restaurant`: menu/recipe costing, tables, orders, kitchen tickets, reservations, stock/waste and shift close.
+- `/app/industry`: configurable work orders, assets/maintenance, quality inspections, field activities and operations reporting.
 
-The resource panel shows live API results and exposes request JSON editors for create and workflow actions. The backend validates each payload; placeholders such as record IDs, account IDs, branch IDs and payment references must be replaced with real values from the tenant.
+The resource panel shows live API results and uses schema-driven guided forms for create and workflow actions, including repeatable line items and nested records. The backend validates each payload; placeholders such as record IDs, account IDs, branch IDs and payment references must be replaced with real values from the tenant.
 
 ## Platform administration
 
@@ -47,3 +56,31 @@ Procurement RFQs create supplier invitations and product lines. Quote comparison
 POS checkout posts to the server-side sync endpoint. The backend calculates catalogue prices and atomically records the sale, stock issues and payment tenders. Returns/refunds reference original sale lines; cash controls are recorded against a cashier shift and shift closure includes denomination counts, reconciliation and independent review. Provider-confirmed payment/refund outcomes must not be inferred from a submitted reference.
 
 The current generic workspace resource editor still includes JSON payload editing for nested/multi-line operations. It is API-connected rather than mock-driven, but specialized guided multi-line forms and full API-backed register reads for every workflow are a separate frontend refinement. The backend remains authoritative for validation, permissions, branch scope, idempotency and state transitions.
+
+
+## Industry workflow implementation and release boundary
+
+The industry workspaces are first-party authenticated frontend modules under the single `/app/:module` route. They use the existing organization-scoped API client and selected organization header, render only live API responses, and provide guided payload forms for multi-line operations. The API route families currently wired by the frontend are:
+
+- Education: `/education/*`
+- Hospital: `/healthcare/*`
+- Pharmacy: `/pharmacy/*`
+- Laboratory: `/laboratory/*`
+- SACCO: `/sacco/*`
+- Property: `/property/*`
+- Hotel: `/hospitality/*`
+- Restaurant: `/restaurant/*`
+- Other industries: `/industry/*`
+
+These route families are frontend integration contracts, not proof that corresponding backend handlers or database migrations are deployed. Each action must be implemented and authorized server-side, tenant/branch scoped, validated, idempotent where it creates financial or inventory effects, and audited. Clinical data requires role-based access and access auditing; pharmacy dispensing must enforce prescription and batch/expiry rules; SACCO money movement and loan disbursement must post through the ledger with approval controls. The UI must not be treated as a substitute for clinical, financial, regulatory or statutory controls.
+
+Developer API credentials remain in `/app/developer`; customer membership, invitations, roles, branches and domains remain in `/app/customer-admin`. Platform-wide governance remains on the manually accessed, noindex `/superadmin` route, with platform authorization checked by the backend. Do not expose Superadmin in public navigation. The existing Superadmin area covers overview, organization/user status, subscriptions, subscription plans, pending payment review, notices and audit. Further platform-wide actions should be added only with explicit backend permissions, MFA/step-up authentication, reason capture and immutable audit events.
+
+### Required backend and production gates
+
+1. Implement and migrate the listed API route families in the authoritative backend repository; do not enable write actions against unimplemented endpoints.
+2. Add role/permission matrices for school registrar/teacher/bursar, clinician/nurse/records/billing, pharmacist/storekeeper, lab technician/pathologist, SACCO teller/credit committee/finance, property manager, hotel front desk/housekeeping, restaurant cashier/kitchen and industry supervisor/technician.
+3. Enforce tenant and branch isolation on every read, create, update, workflow action, export and file access.
+4. Add audit trails for clinical record access and amendment, prescription validation/dispensing, laboratory result release, member KYC, SACCO transactions/loan approvals, rent/payment allocations, guest folio adjustments and platform administration.
+5. Verify financial posting, idempotency, concurrency, approvals, reversals, data retention and privacy requirements using isolated seeded tenants and provider sandboxes before production use.
+6. No production integration or operational certification is claimed by this frontend PR. Live API smoke tests require the deployed backend origin and dedicated test credentials.
