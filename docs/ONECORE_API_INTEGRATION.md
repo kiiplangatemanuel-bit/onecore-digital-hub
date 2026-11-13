@@ -7,7 +7,7 @@ Set `VITE_ONECORE_API_URL` in the Lovable project's environment settings to the 
 The frontend calls the existing service:
 - `/api/v1/auth/login` using OAuth2 form encoding (the FastAPI endpoint expects `username` and `password`).
 - `/api/v1/auth/register-organization` using the backend's organization registration schema.
-- `/api/v1/auth/verify-email` and password reset endpoints.
+- `/api/v1/auth/verify-email` and password reset request/confirmation endpoints.
 - `/api/v1/auth/mfa/challenge`, `/api/v1/auth/mfa/enroll`, and `/api/v1/auth/mfa/confirm`.
 - `/api/v1/auth/me` and `/api/v1/organizations` for the authenticated workspace.
 - `/api/v1/support/public/tickets` for guest support requests.
