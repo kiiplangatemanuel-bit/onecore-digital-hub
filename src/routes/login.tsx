@@ -44,7 +44,14 @@ function Login() {
         )}
         {mutation.isSuccess && (
           <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm">
-            Signed in. The customer workspace is being connected and will open here in the next release.
+            {mutation.data.mfa_enrollment_required
+              ? "Your administrator account must complete multi-factor authentication setup before continuing."
+              : mutation.data.mfa_required
+                ? "Multi-factor verification is required. Complete the challenge to continue."
+                : "Signed in successfully. Your secure session is ready."}
+            {mutation.data.access_token && !mutation.data.mfa_enrollment_required && !mutation.data.mfa_required && (
+              <a href="/app" className="mt-3 block font-semibold text-primary underline-offset-4 hover:underline">Open your workspace →</a>
+            )}
           </div>
         )}
         <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
