@@ -281,16 +281,13 @@ function rowsFrom(value: unknown): Record<string, unknown>[] {
 type GuidedValue = Record<string, unknown>;
 const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\b\w/g, value => value.toUpperCase());
 const choiceFields: Record<string,string[]> = {
-  movement_type:["receipt","issue","adjustment","transfer"],
   source_type:["sales_order","purchase_order","work_order","manual"],
   method:["cash","mpesa","card","bank_transfer","wallet"],
-  decision:["approved","rejected"],
-  status:["draft","submitted","approved","rejected","cancelled","quarantined","released"],
+  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed"],
   currency:["KES","USD","EUR","GBP","TZS","UGX"],
   position_type:["asset","liability"],
   unit:["unit","piece","kg","g","litre","metre","box","pack"],
   reason:["damaged","expired","customer_return","supplier_return","count_variance","other"],
-  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","released","completed"],
   priority:["low","normal","routine","high","urgent","stat"],
   decision:["approved","rejected","accepted","verified","declined"],
   transaction_type:["deposit","withdrawal","transfer","contribution","fee","adjustment"],
