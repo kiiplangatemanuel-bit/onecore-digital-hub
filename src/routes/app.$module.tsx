@@ -75,7 +75,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("activities","Activities","/crm/activities","/crm/activities",{activity_type:"call",subject:"Follow up",notes:"Discuss proposal"}),
     resource("quotes","Quotes","/crm/quotes","/crm/quotes",{contact_id:1,quote_number:"QT-001",currency:"KES",issue_date:"2026-11-13",valid_until:"2026-12-13",lines:[{description:"Service",quantity:"1",unit_price:"1000",tax_rate:"0"}]},[
       {label:"Issue quote",path:"/crm/quotes/{id}/issue"},{label:"Accept quote",path:"/crm/quotes/{id}/accept"},
-      {label:"Convert to order",path:"/crm/quotes/{id}/convert-to-order"}
+      {label:"Convert to order",path:"/crm/quotes/{id}/convert-to-order",body:json({order_number:"SO-001"})}
     ]),
     resource("orders","Sales Orders","/crm/orders"),
     resource("campaigns","Campaigns","/crm/campaigns","/crm/campaigns",{campaign_number:"CMP-001",name:"Campaign",channel:"email",message:"Campaign message"}),
@@ -160,7 +160,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("members","Organization Members","/members","",{},[
       {label:"Update member role and access",method:"PATCH",path:"/members/{id}",body:json({role:"viewer",branch_scope:"*",is_active:true})}
     ]),
-    resource("invitations","Invitations","/invitations","/invitations",{email:"new.member@example.com",role:"staff",branch_scope:"*",expires_in_days:7},[
+    resource("invitations","Invitations","/invitations","/invitations",{email:"new.member@example.com",role:"staff",branch_scope:"*"},[
       {label:"Revoke invitation",method:"DELETE",path:"/invitations/{id}"}
     ]),
     resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""}),
