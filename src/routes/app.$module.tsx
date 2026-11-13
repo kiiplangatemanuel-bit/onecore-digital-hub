@@ -38,31 +38,33 @@ const modules: Record<string, ModuleConfig> = {
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
     resource("cash-flow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
-    resource("fx-rates","FX Rates","/accounting/fx/rates","/accounting/fx/rates",{base_currency:"KES",quote_currency:"USD",rate:"129.50",source:"Treasury"}),
-    resource("fx-postings","FX Postings","/accounting/fx/postings","/accounting/fx/postings",{transaction_date:"2026-11-13",source_currency:"USD",target_currency:"KES",source_amount:"100",rate:"129.50",reference:"FX-001"}),
-    resource("fx-revaluations","FX Revaluations","/accounting/fx/revaluations","/accounting/fx/revaluations",{as_of_date:"2026-11-13"}),
-    resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[]},[{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
-    resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{name:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"})
+    resource("fx-rates","FX Rates","/accounting/fx/rates","/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"129.50",source:"Treasury",reference:"FX-REF-001"}),
+    resource("fx-postings","FX Postings","/accounting/fx/postings","/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
+    resource("fx-revaluations","FX Revaluations","/accounting/fx/revaluations","/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"129.50",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"12000"}],idempotency_key:"fx-revalue-001"}),
+    resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Match statement line",path:"/accounting/bank-statements/{id}/match",body:json({statement_line_id:1,journal_line_id:1})},{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
+    resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
+    resource("fx-settlements","FX Settlements","/accounting/fx/settlements","/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"12000",settlement_rate:"129.50",settlement_rate_source:"Treasury",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",idempotency_key:"fx-settlement-001"}),
+    resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",employment_type:"full_time",hire_date:"2026-01-01"}),
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[{label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},{label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",review_note:"Approved"})}]),
-    resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"08:00",clock_out:"17:00"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",review_note:"Reviewed"})}]),
-    resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{name:"2026 approved payroll rules",effective_from:"2026-01-01",source_references:[]},[
+    resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
+    resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[{lower_bound:"0",upper_bound:null,rate:"0"}],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[{lower_bound:"0",upper_bound:"1",employee_rate:"0",employer_rate:"0"}],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[{authority:"KRA",title:"Replace with current official KRA source",url:"https://kra.go.ke/",effective_date:"2026-01-01",checked_on:"2026-11-13"},{authority:"NSSF",title:"Replace with current official NSSF source",url:"https://www.nssf.or.ke/",effective_date:"2026-01-01",checked_on:"2026-11-13"},{authority:"SHA",title:"Replace with current official SHA source",url:"https://sha.go.ke/",effective_date:"2026-01-01",checked_on:"2026-11-13"}]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
     ]),
-    resource("payroll-runs","Payroll Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",payment_date:"2026-11-30",rule_set_id:1},[
+    resource("payroll-runs","Payroll Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
       {label:"Submit payroll",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
-      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30"})},
+      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF"})},
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
-    resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_id:1,payment_date:"2026-11-30",currency:"KES"},[
+    resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
-      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"}
+      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record batch settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
     ]),
-    resource("statutory","Statutory Remittance Batches","/payroll/statutory-batches","/payroll/statutory-batches",{period_start:"2026-11-01",period_end:"2026-11-30",scheme:"SHA"},[
+    resource("statutory","Statutory Remittance Batches","/payroll/statutory-batches","/payroll/statutory-batches",{payroll_run_ids:[1],idempotency_key:"statutory-batch-001"},[
       {label:"Submit batch",path:"/payroll/statutory-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/statutory-batches/{id}/approve"},
-      {label:"Record confirmed payment",path:"/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",amount:"1000.00"})}
+      {label:"Record confirmed payment",path:"/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",paid_amount:"1000.00",bank_account_id:1,paye_payable_account_id:2,nssf_payable_account_id:3,shif_payable_account_id:4,housing_levy_payable_account_id:5,pension_payable_account_id:6})}
     ])
   ]},
   crm: { title:"CRM & Sales", description:"Manage contacts, leads, activities, quotes, orders, campaigns and sales forecasts.", resources:[
@@ -71,28 +73,28 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Update lead stage",method:"PATCH",path:"/crm/leads/{id}/stage",body:json({stage:"qualified"})}
     ]),
     resource("activities","Activities","/crm/activities","/crm/activities",{activity_type:"call",subject:"Follow up",notes:"Discuss proposal"}),
-    resource("quotes","Quotes","/crm/quotes","/crm/quotes",{contact_id:1,currency:"KES",valid_until:"2026-12-13",lines:[{description:"Service",quantity:"1",unit_price:"1000"}]},[
+    resource("quotes","Quotes","/crm/quotes","/crm/quotes",{contact_id:1,quote_number:"QT-001",currency:"KES",issue_date:"2026-11-13",valid_until:"2026-12-13",lines:[{description:"Service",quantity:"1",unit_price:"1000",tax_rate:"0"}]},[
       {label:"Issue quote",path:"/crm/quotes/{id}/issue"},{label:"Accept quote",path:"/crm/quotes/{id}/accept"},
       {label:"Convert to order",path:"/crm/quotes/{id}/convert-to-order"}
     ]),
     resource("orders","Sales Orders","/crm/orders"),
-    resource("campaigns","Campaigns","/crm/campaigns","/crm/campaigns",{name:"Campaign",channel:"email",subject:"Campaign subject",body:"Campaign message"}),
+    resource("campaigns","Campaigns","/crm/campaigns","/crm/campaigns",{campaign_number:"CMP-001",name:"Campaign",channel:"email",message:"Campaign message"}),
     resource("forecast","Sales Forecast","/crm/forecast")
   ]},
   inventory: { title:"Inventory Management", description:"Manage products, stock movements, warehouses, transfers, reservations, stocktakes and replenishment.", resources:[
     resource("products","Products","/inventory/products","/inventory/products",{sku:"SKU-001",name:"Product",description:"",unit:"unit",sale_price:"100",cost_price:"70",tax_rate:"0"},[{label:"Update cost price",method:"PATCH",path:"/inventory/products/{id}/cost-price",body:json({cost_price:"70.00",reason:"Supplier invoice update"})},{label:"Update tax rate",method:"PATCH",path:"/inventory/products/{id}/tax-rate",body:json({tax_rate:"16.0000"})}]),
     resource("stock","Stock Balances","/inventory/stock"),
-    resource("movements","Stock Movements","/inventory/movements","/inventory/movements",{product_id:1,movement_type:"adjustment",quantity:"1",reference:"ADJ-001",notes:"Count adjustment"}),
-    resource("warehouses","Warehouses","/inventory/warehouses","/inventory/warehouses",{code:"MAIN",name:"Main Warehouse",branch_id:null}),
+    resource("movements","Stock Movements","/inventory/movements","/inventory/movements",{product_id:1,movement_type:"adjustment",quantity_delta:"1",reference:"ADJ-001",idempotency_key:"stock-movement-001"}),
+    resource("warehouses","Warehouses","/inventory/warehouses","/inventory/warehouses",{branch_id:"REPLACE-WITH-BRANCH-ID",code:"MAIN",name:"Main Warehouse"}),
     resource("transfers","Stock Transfers","/inventory/transfers","/inventory/transfers",{source_warehouse_id:1,destination_warehouse_id:2,lines:[{product_id:1,quantity:"1"}]},[
       {label:"Dispatch transfer",path:"/inventory/transfers/{id}/dispatch",body:json({reference:"TR-001"})},
       {label:"Receive transfer",path:"/inventory/transfers/{id}/receive"}
     ]),
-    resource("reservations","Reservations","/inventory/reservations","/inventory/reservations",{product_id:1,warehouse_id:1,quantity:"1",reference:"RES-001"},[
+    resource("reservations","Reservations","/inventory/reservations","/inventory/reservations",{product_id:1,warehouse_id:1,source_type:"sales_order",source_reference:"SO-001",quantity:"1",expires_at:"2026-11-14T00:00:00Z",idempotency_key:"reservation-001"},[
       {label:"Consume reservation",path:"/inventory/reservations/{id}/consume"},{label:"Release reservation",path:"/inventory/reservations/{id}/release"}
     ]),
-    resource("batches","Inventory Batches","/inventory/batches","/inventory/batches",{product_id:1,warehouse_id:1,batch_number:"BATCH-001",quantity_received:"10",unit_cost:"70",received_at:"2026-11-13"}),
-    resource("stocktakes","Stocktakes","/inventory/stocktakes","/inventory/stocktakes",{warehouse_id:1,stocktake_date:"2026-11-13",lines:[{product_id:1,counted_quantity:"10"}]},[
+    resource("batches","Inventory Batches","/inventory/batches","/inventory/batches/receive",{product_id:1,warehouse_id:1,lot_number:"BATCH-001",quantity:"10",unit_cost:"70",idempotency_key:"batch-receipt-001"},[{label:"Issue batch stock",path:"/inventory/batches/issue",body:json({product_id:1,warehouse_id:1,quantity:"1",method:"FEFO",idempotency_key:"batch-issue-001"})},{label:"Quarantine batch",path:"/inventory/batches/{id}/quarantine",body:json({reason:"Quality hold"})}]),
+    resource("stocktakes","Stocktakes","/inventory/stocktakes","/inventory/stocktakes",{warehouse_id:1,note:"Monthly count",lines:[{product_id:1,counted_quantity:"10"}]},[
       {label:"Approve stocktake",path:"/inventory/stocktakes/{id}/approve"}
     ]),
     resource("replenishment","Replenishment","/inventory/replenishment"),
@@ -103,26 +105,28 @@ const modules: Record<string, ModuleConfig> = {
     resource("catalog","POS Catalogue","/pos/catalog"),
     resource("current","Current Shift","/pos/shifts/current","/pos/shifts/open",{branch_id:"REPLACE-WITH-BRANCH-ID",opening_cash:"0"},[{label:"Close shift",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1":0},note:"Shift closed"})},{label:"Review shift",path:"/pos/shifts/{id}/review",body:json({decision:"approved",note:"Reconciled"})}]),
     resource("report","POS Operations Report","/pos/operations/report"),
-    resource("devices","POS Devices","/pos/devices","/pos/devices",{branch_id:"",device_name:"POS Terminal",device_type:"terminal"},[
+    resource("devices","POS Devices","/pos/devices","/pos/devices/register",{device_key:"REPLACE-WITH-UNIQUE-DEVICE-KEY",branch_id:"REPLACE-WITH-BRANCH-ID",name:"POS Terminal",platform:"browser"},[
       {label:"Approve device",path:"/pos/devices/{id}/approve"},{label:"Revoke device",path:"/pos/devices/{id}/revoke"}
     ]),
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
+    resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
+    resource("loyalty","Loyalty Reward Policy","/pos/loyalty/reward-policy","",{},[{label:"Save reward policy",method:"PUT",path:"/pos/loyalty/reward-policy",body:json({earn_points_per_100_units:1,points_per_currency_unit:100,max_redemption_percent:"50.00",is_active:true})}]),
     resource("sync","Offline Sync Monitor","/pos/sync/monitor"),
     resource("conflicts","Offline Conflicts","/pos/conflicts")
   ]},
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
     resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
-    resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,description:"Goods",quantity:"1",unit_price:"1000"}]},[
+    resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel"},
-      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({received_at:"2026-11-13",lines:[{purchase_order_line_id:1,quantity_received:"1"}]})}
+      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"goods-receipt-001"}]})}
     ]),
-    resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{purpose:"Office supplies",required_by:"2026-12-01",lines:[{description:"Supplies",quantity:"1",unit:"unit"}]},[
+    resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
     ]),
     resource("receipts","Goods Receipts","/procurement/goods-receipts"),
-    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,amount:"1000",currency:"KES",payment_method:"bank",reference:"PAY-001"}),
-    resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{delegate_user_id:1,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",scope:"purchase_order"}),
+    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,payment_account_id:1,payment_date:"2026-11-13",provider:"bank_transfer",provider_reference:"BANK-REF",reference:"SUP-PAY-001",idempotency_key:"supplier-settlement-001",allocations:[{invoice_id:1,amount:"1000.00"}]},[{label:"Verify supplier settlement",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"BANK-REF",verification_note:"Matched against bank statement"})}]),
+    resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
     resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation")
   ]},
   documents: { title:"Files & Document Management", description:"Private organization folders and files with malware scanning, controlled downloads and expiring share links.", resources:[
@@ -163,7 +167,7 @@ const modules: Record<string, ModuleConfig> = {
     ])
   ]},
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
-    resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue"})
+    resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]}
 };
 
@@ -225,7 +229,7 @@ function ModulePage() {
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || !targetId.trim()) return;
+    if (!action || (action.path.includes("{id}") && !targetId.trim())) return;
     try {
       const path = action.path.replace("{id}",encodeURIComponent(targetId.trim()));
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
@@ -289,7 +293,7 @@ function ModulePage() {
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder="Enter the record ID" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={actionPayload} onChange={e=>setActionPayload(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
                 <Button type="submit">Run workflow action</Button>
               </form>
