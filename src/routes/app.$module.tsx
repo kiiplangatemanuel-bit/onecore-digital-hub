@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -171,7 +171,7 @@ function ModulePage() {
     switch (config?.rowAction) {
       case "lead-stage": return [{ action: "update", label: "Update stage" }];
       case "activity-complete": return row.completed_at ? [] : [{ action: "complete", label: "Complete" }];
-      case "credit-refund": return row.status === "posted" && Number(row.total) > 0 ? [{ action: "refund", label: "Record refund" }] : [];
+      case "credit-refund": return [];
       case "invoice":
         if (row.status === "draft" && row.approval_status === "pending") return [{ action: "approve", label: "Approve" }, { action: "reject", label: "Reject" }];
         if (row.status === "draft" && row.approval_status === "approved") return [{ action: "post", label: "Post invoice" }];
