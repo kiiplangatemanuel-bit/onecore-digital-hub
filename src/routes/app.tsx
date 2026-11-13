@@ -64,7 +64,10 @@ const workspaceModules = [
   { slug:"lab-critical-alerts", title:"Critical Lab Alerts", description:"Critical results requiring acknowledgement.", icon:Microscope },
   { slug:"sacco-loan-products", title:"Loan Products", description:"Configured SACCO loan products.", icon:HandCoins },
   { slug:"sacco-loan-applications", title:"Loan Applications", description:"Credit applications and approval lifecycle.", icon:HandCoins },
-  { slug:"developer-api-keys", title:"Developer API Keys", description:"Organization-scoped API credentials and revocation.", icon:Sparkles },
+  { slug:"developer-api-keys", title:"Developer API Keys", description:"Organization-scoped API credentials, issuance and revocation.", icon:Sparkles },
+  { slug:"subscription-plans", title:"Subscription Plans", description:"Tenant-scoped plan configuration and publishing lifecycle.", icon:Receipt },
+  { slug:"subscriptions", title:"Subscriptions", description:"Tenant-scoped trial, active, grace, suspension and cancellation lifecycle.", icon:Receipt },
+  { slug:"customer-invitations", title:"Customer Administration", description:"Invite organization members with role and branch scope controls.", icon:Users },
 ];
 
 function Workspace() {
