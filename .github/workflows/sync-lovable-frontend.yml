@@ -1,0 +1,73 @@
+name: Sync Lovable frontend into apps/web
+
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - "src/**"
+      - "public/**"
+      - ".env.example"
+      - ".prettierignore"
+      - ".prettierrc"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "components.json"
+      - "eslint.config.js"
+      - "package.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "vitest.config.ts"
+      - ".github/workflows/sync-lovable-frontend.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-lovable-frontend-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - name: Mirror the Lovable-managed app into apps/web
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p apps/web
+          rsync -a --delete src/ apps/web/src/
+          rsync -a --delete public/ apps/web/public/
+          for file in .env.example .prettierignore .prettierrc bun.lock bunfig.toml components.json eslint.config.js package.json tsconfig.json vite.config.ts vitest.config.ts; do
+            cp "$file" "apps/web/$file"
+          done
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const packagePath = "apps/web/package.json";
+          const pkg = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+          pkg.name = "@onecore/web";
+          fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + "\n");
+          const lockPath = "apps/web/bun.lock";
+          const lock = fs.readFileSync(lockPath, "utf8");
+          const updated = lock.replace('"name": "tanstack_start_ts"', '"name": "@onecore/web"');
+          if (updated === lock && !lock.includes('"name": "@onecore/web"')) {
+            throw new Error("Could not update the copied Bun workspace name");
+          }
+          fs.writeFileSync(lockPath, updated);
+          NODE
+      - name: Commit mirrored frontend when changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/web
+          if git diff --cached --quiet; then
+            echo "apps/web is already synchronized"
+            exit 0
+          fi
+          git commit -m "Sync Lovable frontend into apps/web"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
