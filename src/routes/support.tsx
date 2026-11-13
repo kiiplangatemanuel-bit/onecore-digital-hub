@@ -78,7 +78,7 @@ function Support() {
             </div>
           ) : (
             <form onSubmit={onSubmit} noValidate className="mt-6 space-y-4">
-              {!configured && <ApiPendingNotice feature="Support requests" />}
+              {!configured && <ApiPendingNotice feature="The support request form" />}
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
                 <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />

@@ -28,3 +28,11 @@ describe("public navigation", () => {
     expect(searchSite("admin login").every((r) => !r.to.includes("superadmin"))).toBe(true);
   });
 });
+
+describe("site search", () => {
+  it("finds the fintech service for M-Pesa spelled with or without the hyphen", () => {
+    expect(searchSite("mpesa")[0]?.to).toBe("/products/fintech");
+    expect(searchSite("M-Pesa")[0]?.to).toBe("/products/fintech");
+    expect(searchSite("etims").map((r) => r.to)).toContain("/products/fintech");
+  });
+});

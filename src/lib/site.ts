@@ -206,14 +206,16 @@ export const searchIndex: SearchEntry[] = [
   })),
 ];
 
+const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, "");
+
 export function searchSite(query: string): SearchEntry[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const terms = q.split(/\s+/);
+  const terms = normalize(query).split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [];
   return searchIndex
     .map((e) => {
-      const hay = `${e.title} ${e.description} ${e.keywords}`.toLowerCase();
-      const score = terms.reduce((s, t) => s + (hay.includes(t) ? 1 : 0) + (e.title.toLowerCase().includes(t) ? 2 : 0), 0);
+      const hay = normalize(`${e.title} ${e.description} ${e.keywords}`);
+      const title = normalize(e.title);
+      const score = terms.reduce((s, t) => s + (hay.includes(t) ? 1 : 0) + (title.includes(t) ? 2 : 0), 0);
       return { e, score };
     })
     .filter((r) => r.score > 0)
