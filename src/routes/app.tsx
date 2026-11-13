@@ -50,7 +50,7 @@ const workspaceModules = [
   { slug:"payroll-statutory", title:"Statutory Remittances", description:"KRA, NSSF, SHA and statutory remittance batches.", icon:Receipt },
   { slug:"inventory-stock", title:"Stock Ledger", description:"Live on-hand balances by product and branch.", icon:Boxes },
   { slug:"inventory-reservations", title:"Stock Reservations", description:"Reserved stock quantities and fulfilment status.", icon:ClipboardList },
-  { slug:"inventory-stocktakes", title:"Stocktakes", description:"Stock counts, variance checks and maker-checker approval.", icon:ClipboardCheck },
+  { slug:"inventory-stocktakes", title:"Stocktakes", description:"Stock counts, variance checks and maker-checker approval.", icon:ClipboardList },
   { slug:"inventory-valuation", title:"Inventory Valuation", description:"Current stock valuation from ledger and batch costs.", icon:Landmark },
   { slug:"procurement-requisitions", title:"Purchase Requisitions", description:"Submit and approve tenant-scoped purchase requests.", icon:ClipboardList },
   { slug:"procurement-reconciliation", title:"Supplier Reconciliation", description:"Supplier invoices, AP links, settlements and blockers.", icon:BarChart3 },
