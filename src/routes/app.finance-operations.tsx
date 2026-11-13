@@ -14,6 +14,9 @@ type Period={id:number;code:string;start_date:string;end_date:string;status:stri
 type Journal={id:number;journal_number:string;reference:string;memo:string;entry_date:string;status:string};
 type Statement={id:number;statement_reference:string;bank_account_id:number;start_date:string;end_date:string;opening_balance:string;closing_balance:string;line_count:number;matched_count:number;status:string};
 type FxRate={id:number;currency:string;rate_date:string;units_per_base:string;source:string;reference:string};
+type StatementLine={id:number;line_number:number;transaction_date:string;description:string;reference:string;amount:string;matched_journal_line_id:number|null};
+type StatementDetail={id:number;statement_reference:string;status:string;bank_account_id:number;start_date:string;end_date:string;opening_balance:string;closing_balance:string;lines:StatementLine[]};
+type MatchCandidate={id:number;journal_id:number;journal_number:string;entry_date:string;description:string;reference:string;debit:string;credit:string;amount:string};
 type Line={account_id:string;description:string;debit:string;credit:string};
 const input="h-10 w-full rounded-md border bg-background px-3 text-sm";
 const today=new Date().toISOString().slice(0,10);
@@ -30,14 +33,19 @@ function FinanceOperations(){
  const [busy,setBusy]=useState(false);
  const [entryDate,setEntryDate]=useState(today),[reference,setReference]=useState(""),[memo,setMemo]=useState("");
  const [lines,setLines]=useState<Line[]>([{account_id:"",description:"",debit:"",credit:""},{account_id:"",description:"",debit:"",credit:""}]);
- const [statement,setStatement]=useState({bank_account_id:"",branch_id:"",statement_reference:"",start_date:today,end_date:today,opening_balance:"0.00",closing_balance:"0.00",lines:"[]"});
- const [budget,setBudget]=useState({fiscal_period_id:"",name:"",account_id:"",branch_id:"",amount:""});
+ const [statement,setStatement]=useState({bank_account_id:"",branch_id:"",statement_reference:"",start_date:today,end_date:today,opening_balance:"0.00",closing_balance:"0.00"});
+ const [statementLines,setStatementLines]=useState([{transaction_date:today,description:"",reference:"",amount:""}]);
+ const [selectedStatementId,setSelectedStatementId]=useState(""),[selectedStatementLineId,setSelectedStatementLineId]=useState(""),[selectedJournalLineId,setSelectedJournalLineId]=useState("");
+ const [budget,setBudget]=useState({fiscal_period_id:"",name:""});
+ const [budgetLines,setBudgetLines]=useState([{account_id:"",branch_id:"",amount:""}]);
  const [rate,setRate]=useState({currency:"USD",rate_date:today,units_per_base:"1",source:"",reference:""});
  const [report,setReport]=useState({start_date:today.slice(0,8)+"01",end_date:today});
  const [performanceId,setPerformanceId]=useState("");
  const [createdBudgetId,setCreatedBudgetId]=useState<number|null>(null),[budgetPerformance,setBudgetPerformance]=useState<any>(null);
- const [fxJson,setFxJson]=useState('{"currency":"USD","valuation_date":"'+today+'","closing_rate":"1","closing_rate_source":"Approved source","closing_rate_reference":"","fx_gain_account_id":0,"fx_loss_account_id":0,"positions":[],"idempotency_key":"fx-reval-'+crypto.randomUUID()+'"}');
- const [settlementJson,setSettlementJson]=useState('{"currency":"USD","settlement_date":"'+today+'","position_type":"asset","foreign_amount":"1","carrying_base_amount":"1","settlement_rate":"1","settlement_rate_source":"Approved source","settlement_rate_reference":"","position_account_id":0,"bank_account_id":0,"fx_gain_account_id":0,"fx_loss_account_id":0,"reference":"FX-SETTLEMENT-001","memo":"","idempotency_key":"fx-settle-'+crypto.randomUUID()+'"}');
+ const [revaluation,setRevaluation]=useState({currency:"",valuation_date:today,closing_rate:"",closing_rate_source:"",closing_rate_reference:"",fx_gain_account_id:"",fx_loss_account_id:"",branch_id:""});
+ const [fxPositions,setFxPositions]=useState([{account_id:"",position_type:"asset",foreign_balance:"",carrying_base_amount:""}]);
+ const [fxSettlement,setFxSettlement]=useState({currency:"",settlement_date:today,position_type:"asset",foreign_amount:"",carrying_base_amount:"",settlement_rate:"",settlement_rate_source:"",settlement_rate_reference:"",position_account_id:"",bank_account_id:"",fx_gain_account_id:"",fx_loss_account_id:"",reference:"",memo:"",branch_id:""});
+
  const accountsQ=useQuery({queryKey:["finance-accounts"],queryFn:()=>apiRequest<Account[]>("/accounting/accounts"),enabled:!!token,retry:false});
  const journalsQ=useQuery({queryKey:["finance-journals"],queryFn:()=>apiRequest<Journal[]>("/accounting/journals"),enabled:!!token,retry:false});
  const statementsQ=useQuery({queryKey:["finance-statements"],queryFn:()=>apiRequest<Statement[]>("/accounting/bank-statements"),enabled:!!token,retry:false});
