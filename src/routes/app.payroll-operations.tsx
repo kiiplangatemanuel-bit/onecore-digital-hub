@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw } from "lucide-react";
@@ -34,7 +34,7 @@ function PayrollOperations(){
  const runsQ=useQuery({queryKey:["payroll-runs"],queryFn:()=>apiRequest<Run[]>("/payroll/runs"),enabled:!!token,retry:false});
  const batchesQ=useQuery({queryKey:["payroll-payment-batches"],queryFn:()=>apiRequest<Batch[]>("/payroll/payment-batches"),enabled:!!token,retry:false});
  const statutoryQ=useQuery({queryKey:["payroll-statutory-batches"],queryFn:()=>apiRequest<Statutory[]>("/payroll/statutory-batches"),enabled:!!token,retry:false});
- const bankQ=useQuery({queryKey:["payroll-bank-statements"],queryFn:()=>apiRequest<any[]>("/payroll/bank-statements"),enabled:!!token,retry:false});
+ const bankQ=useQuery({queryKey:["payroll-bank-statements"],queryFn:()=>apiRequest<any[]>("/payroll/bank-statements"),enabled:!!token,retry:false});\n useEffect(()=>{if(mappingQ.data)setMapping({...mappingQ.data});},[mappingQ.data]);
  async function refresh(){await Promise.all([qc.invalidateQueries({queryKey:["payroll-ledger-accounts"]}),qc.invalidateQueries({queryKey:["payroll-accounting-mapping"]}),qc.invalidateQueries({queryKey:["payroll-employees"]}),qc.invalidateQueries({queryKey:["payroll-runs"]}),qc.invalidateQueries({queryKey:["payroll-payment-batches"]}),qc.invalidateQueries({queryKey:["payroll-statutory-batches"]}),qc.invalidateQueries({queryKey:["payroll-bank-statements"]})]);}
  async function run(action:()=>Promise<any>,message:string){setBusy(true);try{await action();toast.success(message);await refresh();}catch(e){toast.error(describeApiError(e));}finally{setBusy(false);}}
  function ids(value:string){return value.split(",").map(x=>Number(x.trim())).filter(x=>Number.isInteger(x)&&x>0);}
