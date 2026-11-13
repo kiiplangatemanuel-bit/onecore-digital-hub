@@ -18,8 +18,24 @@ The module routes are:
 | `/app/reports` | `GET /api/v1/operations/audit` |
 | `/app/support` | `GET /api/v1/support/tickets` |
 | `/app/ai` | `GET /api/v1/ai/status`, `/sessions`, `/usage`; `POST /chat`, `/analyze-file`; `DELETE /sessions/{id}` |
+| `/app/crm-leads` | `GET /api/v1/crm/leads` |
+| `/app/crm-activities` | `GET /api/v1/crm/activities` |
+| `/app/crm-campaigns` | `GET /api/v1/crm/templates` |
+| `/app/finance-fx` | `GET /api/v1/accounting/fx/rates` |
+| `/app/hr-leave` | `GET /api/v1/hr/leave-requests` |
+| `/app/payroll-runs` | `GET /api/v1/payroll/runs` |
+| `/app/inventory-warehouses` | `GET /api/v1/inventory/warehouses` |
+| `/app/inventory-transfers` | `GET /api/v1/inventory/transfers` |
+| `/app/procurement-suppliers` | `GET /api/v1/procurement/suppliers` |
+| `/app/procurement-receipts` | `GET /api/v1/procurement/goods-receipts` |
+| `/app/procurement-settlements` | `GET /api/v1/procurement/supplier-settlements` |
+| `/app/school` | `GET /api/v1/school/dashboard` |
+| `/app/healthcare` | `GET /api/v1/healthcare/wards` |
+| `/app/pharmacy` | `GET /api/v1/pharmacy/medicines` |
+| `/app/laboratory` | `GET /api/v1/lab/tests` |
+| `/app/sacco` | `GET /api/v1/sacco/members` |
 
-The initial create forms are wired to the existing CRM contact and inventory product POST endpoints. Other modules currently provide live read views; write workflows must be added against each endpoint's exact request schema and maker/checker rules before those actions are enabled. The UI never fills a module with fabricated example records.
+The existing create forms are wired to the CRM contact and inventory product POST endpoints. The additional CRM, finance, HR/payroll, inventory, procurement and industry workspaces in this phase are live read views only. Write actions remain unavailable until exact request schemas, role requirements, approval rules and tests are integrated. The SACCO list response is unwrapped from its API pagination envelope; no sample records are inserted. The UI never fills a module with fabricated example records.
 
 ## Superadmin
 
