@@ -43,3 +43,5 @@ pytest -q
 ```
 
 Run frontend checks from the repository root using the scripts declared in `package.json`.
+
+The workspace route test includes `/app/platform-admin`; platform-admin navigation visibility is additionally filtered by the authenticated user's platform role.
