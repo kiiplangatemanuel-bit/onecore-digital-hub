@@ -5,15 +5,16 @@ import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, CheckCircle2 } from 
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
+import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type ModuleConfig = { title: string; description: string; endpoint: string; columns: string[]; create?: "contact" | "product"; rowAction?: "lead-stage" | "activity-complete" };
+type RowAction = "lead-stage" | "activity-complete" | "invoice" | "leave-decision" | "attendance-decision" | "payroll-run" | "transfer" | "stocktake" | "requisition" | "school-admission" | "school-assessment" | "lab-order" | "api-key";
+type ModuleConfig = { title: string; description: string; endpoint: string | ((organizationId: string) => string); columns: string[]; create?: "contact" | "product"; rowAction?: RowAction };
 const modules: Record<string, ModuleConfig> = {
   crm: { title: "CRM & Sales", description: "Live contacts, leads, quotes, orders and sales pipeline records.", endpoint: "/crm/contacts", columns: ["id","full_name","email","phone","company"], create: "contact" },
   inventory: { title: "Inventory", description: "Live product catalogue and stock ledger data.", endpoint: "/inventory/products", columns: ["id","sku","name","unit","sale_price","cost_price","tax_rate"], create: "product" },
-  billing: { title: "Billing & Invoices", description: "Receivables, payables, invoice balances and approval states.", endpoint: "/accounting/invoices", columns: ["id","invoice_number","invoice_type","issue_date","due_date","currency","total","amount_paid","balance","status","approval_status"] },
+  billing: { title: "Billing & Invoices", description: "Receivables, payables, invoice balances and approval states.", endpoint: "/accounting/invoices", columns: ["id","invoice_number","invoice_type","issue_date","due_date","currency","total","amount_paid","balance","status","approval_status"], rowAction: "invoice" },
   finance: { title: "Finance & Accounting", description: "Chart of accounts, journals and trial balance.", endpoint: "/accounting/accounts", columns: ["id","code","name","account_type","currency","is_active"] },
   hr: { title: "HR & Payroll", description: "Employee records, payroll runs and attendance.", endpoint: "/hr/employees", columns: ["id","employee_number","full_name","email","department","employment_status"] },
   procurement: { title: "Procurement", description: "Suppliers, requisitions, purchase orders and receiving.", endpoint: "/procurement/orders", columns: ["id","order_number","supplier_id","status","currency","total","created_at"] },
@@ -24,10 +25,10 @@ const modules: Record<string, ModuleConfig> = {
   "crm-activities": { title: "CRM Activities", description: "Customer and lead follow-ups from the CRM activity ledger.", endpoint: "/crm/activities", columns: ["id","activity_type","subject","contact_id","lead_id","due_at","completed_at"], rowAction: "activity-complete" },
   "crm-campaigns": { title: "Campaign Workspace", description: "Communication templates from the CRM automation service.", endpoint: "/crm/templates", columns: ["id","name","channel","subject","status","created_at"] },
   "finance-fx": { title: "Foreign Exchange", description: "Configured FX rates from finance operations.", endpoint: "/accounting/fx/rates", columns: ["id","base_currency","quote_currency","rate","effective_at","source"] },
-  "hr-leave": { title: "Leave Management", description: "Employee leave requests and approval states.", endpoint: "/hr/leave-requests", columns: ["id","employee_id","leave_type","start_date","end_date","status","reason"] },
-  "payroll-runs": { title: "Payroll Runs", description: "Payroll run lifecycle and totals.", endpoint: "/payroll/runs", columns: ["id","period_start","period_end","status","gross_total","net_total","created_at"] },
+  "hr-leave": { title: "Leave Management", description: "Employee leave requests and approval states.", endpoint: "/hr/leave-requests", columns: ["id","employee_id","leave_type","start_date","end_date","status","reason"], rowAction: "leave-decision" },
+  "payroll-runs": { title: "Payroll Runs", description: "Payroll run lifecycle and totals.", endpoint: "/payroll/runs", columns: ["id","period_start","period_end","status","gross_total","net_total","created_at"], rowAction: "payroll-run" },
   "inventory-warehouses": { title: "Warehouses", description: "Warehouse locations from inventory operations.", endpoint: "/inventory/warehouses", columns: ["id","name","code","branch_id","is_active"] },
-  "inventory-transfers": { title: "Stock Transfers", description: "Warehouse transfer requests and fulfillment states.", endpoint: "/inventory/transfers", columns: ["id","transfer_number","source_warehouse_id","destination_warehouse_id","status","created_at"] },
+  "inventory-transfers": { title: "Stock Transfers", description: "Warehouse transfer requests and fulfillment states.", endpoint: "/inventory/transfers", columns: ["id","transfer_number","source_warehouse_id","destination_warehouse_id","status","tracking_reference"], rowAction: "transfer" },
   "procurement-suppliers": { title: "Suppliers", description: "Supplier records connected to procurement.", endpoint: "/procurement/suppliers", columns: ["id","name","email","phone","tax_pin","status"] },
   "procurement-receipts": { title: "Goods Receipts", description: "Goods receipt and inspection records.", endpoint: "/procurement/goods-receipts", columns: ["id","receipt_number","purchase_order_id","status","received_at","created_at"] },
   "procurement-settlements": { title: "Supplier Settlements", description: "Supplier settlement and verification lifecycle.", endpoint: "/procurement/supplier-settlements", columns: ["id","supplier_id","amount","currency","status","created_at"] },
@@ -36,6 +37,30 @@ const modules: Record<string, ModuleConfig> = {
   pharmacy: { title: "Pharmacy", description: "Active medicine catalogue from the pharmacy service.", endpoint: "/pharmacy/medicines", columns: ["id","name","code","generic_name","form","strength","status"] },
   laboratory: { title: "Laboratory", description: "Configured laboratory tests from the laboratory service.", endpoint: "/lab/tests", columns: ["id","name","code","category","sample_type","is_active"] },
   sacco: { title: "SACCO & Microfinance", description: "Member records from the tenant-scoped SACCO service.", endpoint: "/sacco/members", columns: ["id","member_number","full_name","status","branch_id","created_at"] },
+  "billing-refunds": { title: "Refunds", description: "Posted invoice refunds and their accounting references.", endpoint: "/accounting/refunds", columns: ["id","invoice_id","credit_note_id","amount","refund_date","reference","journal_id"] },
+  "finance-journals": { title: "Posted Journals", description: "Posted general-ledger journals and audit references.", endpoint: "/accounting/journals", columns: ["id","journal_number","reference","memo","entry_date","status"] },
+  "finance-trial-balance": { title: "Trial Balance", description: "Live debit and credit totals by account.", endpoint: "/accounting/trial-balance", columns: ["account_id","code","name","account_type","debits","credits"] },
+  "finance-bank-statements": { title: "Bank Reconciliation", description: "Imported bank statements and matching progress.", endpoint: "/accounting/bank-statements", columns: ["id","statement_reference","bank_account_id","start_date","end_date","opening_balance","closing_balance","line_count","matched_count","status"] },
+  "hr-attendance": { title: "Attendance Approvals", description: "Employee time records and approval decisions.", endpoint: "/hr/attendance", columns: ["id","employee_id","work_date","clock_in","clock_out","worked_minutes","overtime_minutes","status","decision_note"], rowAction: "attendance-decision" },
+  "payroll-payment-batches": { title: "Payroll Payments", description: "Payroll payment batches and recorded settlements.", endpoint: "/payroll/payment-batches", columns: ["id","status","currency","total_amount","created_at"] },
+  "payroll-statutory": { title: "Statutory Remittances", description: "KRA, NSSF, SHA and statutory remittance batches.", endpoint: "/payroll/statutory-batches", columns: ["id","period_start","period_end","currency","status","totals","payment_reference"] },
+  "inventory-stock": { title: "Stock Ledger", description: "Live on-hand balances by product and branch.", endpoint: "/inventory/stock", columns: ["product_id","sku","name","branch_id","quantity"] },
+  "inventory-reservations": { title: "Stock Reservations", description: "Reserved stock quantities and fulfilment status.", endpoint: "/inventory/reservations", columns: ["id","warehouse_id","product_id","source_type","source_reference","quantity","status","expires_at"] },
+  "inventory-stocktakes": { title: "Stocktakes", description: "Stock counts, variance checks and maker-checker approval.", endpoint: "/inventory/stocktakes", columns: ["id","warehouse_id","status","note","created_by","approved_by","created_at"], rowAction: "stocktake" },
+  "inventory-valuation": { title: "Inventory Valuation", description: "Current stock valuation from ledger and batch costs.", endpoint: "/inventory/valuation", columns: ["product_id","sku","name","quantity","unit_cost","value"] },
+  "procurement-requisitions": { title: "Purchase Requisitions", description: "Submit and approve tenant-scoped purchase requests.", endpoint: "/procurement/requisitions", columns: ["id","requisition_number","branch_id","status","justification","requested_by","reviewed_by"], rowAction: "requisition" },
+  "procurement-reconciliation": { title: "Supplier Reconciliation", description: "Supplier invoices, AP links, settlements and blockers.", endpoint: "/procurement/accounting-reconciliation", columns: ["procurement_invoice_id","supplier_invoice_number","source_status","accounting_invoice_id","expected_net","settled_amount","reconciliation_status"] },
+  "pos-report": { title: "POS Operations", description: "Sales totals, cash shifts, terminals and unsettled tenders.", endpoint: "/pos/operations/report", columns: ["sales_count","sales_total","unsettled_tenders","shifts"] },
+  "school-classes": { title: "School Classes", description: "Live class and stream records.", endpoint: "/school/classes", columns: ["id","name","stream","academic_year","branch_id"] },
+  "school-learners": { title: "Learners & Admissions", description: "Learner admissions and enrolment lifecycle.", endpoint: "/school/learners", columns: ["id","admission_number","first_name","last_name","class_id","branch_id","status"], rowAction: "school-admission" },
+  "school-assessments": { title: "Assessments", description: "Assessment schedules, marks and publication status.", endpoint: "/school/assessments", columns: ["id","class_id","subject_id","title","academic_year","term","maximum_score","status"], rowAction: "school-assessment" },
+  "pharmacy-batches": { title: "Medicine Batches", description: "Medicine lots, expiry, quarantine and recall status.", endpoint: "/pharmacy/batches", columns: ["id","medicine_id","sku","medicine_name","branch_id","batch_number","expiry_date","remaining_quantity","status"] },
+  "pharmacy-prescriptions": { title: "Prescriptions", description: "Prescription lifecycle and dispensing status.", endpoint: "/pharmacy/prescriptions", columns: ["id","patient_id","prescription_number","status","valid_until"] },
+  "lab-orders": { title: "Laboratory Orders", description: "Laboratory orders and processing workflow.", endpoint: "/lab/orders", columns: ["id","patient_id","branch_id","status","encounter_id","created_at"], rowAction: "lab-order" },
+  "lab-critical-alerts": { title: "Critical Lab Alerts", description: "Critical results requiring acknowledgement.", endpoint: "/lab/critical-alerts", columns: ["id","patient_id","order_id","status","created_at"] },
+  "sacco-loan-products": { title: "Loan Products", description: "Configured SACCO loan products.", endpoint: "/sacco/loan-products", columns: ["id","code","name","currency","interest_rate","status"] },
+  "sacco-loan-applications": { title: "Loan Applications", description: "Credit applications and approval lifecycle.", endpoint: "/sacco/loan-applications", columns: ["id","application_number","member_id","loan_product_id","requested_amount","status","created_at"] },
+  "developer-api-keys": { title: "Developer API Keys", description: "Organization-scoped API credentials and revocation.", endpoint: (organizationId) => `/developer/api-keys?organization_id=${encodeURIComponent(organizationId)}`, columns: ["id","name","key_prefix","environment","scopes","expires_at","last_used_at","revoked_at","usage_count"], rowAction: "api-key" },
 };
 
 export const Route = createFileRoute("/app/$module")({
@@ -56,41 +81,104 @@ function ModulePage() {
   const [price, setPrice] = useState("");
   const [selectedStages, setSelectedStages] = useState<Record<string, string>>({});
   const [actionPending, setActionPending] = useState<string | null>(null);
+  const organizationId = getActiveOrganizationId() ?? "";
   const query = useQuery({
     queryKey: ["workspace-module", module],
-    queryFn: () => apiRequest<unknown>(config.endpoint),
-    enabled: !!token && !!config,
+    queryFn: () => apiRequest<unknown>(typeof config.endpoint === "function" ? config.endpoint(organizationId) : config.endpoint),
+    enabled: !!token && !!config && (module !== "developer-api-keys" || !!organizationId),
     retry: false,
   });
   const rows = useMemo(() => {
     const value = query.data;
     if (Array.isArray(value)) return value as Record<string, unknown>[];
     if (value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)) return (value as { items: Record<string, unknown>[] }).items;
+    if (value && typeof value === "object" && Array.isArray((value as { accounts?: unknown }).accounts)) return (value as { accounts: Record<string, unknown>[] }).accounts;
     if (value && typeof value === "object") return [value as Record<string, unknown>];
     return [];
   }, [query.data]);
 
-  async function runRowAction(row: Record<string, unknown>) {
+  async function runRowAction(row: Record<string, unknown>, action: string) {
     if (!config?.rowAction || row.id == null) return;
     const id = String(row.id);
-    setActionPending(id);
+    setActionPending(id + ":" + action);
     try {
-      if (config.rowAction === "lead-stage") {
-        const stage = selectedStages[id] ?? String(row.stage ?? "new");
-        const nextStep = String(row.next_step ?? "");
-        await apiRequest(`/crm/leads/${encodeURIComponent(id)}/stage`, {
-          method: "PATCH",
-          body: { stage, next_step: nextStep },
-        });
-      } else {
-        await apiRequest(`/crm/activities/${encodeURIComponent(id)}/complete`, { method: "POST" });
+      const encoded = encodeURIComponent(id);
+      switch (config.rowAction) {
+        case "lead-stage": {
+          const stage = selectedStages[id] ?? String(row.stage ?? "new");
+          await apiRequest(`/crm/leads/${encoded}/stage`, { method: "PATCH", body: { stage, next_step: String(row.next_step ?? "") } });
+          break;
+        }
+        case "activity-complete":
+          await apiRequest(`/crm/activities/${encoded}/complete`, { method: "POST" });
+          break;
+        case "invoice":
+          if (action === "submit") await apiRequest(`/accounting/invoices/${encoded}/submit-for-approval`, { method: "POST" });
+          else if (action === "approve" || action === "reject") await apiRequest(`/accounting/invoices/${encoded}/approval-decision`, { method: "POST", body: { decision: action === "approve" ? "approved" : "rejected", note: "" } });
+          else if (action === "post") await apiRequest(`/accounting/invoices/${encoded}/post`, { method: "POST" });
+          else if (action === "cancel") await apiRequest(`/accounting/invoices/${encoded}/cancel`, { method: "POST" });
+          break;
+        case "leave-decision":
+          await apiRequest(`/hr/leave-requests/${encoded}/decision`, { method: "POST", body: { decision: action, note: "" } });
+          break;
+        case "attendance-decision":
+          await apiRequest(`/hr/attendance/${encoded}/decision`, { method: "POST", body: { decision: action, note: "" } });
+          break;
+        case "payroll-run":
+          await apiRequest(`/payroll/runs/${encoded}/${action}`, { method: "POST" });
+          break;
+        case "transfer":
+          await apiRequest(`/inventory/transfers/${encoded}/${action}`, { method: "POST", ...(action === "dispatch" ? { body: { tracking_reference: "" } } : {}) });
+          break;
+        case "stocktake":
+          await apiRequest(`/inventory/stocktakes/${encoded}/approve`, { method: "POST" });
+          break;
+        case "requisition":
+          await apiRequest(`/procurement/requisitions/${encoded}/${action}`, { method: "POST" });
+          break;
+        case "school-admission":
+          await apiRequest(`/school/learners/${encoded}/admit`, { method: "POST" });
+          break;
+        case "school-assessment":
+          await apiRequest(`/school/assessments/${encoded}/publish`, { method: "POST" });
+          break;
+        case "lab-order":
+          await apiRequest(`/lab/orders/${encoded}/start-processing`, { method: "POST" });
+          break;
+        case "api-key":
+          await apiRequest(`/developer/api-keys/${encoded}/revoke`, { method: "POST" });
+          break;
       }
-      toast.success(config.rowAction === "lead-stage" ? "Lead stage updated" : "Activity marked complete");
+      toast.success("Workflow action completed");
       await qc.invalidateQueries({ queryKey: ["workspace-module", module] });
     } catch (error) {
       toast.error(describeApiError(error));
     } finally {
       setActionPending(null);
+    }
+  }
+
+  function actionsFor(row: Record<string, unknown>): { action: string; label: string }[] {
+    switch (config?.rowAction) {
+      case "lead-stage": return [{ action: "update", label: "Update stage" }];
+      case "activity-complete": return row.completed_at ? [] : [{ action: "complete", label: "Complete" }];
+      case "invoice":
+        if (row.status === "draft" && row.approval_status === "pending") return [{ action: "approve", label: "Approve" }, { action: "reject", label: "Reject" }];
+        if (row.status === "draft" && row.approval_status === "approved") return [{ action: "post", label: "Post invoice" }];
+        if (row.status === "draft" && !row.approval_status) return [{ action: "submit", label: "Submit for approval" }];
+        if (row.status === "draft" && row.approval_status === "rejected") return [{ action: "submit", label: "Resubmit" }];
+        return [];
+      case "leave-decision":
+      case "attendance-decision": return row.status === "pending" || row.status === "pending_approval" ? [{ action: "approved", label: "Approve" }, { action: "rejected", label: "Reject" }] : [];
+      case "payroll-run": return row.status === "draft" ? [{ action: "submit", label: "Submit" }] : row.status === "pending_approval" ? [{ action: "approve", label: "Approve" }] : [];
+      case "transfer": return row.status === "draft" ? [{ action: "dispatch", label: "Dispatch" }] : row.status === "in_transit" ? [{ action: "receive", label: "Receive" }] : [];
+      case "stocktake": return row.status === "pending_approval" ? [{ action: "approve", label: "Approve count" }] : [];
+      case "requisition": return row.status === "draft" ? [{ action: "submit", label: "Submit" }] : row.status === "submitted" ? [{ action: "approve", label: "Approve" }] : [];
+      case "school-admission": return row.status === "applicant" ? [{ action: "admit", label: "Admit learner" }] : [];
+      case "school-assessment": return row.status === "draft" ? [{ action: "publish", label: "Publish" }] : [];
+      case "lab-order": return row.status === "ordered" ? [{ action: "start-processing", label: "Start processing" }] : [];
+      case "api-key": return row.revoked_at ? [] : [{ action: "revoke", label: "Revoke key" }];
+      default: return [];
     }
   }
 
@@ -137,7 +225,7 @@ function ModulePage() {
         {query.isPending ? <div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading records from OneCore…</div> :
          query.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><p className="font-semibold">The API did not return this module.</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p></div> :
          rows.length === 0 ? <EmptyNotice title="No records yet" body="The connected OneCore API returned no records for this organization. New records will appear here after they are created." /> :
-         <div className="overflow-x-auto rounded-xl border bg-card"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{config.columns.map(col=><th key={col} className="px-4 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}{config.rowAction && <th className="px-4 py-3 font-semibold">Workflow</th>}</tr></thead><tbody>{rows.map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{config.columns.map(col=><td key={col} className="max-w-[280px] truncate px-4 py-3">{row[col] == null ? "—" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}{config.rowAction && <td className="px-4 py-3"><div className="flex items-center gap-2">{config.rowAction === "lead-stage" ? <select aria-label={`Stage for lead ${row.id}`} className="h-9 rounded-md border bg-background px-2" value={selectedStages[String(row.id)] ?? String(row.stage ?? "new")} onChange={e=>setSelectedStages(current=>({...current,[String(row.id)]:e.target.value}))}><option value="new">New</option><option value="qualified">Qualified</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="won">Won</option><option value="lost">Lost</option></select> : null}<Button size="sm" variant="outline" disabled={actionPending === String(row.id) || (config.rowAction === "activity-complete" && !!row.completed_at)} onClick={()=>void runRowAction(row)}>{actionPending === String(row.id) ? "Saving…" : config.rowAction === "lead-stage" ? "Update stage" : <><CheckCircle2 className="mr-1 size-4" /> Complete</>}</Button></div></td>}</tr>)}</tbody></table></div>}
+         <div className="overflow-x-auto rounded-xl border bg-card"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{config.columns.map(col=><th key={col} className="px-4 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}{config.rowAction && <th className="px-4 py-3 font-semibold">Workflow</th>}</tr></thead><tbody>{rows.map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{config.columns.map(col=><td key={col} className="max-w-[280px] truncate px-4 py-3">{row[col] == null ? "—" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}{config.rowAction && <td className="px-4 py-3"><div className="flex items-center gap-2">{config.rowAction === "lead-stage" ? <select aria-label={`Stage for lead ${row.id}`} className="h-9 rounded-md border bg-background px-2" value={selectedStages[String(row.id)] ?? String(row.stage ?? "new")} onChange={e=>setSelectedStages(current=>({...current,[String(row.id)]:e.target.value}))}><option value="new">New</option><option value="qualified">Qualified</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="won">Won</option><option value="lost">Lost</option></select> : null}{actionsFor(row).map(item => <Button key={item.action} size="sm" variant="outline" disabled={actionPending === String(row.id + ":" + item.action)} onClick={()=>void runRowAction(row,item.action)}>{actionPending === String(row.id + ":" + item.action) ? "Saving…" : item.label}</Button>)}</div></td>}</tr>)}</tbody></table></div>}
         <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4" /> Data is requested from the selected organization context. Access is enforced by the OneCore API.</p>
       </div>}
     </Section>
