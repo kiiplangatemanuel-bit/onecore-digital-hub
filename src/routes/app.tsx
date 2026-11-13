@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles } from "lucide-react";
+import { Target as TargetIcon, LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, Megaphone, CalendarDays, Landmark, Warehouse, ClipboardList, GraduationCap, Hospital, Pill, Microscope, HandCoins, ArrowLeftRight, FileClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -24,6 +24,22 @@ const workspaceModules = [
   { slug:"reports", title:"Reports & Audit", description:"Organization-scoped activity and audit records.", icon:BarChart3 },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
   { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
+  { slug:"crm-leads", title:"CRM Leads", description:"Track live sales opportunities and pipeline stages.", icon:TargetIcon },
+  { slug:"crm-activities", title:"CRM Activities", description:"Review customer and lead follow-ups.", icon:CalendarDays },
+  { slug:"crm-campaigns", title:"Campaign Workspace", description:"Communication templates and audience segments.", icon:Megaphone },
+  { slug:"finance-fx", title:"Foreign Exchange", description:"Configured organization FX rates.", icon:Landmark },
+  { slug:"hr-leave", title:"Leave Management", description:"Employee leave requests and approval status.", icon:FileClock },
+  { slug:"payroll-runs", title:"Payroll Runs", description:"Payroll periods, totals and approval lifecycle.", icon:BriefcaseBusiness },
+  { slug:"inventory-warehouses", title:"Warehouses", description:"Organization warehouse locations.", icon:Warehouse },
+  { slug:"inventory-transfers", title:"Stock Transfers", description:"Warehouse transfer requests and fulfillment.", icon:ArrowLeftRight },
+  { slug:"procurement-suppliers", title:"Suppliers", description:"Supplier records connected to procurement.", icon:ClipboardList },
+  { slug:"procurement-receipts", title:"Goods Receipts", description:"Goods receipt and inspection records.", icon:Receipt },
+  { slug:"procurement-settlements", title:"Supplier Settlements", description:"Supplier settlement and verification status.", icon:Wallet },
+  { slug:"school", title:"School Management", description:"Learner, class, assessment and fee operations.", icon:GraduationCap },
+  { slug:"healthcare", title:"Hospital Operations", description:"Ward resources with healthcare access controls.", icon:Hospital },
+  { slug:"pharmacy", title:"Pharmacy", description:"Medicine catalogue and pharmacy stock workflows.", icon:Pill },
+  { slug:"laboratory", title:"Laboratory", description:"Laboratory test catalogue and order workflows.", icon:Microscope },
+  { slug:"sacco", title:"SACCO & Microfinance", description:"Member records, KYC and savings ledger workflows.", icon:HandCoins },
 ];
 
 function Workspace() {
