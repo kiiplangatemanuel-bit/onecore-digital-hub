@@ -65,7 +65,7 @@ export function describeApiError(err: unknown): string {
 }
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
-const slugify = (v: string) => v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118) || "onecore-organization";
+const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
 const categoryFor = (topic: string) => {
   const t = topic.toLowerCase();
   if (t.includes("bill") || t.includes("pricing")) return "billing";
