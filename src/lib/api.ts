@@ -1,91 +1,100 @@
-/**
- * OneCore backend API client.
- *
- * All calls go to the existing OneCore API under `/api/v1/*`. The base URL comes from
- * VITE_ONECORE_API_URL (e.g. https://onecore.co.ke). Until it is set, every call throws
- * ApiNotConfiguredError and the UI must say the feature is not connected — never fake data.
- *
- * Endpoint paths below are ASSUMED and must be confirmed against the real API contract.
- */
+/** OneCore API client for the existing FastAPI service. */
 export class ApiNotConfiguredError extends Error {
-  constructor() {
-    super("The OneCore API is not connected yet.");
-    this.name = "ApiNotConfiguredError";
-  }
+  constructor() { super("The OneCore API is not connected yet."); this.name = "ApiNotConfiguredError"; }
 }
-
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public details?: unknown,
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
+  constructor(message: string, public status: number, public details?: unknown) { super(message); this.name = "ApiError"; }
 }
-
+export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
+export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
+export type Organization = { id: number; name: string; slug: string; role: string };
 export function getApiBaseUrl(): string | null {
   const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
 }
-
-export function isApiConfigured() {
-  return getApiBaseUrl() !== null;
+export function isApiConfigured() { return getApiBaseUrl() !== null; }
+export function getAccessToken(): string | null {
+  return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_access_token");
 }
-
-export async function apiRequest<T>(
-  path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal | undefined } = {},
-): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const headers: Record<string, string> = { Accept: "application/json" };
-  const req: RequestInit = { method: init.method ?? "GET", credentials: "include", headers };
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    req.body = JSON.stringify(init.body);
-  }
-  if (init.signal) req.signal = init.signal;
-  const res = await fetch(`${base}/api/v1${path}`, req);
-  const text = await res.text();
-  const data = text ? safeJson(text) : null;
+export function clearAccessToken() {
+  if (typeof window !== "undefined") window.sessionStorage.removeItem("onecore_access_token");
+}
+function persistAuth(result: AuthResponse) {
+  if (result.access_token && typeof window !== "undefined") window.sessionStorage.setItem("onecore_access_token", result.access_token);
+  return result;
+}
+async function parseResponse<T>(res: Response): Promise<T> {
+  const raw = await res.text();
+  let data: unknown = null;
+  if (raw) { try { data = JSON.parse(raw); } catch { data = raw; } }
   if (!res.ok) {
-    const raw = data && typeof data === "object" ? (data as { message?: unknown }).message : undefined;
-    const msg = typeof raw === "string" && raw ? raw : `Request failed (${res.status})`;
-    throw new ApiError(msg, res.status, data);
+    const value = data && typeof data === "object" ? ((data as { detail?: unknown; message?: unknown }).detail ?? (data as { message?: unknown }).message) : undefined;
+    throw new ApiError(typeof value === "string" ? value : `Request failed (${res.status})`, res.status, data);
   }
   return data as T;
 }
-
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
+export async function apiRequest<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string,string> = { Accept: "application/json" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const req: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
+  if (init.body !== undefined) { headers["Content-Type"] = "application/json"; req.body = JSON.stringify(init.body); }
+  return parseResponse<T>(await fetch(`${base}/api/v1${path}`, req));
 }
-
+async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
+}
 export function describeApiError(err: unknown): string {
-  if (err instanceof ApiNotConfiguredError) return err.message;
-  if (err instanceof ApiError) return err.message;
+  if (err instanceof ApiNotConfiguredError || err instanceof ApiError) return err.message;
   if (err instanceof TypeError) return "We couldn't reach the OneCore service. Check your connection and try again.";
   return "Something went wrong. Please try again.";
 }
-
-/* ---- Endpoint wrappers (paths pending confirmation) ---- */
-
-export type PlatformStatus = {
-  overall: "operational" | "degraded" | "outage" | "maintenance";
-  updatedAt: string;
-  components: { name: string; status: PlatformStatus["overall"] }[];
+export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
+type Health = { status: string; service?: string };
+const slugify = (v: string) => v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118) || "onecore-organization";
+const categoryFor = (topic: string) => {
+  const t = topic.toLowerCase();
+  if (t.includes("bill") || t.includes("pricing")) return "billing";
+  if (t.includes("technical")) return "technical";
+  if (t.includes("security")) return "security";
+  if (t.includes("integration")) return "integration";
+  if (t.includes("account")) return "account";
+  return "general";
 };
-
 export const api = {
-  login: (body: { email: string; password: string }) => apiRequest<unknown>("/auth/login", { method: "POST", body }),
-  register: (body: { name: string; organization: string; email: string; password: string }) =>
-    apiRequest<unknown>("/auth/register", { method: "POST", body }),
-  status: (signal?: AbortSignal) => apiRequest<PlatformStatus>("/status", { signal }),
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) =>
-    apiRequest<unknown>("/support/requests", { method: "POST", body }),
+  login: async (body: { email: string; password: string }) => {
+    const base = getApiBaseUrl();
+    if (!base) throw new ApiNotConfiguredError();
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password });
+    const res = await fetch(`${base}/api/v1/auth/login`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
+    return persistAuth(await parseResponse<AuthResponse>(res));
+  },
+  me: () => apiRequest<CurrentUser>("/auth/me"),
+  organizations: () => apiRequest<Organization[]>("/organizations"),
+  register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
+    organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
+    email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
+    country: "KE", currency: "KES", timezone: "Africa/Nairobi",
+  }}),
+  verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
+  requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
+  confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
+  status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
+    const [health, ready] = await Promise.allSettled([rootRequest<Health>("/health", signal), rootRequest<Health>("/ready", signal)]);
+    const ok = health.status === "fulfilled" && health.value.status === "ok";
+    const readyOk = ready.status === "fulfilled" && ready.value.status === "ready";
+    return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
+      components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
+  },
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => apiRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", { method: "POST", body: {
+    subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
+    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
+  }}),
+  mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
+  logout: () => clearAccessToken(),
 };
