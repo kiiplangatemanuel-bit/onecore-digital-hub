@@ -18,6 +18,7 @@ const workspaceModules = [
   { slug:"billing", title:"Billing & Invoices", description:"Receivables, payables, balances and approvals.", icon:Receipt },
   { slug:"finance", title:"Finance & Accounting", description:"Accounts, journals and financial controls.", icon:Wallet },
   { slug:"hr", title:"HR & Payroll", description:"Employees, attendance, payroll and statutory runs.", icon:BriefcaseBusiness },
+  { slug:"hr-operations", title:"HR Operations", description:"Employee lifecycle, leave requests and attendance approvals.", icon:UserRound },
   { slug:"inventory", title:"Inventory", description:"Products, stock and inventory operations.", icon:Boxes },
   { slug:"procurement", title:"Procurement", description:"Suppliers, requisitions and purchase orders.", icon:ShoppingCart },
   { slug:"pos", title:"Point of Sale", description:"Current shifts and retail catalogue.", icon:Wallet },
