@@ -181,7 +181,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
       {label:"Send test event",path:"/developer/webhooks/{id}/test"}
-    ])
+    ]}
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations, audit history and organization configuration.", resources:[
     resource("members","Organization Members","/members","",{},[
