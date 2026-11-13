@@ -9,7 +9,7 @@ import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId }
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type RowAction = "lead-stage" | "activity-complete" | "invoice" | "leave-decision" | "attendance-decision" | "payroll-run" | "transfer" | "stocktake" | "requisition" | "school-admission" | "school-assessment" | "lab-order" | "api-key";
+type RowAction = "lead-stage" | "activity-complete" | "invoice" | "credit-refund" | "leave-decision" | "attendance-decision" | "payroll-run" | "transfer" | "stocktake" | "requisition" | "school-admission" | "school-assessment" | "lab-order" | "api-key";
 type ModuleConfig = { title: string; description: string; endpoint: string | ((organizationId: string) => string); columns: string[]; create?: "contact" | "product"; rowAction?: RowAction };
 const modules: Record<string, ModuleConfig> = {
   crm: { title: "CRM & Sales", description: "Live contacts, leads, quotes, orders and sales pipeline records.", endpoint: "/crm/contacts", columns: ["id","full_name","email","phone","company"], create: "contact" },
@@ -38,6 +38,7 @@ const modules: Record<string, ModuleConfig> = {
   laboratory: { title: "Laboratory", description: "Configured laboratory tests from the laboratory service.", endpoint: "/lab/tests", columns: ["id","name","code","category","sample_type","is_active"] },
   sacco: { title: "SACCO & Microfinance", description: "Member records from the tenant-scoped SACCO service.", endpoint: "/sacco/members", columns: ["id","member_number","full_name","status","branch_id","created_at"] },
   "billing-refunds": { title: "Refunds", description: "Posted invoice refunds and their accounting references.", endpoint: "/accounting/refunds", columns: ["id","invoice_id","credit_note_id","amount","refund_date","reference","journal_id"] },
+  "billing-credit-notes": { title: "Credit Notes", description: "Posted credit notes and controlled cash refund operations.", endpoint: "/accounting/credit-notes", columns: ["id","invoice_id","credit_note_number","issue_date","reason","subtotal","tax_total","total","currency","status","journal_id"], rowAction: "credit-refund" },
   "finance-journals": { title: "Posted Journals", description: "Posted general-ledger journals and audit references.", endpoint: "/accounting/journals", columns: ["id","journal_number","reference","memo","entry_date","status"] },
   "finance-trial-balance": { title: "Trial Balance", description: "Live debit and credit totals by account.", endpoint: "/accounting/trial-balance", columns: ["account_id","code","name","account_type","debits","credits"] },
   "finance-bank-statements": { title: "Bank Reconciliation", description: "Imported bank statements and matching progress.", endpoint: "/accounting/bank-statements", columns: ["id","statement_reference","bank_account_id","start_date","end_date","opening_balance","closing_balance","line_count","matched_count","status"] },
@@ -47,7 +48,7 @@ const modules: Record<string, ModuleConfig> = {
   "inventory-stock": { title: "Stock Ledger", description: "Live on-hand balances by product and branch.", endpoint: "/inventory/stock", columns: ["product_id","sku","name","branch_id","quantity"] },
   "inventory-reservations": { title: "Stock Reservations", description: "Reserved stock quantities and fulfilment status.", endpoint: "/inventory/reservations", columns: ["id","warehouse_id","product_id","source_type","source_reference","quantity","status","expires_at"] },
   "inventory-stocktakes": { title: "Stocktakes", description: "Stock counts, variance checks and maker-checker approval.", endpoint: "/inventory/stocktakes", columns: ["id","warehouse_id","status","note","created_by","approved_by","created_at"], rowAction: "stocktake" },
-  "inventory-valuation": { title: "Inventory Valuation", description: "Current stock valuation from ledger and batch costs.", endpoint: "/inventory/valuation", columns: ["product_id","sku","name","quantity","unit_cost","value"] },
+  "inventory-valuation": { title: "Inventory Valuation", description: "Current stock valuation from ledger and batch costs.", endpoint: "/inventory/valuation", columns: ["product_id","sku","quantity","unit_cost","inventory_value","batched_quantity","unbatched_quantity","method"] },
   "procurement-requisitions": { title: "Purchase Requisitions", description: "Submit and approve tenant-scoped purchase requests.", endpoint: "/procurement/requisitions", columns: ["id","requisition_number","branch_id","status","justification","requested_by","reviewed_by"], rowAction: "requisition" },
   "procurement-reconciliation": { title: "Supplier Reconciliation", description: "Supplier invoices, AP links, settlements and blockers.", endpoint: "/procurement/accounting-reconciliation", columns: ["procurement_invoice_id","supplier_invoice_number","source_status","accounting_invoice_id","expected_net","settled_amount","reconciliation_status"] },
   "pos-report": { title: "POS Operations", description: "Sales totals, cash shifts, terminals and unsettled tenders.", endpoint: "/pos/operations/report", columns: ["sales_count","sales_total","unsettled_tenders","shifts"] },
@@ -81,6 +82,9 @@ function ModulePage() {
   const [price, setPrice] = useState("");
   const [selectedStages, setSelectedStages] = useState<Record<string, string>>({});
   const [actionPending, setActionPending] = useState<string | null>(null);
+  const [financialAccountIds, setFinancialAccountIds] = useState<Record<string, string>>({});
+  const [financialAmounts, setFinancialAmounts] = useState<Record<string, string>>({});
+  const [financialReferences, setFinancialReferences] = useState<Record<string, string>>({});
   const organizationId = getActiveOrganizationId() ?? "";
   const query = useQuery({
     queryKey: ["workspace-module", module],
@@ -93,6 +97,8 @@ function ModulePage() {
     if (Array.isArray(value)) return value as Record<string, unknown>[];
     if (value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)) return (value as { items: Record<string, unknown>[] }).items;
     if (value && typeof value === "object" && Array.isArray((value as { accounts?: unknown }).accounts)) return (value as { accounts: Record<string, unknown>[] }).accounts;
+    if (value && typeof value === "object" && Array.isArray((value as { supplier_invoices?: unknown }).supplier_invoices)) return (value as { supplier_invoices: Record<string, unknown>[] }).supplier_invoices;
+    if (value && typeof value === "object" && Array.isArray((value as { entries?: unknown }).entries)) return (value as { entries: Record<string, unknown>[] }).entries;
     if (value && typeof value === "object") return [value as Record<string, unknown>];
     return [];
   }, [query.data]);
@@ -117,6 +123,9 @@ function ModulePage() {
           else if (action === "approve" || action === "reject") await apiRequest(`/accounting/invoices/${encoded}/approval-decision`, { method: "POST", body: { decision: action === "approve" ? "approved" : "rejected", note: "" } });
           else if (action === "post") await apiRequest(`/accounting/invoices/${encoded}/post`, { method: "POST" });
           else if (action === "cancel") await apiRequest(`/accounting/invoices/${encoded}/cancel`, { method: "POST" });
+          break;
+        case "credit-refund":
+          await apiRequest(`/accounting/credit-notes/${encoded}/refund`, { method: "POST", body: { payment_account_id: Number(financialAccountIds[id]), amount: Number(financialAmounts[id]), refund_date: new Date().toISOString().slice(0, 10), reference: financialReferences[id] ?? "", idempotency_key: `oc-refund-${crypto.randomUUID()}` } });
           break;
         case "leave-decision":
           await apiRequest(`/hr/leave-requests/${encoded}/decision`, { method: "POST", body: { decision: action, note: "" } });
@@ -162,6 +171,7 @@ function ModulePage() {
     switch (config?.rowAction) {
       case "lead-stage": return [{ action: "update", label: "Update stage" }];
       case "activity-complete": return row.completed_at ? [] : [{ action: "complete", label: "Complete" }];
+      case "credit-refund": return row.status === "posted" && Number(row.total) > 0 ? [{ action: "refund", label: "Record refund" }] : [];
       case "invoice":
         if (row.status === "draft" && row.approval_status === "pending") return [{ action: "approve", label: "Approve" }, { action: "reject", label: "Reject" }];
         if (row.status === "draft" && row.approval_status === "approved") return [{ action: "post", label: "Post invoice" }];
@@ -179,6 +189,29 @@ function ModulePage() {
       case "lab-order": return row.status === "ordered" ? [{ action: "start-processing", label: "Start processing" }] : [];
       case "api-key": return row.revoked_at ? [] : [{ action: "revoke", label: "Revoke key" }];
       default: return [];
+    }
+  }
+
+  async function runInvoicePayment(row: Record<string, unknown>) {
+    const id = String(row.id);
+    const accountId = Number(financialAccountIds[id]);
+    const amount = Number(financialAmounts[id]);
+    if (!Number.isInteger(accountId) || accountId <= 0 || !Number.isFinite(amount) || amount <= 0) {
+      toast.error("Enter a valid payment account ID and payment amount.");
+      return;
+    }
+    setActionPending(id + ":payment");
+    try {
+      await apiRequest(`/accounting/invoices/${encodeURIComponent(id)}/payments`, {
+        method: "POST",
+        body: { payment_account_id: accountId, amount, payment_date: new Date().toISOString().slice(0, 10), reference: financialReferences[id] ?? "", idempotency_key: `oc-payment-${crypto.randomUUID()}` },
+      });
+      toast.success("Invoice payment recorded and posted to the ledger.");
+      await qc.invalidateQueries({ queryKey: ["workspace-module", module] });
+    } catch (error) {
+      toast.error(describeApiError(error));
+    } finally {
+      setActionPending(null);
     }
   }
 
@@ -225,7 +258,7 @@ function ModulePage() {
         {query.isPending ? <div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading records from OneCore…</div> :
          query.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><p className="font-semibold">The API did not return this module.</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p></div> :
          rows.length === 0 ? <EmptyNotice title="No records yet" body="The connected OneCore API returned no records for this organization. New records will appear here after they are created." /> :
-         <div className="overflow-x-auto rounded-xl border bg-card"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{config.columns.map(col=><th key={col} className="px-4 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}{config.rowAction && <th className="px-4 py-3 font-semibold">Workflow</th>}</tr></thead><tbody>{rows.map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{config.columns.map(col=><td key={col} className="max-w-[280px] truncate px-4 py-3">{row[col] == null ? "—" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}{config.rowAction && <td className="px-4 py-3"><div className="flex items-center gap-2">{config.rowAction === "lead-stage" ? <select aria-label={`Stage for lead ${row.id}`} className="h-9 rounded-md border bg-background px-2" value={selectedStages[String(row.id)] ?? String(row.stage ?? "new")} onChange={e=>setSelectedStages(current=>({...current,[String(row.id)]:e.target.value}))}><option value="new">New</option><option value="qualified">Qualified</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="won">Won</option><option value="lost">Lost</option></select> : null}{actionsFor(row).map(item => <Button key={item.action} size="sm" variant="outline" disabled={actionPending === String(row.id + ":" + item.action)} onClick={()=>void runRowAction(row,item.action)}>{actionPending === String(row.id + ":" + item.action) ? "Saving…" : item.label}</Button>)}</div></td>}</tr>)}</tbody></table></div>}
+         <div className="overflow-x-auto rounded-xl border bg-card"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{config.columns.map(col=><th key={col} className="px-4 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}{config.rowAction && <th className="px-4 py-3 font-semibold">Workflow</th>}</tr></thead><tbody>{rows.map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{config.columns.map(col=><td key={col} className="max-w-[280px] truncate px-4 py-3">{row[col] == null ? "—" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}{config.rowAction && <td className="px-4 py-3"><div className="flex flex-col items-start gap-2">{config.rowAction === "lead-stage" ? <select aria-label={`Stage for lead ${row.id}`} className="h-9 rounded-md border bg-background px-2" value={selectedStages[String(row.id)] ?? String(row.stage ?? "new")} onChange={e=>setSelectedStages(current=>({...current,[String(row.id)]:e.target.value}))}><option value="new">New</option><option value="qualified">Qualified</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="won">Won</option><option value="lost">Lost</option></select> : null}{actionsFor(row).map(item => <Button key={item.action} size="sm" variant="outline" disabled={actionPending === String(row.id + ":" + item.action)} onClick={()=>void runRowAction(row,item.action)}>{actionPending === String(row.id + ":" + item.action) ? "Saving…" : item.label}</Button>)}{config.rowAction === "invoice" && ["posted","partially_paid"].includes(String(row.status)) && Number(row.balance) > 0 ? <div className="grid min-w-[230px] gap-1"><input aria-label="Payment account ID" type="number" min="1" placeholder="Payment account ID" value={financialAccountIds[String(row.id)] ?? ""} onChange={e=>setFinancialAccountIds(v=>({...v,[String(row.id)]:e.target.value}))} className="h-8 rounded-md border bg-background px-2 text-xs"/><input aria-label="Payment amount" type="number" min="0.01" max={String(row.balance)} step="0.01" placeholder={`Amount (balance ${row.balance})`} value={financialAmounts[String(row.id)] ?? ""} onChange={e=>setFinancialAmounts(v=>({...v,[String(row.id)]:e.target.value}))} className="h-8 rounded-md border bg-background px-2 text-xs"/><input aria-label="Payment reference" placeholder="Payment reference" value={financialReferences[String(row.id)] ?? ""} onChange={e=>setFinancialReferences(v=>({...v,[String(row.id)]:e.target.value}))} className="h-8 rounded-md border bg-background px-2 text-xs"/><Button size="sm" disabled={actionPending === String(row.id + ":payment")} onClick={()=>void runInvoicePayment(row)}>{actionPending === String(row.id + ":payment") ? "Saving…" : "Record payment"}</Button></div> : null}{config.rowAction === "credit-refund" && row.status === "posted" ? <div className="grid min-w-[230px] gap-1"><input aria-label="Refund payment account ID" type="number" min="1" placeholder="Cash/bank account ID" value={financialAccountIds[String(row.id)] ?? ""} onChange={e=>setFinancialAccountIds(v=>({...v,[String(row.id)]:e.target.value}))} className="h-8 rounded-md border bg-background px-2 text-xs"/><input aria-label="Refund amount" type="number" min="0.01" max={String(row.total)} step="0.01" placeholder={`Refund amount (max ${row.total})`} value={financialAmounts[String(row.id)] ?? ""} onChange={e=>setFinancialAmounts(v=>({...v,[String(row.id)]:e.target.value}))} className="h-8 rounded-md border bg-background px-2 text-xs"/><input aria-label="Refund reference" placeholder="Refund reference" value={financialReferences[String(row.id)] ?? ""} onChange={e=>setFinancialReferences(v=>({...v,[String(row.id)]:e.target.value}))} className="h-8 rounded-md border bg-background px-2 text-xs"/><Button size="sm" disabled={actionPending === String(row.id + ":refund")} onClick={()=>void runRowAction(row,"refund")}>{actionPending === String(row.id + ":refund") ? "Saving…" : "Post refund"}</Button></div> : null}</div></td>}</tr>)}</tbody></table></div>}
         <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4" /> Data is requested from the selected organization context. Access is enforced by the OneCore API.</p>
       </div>}
     </Section>
