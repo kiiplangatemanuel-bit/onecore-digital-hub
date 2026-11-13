@@ -5,7 +5,7 @@ import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
-import { Field, fieldErrors } from "@/components/site/Field";
+import { Field, fieldErrors, type FieldErrors } from "@/components/site/Field";
 import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { registerSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
@@ -17,7 +17,7 @@ export const Route = createFileRoute("/register")({
 
 function Register() {
   const configured = isApiConfigured();
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<FieldErrors>({});
   const mutation = useMutation({ mutationFn: api.register });
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -54,10 +54,10 @@ function Register() {
               <AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(mutation.error)}
             </div>
           )}
-          <Field id="name" label="Full name" autoComplete="name" error={errors.name} />
-          <Field id="organization" label="Organisation" autoComplete="organization" error={errors.organization} />
-          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors.email} />
-          <Field id="password" label="Password" type="password" autoComplete="new-password" error={errors.password} />
+          <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
+          <Field id="organization" label="Organisation" autoComplete="organization" error={errors["organization"]} />
+          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
+          <Field id="password" label="Password" type="password" autoComplete="new-password" error={errors["password"]} />
           <p className="text-xs text-muted-foreground">At least 10 characters, with letters and numbers.</p>
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
             {mutation.isPending ? "Creating account…" : "Create account"}

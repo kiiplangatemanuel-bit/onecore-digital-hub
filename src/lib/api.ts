@@ -26,7 +26,7 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl(): string | null {
-  const raw = import.meta.env.VITE_ONECORE_API_URL as string | undefined;
+  const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
 }
 
@@ -36,23 +36,23 @@ export function isApiConfigured() {
 
 export async function apiRequest<T>(
   path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  init: { method?: string; body?: unknown; signal?: AbortSignal | undefined } = {},
 ): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
-  const res = await fetch(`${base}/api/v1${path}`, {
-    method: init.method ?? "GET",
-    credentials: "include",
-    headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
-    body: init.body ? JSON.stringify(init.body) : undefined,
-    signal: init.signal,
-  });
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const req: RequestInit = { method: init.method ?? "GET", credentials: "include", headers };
+  if (init.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    req.body = JSON.stringify(init.body);
+  }
+  if (init.signal) req.signal = init.signal;
+  const res = await fetch(`${base}/api/v1${path}`, req);
   const text = await res.text();
   const data = text ? safeJson(text) : null;
   if (!res.ok) {
-    const msg =
-      (data && typeof data === "object" && "message" in data && typeof data.message === "string" && data.message) ||
-      `Request failed (${res.status})`;
+    const raw = data && typeof data === "object" ? (data as { message?: unknown }).message : undefined;
+    const msg = typeof raw === "string" && raw ? raw : `Request failed (${res.status})`;
     throw new ApiError(msg, res.status, data);
   }
   return data as T;

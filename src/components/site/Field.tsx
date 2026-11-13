@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-type Base = { id: string; label: string; error?: string };
+type Base = { id: string; label: string; error?: string | undefined };
 
 export function Field({ id, label, error, ...props }: Base & InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -26,8 +26,10 @@ export function TextareaField({ id, label, error, ...props }: Base & TextareaHTM
 }
 
 /** Turns a zod error into { field: firstMessage }. */
-export function fieldErrors(issues: { path: (string | number)[]; message: string }[]) {
-  const out: Record<string, string> = {};
+export type FieldErrors = Partial<Record<string, string>>;
+
+export function fieldErrors(issues: { path: (string | number)[]; message: string }[]): FieldErrors {
+  const out: FieldErrors = {};
   for (const i of issues) {
     const k = String(i.path[0]);
     if (!out[k]) out[k] = i.message;

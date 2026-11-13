@@ -5,7 +5,7 @@ import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
-import { Field, fieldErrors } from "@/components/site/Field";
+import { Field, fieldErrors, type FieldErrors } from "@/components/site/Field";
 import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
@@ -17,7 +17,7 @@ export const Route = createFileRoute("/login")({
 
 function Login() {
   const configured = isApiConfigured();
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<FieldErrors>({});
   const mutation = useMutation({ mutationFn: api.login });
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -47,8 +47,8 @@ function Login() {
             Signed in. The customer workspace is being connected and will open here in the next release.
           </div>
         )}
-        <Field id="email" label="Work email" type="email" autoComplete="email" error={errors.email} />
-        <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors.password} />
+        <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
+        <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
         <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
           {mutation.isPending ? "Signing in…" : "Log in"}
         </Button>

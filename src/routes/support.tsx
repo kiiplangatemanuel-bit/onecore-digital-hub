@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { ApiPendingNotice, PageHero, Section } from "@/components/site/blocks";
-import { Field, TextareaField, fieldErrors } from "@/components/site/Field";
+import { Field, TextareaField, fieldErrors, type FieldErrors } from "@/components/site/Field";
 import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { supportSchema } from "@/lib/validation";
 import { pageHead, type StaticPath } from "@/lib/site";
@@ -23,11 +23,18 @@ export const Route = createFileRoute("/support")({
   component: Support,
 });
 
+const helpCards: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; cta: string }[] = [
+  { icon: LifeBuoy, t: "Existing customers", b: "Log in to raise tickets and follow their progress.", to: "/login", cta: "Log in" },
+  { icon: Activity, t: "Service availability", b: "Check current platform status before reporting an outage.", to: "/status", cta: "System status" },
+  { icon: Receipt, t: "Pricing questions", b: "See how our engagements are priced.", to: "/pricing", cta: "Pricing" },
+  { icon: ShieldAlert, t: "Security issues", b: "Read how to report a vulnerability responsibly.", to: "/trust", cta: "Trust and security" },
+];
+
 const topics = ["General enquiry", "New project or quote", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
 
 function Support() {
   const configured = isApiConfigured();
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
@@ -48,12 +55,7 @@ function Support() {
       <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Everyone else can reach us here." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
-          {[
-            { icon: LifeBuoy, t: "Existing customers", b: "Log in to raise tickets and follow their progress.", to: "/login", cta: "Log in" },
-            { icon: Activity, t: "Service availability", b: "Check current platform status before reporting an outage.", to: "/status", cta: "System status" },
-            { icon: Receipt, t: "Pricing questions", b: "See how our engagements are priced.", to: "/pricing", cta: "Pricing" },
-            { icon: ShieldAlert, t: "Security issues", b: "Read how to report a vulnerability responsibly.", to: "/trust", cta: "Trust and security" },
-          ].map((c: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; cta: string }) => (
+          {helpCards.map((c) => (
             <div key={c.t} className="flex gap-4 rounded-xl border bg-card p-5">
               <c.icon className="mt-0.5 size-5 shrink-0 text-primary" />
               <div>
@@ -78,18 +80,18 @@ function Support() {
             <form onSubmit={onSubmit} noValidate className="mt-6 space-y-4">
               {!configured && <ApiPendingNotice feature="Support requests" />}
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="name" label="Full name" autoComplete="name" error={errors.name} />
-                <Field id="email" label="Email" type="email" autoComplete="email" error={errors.email} />
+                <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
+                <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="topic">Topic</Label>
                 <Select value={topic} onValueChange={setTopic}>
-                  <SelectTrigger id="topic" className="h-10" aria-invalid={!!errors.topic}><SelectValue placeholder="Choose a topic" /></SelectTrigger>
+                  <SelectTrigger id="topic" className="h-10" aria-invalid={!!errors["topic"]}><SelectValue placeholder="Choose a topic" /></SelectTrigger>
                   <SelectContent>{topics.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
                 </Select>
-                {errors.topic && <p className="text-xs text-destructive">{errors.topic}</p>}
+                {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
               </div>
-              <TextareaField id="message" label="How can we help?" rows={6} error={errors.message} />
+              <TextareaField id="message" label="How can we help?" rows={6} error={errors["message"]} />
               <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                 {mutation.isPending ? "Sending…" : "Send request"}
               </Button>

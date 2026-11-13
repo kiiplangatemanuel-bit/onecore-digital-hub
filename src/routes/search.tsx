@@ -8,7 +8,10 @@ import { Section } from "@/components/site/blocks";
 import { pageHead, searchSite, type StaticPath } from "@/lib/site";
 
 export const Route = createFileRoute("/search")({
-  validateSearch: (s: Record<string, unknown>): { q?: string } => (typeof s.q === "string" && s.q ? { q: s.q.slice(0, 200) } : {}),
+  validateSearch: (s: Record<string, unknown>): { q?: string } => {
+    const q = s["q"];
+    return typeof q === "string" && q ? { q: q.slice(0, 200) } : {};
+  },
   head: () => pageHead({ title: "Search", description: "Search the OneCore website.", path: "/search", noindex: true }),
   component: SearchPage,
 });
