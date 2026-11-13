@@ -1,47 +1,36 @@
-# Customer workspace and restricted administration
+# OneCore customer workspace module coverage
 
-## Customer workspace
+All workspace modules use the authenticated API client and the selected `X-Organization-ID`. Backend membership, role, branch and tenant checks remain authoritative. Empty/error responses are displayed as returned; the frontend does not substitute sample rows.
 
-The authenticated workspace is available at `/app`. Organization selection is stored in tab-scoped session storage and is sent as `X-Organization-ID` on tenant-scoped requests. The API remains responsible for membership, role, branch and tenant authorization.
+## Workspace routes
 
-The module routes are:
+- `/app/billing`: subscription plans/current subscriptions/payment references, invoices, invoice approval/post/cancel/payment, aging.
+- `/app/finance`: chart of accounts, journals, trial balance, statements, cash flow, FX rates/postings/revaluations, bank statements and fiscal periods.
+- `/app/hr`: employees, leave, attendance, payroll rules/runs, payment batches and statutory remittance batches with submit/approve/record-payment actions.
+- `/app/crm`: contacts, leads/stages, activities, quotes/issue/accept/conversion, orders, campaigns and forecast.
+- `/app/inventory`: products, stock, movements, warehouses, transfers, reservations, batches, stocktakes, replenishment, valuation and alerts.
+- `/app/pos`: catalog, current/open/close/review shift, operations, customers, devices, offline sync and conflicts.
+- `/app/procurement`: suppliers, purchase orders/approval/cancellation/goods receipt, requisitions, supplier settlements, delegations and reconciliation.
+- `/app/documents`: folders, private uploads, classification, downloads, shares, revoke, version history and version uploads.
+- `/app/reports`: live audit, financial statements, invoice aging, cash flow, inventory valuation, POS operations, campaign ROI, forecast and supplier performance.
+- `/app/developer`: organization API key issuance, usage and revocation.
+- `/app/customer-admin`: members/roles/branch scopes, invitations, branches and custom domains.
+- `/app/support`: organization support tickets.
 
-| Route | Live API read endpoint |
-|---|---|
-| `/app/crm` | `GET /api/v1/crm/contacts` |
-| `/app/inventory` | `GET /api/v1/inventory/products` |
-| `/app/billing` | `GET /api/v1/accounting/invoices` |
-| `/app/finance` | `GET /api/v1/accounting/accounts` |
-| `/app/hr` | `GET /api/v1/hr/employees` |
-| `/app/procurement` | `GET /api/v1/procurement/orders` |
-| `/app/pos` | `GET /api/v1/pos/shifts/current` |
-| `/app/reports` | `GET /api/v1/operations/audit` |
-| `/app/support` | `GET /api/v1/support/tickets` |
-| `/app/ai` | `GET /api/v1/ai/status`, `/sessions`, `/usage`; `POST /chat`, `/analyze-file`; `DELETE /sessions/{id}` |
+The resource panel shows live API results and exposes request JSON editors for create and workflow actions. The backend validates each payload; placeholders such as record IDs, account IDs, branch IDs and payment references must be replaced with real values from the tenant.
 
-The initial create forms are wired to the existing CRM contact and inventory product POST endpoints. Other modules currently provide live read views; write workflows must be added against each endpoint's exact request schema and maker/checker rules before those actions are enabled. The UI never fills a module with fabricated example records.
+## Platform administration
 
-## Superadmin
+The manually accessed `/superadmin` route is not linked from public navigation and is marked noindex. The backend requires platform-admin authorization. It provides platform overview, organization status, user status, subscription plans, subscriptions, pending payment review, notices and audit records.
 
-The restricted route is `/superadmin`. It is intentionally absent from public navigation and search and is marked noindex. This is only obscurity for the public UI: security is enforced by the backend.
+## Important operational requirements
 
-The current server-side controls used by the page are:
-
-- `GET /api/v1/admin/overview` — requires `root_superadmin` or `platform_admin`.
-- `POST /api/v1/admin/notices` and `POST /api/v1/admin/notices/{id}/publish` — protected platform notice workflow.
-
-The central Superadmin CMS/administration module in the backend currently documents itself as scaffold-only. Therefore this frontend does not claim to provide platform-wide user suspension, tenant lifecycle management, CMS publishing, security policy controls, audit exports, maintenance controls or complete governance workflows. Those capabilities require corresponding backend services, persistence, authorization and audit endpoints before they can safely be exposed.
-
-## Verification and deployment
-
-The frontend CI workflow installs from the committed Bun lockfile, runs ESLint, builds (which regenerates TanStack's file-route tree), and then runs Vitest. The new route test checks the customer module routes and verifies that Superadmin is not exposed in public navigation.
-
-Production deployment remains blocked until:
-1. CI passes.
-2. `VITE_ONECORE_API_URL` is set to the real HTTPS API origin in the hosting environment.
-3. Backend CORS allows the exact production frontend origin.
-4. The production API is tested with an authorized customer tenant and a separate platform administrator account.
-5. Lovable/hosting deployment and post-deploy health checks are verified.
+1. Set `VITE_ONECORE_API_URL` to the actual production HTTPS API origin in the Lovable/hosting environment.
+2. Set backend `CORS_ORIGINS` to the exact preview and production frontend origins.
+3. Run Alembic migrations in the backend repository before deploying the new API.
+4. Document upload requires server-side S3-compatible object storage and ClamAV scanning configuration. Uploads fail closed until both are ready.
+5. Subscription payments are reference submissions requiring manual platform-admin verification. Automatic recurring charges and module-entitlement enforcement are not enabled yet.
+6. Production deployment and real tenant/admin smoke tests remain pending until the API URL, storage/scanner settings and deployment workspace are confirmed.
 
 
 ## OneCore AI
