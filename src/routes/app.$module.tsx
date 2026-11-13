@@ -201,7 +201,7 @@ function rowsFrom(value: unknown): Record<string, unknown>[] {
 
 
 type GuidedValue = Record<string, unknown>;
-const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\\b\\w/g, value => value.toUpperCase());
+const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\b\w/g, value => value.toUpperCase());
 const choiceFields: Record<string,string[]> = {
   movement_type:["receipt","issue","adjustment","transfer"],
   source_type:["sales_order","purchase_order","work_order","manual"],
