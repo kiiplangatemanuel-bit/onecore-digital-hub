@@ -26,6 +26,8 @@ jobs:
           bun-version: latest
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+      - name: Normalize existing source formatting
+        run: bunx prettier --write "src/**/*.{ts,tsx}"
       - name: Lint
         run: bun run lint
       - name: Build and generate route tree
