@@ -199,6 +199,52 @@ function rowsFrom(value: unknown): Record<string, unknown>[] {
   return [];
 }
 
+
+type GuidedValue = Record<string, unknown>;
+const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\\b\\w/g, value => value.toUpperCase());
+const choiceFields: Record<string,string[]> = {
+  movement_type:["receipt","issue","adjustment","transfer"],
+  source_type:["sales_order","purchase_order","work_order","manual"],
+  method:["cash","mpesa","card","bank_transfer","wallet"],
+  decision:["approved","rejected"],
+  status:["draft","submitted","approved","rejected","cancelled","quarantined","released"],
+  currency:["KES","USD","EUR","GBP","TZS","UGX"],
+  position_type:["asset","liability"],
+  unit:["unit","piece","kg","g","litre","metre","box","pack"],
+  reason:["damaged","expired","customer_return","supplier_return","count_variance","other"],
+};
+const numericKey = (key:string) => /(^id$|_id$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary|number$)/i.test(key);
+const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
+function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
+  const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
+  const write = (next:GuidedValue) => onChange(json(next));
+  const scalar = (key:string,current:unknown,update:(v:unknown)=>void) => {
+    const choices=choiceFields[key];
+    if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
+    if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
+    const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : numericKey(key) ? "number" : "text";
+    const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
+    return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
+  };
+  const renderObject = (obj:GuidedValue, update:(next:GuidedValue)=>void, prefix:string) => <div className="grid gap-3 sm:grid-cols-2">{Object.entries(obj).map(([key,current]) => {
+    if(Array.isArray(current)) {
+      const items=current as unknown[];
+      const setItems=(next:unknown[])=>update({...obj,[key]:next});
+      const template=items.find(x=>x && typeof x==="object" && !Array.isArray(x)) as GuidedValue|undefined;
+      return <fieldset key={prefix+key} className="space-y-3 rounded-lg border p-3 sm:col-span-2"><legend className="px-1 text-sm font-semibold">{fieldLabel(key)}</legend>
+        {items.map((item,index)=> <div key={index} className="rounded-md bg-muted/30 p-3">
+          <div className="mb-2 flex items-center justify-between"><span className="text-xs font-medium text-muted-foreground">{fieldLabel(key)} #{index+1}</span><button type="button" onClick={()=>setItems(items.filter((_,i)=>i!==index))} className="text-xs text-destructive underline">Remove</button></div>
+          {item && typeof item==="object" && !Array.isArray(item) ? renderObject(item as GuidedValue,next=>setItems(items.map((x,i)=>i===index?next:x as GuidedValue)),prefix+key+index) : scalar(key,item,next=>setItems(items.map((x,i)=>i===index?next:x)))}
+        </div>)}
+        <Button type="button" size="sm" variant="outline" onClick={()=>setItems([...items,template?Object.fromEntries(Object.entries(template).map(([k,v])=>[k,typeof v==="number"?0:typeof v==="boolean"?false:""])):numericKey(key)?0:""])}><Plus className="mr-1 size-4"/> Add {fieldLabel(key).replace(/s$/,"")}</Button>
+      </fieldset>;
+    }
+    if(current && typeof current==="object") return <fieldset key={prefix+key} className="space-y-3 rounded-lg border p-3 sm:col-span-2"><legend className="px-1 text-sm font-semibold">{fieldLabel(key)}</legend>{renderObject(current as GuidedValue,next=>update({...obj,[key]:next}),prefix+key)}</fieldset>;
+    return <div key={prefix+key}>{scalar(key,current,next=>update({...obj,[key]:next}))}</div>;
+  })}</div>;
+  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction.</p>{renderObject(data,write,"root")}</div>;
+}
+
 function ModulePage() {
   const { module } = Route.useParams();
   const config = modules[module];
@@ -302,14 +348,14 @@ function ModulePage() {
             {current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">POST /api/v1{current.createPath} · The backend validates the request and applies tenant permissions.</p>
-              <form onSubmit={createRecord} className="mt-4 space-y-3"><textarea aria-label="Create payload JSON" spellCheck={false} rows={10} value={payload} onChange={e=>setPayload(e.target.value)} className="w-full rounded-lg border bg-background p-3 font-mono text-xs"/><Button type="submit">Save record</Button></form>
+              <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
             </div>}
             {actions.length>0 && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
                 <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-                {action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={actionPayload} onChange={e=>setActionPayload(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
+                {action?.body!==undefined && <div className="rounded-lg border p-3"><p className="mb-3 text-sm font-medium">Workflow details</p><GuidedPayloadForm value={actionPayload} onChange={setActionPayload}/></div>}
                 <Button type="submit">Run workflow action</Button>
               </form>
             </div>}
