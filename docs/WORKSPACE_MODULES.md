@@ -84,3 +84,24 @@ Developer API credentials remain in `/app/developer`; customer membership, invit
 4. Add audit trails for clinical record access and amendment, prescription validation/dispensing, laboratory result release, member KYC, SACCO transactions/loan approvals, rent/payment allocations, guest folio adjustments and platform administration.
 5. Verify financial posting, idempotency, concurrency, approvals, reversals, data retention and privacy requirements using isolated seeded tenants and provider sandboxes before production use.
 6. No production integration or operational certification is claimed by this frontend PR. Live API smoke tests require the deployed backend origin and dedicated test credentials.
+
+
+## Finance and payroll API integration
+
+The Finance and HR & Payroll modules use the authenticated `apiRequest` client, which attaches the bearer token and selected `X-Organization-ID` header and disables cached API responses. The client now accepts both relative API paths and backend routes that explicitly include `/api/v1`, preventing accidental double-prefix requests for the FX and statutory-remittance router.
+
+Finance frontend workflows:
+- Journal creation and posting through `POST /accounting/journals`; the backend validates balanced journal lines and posts the journal atomically.
+- Financial statements, trial balance, cash flow and bank statement import/matching/reconciliation through accounting endpoints.
+- Budget creation uses the active open fiscal-period ID and repeatable budget lines (account, optional branch and amount); approval is a separate action and performance is loaded by budget ID.
+- FX rate entry, foreign-currency posting, period-end revaluation and realized settlement use the explicitly versioned `/api/v1/accounting/fx/*` backend routes. The FX rate convention is foreign-currency units per one unit of the organization's base currency. For KES base and USD 1 = KES 130, enter approximately 0.0076923077 USD per KES; do not enter 130.
+
+Payroll frontend workflows:
+- Payroll rule sets require current official KRA, NSSF and SHA source evidence and independent approval before a payroll run can be calculated.
+- Payroll preparation creates a calculation snapshot for a complete calendar month and selected employee IDs; submit and approval are separate steps with maker/checker controls.
+- Payslips load from `GET /payroll/runs/{id}/payslips` and can be printed or saved as PDF from the browser using the returned employee payslip records.
+- Payroll accounting mappings are loaded and saved through `GET/PUT /payroll/accounting-mapping`; approved payroll is posted to accounting using the dedicated workflow.
+- Payment batches are submitted, independently approved and settled only with externally confirmed per-run payment references. Bank statement imports use structured transaction lines; exact matches are reconciled automatically and ambiguous exceptions require an audited manual resolution using the statement line ID.
+- Statutory batches are created from approved payroll runs and use explicitly versioned `/api/v1/payroll/statutory-batches` routes. The return endpoint exports the calculation schedule; it does not file with KRA/NSSF/SHA or execute provider payments.
+
+These screens invoke live API requests and display API errors rather than substituting sample data. The frontend changes do not establish that a deployed API is reachable or that a production tenant has been tested. Run the backend integration suite and isolated-tenant acceptance checks before enabling production payroll or finance operations. Do not use example IDs, dates, rates, or idempotency keys as live transaction data.
