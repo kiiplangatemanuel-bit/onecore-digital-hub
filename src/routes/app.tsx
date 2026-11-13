@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -33,6 +33,7 @@ const workspaceModules = [
   { slug:"documents", title:"Files & Documents", description:"Private files, folders, versions and expiring shares.", icon:FolderOpen },
   { slug:"developer", title:"Developer API Keys", description:"Issue, inspect and revoke organization API credentials.", icon:KeyRound },
   { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
+  { slug:"platform-admin", title:"OneCore Platform Administration", description:"Restricted customer, user, subscription, plan and platform audit controls.", icon:ShieldCheck },
   { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
   { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
