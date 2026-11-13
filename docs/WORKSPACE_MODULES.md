@@ -42,7 +42,12 @@ The module routes are:
 | `/app/lab-critical-alerts` | `GET /api/v1/lab/critical-alerts` |
 | `/app/sacco-loan-products` | `GET /api/v1/sacco/loan-products` |
 | `/app/sacco-loan-applications` | `GET /api/v1/sacco/loan-applications` |
-| `/app/developer-api-keys` | `GET /api/v1/developer/api-keys?organization_id={activeOrganizationId}`; `POST /api/v1/developer/api-keys`; `POST /api/v1/developer/api-keys/{id}/revoke` |\n| `/app/subscription-plans` | `GET` and `POST /api/v1/platform/programme/subscriptions/subscription_plan`; lifecycle `POST /{id}/transition` |\n| `/app/subscriptions` | `GET` and `POST /api/v1/platform/programme/subscriptions/subscription`; lifecycle `POST /{id}/transition` (requires backend trial-state fix PR #139) |\n| `/app/customer-invitations` | `GET`, `POST /api/v1/invitations`; `DELETE /api/v1/invitations/{id}` |
+| `/app/developer-api-keys` | `GET /api/v1/developer/api-keys?organization_id={activeOrganizationId}`; `POST /api/v1/developer/api-keys`; `POST /api/v1/developer/api-keys/{id}/revoke` |
+| `/app/subscriptions` | GET /api/v1/subscription-plans, /subscriptions/current, /subscriptions/payments; POST /subscriptions, /subscriptions/{id}/payments, /subscriptions/{id}/cancel |
+| `/app/files` | GET /api/v1/files, /files/{id}/versions, /files/shares; POST /files/folders, /files/upload, /files/{id}/versions, /files/{id}/shares; GET /files/{id}/download; DELETE /files/{id}; POST /files/shares/{id}/revoke |
+| `/app/customer-members` | GET /api/v1/members; PATCH /api/v1/members/{membership_id} |
+| `/app/pos-sales` | GET /api/v1/pos/sales |
+| `/app/procurement-supplier-statements` | GET /api/v1/procurement/supplier-statements |\n| `/app/subscription-plans` | `GET` and `POST /api/v1/platform/programme/subscriptions/subscription_plan`; lifecycle `POST /{id}/transition` |\n| `/app/subscriptions` | `GET` and `POST /api/v1/platform/programme/subscriptions/subscription`; lifecycle `POST /{id}/transition` (requires backend trial-state fix PR #139) |\n| `/app/customer-invitations` | `GET`, `POST /api/v1/invitations`; `DELETE /api/v1/invitations/{id}` |
 | `/app/crm-leads` | `GET /api/v1/crm/leads` |
 | `/app/crm-activities` | `GET /api/v1/crm/activities` |
 | `/app/crm-campaigns` | `GET /api/v1/crm/templates` |
@@ -64,14 +69,9 @@ Create forms are connected to CRM contacts, inventory products, subscription pla
 
 ## Superadmin
 
-The restricted route is `/superadmin`. It is intentionally absent from public navigation and search and is marked noindex. This is only obscurity for the public UI: security is enforced by the backend.
+The restricted route is `/superadmin`. It is intentionally absent from public navigation and search and is marked noindex. Security is enforced by the backend, not by URL secrecy.
 
-The current server-side controls used by the page are:
-
-- `GET /api/v1/admin/overview` — requires `root_superadmin` or `platform_admin`.
-- `POST /api/v1/admin/notices` and `POST /api/v1/admin/notices/{id}/publish` — protected platform notice workflow.
-
-The central Superadmin CMS/administration module in the backend currently documents itself as scaffold-only. Therefore this frontend does not claim to provide platform-wide user suspension, tenant lifecycle management, CMS publishing, security policy controls, audit exports, maintenance controls or complete governance workflows. Those capabilities require corresponding backend services, persistence, authorization and audit endpoints before they can safely be exposed.
+The expanded page consumes the protected `/api/v1/admin/platform/*` APIs for overview, organization/user listing and status changes, subscription plans, subscription payment verification, subscriptions and platform audit. Notice creation/publication remains on `/api/v1/admin/notices`. Every action requires platform-admin authorization and backend audit logging. Full CMS, maintenance, release management and emergency rollback remain separate scope.
 
 ## Verification and deployment
 
