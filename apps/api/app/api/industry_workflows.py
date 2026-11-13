@@ -104,9 +104,11 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
     branch_id = data.pop("branch_id", None)
     if branch_id is not None and not can_access_branch(membership, str(branch_id)):
         raise HTTPException(404, "Branch not found")
-    data.setdefault("status", "draft")
-    if not isinstance(data["status"], str) or len(data["status"]) > 40:
-        raise HTTPException(422, "Invalid initial status")
+    initial_status = "queued" if kind == "kitchen_tickets" else "draft"
+    supplied_status = data.get("status")
+    if supplied_status not in (None, initial_status):
+        raise HTTPException(422, "New operational records must begin in their initial lifecycle state")
+    data["status"] = initial_status
     row = Record(organization_id=membership.organization_id, module_key="industry_operations",
                  record_type=f"{domain}.{kind}", data=data, branch_id=str(branch_id) if branch_id else None,
                  created_by=user.id)
