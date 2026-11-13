@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck } from "lucide-react";
+import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -9,7 +9,7 @@ import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type ModuleConfig = { title: string; description: string; endpoint: string; columns: string[]; create?: "contact" | "product" };
+type ModuleConfig = { title: string; description: string; endpoint: string; columns: string[]; create?: "contact" | "product"; rowAction?: "lead-stage" | "activity-complete" };
 const modules: Record<string, ModuleConfig> = {
   crm: { title: "CRM & Sales", description: "Live contacts, leads, quotes, orders and sales pipeline records.", endpoint: "/crm/contacts", columns: ["id","full_name","email","phone","company"], create: "contact" },
   inventory: { title: "Inventory", description: "Live product catalogue and stock ledger data.", endpoint: "/inventory/products", columns: ["id","sku","name","unit","sale_price","cost_price","tax_rate"], create: "product" },
@@ -20,8 +20,8 @@ const modules: Record<string, ModuleConfig> = {
   pos: { title: "Point of Sale", description: "Current POS shift and product catalogue from the live service.", endpoint: "/pos/shifts/current", columns: ["id","status","opened_at","cashier_id","branch_id"] },
   reports: { title: "Reports & Audit", description: "Tenant-scoped audit history for your selected organization.", endpoint: "/operations/audit?limit=100", columns: ["id","action","resource_type","resource_id","detail","created_at"] },
   support: { title: "Support", description: "Support requests associated with your account.", endpoint: "/support/tickets", columns: ["ticket_number","subject","status","priority","created_at","updated_at"] },
-  "crm-leads": { title: "CRM Leads", description: "Sales opportunities and current pipeline stages.", endpoint: "/crm/leads", columns: ["id","title","stage","estimated_value","currency","assigned_to","next_step","expected_close_date"] },
-  "crm-activities": { title: "CRM Activities", description: "Customer and lead follow-ups from the CRM activity ledger.", endpoint: "/crm/activities", columns: ["id","activity_type","subject","contact_id","lead_id","due_at","completed_at"] },
+  "crm-leads": { title: "CRM Leads", description: "Sales opportunities and current pipeline stages.", endpoint: "/crm/leads", columns: ["id","title","stage","estimated_value","currency","assigned_to","next_step","expected_close_date"], rowAction: "lead-stage" },
+  "crm-activities": { title: "CRM Activities", description: "Customer and lead follow-ups from the CRM activity ledger.", endpoint: "/crm/activities", columns: ["id","activity_type","subject","contact_id","lead_id","due_at","completed_at"], rowAction: "activity-complete" },
   "crm-campaigns": { title: "Campaign Workspace", description: "Communication templates from the CRM automation service.", endpoint: "/crm/templates", columns: ["id","name","channel","subject","status","created_at"] },
   "finance-fx": { title: "Foreign Exchange", description: "Configured FX rates from finance operations.", endpoint: "/accounting/fx/rates", columns: ["id","base_currency","quote_currency","rate","effective_at","source"] },
   "hr-leave": { title: "Leave Management", description: "Employee leave requests and approval states.", endpoint: "/hr/leave-requests", columns: ["id","employee_id","leave_type","start_date","end_date","status","reason"] },
@@ -54,6 +54,8 @@ function ModulePage() {
   const [company, setCompany] = useState("");
   const [sku, setSku] = useState("");
   const [price, setPrice] = useState("");
+  const [selectedStages, setSelectedStages] = useState<Record<string, string>>({});
+  const [actionPending, setActionPending] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["workspace-module", module],
     queryFn: () => apiRequest<unknown>(config.endpoint),
@@ -67,6 +69,30 @@ function ModulePage() {
     if (value && typeof value === "object") return [value as Record<string, unknown>];
     return [];
   }, [query.data]);
+
+  async function runRowAction(row: Record<string, unknown>) {
+    if (!config?.rowAction || row.id == null) return;
+    const id = String(row.id);
+    setActionPending(id);
+    try {
+      if (config.rowAction === "lead-stage") {
+        const stage = selectedStages[id] ?? String(row.stage ?? "new");
+        const nextStep = String(row.next_step ?? "");
+        await apiRequest(`/crm/leads/${encodeURIComponent(id)}/stage`, {
+          method: "PATCH",
+          body: { stage, next_step: nextStep },
+        });
+      } else {
+        await apiRequest(`/crm/activities/${encodeURIComponent(id)}/complete`, { method: "POST" });
+      }
+      toast.success(config.rowAction === "lead-stage" ? "Lead stage updated" : "Activity marked complete");
+      await qc.invalidateQueries({ queryKey: ["workspace-module", module] });
+    } catch (error) {
+      toast.error(describeApiError(error));
+    } finally {
+      setActionPending(null);
+    }
+  }
 
   async function createRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -111,7 +137,7 @@ function ModulePage() {
         {query.isPending ? <div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading records from OneCore…</div> :
          query.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><p className="font-semibold">The API did not return this module.</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p></div> :
          rows.length === 0 ? <EmptyNotice title="No records yet" body="The connected OneCore API returned no records for this organization. New records will appear here after they are created." /> :
-         <div className="overflow-x-auto rounded-xl border bg-card"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{config.columns.map(col=><th key={col} className="px-4 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{config.columns.map(col=><td key={col} className="max-w-[280px] truncate px-4 py-3">{row[col] == null ? "—" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}</tr>)}</tbody></table></div>}
+         <div className="overflow-x-auto rounded-xl border bg-card"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{config.columns.map(col=><th key={col} className="px-4 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}{config.rowAction && <th className="px-4 py-3 font-semibold">Workflow</th>}</tr></thead><tbody>{rows.map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{config.columns.map(col=><td key={col} className="max-w-[280px] truncate px-4 py-3">{row[col] == null ? "—" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}{config.rowAction && <td className="px-4 py-3"><div className="flex items-center gap-2">{config.rowAction === "lead-stage" ? <select aria-label={`Stage for lead ${row.id}`} className="h-9 rounded-md border bg-background px-2" value={selectedStages[String(row.id)] ?? String(row.stage ?? "new")} onChange={e=>setSelectedStages(current=>({...current,[String(row.id)]:e.target.value}))}><option value="new">New</option><option value="qualified">Qualified</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="won">Won</option><option value="lost">Lost</option></select> : null}<Button size="sm" variant="outline" disabled={actionPending === String(row.id) || (config.rowAction === "activity-complete" && !!row.completed_at)} onClick={()=>void runRowAction(row)}>{actionPending === String(row.id) ? "Saving…" : config.rowAction === "lead-stage" ? "Update stage" : <><CheckCircle2 className="mr-1 size-4" /> Complete</>}</Button></div></td>}</tr>)}</tbody></table></div>}
         <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4" /> Data is requested from the selected organization context. Access is enforced by the OneCore API.</p>
       </div>}
     </Section>
