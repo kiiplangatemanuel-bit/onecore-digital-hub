@@ -175,7 +175,8 @@ const modules: Record<string, ModuleConfig> = {
     {id:"keys",label:"API Keys",endpoint:(org)=>`/developer/api-keys?organization_id=${encodeURIComponent(org)}`,createPath:"/developer/api-keys",payload:json({organization_id:Number(getActiveOrganizationId()),name:"Integration key",environment:"sandbox",scopes:["organization:read"],expires_in_days:90}),actions:[
       {label:"Revoke API key",path:"/developer/api-keys/{id}/revoke"},{label:"View usage",method:"GET",path:"/developer/api-keys/{id}/usage"}
     ]},
-    resource("webhooks","Developer Webhooks","/developer/webhooks?organization_id="+encodeURIComponent(getActiveOrganizationId()||"0"),"",{},[
+    {id:"webhooks",label:"Developer Webhooks",endpoint:(org)=>"/developer/webhooks?organization_id="+encodeURIComponent(org),createPath:"/portals/developers/records/webhook",payload:json({organization_id:Number(getActiveOrganizationId()),visibility:"organization",payload:{name:"ERP event receiver",endpoint_url:"https://api.example.com/webhooks/onecore",events:["organization.updated"]}}),actions:[
+      {label:"Activate webhook and issue signing secret",path:"/developer/webhooks/{id}/activate"},
       {label:"Rotate signing secret",path:"/developer/webhooks/{id}/rotate-secret"},
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
@@ -237,7 +238,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("batches","Medicine Batches & Expiry","/pharmacy/batches","",{},[{label:"Quarantine batch",path:"/pharmacy/batches/{id}/quarantine"},{label:"Recall batch",path:"/pharmacy/batches/{id}/recall",body:json({reason:"Supplier recall"})}]),
     resource("stock","Pharmacy Stock","/pharmacy/reports/stock"),
     resource("purchases","Pharmacy Replenishment","/pharmacy/replenishment","/pharmacy/replenishment",{medicine_id:1,quantity:100,reason:"Reorder threshold reached"},[{label:"Convert replenishment to purchase workflow",path:"/pharmacy/replenishment/{id}/convert"}]),
-    resource("dispensing","Dispensing & Traceability","/pharmacy/traceability"),
+    resource("dispensing","Dispensing & Traceability","/pharmacy-lab/traceability"),
     resource("alerts","Expiry & Reorder Stock Report","/pharmacy/reports/stock")
   ]},
   laboratory: { title:"Laboratory Management", description:"Test catalogue, orders, specimen collection, accessioning, quality control, result validation and report release.", resources:[
