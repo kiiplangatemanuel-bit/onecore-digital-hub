@@ -1,0 +1,135 @@
+name: OneCore Backend CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "apps/web/src/test/api-live.integration.test.ts"
+      - ".github/workflows/backend-ci.yml"
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - "apps/api/**"
+      - "apps/web/src/test/api-live.integration.test.ts"
+      - ".github/workflows/backend-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onecore-backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: onecore_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d onecore_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      PYTHONPATH: ${{ github.workspace }}/apps/api
+      SUPABASE_DB_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
+      ONECORE_CI_RLS_ROLE: onecore_ci_runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Run the production least-privilege role provisioning script
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import psycopg
+
+          script = Path("scripts/provision_runtime_roles.sql").read_text(encoding="utf-8")
+          with psycopg.connect("host=localhost port=5432 dbname=onecore_test user=postgres") as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute(script, prepare=False)
+          PY
+      - name: Apply all Alembic migration heads to clean PostgreSQL
+        run: alembic upgrade heads
+      - name: Provision isolated NOBYPASSRLS test role and narrowly scoped grants
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, text
+
+          engine = create_engine(os.environ["SUPABASE_DB_URL"], isolation_level="AUTOCOMMIT")
+          try:
+              with engine.connect() as connection:
+                  connection.execute(text(
+                      "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER "
+                      "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+                  ))
+                  connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
+                  connection.execute(text(
+                      "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
+                      "public.memberships, public.records, public.audit_events, public.sacco_members, "
+                      "public.sacco_financial_transactions, public.sacco_ledger_entries, "
+                      "public.sacco_loan_products, public.sacco_loan_applications, "
+                      "public.sacco_loan_guarantors, public.sacco_loan_collateral, "
+                      "public.sacco_loan_installments, public.sacco_loan_disbursements, "
+                      "public.sacco_loan_repayments, public.sacco_loan_repayment_allocations, "
+                      "public.sacco_loan_repayment_journal_lines TO onecore_ci_runtime"
+                  ))
+                  connection.execute(text(
+                      "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO onecore_ci_runtime"
+                  ))
+                  connection.execute(text(
+                      "GRANT SELECT, INSERT ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
+                  ))
+                  connection.execute(text(
+                      "GRANT UPDATE (status, last_error, updated_at) "
+                      "ON TABLE public.identity_email_deliveries TO onecore_ci_runtime"
+                  ))
+                  connection.execute(text(
+                      "GRANT EXECUTE ON FUNCTION public.onecore_is_org_admin(integer), "
+                      "public.onecore_is_platform_admin(), "
+                      "public.onecore_is_org_owner(integer) TO onecore_ci_runtime"
+                  ))
+          finally:
+              engine.dispose()
+          PY
+      - name: Run backend API, migration, and tenant-isolation tests
+        run: python -m pytest -q
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Start the migrated FastAPI service
+        run: |
+          nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/onecore-api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/ready > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/onecore-api.log
+          exit 1
+      - name: Install frontend client dependencies
+        working-directory: apps/web
+        run: bun install --frozen-lockfile
+      - name: Verify frontend API client against the live backend
+        working-directory: apps/web
+        env:
+          VITE_ONECORE_API_URL: http://127.0.0.1:8000
+        run: bunx vitest run src/test/api-live.integration.test.ts

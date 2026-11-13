@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: onecore-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    healthCheckPath: /ready
+    buildFilter:
+      paths:
+        - apps/api/**
+        - render.yaml
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ALEMBIC_DATABASE_URL
+        sync: false
+      - key: ONECORE_DATABASE_RUNTIME_ROLE
+        value: onecore_api
+      - key: CORS_ORIGINS
+        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
+      - key: TRUSTED_HOSTS
+        value: "*.onrender.com"
+      - key: FORCE_HTTPS
+        value: "true"

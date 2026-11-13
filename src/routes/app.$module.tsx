@@ -265,7 +265,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("quality","Quality Inspections","/industry/quality-inspections","/industry/quality-inspections",{reference:"QC-001",subject_type:"work_order",subject_id:1,inspected_at:"2026-11-14T10:00:00+03:00",checklist:[{criterion:"Specification",result:"pass",notes:""}]},[{label:"Approve inspection",path:"/industry/quality-inspections/{id}/approve"}]),
     resource("field-activity","Field Activities","/industry/field-activities","/industry/field-activities",{activity_type:"site_visit",customer_id:1,site_id:1,assigned_to:1,scheduled_at:"2026-11-20T09:00:00+03:00",notes:""}),
     resource("operations","Operations Dashboard","/industry/operations")
-  ]}
+  ]},
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]}
@@ -418,7 +418,7 @@ function ModulePage() {
     const printWindow = window.open("","_blank");
     if (!printWindow) { toast.error("Allow pop-ups to print payslips"); return; }
     printWindow.opener = null;
-    printWindow.document.write(`<!doctype html><html><head><title>OneCore Payslips</title><style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}article{page-break-after:always;break-after:page;margin:0 0 28px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border:1px solid #ccc}th{width:42%;background:#f5f5f5}pre{white-space:pre-wrap;font-size:10px}@media print{button{display:none}}</style></head><body><h1>OneCore Payroll Payslips</h1><p>Generated from the authenticated payroll API response.</p>${sections}<script>window.onload=()=>window.print()<\/script></body></html>`);
+    printWindow.document.write(`<!doctype html><html><head><title>OneCore Payslips</title><style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}article{page-break-after:always;break-after:page;margin:0 0 28px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border:1px solid #ccc}th{width:42%;background:#f5f5f5}pre{white-space:pre-wrap;font-size:10px}@media print{button{display:none}}</style></head><body><h1>OneCore Payroll Payslips</h1><p>Generated from the authenticated payroll API response.</p>${sections}<script>window.onload=()=>window.print()</script></body></html>`);
     printWindow.document.close();
   }
 
