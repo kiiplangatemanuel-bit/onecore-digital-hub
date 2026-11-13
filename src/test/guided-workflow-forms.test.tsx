@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiRequest, setActiveOrganizationId } from "@/lib/api";
 import { GuidedPayloadForm } from "@/routes/app.$module";
 
 function Harness({ initial }: { initial: string }) {
@@ -26,5 +27,40 @@ describe("guided multi-line workflow forms", () => {
     expect(screen.getByLabelText("100")).toHaveValue(2);
     expect(screen.getByLabelText("500")).toHaveValue(1);
     expect(screen.getByLabelText("Closing Cash")).toHaveValue(700);
+  });
+});
+
+
+describe("OneCore API path routing", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it("does not double-prefix explicitly versioned finance API routes", async () => {
+    vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
+    setActiveOrganizationId("42");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiRequest("/api/v1/accounting/fx/rates");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.onecore.test/api/v1/accounting/fx/rates",
+      expect.objectContaining({ headers: expect.objectContaining({ "X-Organization-ID": "42" }) }),
+    );
+    setActiveOrganizationId(null);
+  });
+
+  it("continues to prefix relative module routes exactly once", async () => {
+    vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiRequest("/payroll/runs");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.onecore.test/api/v1/payroll/runs",
+      expect.anything(),
+    );
   });
 });

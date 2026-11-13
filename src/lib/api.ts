@@ -51,7 +51,8 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   if (organizationId) headers["X-Organization-ID"] = organizationId;
   const req: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
   if (init.body !== undefined) { headers["Content-Type"] = "application/json"; req.body = JSON.stringify(init.body); }
-  return parseResponse<T>(await fetch(`${base}/api/v1${path}`, req));
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
 export async function apiUpload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
