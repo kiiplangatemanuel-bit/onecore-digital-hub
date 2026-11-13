@@ -31,6 +31,8 @@ use the editor.
 
 ## Project rules (OneCore)
 
+- The root frontend remains the Lovable editing source for compatibility. The `sync-lovable-frontend` workflow mirrors its `src/`, `public/` and build configuration into `apps/web/` for Vercel. Edit the root frontend; do not hand-edit the mirrored copy.
+
 - Public links (header, footer, search) come only from `src/lib/site.ts`; keep route definitions centralized there so every surface stays consistent.
 - Private areas (customer workspace, administration) are never added to `site.ts`, robots.txt, or any public component — `src/test/site-navigation.test.ts` guards this.
 - All backend calls go through `src/lib/api.ts` against the existing OneCore API (`VITE_ONECORE_API_URL` + `/api/v1`); when not configured, UI must show a "not connected" state, never mock data.

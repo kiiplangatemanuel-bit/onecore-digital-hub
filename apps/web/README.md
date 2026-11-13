@@ -1,6 +1,8 @@
 # OneCore Digital Hub — Web
 
-This is the OneCore Lovable-compatible TanStack Start frontend, deployed by Vercel from the `apps/web` project root.
+Vercel deploys this TanStack Start frontend from the `apps/web` project root.
+
+**Lovable compatibility:** the root frontend remains the editing source for the connected Lovable project. The GitHub Actions `sync-lovable-frontend` workflow mirrors `src/`, `public/`, and the frontend build configuration into this directory. Make frontend changes in the root Lovable project so both copies remain aligned.
 
 ## Local development
 
