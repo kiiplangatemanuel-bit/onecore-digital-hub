@@ -16,6 +16,14 @@ export function isApiConfigured() { return getApiBaseUrl() !== null; }
 export function getAccessToken(): string | null {
   return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_access_token");
 }
+export function getActiveOrganizationId(): string | null {
+  return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_organization_id");
+}
+export function setActiveOrganizationId(value: string | null) {
+  if (typeof window === "undefined") return;
+  if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
+  else window.sessionStorage.removeItem("onecore_active_organization_id");
+}
 export function clearAccessToken() {
   if (typeof window !== "undefined") window.sessionStorage.removeItem("onecore_access_token");
 }
@@ -39,6 +47,8 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   const headers: Record<string,string> = { Accept: "application/json" };
   const token = getAccessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
   const req: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
   if (init.body !== undefined) { headers["Content-Type"] = "application/json"; req.body = JSON.stringify(init.body); }
   return parseResponse<T>(await fetch(`${base}/api/v1${path}`, req));
@@ -100,5 +110,5 @@ export const api = {
   }}),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
-  logout: () => clearAccessToken(),
+  logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };
