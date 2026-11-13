@@ -1,4 +1,4 @@
-name: OneCore Digital Hub CI
+name: OneCore Digital Hub Frontend CI
 
 on:
   pull_request:
@@ -16,18 +16,19 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Install dependencies
+      - name: Install frontend dependencies
         run: bun install --frozen-lockfile
-      - name: Normalize existing source formatting
-        run: bunx prettier --write "src/**/*.{ts,tsx}"
       - name: Lint
         run: bun run lint
       - name: Build and generate route tree
         run: bun run build
-      - name: Run tests
+      - name: Run frontend tests
         run: bun run test

@@ -1,0 +1,76 @@
+name: OneCore Backend CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - ".github/workflows/backend-ci.yml"
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - "apps/api/**"
+      - ".github/workflows/backend-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onecore-backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: onecore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d onecore_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      APP_ENV: development
+      DEBUG: "false"
+      SECRET_KEY: ci-only-not-a-production-secret
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/onecore_test
+      ALEMBIC_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/onecore_test
+      CORS_ORIGINS: https://onecore.co.ke,https://www.onecore.co.ke
+      ONECORE_CI_RLS_ROLE: onecore_ci_runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Apply all Alembic migration heads to clean PostgreSQL
+        run: alembic upgrade heads
+      - name: Provision isolated NOBYPASSRLS test role
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+              with conn.cursor() as cur:
+                  cur.execute("CREATE ROLE onecore_ci_runtime NOLOGIN NOBYPASSRLS")
+                  cur.execute("GRANT onecore_ci_runtime TO postgres")
+                  cur.execute("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime")
+                  cur.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO onecore_ci_runtime")
+                  cur.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO onecore_ci_runtime")
+                  cur.execute("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO onecore_ci_runtime")
+          PY
+      - name: Run backend API and tenant-isolation tests
+        run: python -m pytest -q

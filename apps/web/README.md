@@ -1,5 +1,21 @@
-# Web application boundary
+# OneCore Digital Hub — Web
 
-The existing OneCore Digital Hub frontend is intentionally kept at the repository root because Lovable and the current Vite/TanStack build are configured there.
+This is the OneCore Lovable-compatible TanStack Start frontend, deployed by Vercel from the `apps/web` project root.
 
-This directory documents the logical target location only. Do not move `src/`, `public/`, `package.json`, lockfiles, Vite configuration or generated route files here until Lovable and Vercel are deliberately reconfigured and verified. The deployed frontend and its design remain unchanged during this structural phase.
+## Local development
+
+```bash
+bun install --frozen-lockfile
+cp .env.example .env.local
+bun run dev
+```
+
+Set `VITE_ONECORE_API_URL` to the public origin of the OneCore FastAPI service. All authenticated data access is routed through `src/lib/api.ts`; browser clients must never receive database credentials or service-role keys.
+
+## Build and verification
+
+```bash
+bun run lint
+bun run test
+bun run build
+```
