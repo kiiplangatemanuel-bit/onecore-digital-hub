@@ -61,8 +61,8 @@ function PayrollOperations(){
  function printPayslips(){window.print();}
  function downloadPayslipsCsv(){
   const rows=[["Employee number","Employee name","Currency","Gross pay","PAYE","NSSF employee","SHIF employee","Housing levy employee","Pension employee","Total deductions","Net pay"],...payslips.map(x=>[x.employee_number,x.employee_name,x.currency,x.gross_pay,x.paye,x.nssf_employee,x.shif_employee,x.housing_levy_employee,x.pension_employee,x.total_deductions,x.net_pay])];
-  const csv=rows.map(row=>row.map(value=>\x27"\x27+String(value??"").replaceAll(\x27"\x27,\x27""\x27)+\x27"\x27).join(",")).join("\\r\\n");
-  const url=URL.createObjectURL(new Blob(["\\uFEFF",csv],{type:"text/csv;charset=utf-8"}));
+  const quote=String.fromCharCode(34);const csv=rows.map(row=>row.map(value=>quote+String(value??"").replaceAll(quote,quote+quote)+quote).join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob([String.fromCharCode(65279),csv],{type:"text/csv;charset=utf-8"}));
   const link=document.createElement("a");link.href=url;link.download="onecore-payslips-run-"+payslipRunId+".csv";link.click();URL.revokeObjectURL(url);
  } async function act(path:string,message:string){await run(()=>apiRequest(path,{method:"POST",body:{}}),message);}
  if(!token)return <SiteLayout><Section><EmptyNotice title="Sign in required" body="Payroll contains confidential employee and salary data and requires an authorized organization role." action={<Link to="/login" className="text-primary underline">Sign in</Link>}/></Section></SiteLayout>;
