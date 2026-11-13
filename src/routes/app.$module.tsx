@@ -23,11 +23,11 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Post invoice",path:"/accounting/invoices/{id}/post"},
       {label:"Cancel invoice",path:"/accounting/invoices/{id}/cancel"},
       {label:"Record payment",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",idempotency_key:"replace-with-unique-key"})},
-      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})}
+      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})}
     ]),
     resource("aging","Receivables & Payables Aging","/accounting/aging"),
     resource("plans","Available Subscription Plans","/subscription-plans"),
-    resource("subscription","Current & Previous Subscriptions","/subscriptions/current","/subscriptions",{plan_id:1,auto_renew:false}),
+    resource("subscription","Current & Previous Subscriptions","/subscriptions/current","/subscriptions",{plan_id:1,auto_renew:false},[{label:"Cancel subscription",path:"/subscriptions/{id}/cancel"}]),
     resource("subscription-payments","Subscription Payment Records","/subscriptions/payments","",{},[
       {label:"Submit payment reference",path:"/subscriptions/{id}/payments",body:json({method:"mpesa",external_reference:"REPLACE-MPESA-RECEIPT",idempotency_key:"replace-with-unique-key"})}
     ])
@@ -48,7 +48,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
     resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[{label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},{label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}]),
-    resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",review_note:"Approved"})}]),
+    resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
@@ -82,7 +82,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("forecast","Sales Forecast","/crm/forecast")
   ]},
   inventory: { title:"Inventory Management", description:"Manage products, stock movements, warehouses, transfers, reservations, stocktakes and replenishment.", resources:[
-    resource("products","Products","/inventory/products","/inventory/products",{sku:"SKU-001",name:"Product",description:"",unit:"unit",sale_price:"100",cost_price:"70",tax_rate:"0"},[{label:"Update cost price",method:"PATCH",path:"/inventory/products/{id}/cost-price",body:json({cost_price:"70.00",reason:"Supplier invoice update"})},{label:"Update tax rate",method:"PATCH",path:"/inventory/products/{id}/tax-rate",body:json({tax_rate:"16.0000"})}]),
+    resource("products","Products","/inventory/products","/inventory/products",{sku:"SKU-001",name:"Product",description:"",unit:"unit",sale_price:"100",cost_price:"70",tax_rate:"0"},[{label:"Update cost price",method:"PATCH",path:"/inventory/products/{id}/cost-price",body:json({cost_price:"70.00"})},{label:"Update tax rate",method:"PATCH",path:"/inventory/products/{id}/tax-rate",body:json({tax_rate:"16.0000"})}]),
     resource("stock","Stock Balances","/inventory/stock","",{},[{label:"Set reorder rule",method:"PUT",path:"/inventory/reorder-rules",body:json({warehouse_id:1,product_id:1,minimum_quantity:"5",maximum_quantity:"50",lead_time_days:7})}]),
     resource("movements","Stock Movements","/inventory/movements","/inventory/movements",{product_id:1,movement_type:"adjustment",quantity_delta:"1",reference:"ADJ-001",idempotency_key:"stock-movement-001"}),
     resource("warehouses","Warehouses","/inventory/warehouses","/inventory/warehouses",{branch_id:"REPLACE-WITH-BRANCH-ID",code:"MAIN",name:"Main Warehouse"}),
@@ -113,8 +113,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
     resource("sales","Sales Transactions","/pos/shifts/current","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Verify payment settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"MPESA-REF",evidence_note:"Confirmed in provider statement"})},{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
     resource("loyalty","Loyalty Reward Policy","/pos/loyalty/reward-policy","",{},[{label:"Save reward policy",method:"PUT",path:"/pos/loyalty/reward-policy",body:json({earn_points_per_100_units:1,points_per_currency_unit:100,max_redemption_percent:"50.00",is_active:true})}]),
-    resource("sync","Offline Sync Monitor","/pos/sync/monitor"),
-    resource("conflicts","Offline Conflicts","/pos/conflicts")
+    resource("sync","Offline Sync Monitor","/pos/sync/monitor")
   ]},
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
     resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
