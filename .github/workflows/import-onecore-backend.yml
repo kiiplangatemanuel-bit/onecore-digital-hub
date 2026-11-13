@@ -30,13 +30,13 @@ jobs:
         with:
           repository: kiiplangatemanuel-bit/onecore
           ref: main
-          path: /tmp/onecore-source
+          path: onecore-source
 
       - name: Import complete backend source
         shell: bash
         run: |
           set -euo pipefail
-          test -f /tmp/onecore-source/onecore-ecosystem/app/main.py
+          test -f onecore-source/onecore-ecosystem/app/main.py
           test -f /tmp/onecore-source/onecore-ecosystem/requirements.txt
           mkdir -p apps/api
           rsync -a --delete /tmp/onecore-source/onecore-ecosystem/ apps/api/
