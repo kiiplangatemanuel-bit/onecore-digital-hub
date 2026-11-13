@@ -81,6 +81,9 @@ export const api = {
     country: "KE", currency: "KES", timezone: "Africa/Nairobi",
   }}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
+  completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
+  startMfaEnrollment: (password: string) => apiRequest<{ status: string; secret: string; otpauth_uri: string; expires_in: number }>("/auth/mfa/enroll", { method: "POST", body: { password } }),
+  confirmMfaEnrollment: (code: string) => apiRequest<{ status: string; recovery_codes: string[]; message: string }>("/auth/mfa/confirm", { method: "POST", body: { code } }),
   requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
   confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
   status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
