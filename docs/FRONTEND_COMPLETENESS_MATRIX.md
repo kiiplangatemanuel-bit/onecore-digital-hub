@@ -1,44 +1,45 @@
 # Frontend completeness matrix
 
-This matrix distinguishes real, connected operations from remaining work. A route or successful build alone does not mean a module is complete. Every finished feature must use a verified backend contract, real persistence, tenant/branch/role enforcement, validation, and tested loading, empty, error and success states.
+This matrix distinguishes connected features from remaining work. A route or successful build alone does not mean a module is complete. Every finished feature must use a verified backend contract, real persistence, tenant/branch/role enforcement, validation, and tested loading, empty, error and success states.
 
 ## Customer and business workspaces
 
-| Area | Connected in the current implementation branch | Remaining implementation |
+| Area | Connected in this implementation branch | Remaining implementation |
 |---|---|---|
 | CRM | Contacts read/create; leads and activities read; lead-stage update; activity completion; CRM templates read | Accounts, quotes, sales orders, campaign editing/dispatch, attribution and full pipeline analytics |
-| Billing | Invoice list; submit/approve/reject/post lifecycle; invoice payment posting; credit-note and refund reads; refund posting against posted credit notes; tenant-scoped subscription plan and subscription lifecycle records | Invoice/credit-note creation forms, payment account picker, subscription plans and recurring billing, external payment execution and provider settlement feeds |
+| Billing and subscriptions | Invoice read and approval/post lifecycle; invoice payment posting; credit-note/refund reads and refund posting; subscription plans read, subscription start/cancel, payment-reference submission and history | Invoice/credit-note creation forms, external payment execution, automated M-Pesa/card/bank settlement, recurring mandates, proration, dunning and centralized entitlement enforcement |
 | Finance | Accounts, posted journals, trial balance, bank statements and FX rates read | Journal entry form, financial statement views, budget create/approve/performance, bank statement import/matching/reconciliation, FX posting/revaluation/settlement forms and fiscal close |
 | HR and payroll | Employee read; leave request read and approve/reject; attendance read and approve/reject; payroll run read/submit/approve; payment batch and statutory batch reads | Employee create/update/status UI, leave request form, attendance entry, payroll preparation, payslips, payment batch creation/approval/settlement, statutory batch preparation/approval/payment and bank statement resolution |
 | Inventory | Product read/create; stock ledger; warehouses; transfers; reservations; stocktakes; valuation; transfer dispatch/receive; stocktake approval | Warehouse/product editing, stock movement and batch receipt/issue, reservation create/consume/release, stocktake creation, replenishment and cost-price adjustment |
-| Procurement | Supplier/order/receipt/settlement/requisition reads; requisition submit/approve; supplier accounting reconciliation read | Requisition creation, RFQ/quote lifecycle, order approval detail, goods receipt inspection, supplier invoice matching/discrepancy resolution and settlement verification/remittance |
-| POS | Current shift and operations report reads | Shift open, checkout/sale creation, payment capture/verification, returns/refunds, cash movements, shift close/review and device management |
+| Procurement | Supplier/order/receipt/settlement/requisition reads; requisition submit/approve; supplier accounting reconciliation and supplier statement reads | Requisition creation, RFQ/quote lifecycle, order approval detail, goods receipt inspection, supplier invoice matching/discrepancy resolution and settlement verification/remittance |
+| POS | Current shift, operations report and POS sale/tender reads | Shift open, checkout/sale creation, payment capture/verification, returns/refunds, cash movements, shift close/review and device management |
 | Reports and audit | Tenant-scoped audit read | Filtered reports, analytics, exports, saved reports and role-aware report builder |
 | Support | Ticket read and public support form | Authenticated ticket creation, replies, attachments and full lifecycle actions |
-| Files and documents | Backend module catalogue only; no registered tenant-scoped file upload/list/download API verified | Secure metadata model, storage adapter, signed upload/download, preview, versions, sharing, retention and access audit |
+| Files and documents | Tenant-scoped file/folder listing, folder creation, 20 MB multipart upload, malware-scan result, download, delete, immutable version listing/upload/download, expiring limited-download shares and share revocation | Rename/move UI, search/filter controls, preview, retention/legal hold, classification administration and end-to-end restore/retention testing |
 | Developer credentials | Organization-scoped API key list, issue (one-time secret display) and revoke | Usage detail and webhook management UI |
-| Customer administration | Organization invitations can be created, listed and revoked with backend role and branch-scope validation; organization selection and branch read are available | Invitation token delivery automation, active membership listing, role changes, branch access administration and account lifecycle UI |
-| Superadmin | Private route, platform overview and notice publishing exist | Full platform control plane, customer administration, guarded operational tools, MFA enforcement, granular permissions and audited actions |
+| Customer administration | Organization invitations create/list/revoke; active member listing; role, branch-scope and active-membership updates | Invitation email delivery automation, advanced branch administration and account recovery/lifecycle UI |
+| Superadmin | Private route with protected overview, organization/user status controls, subscription plans, subscription payment verification, subscription overview, platform audit and notice publishing | Full CMS/operations control plane, maintenance/release management, emergency rollback, high-risk dual approval and broader security governance |
 
 ## Industry workspaces
 
-| Industry | Connected in the current implementation branch | Remaining implementation |
+| Industry | Connected in this implementation branch | Remaining implementation |
 |---|---|---|
 | School management | Dashboard, classes, learners and assessments read; applicant admission and assessment publication actions | Admission creation, marks entry/moderation, attendance registers, fee charges/payments/allocation, report cards, guardian/teacher/staff portals and reconciliation |
 | Hospital operations | Ward listing; backend has admissions, beds, occupancy, nursing, doctor orders, invoices/payments, insurance, emergency, theatre, procedures and clinical documents | Branch-aware patient/admission/care workflows, billing, insurance and privacy monitoring UI. PHI must remain encrypted and role-checked by the backend |
 | Pharmacy | Medicine, batch and prescription reads; backend has receiving, quarantine/recall, dispensing, refill, returns and replenishment | Batch receiving/adjustment, prescription issue/dispense, returns/disposition, replenishment and controlled medicine workflows |
 | Laboratory | Test catalogue, orders and critical alert reads; start-processing action; backend has sample custody, results, validation, delivery and alert acknowledgement | Panel management, sample intake/custody, result entry/validation, instrument QC/calibration, critical alert acknowledgement and delivery |
 | SACCO and microfinance | Member, loan product and loan application reads; backend has KYC review, savings/share ledger, guarantors, collateral, assessment, decisions, disbursement and repayment verification | KYC review, member transactions and withdrawal approval, guarantor/collateral verification, credit assessment/decision, disbursement and repayment workflows |
-| Property, hotel, restaurant and services | No dedicated operational API contract has been verified in the registered backend routers | Build tenant/branch-scoped models, migrations, API routes, permissions, audit events and tests before exposing operational frontend actions |
+| Property, hotel, restaurant and services | Catalogue/scaffold specifications only; no dedicated operational API contracts and domain permissions have been verified | Build tenant/branch-scoped domain models, migrations, APIs, permissions, audit events, operational workflows and tests before exposing actions |
 
-## Backend capability gaps requiring dedicated implementation
+## Backend dependencies and release conditions
 
-- **Subscriptions/licensing:** tenant-scoped plan and subscription lifecycle records exist under `/api/v1/platform/programme/subscriptions/*`; the UI now exposes plan/subscription creation and guarded lifecycle transitions. These records do not yet implement recurring billing, proration, dunning, entitlement enforcement, cancellation fees or payment-provider linkage.
-- **Files/document management:** the secure files module is catalogued, but upload/list/download/version/share APIs and storage configuration were not found in the registered routers.
-- **Customer administration:** invitation create/list/revoke APIs exist and the invitation screen exposes role and branch-scope controls. Full active membership listing, role changes and branch reassignment still need dedicated APIs and UI.
-- **Developer credentials:** organization-scoped key create/list/revoke APIs are exposed; creation displays the secret once. Usage detail and webhook lifecycle UI remain outstanding.
-- **Platform administration:** keep Superadmin out of public navigation. Full control-plane functions must use platform-admin dependencies, MFA, least privilege and immutable audit events.
-- **Payments:** invoice payment and refund operations post to the accounting ledger. They do not, by themselves, represent an external payment-provider execution or automatic settlement feed. M-Pesa/provider execution must only be shown when its configured provider workflow is available and verified.
+- Backend PR #138 adds dedicated subscription billing, private files, organization-member management, POS sales listing, supplier statement listing and protected platform-admin APIs. This frontend branch is intentionally integrated against those contracts. The backend PR is still open; merge and deploy it before enabling these frontend screens in production.
+- Subscription payments: the customer submits an external payment reference. A platform administrator verifies or rejects it. The backend does not initiate an M-Pesa STK push or recurring card charge. Automatic renewal remains disabled until a mandate exists; plan entitlements are stored but not yet enforced centrally.
+- Private files: uploads fail closed unless private S3-compatible object storage and ClamAV scanning are configured. Required backend settings include INTEGRATION_OBJECT_STORAGE_ENABLED, S3_ENDPOINT_URL, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET, S3_REGION, SUPPORT_ATTACHMENT_SCANNING_ENABLED, CLAMAV_HOST and scanner port/timeout. Do not expose the bucket publicly.
+- Customer administration: member changes are restricted to organization administrators by the backend; the backend prevents removing/demoting the last active organization administrator and validates branch scope.
+- Developer credentials: key issuance returns the secret once; store it in a secret manager. The frontend does not persist or re-display the secret.
+- Platform administration: Superadmin remains absent from public navigation. The backend requires platform-admin authorization; user suspension invalidates existing access tokens and protects root Superadmin accounts.
+- Payments and reconciliation: invoice payment/refund operations post to the accounting ledger; subscription payment references require platform verification. Neither should be represented as an automatically executed provider transaction unless the provider adapter and settlement feed are configured and verified.
 
 ## AI capability status
 
