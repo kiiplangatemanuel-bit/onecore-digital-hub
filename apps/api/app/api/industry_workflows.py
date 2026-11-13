@@ -8,13 +8,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.authorization import require_permission, can_access_branch
+from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
 
 router = APIRouter(prefix="/api/v1/industry", tags=["industry operations"])
 
@@ -58,8 +59,8 @@ def _kind(domain: str, resource_type: str):
 
 
 def _view(row: Record):
-    return {"id": row.id, "organization_id": row.organization_id, "branch_id": row.branch_id,
-            **(row.data or {}), "created_at": row.created_at.isoformat(),
+    return {**(row.data or {}), "id": row.id, "organization_id": row.organization_id,
+            "branch_id": row.branch_id, "created_at": row.created_at.isoformat(),
             "updated_at": row.updated_at.isoformat()}
 
 
@@ -81,6 +82,11 @@ def list_industry_records(domain: str, resource_type: str,
         if not can_access_branch(membership, branch_id):
             raise HTTPException(404, "Resource not found")
         query = query.filter_by(branch_id=branch_id)
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None:
+        if not allowed_branches:
+            return []
+        query = query.filter(or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed_branches)))
     if status:
         query = query.filter(Record.data["status"].as_string() == status)
     return [_view(row) for row in query.order_by(Record.id.desc()).limit(500).all()]
@@ -125,6 +131,10 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(404, "Resource not found")
     if "status" in payload:
         raise HTTPException(422, "Use the lifecycle transition endpoint to change status")
+    if "branch_id" in payload:
+        raise HTTPException(422, "Branch ownership cannot be changed after record creation")
+    if row.branch_id and not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Resource not found")
     row.data = {**(row.data or {}), **payload}
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.updated", f"{domain}.{kind}", row.id)
@@ -146,7 +156,7 @@ def transition_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Provide a valid target status and an audit reason of at least three characters")
     row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
         module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
-    if not row:
+    if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
         raise HTTPException(404, "Resource not found")
     current = str((row.data or {}).get("status", "draft"))
     allowed = TRANSITIONS.get(kind, {}).get(current, set())
