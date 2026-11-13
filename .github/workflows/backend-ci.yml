@@ -27,7 +27,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: onecore_test
         ports:
           - 5432:5432
@@ -43,7 +43,7 @@ jobs:
       APP_ENV: development
       DEBUG: "false"
       SECRET_KEY: ci-only-not-a-production-secret
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/onecore_test
+      DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
       ALEMBIC_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/onecore_test
       CORS_ORIGINS: https://onecore.co.ke,https://www.onecore.co.ke
       ONECORE_CI_RLS_ROLE: onecore_ci_runtime

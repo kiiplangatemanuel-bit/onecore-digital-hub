@@ -6,6 +6,10 @@ services:
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: ./apps/api
     healthCheckPath: /ready
+    buildFilter:
+      paths:
+        - apps/api/**
+        - render.yaml
     autoDeployTrigger: checksPass
     envVars:
       - key: APP_ENV
