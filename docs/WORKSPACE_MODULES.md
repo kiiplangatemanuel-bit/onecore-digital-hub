@@ -23,9 +23,11 @@ The module routes are:
 | `/app/finance-journals` | `GET /api/v1/accounting/journals` |
 | `/app/finance-trial-balance` | `GET /api/v1/accounting/trial-balance` |
 | `/app/finance-bank-statements` | `GET /api/v1/accounting/bank-statements` |
+| `/app/finance-operations` | `GET /api/v1/accounting/accounts`, `/journals`, `/bank-statements`, `/bank-statements/{id}`, `/bank-statements/{id}/candidates`, `/fiscal-periods`, `/financial-statements`, `/fx/rates`; `POST /journals`, `/bank-statements`, `/bank-statements/{id}/match`, `/bank-statements/{id}/reconcile`, `/budgets`, `/fx/rates`, `/fx/revaluations`, `/fx/settlements`; `GET /budgets/{id}/performance` |
 | `/app/hr-attendance` | `GET /api/v1/hr/attendance`; `POST /api/v1/hr/attendance/{id}/decision` |
 | `/app/payroll-payment-batches` | `GET /api/v1/payroll/payment-batches` |
 | `/app/payroll-statutory` | `GET /api/v1/payroll/statutory-batches` |
+| `/app/payroll-operations` | `GET /api/v1/hr/employees`, `/payroll/runs`, `/payroll/runs/{id}/payslips`, `/payroll/payment-batches`, `/payroll/statutory-batches`, `/payroll/bank-statements`; `POST /payroll/runs`, run submit/approve and `/post-to-accounting`, `GET/PUT /payroll/accounting-mapping`, payment-batch create/submit/approve/settle, statutory-batch create/submit/approve/record-payment/return, bank-statement import/list/resolve |
 | `/app/inventory-stock` | `GET /api/v1/inventory/stock` |
 | `/app/inventory-reservations` | `GET /api/v1/inventory/reservations` |
 | `/app/inventory-stocktakes` | `GET /api/v1/inventory/stocktakes`; `POST /api/v1/inventory/stocktakes/{id}/approve` |
@@ -88,3 +90,14 @@ Production deployment remains blocked until:
 ## OneCore AI
 
 The dedicated `/app/ai` interface is connected to the existing tenant-scoped AI gateway. It supports live provider status, saved conversation history, chat tasks (chat, summarize, explain, analyze, draft and code), multilingual prompts, usage totals, PDF/XLSX/CSV/TXT/Markdown upload analysis and conversation deletion. Provider credentials remain server-side. Capability flags such as voice, image generation, image understanding, autonomous tool execution and human-approved actions are shown as unavailable until the backend enables them. See [AI workspace integration](./AI_WORKSPACE.md).
+
+
+## Guided finance and payroll workflows
+
+- Finance bank-statement import accepts structured line rows; the workspace fetches statement detail and candidate posted bank-ledger lines. Matching posts to `POST /api/v1/accounting/bank-statements/{id}/match`, where the backend verifies tenant, branch, bank account, statement period, amount equality and uniqueness. Reconciliation posts to the existing `/reconcile` endpoint and fails while any line remains unmatched.
+- Budget creation submits multiple revenue/expense lines in one `POST /api/v1/accounting/budgets` request; backend validates every account and branch.
+- FX revaluation and settlement forms map directly to the typed `FxRevaluationIn` and `FxSettlementIn` contracts. The backend owns calculations, idempotency, account-type validation and journal posting.
+- Payslips can be printed or saved as PDF through the browser print dialog. The source values are the immutable payslip API snapshots; the browser print output is not a digitally signed employer document.
+- Payroll settlement and statutory payment forms collect references and amounts after funds have been transferred externally. The backend validates approvals and exact totals before creating settlement journals. The forms do not initiate bank/M-Pesa transfers.
+- Statutory return schedules can be downloaded as JSON calculations. They are not KRA, NSSF or SHA filing submissions or receipts.
+- Provider execution and electronic filing remain disabled until each authority/provider has approved onboarding, documented API/payload/callback specifications, credentials stored in server-side secrets, verified callback endpoints, reconciliation procedures and production UAT. The existing Daraja POS collection/refund routes are not silently reused for payroll payouts.
