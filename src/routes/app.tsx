@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
