@@ -7,7 +7,7 @@ This matrix distinguishes real, connected operations from remaining work. A rout
 | Area | Connected in the current implementation branch | Remaining implementation |
 |---|---|---|
 | CRM | Contacts read/create; leads and activities read; lead-stage update; activity completion; CRM templates read | Accounts, quotes, sales orders, campaign editing/dispatch, attribution and full pipeline analytics |
-| Billing | Invoice list; submit/approve/reject/post lifecycle; invoice payment posting; credit-note and refund reads; refund posting against posted credit notes | Invoice/credit-note creation forms, payment account picker, subscription plans and recurring billing, external payment execution and provider settlement feeds |
+| Billing | Invoice list; submit/approve/reject/post lifecycle; invoice payment posting; credit-note and refund reads; refund posting against posted credit notes; tenant-scoped subscription plan and subscription lifecycle records | Invoice/credit-note creation forms, payment account picker, subscription plans and recurring billing, external payment execution and provider settlement feeds |
 | Finance | Accounts, posted journals, trial balance, bank statements and FX rates read | Journal entry form, financial statement views, budget create/approve/performance, bank statement import/matching/reconciliation, FX posting/revaluation/settlement forms and fiscal close |
 | HR and payroll | Employee read; leave request read and approve/reject; attendance read and approve/reject; payroll run read/submit/approve; payment batch and statutory batch reads | Employee create/update/status UI, leave request form, attendance entry, payroll preparation, payslips, payment batch creation/approval/settlement, statutory batch preparation/approval/payment and bank statement resolution |
 | Inventory | Product read/create; stock ledger; warehouses; transfers; reservations; stocktakes; valuation; transfer dispatch/receive; stocktake approval | Warehouse/product editing, stock movement and batch receipt/issue, reservation create/consume/release, stocktake creation, replenishment and cost-price adjustment |
@@ -16,8 +16,8 @@ This matrix distinguishes real, connected operations from remaining work. A rout
 | Reports and audit | Tenant-scoped audit read | Filtered reports, analytics, exports, saved reports and role-aware report builder |
 | Support | Ticket read and public support form | Authenticated ticket creation, replies, attachments and full lifecycle actions |
 | Files and documents | Backend module catalogue only; no registered tenant-scoped file upload/list/download API verified | Secure metadata model, storage adapter, signed upload/download, preview, versions, sharing, retention and access audit |
-| Developer credentials | Organization-scoped API key list and revoke | Key issuance form, one-time secret display/copy, usage detail and webhook management UI |
-| Customer administration | Organization selection and branch read are available | Member invitations, membership/role changes, branch access assignment, account lifecycle and audit trail |
+| Developer credentials | Organization-scoped API key list, issue (one-time secret display) and revoke | Usage detail and webhook management UI |
+| Customer administration | Organization invitations can be created, listed and revoked with backend role and branch-scope validation; organization selection and branch read are available | Invitation token delivery automation, active membership listing, role changes, branch access administration and account lifecycle UI |
 | Superadmin | Private route, platform overview and notice publishing exist | Full platform control plane, customer administration, guarded operational tools, MFA enforcement, granular permissions and audited actions |
 
 ## Industry workspaces
@@ -33,10 +33,10 @@ This matrix distinguishes real, connected operations from remaining work. A rout
 
 ## Backend capability gaps requiring dedicated implementation
 
-- **Subscriptions/licensing:** the backend contains a module catalogue/specification, but no registered subscription lifecycle API was verified. Plan catalogue, entitlement checks, subscription changes, renewals, proration, dunning, cancellation and invoice/payment linkage remain backend work.
+- **Subscriptions/licensing:** tenant-scoped plan and subscription lifecycle records exist under `/api/v1/platform/programme/subscriptions/*`; the UI now exposes plan/subscription creation and guarded lifecycle transitions. These records do not yet implement recurring billing, proration, dunning, entitlement enforcement, cancellation fees or payment-provider linkage.
 - **Files/document management:** the secure files module is catalogued, but upload/list/download/version/share APIs and storage configuration were not found in the registered routers.
-- **Customer administration:** organization/branch basics exist; full membership invitations, role changes and branch assignment require dedicated verified APIs and UI.
-- **Developer credentials:** key list/revoke APIs exist; key creation exists in the backend but the UI still needs safe one-time secret handling, usage views and webhook lifecycle.
+- **Customer administration:** invitation create/list/revoke APIs exist and the invitation screen exposes role and branch-scope controls. Full active membership listing, role changes and branch reassignment still need dedicated APIs and UI.
+- **Developer credentials:** organization-scoped key create/list/revoke APIs are exposed; creation displays the secret once. Usage detail and webhook lifecycle UI remain outstanding.
 - **Platform administration:** keep Superadmin out of public navigation. Full control-plane functions must use platform-admin dependencies, MFA, least privilege and immutable audit events.
 - **Payments:** invoice payment and refund operations post to the accounting ledger. They do not, by themselves, represent an external payment-provider execution or automatic settlement feed. M-Pesa/provider execution must only be shown when its configured provider workflow is available and verified.
 
