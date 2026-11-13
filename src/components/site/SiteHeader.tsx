@@ -52,7 +52,7 @@ export function SiteHeader() {
 
         <div className="ml-auto flex items-center gap-1">
           <Button variant="ghost" size="icon" asChild>
-            <Link to="/search" search={{ q: "" }} aria-label="Search the site">
+            <Link to="/search" aria-label="Search the site">
               <Search />
             </Link>
           </Button>
