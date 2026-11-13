@@ -41,13 +41,13 @@ const modules: Record<string, ModuleConfig> = {
     resource("fx-rates","FX Rates","/accounting/fx/rates","/accounting/fx/rates",{base_currency:"KES",quote_currency:"USD",rate:"129.50",source:"Treasury"}),
     resource("fx-postings","FX Postings","/accounting/fx/postings","/accounting/fx/postings",{transaction_date:"2026-11-13",source_currency:"USD",target_currency:"KES",source_amount:"100",rate:"129.50",reference:"FX-001"}),
     resource("fx-revaluations","FX Revaluations","/accounting/fx/revaluations","/accounting/fx/revaluations",{as_of_date:"2026-11-13"}),
-    resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{account_id:1,statement_date:"2026-11-13",opening_balance:"0",closing_balance:"0",lines:[]}),
+    resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[]},[{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{name:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"})
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
     resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",employment_type:"full_time",hire_date:"2026-01-01"}),
-    resource("leave","Leave Requests","/hr/leave-requests","",{},{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",review_note:"Approved"})}),
-    resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"08:00",clock_out:"17:00"}),
+    resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",review_note:"Approved"})}]),
+    resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"08:00",clock_out:"17:00"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",review_note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{name:"2026 approved payroll rules",effective_from:"2026-01-01",source_references:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
     ]),
@@ -61,7 +61,8 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"}
     ]),
     resource("statutory","Statutory Remittance Batches","/payroll/statutory-batches","/payroll/statutory-batches",{period_start:"2026-11-01",period_end:"2026-11-30",scheme:"SHA"},[
-      {label:"Submit batch",path:"/payroll/statutory-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/statutory-batches/{id}/approve"}
+      {label:"Submit batch",path:"/payroll/statutory-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/statutory-batches/{id}/approve"},
+      {label:"Record confirmed payment",path:"/payroll/statutory-batches/{id}/record-payment",body:json({payment_reference:"BANK-REF",payment_date:"2026-11-30",amount:"1000.00"})}
     ])
   ]},
   crm: { title:"CRM & Sales", description:"Manage contacts, leads, activities, quotes, orders, campaigns and sales forecasts.", resources:[
@@ -79,7 +80,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("forecast","Sales Forecast","/crm/forecast")
   ]},
   inventory: { title:"Inventory Management", description:"Manage products, stock movements, warehouses, transfers, reservations, stocktakes and replenishment.", resources:[
-    resource("products","Products","/inventory/products","/inventory/products",{sku:"SKU-001",name:"Product",description:"",unit:"unit",sale_price:"100",cost_price:"70",tax_rate:"0"}),
+    resource("products","Products","/inventory/products","/inventory/products",{sku:"SKU-001",name:"Product",description:"",unit:"unit",sale_price:"100",cost_price:"70",tax_rate:"0"},[{label:"Update cost price",method:"PATCH",path:"/inventory/products/{id}/cost-price",body:json({cost_price:"70.00",reason:"Supplier invoice update"})},{label:"Update tax rate",method:"PATCH",path:"/inventory/products/{id}/tax-rate",body:json({tax_rate:"16.0000"})}]),
     resource("stock","Stock Balances","/inventory/stock"),
     resource("movements","Stock Movements","/inventory/movements","/inventory/movements",{product_id:1,movement_type:"adjustment",quantity:"1",reference:"ADJ-001",notes:"Count adjustment"}),
     resource("warehouses","Warehouses","/inventory/warehouses","/inventory/warehouses",{code:"MAIN",name:"Main Warehouse",branch_id:null}),
@@ -100,7 +101,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   pos: { title:"Point of Sale", description:"Operate retail shifts, catalogue, customers, device approvals, settlement and reconciliation.", resources:[
     resource("catalog","POS Catalogue","/pos/catalog"),
-    resource("current","Current Shift","/pos/shifts/current"),
+    resource("current","Current Shift","/pos/shifts/current","/pos/shifts/open",{branch_id:"REPLACE-WITH-BRANCH-ID",opening_cash:"0"},[{label:"Close shift",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1":0},note:"Shift closed"})},{label:"Review shift",path:"/pos/shifts/{id}/review",body:json({decision:"approved",note:"Reconciled"})}]),
     resource("report","POS Operations Report","/pos/operations/report"),
     resource("devices","POS Devices","/pos/devices","/pos/devices",{branch_id:"",device_name:"POS Terminal",device_type:"terminal"},[
       {label:"Approve device",path:"/pos/devices/{id}/approve"},{label:"Revoke device",path:"/pos/devices/{id}/revoke"}
@@ -112,7 +113,8 @@ const modules: Record<string, ModuleConfig> = {
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
     resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,description:"Goods",quantity:"1",unit_price:"1000"}]},[
-      {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel"}
+      {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel"},
+      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({received_at:"2026-11-13",lines:[{purchase_order_line_id:1,quantity_received:"1"}]})}
     ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{purpose:"Office supplies",required_by:"2026-12-01",lines:[{description:"Supplies",quantity:"1",unit:"unit"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
