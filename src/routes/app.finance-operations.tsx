@@ -34,7 +34,8 @@ function FinanceOperations(){
  const [budget,setBudget]=useState({fiscal_period_id:"",name:"",account_id:"",branch_id:"",amount:""});
  const [rate,setRate]=useState({currency:"USD",rate_date:today,units_per_base:"1",source:"",reference:""});
  const [report,setReport]=useState({start_date:today.slice(0,8)+"01",end_date:today});
- const [performanceId,setPerformanceId]=useState("");\n const [createdBudgetId,setCreatedBudgetId]=useState<number|null>(null),[budgetPerformance,setBudgetPerformance]=useState<any>(null);
+ const [performanceId,setPerformanceId]=useState("");
+ const [createdBudgetId,setCreatedBudgetId]=useState<number|null>(null),[budgetPerformance,setBudgetPerformance]=useState<any>(null);
  const [fxJson,setFxJson]=useState('{"currency":"USD","valuation_date":"'+today+'","closing_rate":"1","closing_rate_source":"Approved source","closing_rate_reference":"","fx_gain_account_id":0,"fx_loss_account_id":0,"positions":[],"idempotency_key":"fx-reval-'+crypto.randomUUID()+'"}');
  const [settlementJson,setSettlementJson]=useState('{"currency":"USD","settlement_date":"'+today+'","position_type":"asset","foreign_amount":"1","carrying_base_amount":"1","settlement_rate":"1","settlement_rate_source":"Approved source","settlement_rate_reference":"","position_account_id":0,"bank_account_id":0,"fx_gain_account_id":0,"fx_loss_account_id":0,"reference":"FX-SETTLEMENT-001","memo":"","idempotency_key":"fx-settle-'+crypto.randomUUID()+'"}');
  const accountsQ=useQuery({queryKey:["finance-accounts"],queryFn:()=>apiRequest<Account[]>("/accounting/accounts"),enabled:!!token,retry:false});
