@@ -74,3 +74,25 @@ jobs:
           PY
       - name: Run backend API and tenant-isolation tests
         run: python -m pytest -q
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Start the migrated FastAPI service
+        run: |
+          nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/onecore-api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/ready > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/onecore-api.log
+          exit 1
+      - name: Install frontend client dependencies
+        working-directory: apps/web
+        run: bun install --frozen-lockfile
+      - name: Verify frontend API client against the live backend
+        working-directory: apps/web
+        env:
+          VITE_ONECORE_API_URL: http://127.0.0.1:8000
+        run: bunx vitest run src/test/api-live.integration.test.ts
