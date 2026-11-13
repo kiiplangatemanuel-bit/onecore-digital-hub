@@ -37,9 +37,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f onecore-source/onecore-ecosystem/app/main.py
-          test -f /tmp/onecore-source/onecore-ecosystem/requirements.txt
+          test -f onecore-source/onecore-ecosystem/requirements.txt
           mkdir -p apps/api
-          rsync -a --delete /tmp/onecore-source/onecore-ecosystem/ apps/api/
+          rsync -a --delete onecore-source/onecore-ecosystem/ apps/api/
           test -f apps/api/app/main.py
           test -f apps/api/migrations/env.py
           test -f apps/api/requirements.txt
