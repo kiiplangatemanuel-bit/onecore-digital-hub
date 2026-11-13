@@ -49,40 +49,49 @@ a token when queue encryption/configuration is unavailable.
 
 ## Worker database role
 
-Provision the role before applying migration `0065_identity_email_outbox`, so the
-migration can grant the narrow table permissions:
+Provision the roles before applying migration `0065_identity_email_outbox`, so the
+migration can apply the intended column-level grants:
 
-    CREATE ROLE onecore_identity_email_worker
-      LOGIN PASSWORD '<managed-secret>'
-      NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-    GRANT CONNECT ON DATABASE <database_name> TO onecore_identity_email_worker;
-    GRANT USAGE ON SCHEMA public TO onecore_identity_email_worker;
+```bash
+psql "$ALEMBIC_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/provision_runtime_roles.sql
+```
 
-The migration grants only SELECT and UPDATE on `identity_email_deliveries`.
-Configure the worker service with:
+Set a strong, unique password for the worker login through the database provider's
+administrative tooling:
 
-- `IDENTITY_EMAIL_WORKER_DATABASE_URL` using that dedicated role
+```sql
+ALTER ROLE onecore_identity_email_worker WITH PASSWORD 'REPLACE_WITH_A_NEW_RANDOM_PASSWORD';
+```
+
+Do not store the password in source control. Configure the worker service with:
+
+- `IDENTITY_EMAIL_WORKER_DATABASE_URL` using the dedicated `onecore_identity_email_worker` login
 - `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`
 - `APP_ENV=production`
 - The same `IDENTITY_EMAIL_ENCRYPTION_KEY` and SMTP settings as the API
 
-The API runtime role (`onecore_api`) receives SELECT, INSERT and column-limited
-cancellation updates only. If the role was not present when migration 0065 ran,
-apply the reviewed SELECT/INSERT/sequence and column-level cancellation grants
-manually; do not grant general UPDATE or DELETE to the API role.
+The API uses a separate `onecore_login` database login and switches to the
+`onecore_api` runtime role inside ORM transactions. The migration grants the API
+only SELECT/INSERT plus column-limited cancellation updates. The worker receives
+its separate outbox queue permissions. Never grant general UPDATE or DELETE on
+the outbox or SACCO financial tables.
 
 Start the optional Docker Compose worker profile:
 
-    docker compose --profile communications up -d identity-email-worker
+```bash
+docker compose --profile communications up -d identity-email-worker
+```
 
 The worker writes a local heartbeat at
 `/tmp/identity-email-worker-heartbeat`; Compose checks that heartbeat. Queue state
 can be inspected by an authorized operator with:
 
-    SELECT status, purpose, count(*), min(next_attempt_at) AS oldest_due
-    FROM identity_email_deliveries
-    GROUP BY status, purpose
-    ORDER BY status, purpose;
+```sql
+SELECT status, purpose, count(*), min(next_attempt_at) AS oldest_due
+FROM identity_email_deliveries
+GROUP BY status, purpose
+ORDER BY status, purpose;
+```
 
 Rows at `failed` require operator review. Do not manually edit ciphertext or mark
 a row delivered without provider evidence. Keep retention and key rotation aligned
