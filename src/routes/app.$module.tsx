@@ -231,9 +231,11 @@ function ModulePage() {
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || (action.path.includes("{id}") && !targetId.trim())) return;
+    if (!action || ((action.path.includes("{id}") || action.path.includes("{line_id}")) && !targetId.trim())) return;
     try {
-      const path = action.path.replace("{id}",encodeURIComponent(targetId.trim()));
+      const ids = targetId.split(",").map(x=>x.trim());
+      if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
+      const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
@@ -295,7 +297,7 @@ function ModulePage() {
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{line_id}")?"Statement ID, line ID":action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <label className="block text-sm">Request JSON<textarea rows={6} spellCheck={false} value={actionPayload} onChange={e=>setActionPayload(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-3 font-mono text-xs"/></label>}
                 <Button type="submit">Run workflow action</Button>
               </form>
