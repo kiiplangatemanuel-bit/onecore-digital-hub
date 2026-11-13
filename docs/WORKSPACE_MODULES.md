@@ -42,7 +42,7 @@ The module routes are:
 | `/app/lab-critical-alerts` | `GET /api/v1/lab/critical-alerts` |
 | `/app/sacco-loan-products` | `GET /api/v1/sacco/loan-products` |
 | `/app/sacco-loan-applications` | `GET /api/v1/sacco/loan-applications` |
-| `/app/developer-api-keys` | `GET /api/v1/developer/api-keys?organization_id={activeOrganizationId}`; `POST /api/v1/developer/api-keys/{id}/revoke` |
+| `/app/developer-api-keys` | `GET /api/v1/developer/api-keys?organization_id={activeOrganizationId}`; `POST /api/v1/developer/api-keys`; `POST /api/v1/developer/api-keys/{id}/revoke` |\n| `/app/subscription-plans` | `GET` and `POST /api/v1/platform/programme/subscriptions/subscription_plan`; lifecycle `POST /{id}/transition` |\n| `/app/subscriptions` | `GET` and `POST /api/v1/platform/programme/subscriptions/subscription`; lifecycle `POST /{id}/transition` (requires backend trial-state fix PR #139) |\n| `/app/customer-invitations` | `GET`, `POST /api/v1/invitations`; `DELETE /api/v1/invitations/{id}` |
 | `/app/crm-leads` | `GET /api/v1/crm/leads` |
 | `/app/crm-activities` | `GET /api/v1/crm/activities` |
 | `/app/crm-campaigns` | `GET /api/v1/crm/templates` |
@@ -60,7 +60,7 @@ The module routes are:
 | `/app/laboratory` | `GET /api/v1/lab/tests` |
 | `/app/sacco` | `GET /api/v1/sacco/members` |
 
-The existing create forms are wired to the CRM contact and inventory product POST endpoints. The additional CRM, finance, HR/payroll, inventory, procurement and industry workspaces in this phase are live read views only. Write actions remain unavailable until exact request schemas, role requirements, approval rules and tests are integrated. The SACCO list response is unwrapped from its API pagination envelope; no sample records are inserted. The UI never fills a module with fabricated example records.
+Create forms are connected to CRM contacts, inventory products, subscription plan/subscription records, organization invitations and developer API-key issuance. Workflow actions use the backend's exact routes for invoice approval/posting/payments/refunds, HR leave and attendance decisions, payroll run submission/approval, inventory transfer dispatch/receive, stocktake approval, procurement requisition submission/approval, learner admission, assessment publication, laboratory processing and lifecycle transitions. The SACCO and loan APIs return paginated `items` envelopes, which the UI unwraps. No module is populated with fabricated example records. Remaining operations without a dedicated form are explicitly listed in the completeness matrix.
 
 ## Superadmin
 
