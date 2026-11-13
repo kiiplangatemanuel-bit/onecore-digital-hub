@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -21,6 +21,15 @@ const workspaceModules = [
   { slug:"inventory", title:"Inventory", description:"Products, stock and inventory operations.", icon:Boxes },
   { slug:"procurement", title:"Procurement", description:"Suppliers, requisitions and purchase orders.", icon:ShoppingCart },
   { slug:"pos", title:"Point of Sale", description:"Sales, shifts, customers, devices and settlement.", icon:Wallet },
+  { slug:"school", title:"School Management", description:"Admissions, student records, fees, attendance and assessments.", icon:GraduationCap },
+  { slug:"hospital", title:"Hospital Operations", description:"Patients, clinical encounters, admissions and patient billing.", icon:Hospital },
+  { slug:"pharmacy", title:"Pharmacy", description:"Prescriptions, dispensing, batches, expiry and pharmacy stock.", icon:Pill },
+  { slug:"laboratory", title:"Laboratory", description:"Test orders, specimens, results, validation and quality control.", icon:Microscope },
+  { slug:"sacco", title:"SACCO Operations", description:"Members, savings, loans, repayments and dividends.", icon:Landmark },
+  { slug:"property", title:"Property Management", description:"Properties, tenants, leases, rent and maintenance.", icon:Building },
+  { slug:"hotel", title:"Hotel Operations", description:"Reservations, room management, housekeeping and guest folios.", icon:Hotel },
+  { slug:"restaurant", title:"Restaurant Operations", description:"Menu, tables, kitchen tickets, orders and settlement.", icon:Utensils },
+  { slug:"industry", title:"Other Industries", description:"Work orders, assets, quality checks and field operations.", icon:Factory },
   { slug:"documents", title:"Files & Documents", description:"Private files, folders, versions and expiring shares.", icon:FolderOpen },
   { slug:"developer", title:"Developer API Keys", description:"Issue, inspect and revoke organization API credentials.", icon:KeyRound },
   { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
