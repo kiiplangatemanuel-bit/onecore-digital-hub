@@ -66,7 +66,7 @@ function Login() {
         <form onSubmit={onSubmit} noValidate className="space-y-4">
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
-          <p className="text-right text-sm"><Link to="/forgot-password" className="text-primary hover:underline">Forgot password?</Link></p>
+          <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
         </form>
