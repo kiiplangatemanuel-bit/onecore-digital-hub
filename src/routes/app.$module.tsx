@@ -127,7 +127,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   documents: { title:"Files & Document Management", description:"Private organization folders and files with malware scanning, controlled downloads and expiring share links.", resources:[
     resource("files","Files & Folders","/files","/files/folders",{name:"New folder",parent_id:null},[
-      {label:"Download file",path:"/files/{id}/download"},{label:"Create expiring share",path:"/files/{id}/shares",body:json({expires_in_hours:24,max_downloads:1})},
+      {label:"Download file",method:"GET",path:"/files/{id}/download"},{label:"List file versions",method:"GET",path:"/files/{id}/versions"},{label:"Rename or move",method:"PATCH",path:"/files/{id}",body:json({name:"renamed-document.pdf",parent_id:null})},{label:"Create expiring share",path:"/files/{id}/shares",body:json({expires_in_hours:24,max_downloads:1})},
       {label:"Delete file or folder",method:"DELETE",path:"/files/{id}"}
     ]),
     resource("shares","Active & Revoked Shares","/files/shares","",{},[
@@ -194,12 +194,15 @@ function ModulePage() {
   const [selectedAction, setSelectedAction] = useState("");
   const [actionPayload, setActionPayload] = useState("{}");
   const [file, setFile] = useState<File | null>(null);
+  const [versionFile, setVersionFile] = useState<File | null>(null);
+  const [versionTargetId, setVersionTargetId] = useState("");
+  const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
-  const endpoint = current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
   const query = useQuery({
-    queryKey: ["workspace-module", module, current?.id, org],
+    queryKey: ["workspace-module", module, current?.id, org, folderId],
     queryFn: () => apiRequest<unknown>(endpoint),
     enabled: !!token && !!current && !!org,
     retry: false,
@@ -237,6 +240,12 @@ function ModulePage() {
       const result = await apiUpload<unknown>("/files/upload" + (targetId.trim() ? "?parent_id="+encodeURIComponent(targetId.trim()) : ""),file,{classification});
       setResultText(json(result)); toast.success("File uploaded and scanned"); setFile(null); await refresh();
     } catch (error) { toast.error(describeApiError(error)); }
+  }
+  async function uploadVersion(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!versionFile || !versionTargetId.trim()) return;
+    try { const result=await apiUpload<unknown>("/files/"+encodeURIComponent(versionTargetId.trim())+"/versions",versionFile); setResultText(json(result)); toast.success("New file version uploaded and scanned"); setVersionFile(null); await refresh(); }
+    catch(error) { toast.error(describeApiError(error)); }
   }
   async function downloadFile() {
     if (!targetId.trim()) { toast.error("Enter the file ID first"); return; }
@@ -285,11 +294,13 @@ function ModulePage() {
                 <Button type="submit">Run workflow action</Button>
               </form>
             </div>}
+            {module==="documents" && current?.id==="files" && <div className="rounded-xl border bg-card p-5"><h3 className="font-semibold">Folder navigation</h3><div className="mt-3 flex gap-2"><input value={folderId} onChange={e=>setFolderId(e.target.value)} placeholder="Folder ID (blank for root)" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"/><Button variant="outline" onClick={()=>query.refetch()}>Open folder</Button></div></div>}
             {module==="documents" && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Upload className="size-5 text-primary"/><h3 className="font-semibold">Upload a private document</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">Uploads are rejected unless private object storage and the malware scanner are configured on the backend.</p>
               <form onSubmit={uploadFile} className="mt-4 space-y-3"><input required type="file" onChange={e=>setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><label className="block text-sm">Classification<select value={classification} onChange={e=>setClassification(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="internal">Internal</option><option value="confidential">Confidential</option><option value="restricted">Restricted</option></select></label><label className="block text-sm">Parent folder ID (optional)<input value={targetId} onChange={e=>setTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><Button type="submit" disabled={!file}><Upload className="mr-2 size-4"/> Upload and scan</Button></form>
               <Button variant="outline" className="mt-3" onClick={downloadFile}><Download className="mr-2 size-4"/> Download by file ID</Button>
+              <form onSubmit={uploadVersion} className="mt-5 space-y-3 border-t pt-4"><h3 className="font-semibold">Upload a new version</h3><label className="block text-sm">Existing file ID<input required value={versionTargetId} onChange={e=>setVersionTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><input required type="file" onChange={e=>setVersionFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><Button type="submit" disabled={!versionFile}><Upload className="mr-2 size-4"/> Upload new version</Button></form>
             </div>}
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code.</p></div>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
