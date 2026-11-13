@@ -213,6 +213,7 @@ function ModulePage() {
     if (!current?.createPath) return;
     try {
       const body = JSON.parse(payload);
+      if (module === "developer") body.organization_id = Number(org);
       const result = await apiRequest<unknown>(current.createPath,{method:"POST",body});
       setResultText(json(result)); toast.success("Saved to the OneCore database"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The JSON payload is invalid" : describeApiError(error)); }
