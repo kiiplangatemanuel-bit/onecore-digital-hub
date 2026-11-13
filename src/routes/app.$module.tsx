@@ -164,7 +164,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   developer: { title:"Developer API Keys", description:"Issue and revoke organization API credentials. Secret values are shown once at creation and are never retrievable later.", resources:[
     {id:"keys",label:"API Keys",endpoint:(org)=>`/developer/api-keys?organization_id=${encodeURIComponent(org)}`,createPath:"/developer/api-keys",payload:json({organization_id:Number(getActiveOrganizationId()),name:"Integration key",environment:"sandbox",scopes:["organization:read"],expires_in_days:90}),actions:[
-      {label:"Revoke API key",path:"/developer/api-keys/{id}/revoke"},{label:"View usage",path:"/developer/api-keys/{id}/usage"}
+      {label:"Revoke API key",path:"/developer/api-keys/{id}/revoke"},{label:"View usage",method:"GET",path:"/developer/api-keys/{id}/usage"}
     ]}
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations and organization configuration.", resources:[
@@ -305,6 +305,7 @@ const choiceFields: Record<string,string[]> = {
   movement_type:["receipt","issue","adjustment","transfer","waste"],
   channel:["cash","mpesa","bank_transfer","card","wallet"],
   environment:["sandbox","production"],
+  role:["owner","admin","manager","staff","viewer","teacher","registrar","bursar","clinician","nurse","pharmacist","lab_technician","pathologist","teller","credit_officer","credit_committee","finance_officer","property_manager","front_desk","housekeeping","cashier","kitchen","supervisor","technician"],
 
 };
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
