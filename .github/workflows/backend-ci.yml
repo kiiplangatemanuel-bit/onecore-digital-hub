@@ -54,29 +54,16 @@ jobs:
           cache-dependency-path: apps/api/requirements.txt
       - name: Install backend dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
-      - name: Provision API and identity-email roles before migrations
+      - name: Run the production least-privilege role provisioning script
         run: |
           python - <<'PY'
-          import os
-          from sqlalchemy import create_engine, text
+          from pathlib import Path
+          import psycopg
 
-          engine = create_engine(os.environ["SUPABASE_DB_URL"], isolation_level="AUTOCOMMIT")
-          try:
-              with engine.connect() as connection:
-                  connection.execute(text(
-                      "CREATE ROLE onecore_api NOLOGIN NOSUPERUSER "
-                      "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
-                  ))
-                  connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_api"))
-                  connection.execute(text(
-                      "CREATE ROLE onecore_identity_email_worker NOLOGIN NOSUPERUSER "
-                      "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
-                  ))
-                  connection.execute(text(
-                      "GRANT USAGE ON SCHEMA public TO onecore_identity_email_worker"
-                  ))
-          finally:
-              engine.dispose()
+          script = Path("scripts/provision_runtime_roles.sql").read_text(encoding="utf-8")
+          with psycopg.connect("host=localhost port=5432 dbname=onecore_test user=postgres") as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute(script, prepare=False)
           PY
       - name: Apply all Alembic migration heads to clean PostgreSQL
         run: alembic upgrade heads
