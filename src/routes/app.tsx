@@ -55,7 +55,15 @@ function Workspace() {
               {organizations.isPending ? <p className="mt-4 text-sm text-muted-foreground">Loading organizations…</p> :
                 organizations.isError ? <p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(organizations.error)}</p> :
                 organizations.data.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">No active organization memberships were found.</p> :
-                <label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label><select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={(event) => { setActiveOrg(event.target.value); setActiveOrganizationId(event.target.value); }}><option value="" disabled>Select an organization</option>{organizations.data.map((org) => <option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p><ul className="mt-4 divide-y">{organizations.data.map((org) => <li key={org.id} className="flex flex-wrap items-center justify-between gap-2 py-3"><span className="font-medium">{org.name}</span><span className="text-sm text-muted-foreground">{org.role}</span></li>)}</ul>}
+                <>
+                  <label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label>
+                  <select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={(event) => { setActiveOrg(event.target.value); setActiveOrganizationId(event.target.value); }}>
+                    <option value="" disabled>Select an organization</option>
+                    {organizations.data.map((org) => <option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}
+                  </select>
+                  <p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p>
+                  <ul className="mt-4 divide-y">{organizations.data.map((org) => <li key={org.id} className="flex flex-wrap items-center justify-between gap-2 py-3"><span className="font-medium">{org.name}</span><span className="text-sm text-muted-foreground">{org.role}</span></li>)}</ul>
+                </>
             </div>
             <div className="rounded-xl border bg-card p-6">
               <div className="flex items-center gap-2"><LifeBuoy className="size-5 text-primary" /><h2 className="text-lg font-semibold">Support</h2></div>
