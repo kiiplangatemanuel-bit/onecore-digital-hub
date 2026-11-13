@@ -100,11 +100,13 @@ const modules: Record<string, ModuleConfig> = {
     resource("replenishment","Replenishment","/inventory/replenishment","",{},[{label:"Draft replenishment requisitions",path:"/inventory/replenishment/draft-requisitions",body:json({idempotency_key:"replenishment-draft-001"})}]),
     resource("price-lists","Price Lists","/inventory/price-lists","/inventory/price-lists",{name:"Retail Price List",currency:"KES",branch_id:null,starts_at:null,ends_at:null},[{label:"Set price list prices",method:"PUT",path:"/inventory/price-lists/{id}/prices",body:json({prices:[{product_id:1,unit_price:"100.00",promotion_percent:"0"}]})}]),
     resource("valuation","Inventory Valuation","/inventory/valuation"),
+    resource("forecast","Demand Forecast","/inventory/forecast"),
+    resource("dashboard","Warehouse Dashboard","/inventory/dashboard"),
     resource("alerts","Inventory Alerts","/inventory/alerts")
   ]},
   pos: { title:"Point of Sale", description:"Operate retail shifts, catalogue, customers, device approvals, settlement and reconciliation.", resources:[
     resource("catalog","POS Catalogue","/pos/catalog"),
-    resource("current","Current Shift","/pos/shifts/current","/pos/shifts/open",{branch_id:"REPLACE-WITH-BRANCH-ID",opening_cash:"0"},[{label:"Close shift",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1":0},note:"Shift closed"})},{label:"Review shift",path:"/pos/shifts/{id}/review",body:json({decision:"approve",note:"Reconciled and checked"})},{label:"Get shift reconciliation",method:"GET",path:"/pos/shifts/{id}/reconciliation"},{label:"Record cash movement",path:"/pos/shifts/{id}/cash-movements",body:json({movement_type:"cash_in",amount:"100.00",reason:"Float top-up",reference:"FLOAT-001",idempotency_key:"pos-cash-move-001"})}]),
+    resource("current","Current Shift","/pos/shifts/current","/pos/shifts/open",{branch_id:"REPLACE-WITH-BRANCH-ID",opening_cash:"0"},[{label:"Close shift after cash count",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1":0,"5":0,"10":0,"20":0,"40":0,"50":0,"100":0,"200":0,"500":0,"1000":0},note:"Counted and reconciled"})},{label:"Approve or reject closed shift",path:"/pos/shifts/{id}/review",body:json({decision:"approve",note:"Reconciled and independently checked"})},{label:"Get shift cash reconciliation",method:"GET",path:"/pos/shifts/{id}/reconciliation"},{label:"Record cash in, cash out or safe drop",path:"/pos/shifts/{id}/cash-movements",body:json({movement_type:"cash_in",amount:"100.00",reason:"Documented till float adjustment",reference:"FLOAT-001",idempotency_key:"replace-with-unique-key"})}]),
     resource("report","POS Operations Report","/pos/operations/report"),
     resource("devices","POS Devices","/pos/devices","/pos/devices/register",{device_key:"REPLACE-WITH-UNIQUE-DEVICE-KEY",branch_id:"REPLACE-WITH-BRANCH-ID",name:"POS Terminal",platform:"browser"},[
       {label:"Approve device",path:"/pos/devices/{id}/approve"},{label:"Revoke device",path:"/pos/devices/{id}/revoke"}
@@ -113,13 +115,21 @@ const modules: Record<string, ModuleConfig> = {
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
     resource("sales","Sales Transactions","/pos/sales","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Verify payment settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"MPESA-REF",evidence_note:"Confirmed in provider statement"})},{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
     resource("loyalty","Loyalty Reward Policy","/pos/loyalty/reward-policy","",{},[{label:"Save reward policy",method:"PUT",path:"/pos/loyalty/reward-policy",body:json({earn_points_per_100_units:1,points_per_currency_unit:100,max_redemption_percent:"50.00",is_active:true})}]),
-    resource("sync","Offline Sync Monitor","/pos/sync/monitor")
+    resource("sync","Offline Sync Monitor","/pos/sync/monitor"),
+    resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
   ]},
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
     resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
-      {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel"},
-      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"goods-receipt-001"}]})}
+      {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
+      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})}
+    ]),
+    resource("rfqs","Requests for Quotation (RFQs)","/procurement/orders","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
+      {label:"Compare supplier quotations",method:"GET",path:"/procurement/rfqs/{id}/comparison"},
+      {label:"Award quotation and create draft PO",path:"/procurement/rfqs/{id}/quotes/{line_id}/award"}
+    ]),
+    resource("supplier-invoices","Supplier Invoice Matching","/procurement/orders","/procurement/supplier-invoices",{supplier_id:1,purchase_order_id:1,invoice_number:"SUP-INV-001",invoice_date:"2026-11-14",currency:"KES",tax_total:"0",lines:[{purchase_order_line_id:1,quantity:"1",unit_cost:"1000"}]},[
+      {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"}
     ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
@@ -129,7 +139,8 @@ const modules: Record<string, ModuleConfig> = {
     resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,payment_account_id:1,payment_date:"2026-11-13",provider:"bank_transfer",provider_reference:"BANK-REF",reference:"SUP-PAY-001",idempotency_key:"supplier-settlement-001",allocations:[{invoice_id:1,amount:"1000.00"}]},[{label:"Verify supplier settlement",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"BANK-REF",verification_note:"Matched against bank statement"})}]),
     resource("supplier-statements","Supplier Statements","/procurement/supplier-statements","/procurement/supplier-statements",{supplier_id:1,statement_reference:"STMT-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Supplier statement line",reference:"STMT-LINE-001",amount:"1000.00"}]},[{label:"Match supplier statement line",path:"/procurement/supplier-statements/{id}/lines/{line_id}/match",body:json({invoice_id:1})},{label:"Reconcile supplier statement",path:"/procurement/supplier-statements/{id}/reconcile"}]),
     resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
-    resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation")
+    resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation"),
+    resource("supplier-performance","Supplier Performance","/procurement/supplier-performance")
   ]},
   documents: { title:"Files & Document Management", description:"Private organization folders and files with malware scanning, controlled downloads and expiring share links.", resources:[
     resource("files","Files & Folders","/files","/files/folders",{name:"New folder",parent_id:null},[
