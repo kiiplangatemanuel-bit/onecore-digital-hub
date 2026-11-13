@@ -18,6 +18,31 @@ The module routes are:
 | `/app/reports` | `GET /api/v1/operations/audit` |
 | `/app/support` | `GET /api/v1/support/tickets` |
 | `/app/ai` | `GET /api/v1/ai/status`, `/sessions`, `/usage`; `POST /chat`, `/analyze-file`; `DELETE /sessions/{id}` |
+| `/app/billing-credit-notes` | `GET /api/v1/accounting/credit-notes`; `POST /api/v1/accounting/credit-notes/{id}/refund` |
+| `/app/billing-refunds` | `GET /api/v1/accounting/refunds` |
+| `/app/finance-journals` | `GET /api/v1/accounting/journals` |
+| `/app/finance-trial-balance` | `GET /api/v1/accounting/trial-balance` |
+| `/app/finance-bank-statements` | `GET /api/v1/accounting/bank-statements` |
+| `/app/hr-attendance` | `GET /api/v1/hr/attendance`; `POST /api/v1/hr/attendance/{id}/decision` |
+| `/app/payroll-payment-batches` | `GET /api/v1/payroll/payment-batches` |
+| `/app/payroll-statutory` | `GET /api/v1/payroll/statutory-batches` |
+| `/app/inventory-stock` | `GET /api/v1/inventory/stock` |
+| `/app/inventory-reservations` | `GET /api/v1/inventory/reservations` |
+| `/app/inventory-stocktakes` | `GET /api/v1/inventory/stocktakes`; `POST /api/v1/inventory/stocktakes/{id}/approve` |
+| `/app/inventory-valuation` | `GET /api/v1/inventory/valuation` |
+| `/app/procurement-requisitions` | `GET /api/v1/procurement/requisitions`; submit/approve workflow POST routes |
+| `/app/procurement-reconciliation` | `GET /api/v1/procurement/accounting-reconciliation` |
+| `/app/pos-report` | `GET /api/v1/pos/operations/report` |
+| `/app/school-classes` | `GET /api/v1/school/classes` |
+| `/app/school-learners` | `GET /api/v1/school/learners`; `POST /api/v1/school/learners/{id}/admit` |
+| `/app/school-assessments` | `GET /api/v1/school/assessments`; `POST /api/v1/school/assessments/{id}/publish` |
+| `/app/pharmacy-batches` | `GET /api/v1/pharmacy/batches` |
+| `/app/pharmacy-prescriptions` | `GET /api/v1/pharmacy/prescriptions` |
+| `/app/lab-orders` | `GET /api/v1/lab/orders`; `POST /api/v1/lab/orders/{id}/start-processing` |
+| `/app/lab-critical-alerts` | `GET /api/v1/lab/critical-alerts` |
+| `/app/sacco-loan-products` | `GET /api/v1/sacco/loan-products` |
+| `/app/sacco-loan-applications` | `GET /api/v1/sacco/loan-applications` |
+| `/app/developer-api-keys` | `GET /api/v1/developer/api-keys?organization_id={activeOrganizationId}`; `POST /api/v1/developer/api-keys/{id}/revoke` |
 | `/app/crm-leads` | `GET /api/v1/crm/leads` |
 | `/app/crm-activities` | `GET /api/v1/crm/activities` |
 | `/app/crm-campaigns` | `GET /api/v1/crm/templates` |
