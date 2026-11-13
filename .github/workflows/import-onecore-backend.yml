@@ -24,12 +24,14 @@ jobs:
         with:
           ref: feat/import-onecore-backend
           fetch-depth: 0
+
       - name: Check out original OneCore source
         uses: actions/checkout@v4
         with:
           repository: kiiplangatemanuel-bit/onecore
           ref: main
           path: onecore-source
+
       - name: Import complete backend source
         shell: bash
         run: |
@@ -42,6 +44,7 @@ jobs:
           test -f apps/api/migrations/env.py
           test -f apps/api/requirements.txt
           echo "Imported $(find apps/api -type f | wc -l) backend files"
+
       - name: Commit imported backend
         shell: bash
         run: |
@@ -55,3 +58,5 @@ jobs:
           fi
           git commit -m "Import complete OneCore backend into apps/api"
           git push origin HEAD:feat/import-onecore-backend
+
+# Trigger the backend import after the workflow is installed on the default branch.
