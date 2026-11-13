@@ -20,6 +20,22 @@ const modules: Record<string, ModuleConfig> = {
   pos: { title: "Point of Sale", description: "Current POS shift and product catalogue from the live service.", endpoint: "/pos/shifts/current", columns: ["id","status","opened_at","cashier_id","branch_id"] },
   reports: { title: "Reports & Audit", description: "Tenant-scoped audit history for your selected organization.", endpoint: "/operations/audit?limit=100", columns: ["id","action","resource_type","resource_id","detail","created_at"] },
   support: { title: "Support", description: "Support requests associated with your account.", endpoint: "/support/tickets", columns: ["ticket_number","subject","status","priority","created_at","updated_at"] },
+  "crm-leads": { title: "CRM Leads", description: "Sales opportunities and current pipeline stages.", endpoint: "/crm/leads", columns: ["id","title","stage","estimated_value","currency","assigned_to","next_step","expected_close_date"] },
+  "crm-activities": { title: "CRM Activities", description: "Customer and lead follow-ups from the CRM activity ledger.", endpoint: "/crm/activities", columns: ["id","activity_type","subject","contact_id","lead_id","due_at","completed_at"] },
+  "crm-campaigns": { title: "Campaign Workspace", description: "Communication templates from the CRM automation service.", endpoint: "/crm/templates", columns: ["id","name","channel","subject","status","created_at"] },
+  "finance-fx": { title: "Foreign Exchange", description: "Configured FX rates from finance operations.", endpoint: "/accounting/fx/rates", columns: ["id","base_currency","quote_currency","rate","effective_at","source"] },
+  "hr-leave": { title: "Leave Management", description: "Employee leave requests and approval states.", endpoint: "/hr/leave-requests", columns: ["id","employee_id","leave_type","start_date","end_date","status","reason"] },
+  "payroll-runs": { title: "Payroll Runs", description: "Payroll run lifecycle and totals.", endpoint: "/payroll/runs", columns: ["id","period_start","period_end","status","gross_total","net_total","created_at"] },
+  "inventory-warehouses": { title: "Warehouses", description: "Warehouse locations from inventory operations.", endpoint: "/inventory/warehouses", columns: ["id","name","code","branch_id","is_active"] },
+  "inventory-transfers": { title: "Stock Transfers", description: "Warehouse transfer requests and fulfillment states.", endpoint: "/inventory/transfers", columns: ["id","transfer_number","source_warehouse_id","destination_warehouse_id","status","created_at"] },
+  "procurement-suppliers": { title: "Suppliers", description: "Supplier records connected to procurement.", endpoint: "/procurement/suppliers", columns: ["id","name","email","phone","tax_pin","status"] },
+  "procurement-receipts": { title: "Goods Receipts", description: "Goods receipt and inspection records.", endpoint: "/procurement/goods-receipts", columns: ["id","receipt_number","purchase_order_id","status","received_at","created_at"] },
+  "procurement-settlements": { title: "Supplier Settlements", description: "Supplier settlement and verification lifecycle.", endpoint: "/procurement/supplier-settlements", columns: ["id","supplier_id","amount","currency","status","created_at"] },
+  school: { title: "School Management", description: "Live school operations summary for the active organization.", endpoint: "/school/dashboard", columns: ["learners","active_learners","classes","assessments","published_report_cards","fee_charges","fee_outstanding","fee_collections"] },
+  healthcare: { title: "Hospital Operations", description: "Ward resources with healthcare permissions enforced by the API.", endpoint: "/healthcare/wards", columns: ["id","name","code","branch_id","status","capacity"] },
+  pharmacy: { title: "Pharmacy", description: "Active medicine catalogue from the pharmacy service.", endpoint: "/pharmacy/medicines", columns: ["id","name","code","generic_name","form","strength","status"] },
+  laboratory: { title: "Laboratory", description: "Configured laboratory tests from the laboratory service.", endpoint: "/lab/tests", columns: ["id","name","code","category","sample_type","is_active"] },
+  sacco: { title: "SACCO & Microfinance", description: "Member records from the tenant-scoped SACCO service.", endpoint: "/sacco/members", columns: ["id","member_number","full_name","status","branch_id","created_at"] },
 };
 
 export const Route = createFileRoute("/app/$module")({
@@ -47,6 +63,7 @@ function ModulePage() {
   const rows = useMemo(() => {
     const value = query.data;
     if (Array.isArray(value)) return value as Record<string, unknown>[];
+    if (value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)) return (value as { items: Record<string, unknown>[] }).items;
     if (value && typeof value === "object") return [value as Record<string, unknown>];
     return [];
   }, [query.data]);
