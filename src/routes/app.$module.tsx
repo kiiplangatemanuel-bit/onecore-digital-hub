@@ -265,7 +265,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("quality","Quality Inspections","/industry/quality-inspections","/industry/quality-inspections",{reference:"QC-001",subject_type:"work_order",subject_id:1,inspected_at:"2026-11-14T10:00:00+03:00",checklist:[{criterion:"Specification",result:"pass",notes:""}]},[{label:"Approve inspection",path:"/industry/quality-inspections/{id}/approve"}]),
     resource("field-activity","Field Activities","/industry/field-activities","/industry/field-activities",{activity_type:"site_visit",customer_id:1,site_id:1,assigned_to:1,scheduled_at:"2026-11-20T09:00:00+03:00",notes:""}),
     resource("operations","Operations Dashboard","/industry/operations")
-  ]}
+  ]},
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]}
