@@ -1,3 +1,4 @@
+Set-Location (Join-Path $PSScriptRoot "..")
 Copy-Item .env.example .env -ErrorAction SilentlyContinue
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1

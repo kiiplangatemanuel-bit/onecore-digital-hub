@@ -5,9 +5,9 @@ does not silently create or alter tables. Apply reviewed migrations before start
 the API:
 
 ```powershell
-cd onecore-ecosystem
+cd apps/api
 python -m pip install -r requirements.txt
-alembic upgrade head
+alembic upgrade heads
 uvicorn app.main:app --reload
 ```
 
@@ -25,5 +25,5 @@ The initial revision `0001_initial` creates the existing shared platform tables:
 users, organizations, memberships, branches, records, audit events, custom
 domains, system notices, notice dismissals and organization invitations.
 
-The Docker image applies `alembic upgrade head` before launching the API.
-CI applies migrations against a clean SQLite database before running tests.
+The Docker image applies `alembic upgrade heads` before launching the API.
+CI applies migrations against a clean PostgreSQL database before running tests.

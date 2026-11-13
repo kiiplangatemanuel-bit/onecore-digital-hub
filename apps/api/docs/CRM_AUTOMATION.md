@@ -37,7 +37,7 @@ Schedule controls:
 - POST `/api/v1/crm/scheduler/run-due` for an authorized manual/administrative run
 
 ## Worker operation
-Run from `onecore-ecosystem`:
+Run from `apps/api`:
 `python -m app.workers.crm_scheduler`.
 Docker Compose runs `crm-scheduler` alongside the API and mounts the same database
 volume. Compose defaults to the shared SQLite file under `/app/data`; set
