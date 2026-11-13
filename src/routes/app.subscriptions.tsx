@@ -30,7 +30,6 @@ function SubscriptionWorkspace() {
   const payments = useQuery({ queryKey: ["subscription-payments"], queryFn: () => apiRequest<Payment[]>("/subscriptions/payments"), enabled: !!token, retry: false });
   const subscriptions = current.data ?? [];
   const active = subscriptions.find(x => ["pending_payment", "active", "past_due"].includes(x.status));
-  const canStart = !active;
 
   async function refresh() {
     await Promise.all([
