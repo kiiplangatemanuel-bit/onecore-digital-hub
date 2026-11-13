@@ -402,6 +402,25 @@ function ModulePage() {
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
   }
+  function printPayslips() {
+    let parsed: unknown;
+    try { parsed = JSON.parse(resultText); } catch { toast.error("Load payslips from the API before printing"); return; }
+    const rows = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray((parsed as {payslips?:unknown[]}).payslips) ? (parsed as {payslips:unknown[]}).payslips : [];
+    if (!rows.length) { toast.error("The API response contains no payslips to print"); return; }
+    const escapeHtml = (value: unknown) => String(value ?? "—").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch] ?? ch));
+    const fields: [string,string][] = [["Employee number","employee_number"],["Employee","employee_name"],["Currency","currency"],["Gross pay","gross_pay"],["Taxable pay","taxable_pay"],["PAYE","paye"],["Employee NSSF","nssf_employee"],["Employee SHIF","shif_employee"],["Employee Housing Levy","housing_levy_employee"],["Employee pension","pension_employee"],["Total deductions","total_deductions"],["Net pay","net_pay"],["Employer NSSF","nssf_employer"],["Employer Housing Levy","housing_levy_employer"]];
+    const sections = rows.map((raw,index) => {
+      const row = raw && typeof raw === "object" ? raw as Record<string,unknown> : {};
+      const body = fields.map(([label,key]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(row[key])}</td></tr>`).join("");
+      const snapshot = row.snapshot && typeof row.snapshot === "object" ? JSON.stringify(row.snapshot,null,2) : "";
+      return `<article><h2>Payslip ${index+1}: ${escapeHtml(row.employee_name)}</h2><table>${body}</table>${snapshot ? `<details><summary>Pay calculation detail</summary><pre>${escapeHtml(snapshot)}</pre></details>` : ""}</article>`;
+    }).join("");
+    const printWindow = window.open("","_blank","noopener,noreferrer");
+    if (!printWindow) { toast.error("Allow pop-ups to print payslips"); return; }
+    printWindow.document.write(`<!doctype html><html><head><title>OneCore Payslips</title><style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}article{page-break-after:always;break-after:page;margin:0 0 28px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border:1px solid #ccc}th{width:42%;background:#f5f5f5}pre{white-space:pre-wrap;font-size:10px}@media print{button{display:none}}</style></head><body><h1>OneCore Payroll Payslips</h1><p>Generated from the authenticated payroll API response.</p>${sections}<script>window.onload=()=>window.print()<\/script></body></html>`);
+    printWindow.document.close();
+  }
+
   async function uploadFile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!file) return;
@@ -473,7 +492,7 @@ function ModulePage() {
             </div>}
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code.</p></div>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
-            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div><pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
+            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <Button variant="outline" size="sm" className="mt-3" onClick={printPayslips}>Print / Save payslips as PDF</Button>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>
           </div>
         </div>
