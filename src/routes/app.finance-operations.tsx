@@ -16,7 +16,10 @@ type Statement={id:number;statement_reference:string;bank_account_id:number;star
 type FxRate={id:number;currency:string;rate_date:string;units_per_base:string;source:string;reference:string};
 type StatementLine={id:number;line_number:number;transaction_date:string;description:string;reference:string;amount:string;matched_journal_line_id:number|null};
 type StatementDetail={id:number;statement_reference:string;status:string;bank_account_id:number;start_date:string;end_date:string;opening_balance:string;closing_balance:string;lines:StatementLine[]};
-type MatchCandidate={id:number;journal_id:number;journal_number:string;entry_date:string;description:string;reference:string;debit:string;credit:string;amount:string};\ntype StatementBalanceLine={category:string;amount:string};\ntype FinancialStatements={profit_and_loss:{revenue:string;expenses:string;net_income:string;lines:Array<{account_id:number;code:string;name:string;amount:string}>};balance_sheet:{lines:StatementBalanceLine[];balanced:boolean;total_assets:string;total_liabilities_and_equity:string}};\ntype BudgetPerformance={lines?:Array<{account_code?:string;account_name?:string;budget_amount?:string;actual_amount?:string;variance?:string}>;[key:string]:unknown};
+type MatchCandidate={id:number;journal_id:number;journal_number:string;entry_date:string;description:string;reference:string;debit:string;credit:string;amount:string};
+type StatementBalanceLine={category:string;amount:string};
+type FinancialStatements={profit_and_loss:{revenue:string;expenses:string;net_income:string;lines:Array<{account_id:number;code:string;name:string;amount:string}>};balance_sheet:{lines:StatementBalanceLine[];balanced:boolean;total_assets:string;total_liabilities_and_equity:string}};
+type BudgetPerformance={lines?:Array<{account_code?:string;account_name?:string;budget_amount?:string;actual_amount?:string;variance?:string}>;[key:string]:unknown};
 type Line={account_id:string;description:string;debit:string;credit:string};
 const input="h-10 w-full rounded-md border bg-background px-3 text-sm";
 const today=new Date().toISOString().slice(0,10);
