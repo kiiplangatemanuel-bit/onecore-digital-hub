@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -33,6 +33,7 @@ const workspaceModules = [
   { slug:"documents", title:"Files & Documents", description:"Private files, folders, versions and expiring shares.", icon:FolderOpen },
   { slug:"developer", title:"Developer API Keys", description:"Issue, inspect and revoke organization API credentials.", icon:KeyRound },
   { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
+  { slug:"platform-admin", title:"OneCore Platform Administration", description:"Restricted customer, user, subscription, plan and platform audit controls.", icon:ShieldCheck },
   { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
   { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
@@ -70,7 +71,7 @@ function Workspace() {
            <><label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label><select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={e=>{setActiveOrg(e.target.value);setActiveOrganizationId(e.target.value);}}><option value="" disabled>Select an organization</option>{organizations.data.map(org=><option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p></>}
         </div>
         <div><div className="mb-4 flex items-end justify-between gap-3"><div><p className="eyebrow text-primary">Business operations</p><h2 className="mt-2 text-2xl font-semibold">Your connected modules</h2><p className="mt-1 text-sm text-muted-foreground">Each module loads records from the live OneCore API for your selected organization.</p></div></div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{workspaceModules.map(item=>{const Icon=item.icon;return <a key={item.slug} href={"/app/"+item.slug} className="group rounded-xl border bg-card p-5 transition-colors hover:border-primary/60 hover:bg-muted/30"><div className="flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Icon className="size-5"/></span><h3 className="font-semibold">{item.title}</h3></div><p className="mt-3 text-sm text-muted-foreground">{item.description}</p><span className="mt-5 inline-block text-sm font-semibold text-primary">Open module →</span></a>;})}</div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{workspaceModules.filter(item=>item.slug!=="platform-admin" || ["root_superadmin","platform_admin"].includes(user.data.platform_role)).map(item=>{const Icon=item.icon;return <a key={item.slug} href={"/app/"+item.slug} className="group rounded-xl border bg-card p-5 transition-colors hover:border-primary/60 hover:bg-muted/30"><div className="flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Icon className="size-5"/></span><h3 className="font-semibold">{item.title}</h3></div><p className="mt-3 text-sm text-muted-foreground">{item.description}</p><span className="mt-5 inline-block text-sm font-semibold text-primary">Open module →</span></a>;})}</div>
         </div>
         <div className="rounded-xl border bg-card p-6"><div className="flex items-center gap-2"><LifeBuoy className="size-5 text-primary"/><h2 className="text-lg font-semibold">Support centre</h2></div><p className="mt-2 text-sm text-muted-foreground">Get help and track your OneCore support requests.</p><a href="/support" className="mt-3 inline-block text-sm font-semibold text-primary underline">Visit support centre</a></div>
       </div>}

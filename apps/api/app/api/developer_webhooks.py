@@ -230,6 +230,7 @@ def list_developer_webhooks(
             func.count(DeveloperWebhookDelivery.id),
         ).filter_by(endpoint_id=endpoint.id).group_by(DeveloperWebhookDelivery.status).all()) if endpoint else {}
         result.append({
+            "id": record.id,
             "workflow_record_id": record.id,
             "name": (record.payload or {}).get("name", "Webhook"),
             "endpoint_url": endpoint.endpoint_url if endpoint else (record.payload or {}).get("endpoint_url", ""),
@@ -504,3 +505,48 @@ def run_webhook_worker(batch_size: int = 25):
             worker_engine.dispose()
     with SessionLocal() as db:
         return process_webhook_deliveries(db, batch_size)
+
+
+@router.post("/webhooks/{workflow_record_id}/activate")
+def activate_webhook_by_id(
+    workflow_record_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Path-addressable activation for the authenticated developer workspace."""
+    record = db.query(PortalWorkflowRecord).filter_by(
+        id=workflow_record_id, portal_key="developers", record_type="webhook"
+    ).with_for_update().first()
+    if not record:
+        raise HTTPException(404, "Webhook not found")
+    _active_developer(db, user, record.organization_id)
+    endpoint_url = str((record.payload or {}).get("endpoint_url", ""))
+    events = (record.payload or {}).get("events", [])
+    _validate_endpoint(endpoint_url)
+    if not isinstance(events, list) or not events or set(events) - ALLOWED_EVENTS:
+        raise HTTPException(422, "Webhook must subscribe to supported event types")
+    endpoint = db.query(DeveloperWebhookEndpoint).filter_by(workflow_record_id=record.id).first()
+    if endpoint and endpoint.active:
+        raise HTTPException(409, "Webhook is already active; rotate its signing secret instead")
+    secret = "whsec_" + secrets.token_urlsafe(36)
+    if endpoint:
+        endpoint.secret_encrypted = _encrypt(secret)
+        endpoint.endpoint_url = endpoint_url
+        endpoint.events = sorted(set(events))
+        endpoint.active = True
+        endpoint.rotated_at = _now()
+    else:
+        endpoint = DeveloperWebhookEndpoint(
+            workflow_record_id=record.id, organization_id=record.organization_id,
+            endpoint_url=endpoint_url, events=sorted(set(events)),
+            secret_encrypted=_encrypt(secret), active=True,
+        )
+        db.add(endpoint)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=record.organization_id,
+        action="developer.webhook.activated", resource_type="developer_webhook",
+        resource_id=str(record.id), detail="Signing secret issued once",
+    ))
+    db.commit()
+    db.refresh(endpoint)
+    return {"workflow_record_id": record.id, "active": True, "signing_secret": secret}
