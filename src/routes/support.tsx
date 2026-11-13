@@ -1,0 +1,102 @@
+import { useState, type FormEvent } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useMutation } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { CheckCircle2, LifeBuoy, ShieldAlert, Receipt, Activity } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SiteLayout } from "@/components/site/SiteLayout";
+import { ApiPendingNotice, PageHero, Section } from "@/components/site/blocks";
+import { Field, TextareaField, fieldErrors } from "@/components/site/Field";
+import { api, describeApiError, isApiConfigured } from "@/lib/api";
+import { supportSchema } from "@/lib/validation";
+import { pageHead } from "@/lib/site";
+
+export const Route = createFileRoute("/support")({
+  head: () =>
+    pageHead({
+      title: "Support and help centre",
+      description: "Get help from OneCore: submit a support request, report a security issue, check system status or find billing help.",
+      path: "/support",
+    }),
+  component: Support,
+});
+
+const topics = ["General enquiry", "New project or quote", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
+
+function Support() {
+  const configured = isApiConfigured();
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [topic, setTopic] = useState("");
+  const mutation = useMutation({
+    mutationFn: api.createSupportRequest,
+    onError: (e) => toast.error(describeApiError(e)),
+  });
+
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
+    if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
+    setErrors({});
+    mutation.mutate(parsed.data);
+  };
+
+  return (
+    <SiteLayout>
+      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Everyone else can reach us here." />
+      <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
+        <div className="space-y-4">
+          {[
+            { icon: LifeBuoy, t: "Existing customers", b: "Log in to raise tickets and follow their progress.", to: "/login", cta: "Log in" },
+            { icon: Activity, t: "Service availability", b: "Check current platform status before reporting an outage.", to: "/status", cta: "System status" },
+            { icon: Receipt, t: "Pricing questions", b: "See how our engagements are priced.", to: "/pricing", cta: "Pricing" },
+            { icon: ShieldAlert, t: "Security issues", b: "Read how to report a vulnerability responsibly.", to: "/trust", cta: "Trust and security" },
+          ].map((c) => (
+            <div key={c.t} className="flex gap-4 rounded-xl border bg-card p-5">
+              <c.icon className="mt-0.5 size-5 shrink-0 text-primary" />
+              <div>
+                <h2 className="font-semibold">{c.t}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{c.b}</p>
+                <Link to={c.to} className="mt-2 inline-block text-sm font-medium text-primary hover:underline">{c.cta} →</Link>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
+          <h2 className="text-2xl font-semibold">Send us a request</h2>
+          {mutation.isSuccess ? (
+            <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
+              <CheckCircle2 className="size-10 text-success" />
+              <p className="mt-4 text-lg font-semibold">Request received</p>
+              <p className="mt-1 text-sm text-muted-foreground">Our team will reply to the email you provided.</p>
+              <Button variant="outline" className="mt-6" onClick={() => mutation.reset()}>Send another</Button>
+            </div>
+          ) : (
+            <form onSubmit={onSubmit} noValidate className="mt-6 space-y-4">
+              {!configured && <ApiPendingNotice feature="Support requests" />}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="name" label="Full name" autoComplete="name" error={errors.name} />
+                <Field id="email" label="Email" type="email" autoComplete="email" error={errors.email} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="topic">Topic</Label>
+                <Select value={topic} onValueChange={setTopic}>
+                  <SelectTrigger id="topic" className="h-10" aria-invalid={!!errors.topic}><SelectValue placeholder="Choose a topic" /></SelectTrigger>
+                  <SelectContent>{topics.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+                </Select>
+                {errors.topic && <p className="text-xs text-destructive">{errors.topic}</p>}
+              </div>
+              <TextareaField id="message" label="How can we help?" rows={6} error={errors.message} />
+              <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
+                {mutation.isPending ? "Sending…" : "Send request"}
+              </Button>
+            </form>
+          )}
+        </div>
+      </Section>
+    </SiteLayout>
+  );
+}
