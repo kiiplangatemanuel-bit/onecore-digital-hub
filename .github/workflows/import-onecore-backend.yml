@@ -58,3 +58,5 @@ jobs:
           fi
           git commit -m "Import complete OneCore backend into apps/api"
           git push origin HEAD:feat/import-onecore-backend
+
+# Trigger the backend import after the workflow is installed on the default branch.
