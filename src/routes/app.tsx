@@ -41,6 +41,7 @@ const workspaceModules = [
   { slug:"laboratory", title:"Laboratory", description:"Laboratory test catalogue and order workflows.", icon:Microscope },
   { slug:"sacco", title:"SACCO & Microfinance", description:"Member records, KYC and savings ledger workflows.", icon:HandCoins },
   { slug:"billing-refunds", title:"Refunds", description:"Posted invoice refunds and their accounting references.", icon:Receipt },
+  { slug:"billing-credit-notes", title:"Credit Notes", description:"Posted credit notes and controlled cash refund operations.", icon:Receipt },
   { slug:"finance-journals", title:"Posted Journals", description:"Posted general-ledger journals and audit references.", icon:Landmark },
   { slug:"finance-trial-balance", title:"Trial Balance", description:"Live debit and credit totals by account.", icon:BarChart3 },
   { slug:"finance-bank-statements", title:"Bank Reconciliation", description:"Imported bank statements and matching progress.", icon:Wallet },
