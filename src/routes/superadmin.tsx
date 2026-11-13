@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, RefreshCw, ShieldAlert, Users } from "lucide-react";
+import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -9,7 +9,13 @@ import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Overview = { organizations: number; users: number; providers: Record<string, unknown>[] };
+type Tab = "overview"|"organizations"|"users"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
+type Row = Record<string,unknown>;
+const tabs: {id:Tab;label:string}[] = [
+  {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},
+  {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
+  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
+];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
   component: Superadmin,
@@ -18,51 +24,75 @@ export const Route = createFileRoute("/superadmin")({
 function Superadmin() {
   const token = getAccessToken();
   const qc = useQueryClient();
-  const overview = useQuery({ queryKey: ["platform-admin-overview"], queryFn: () => apiRequest<Overview>("/admin/overview"), enabled: !!token, retry: false });
-  const [title,setTitle]=useState("");
-  const [message,setMessage]=useState("");
-  const [severity,setSeverity]=useState("info");
-  const [saving,setSaving]=useState(false);
+  const [tab,setTab]=useState<Tab>("overview");
+  const [reason,setReason]=useState("Administrative action approved");
+  const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
+  const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
+  const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
 
-  async function publishDraft(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setSaving(true);
-    try {
-      const draft=await apiRequest<{id:number}>("/admin/notices",{method:"POST",body:{title,message,severity,audience:{}}});
-      await apiRequest("/admin/notices/"+draft.id+"/publish",{method:"POST"});
-      toast.success("Platform notice published");
-      setTitle("");setMessage("");setSeverity("info");
-      await qc.invalidateQueries({queryKey:["platform-admin-overview"]});
-    } catch(error) { toast.error(describeApiError(error)); }
-    finally { setSaving(false); }
+  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token,retry:false});
+  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
+  const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&tab==="users",retry:false});
+  const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions",retry:false});
+  const payments=useQuery({queryKey:["superadmin-payments"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-payments?status=pending_verification"),enabled:!!token&&tab==="payments",retry:false});
+  const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
+  const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
+  const busy=overview.isFetching||organizations.isFetching||users.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||audit.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  async function setStatus(kind:"organizations"|"users",row:Row){
+    const id=Number(row.id);const isActive=Boolean(row.is_active);
+    if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
+    try{await apiRequest(`/admin/platform/${kind}/${id}/status`,{method:"PATCH",body:{is_active:!isActive,reason:reason.trim()||"Administrative action"}});toast.success("Platform record updated");await refresh();}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function reviewPayment(id:number,decision:"verified"|"rejected"){
+    try{await apiRequest(`/admin/platform/subscription-payments/${id}/review`,{method:"POST",body:{decision,note:paymentNote}});toast.success("Payment review recorded");await refresh();}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function createPlan(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    try{const entitlements=JSON.parse(plan.entitlements);await apiRequest("/admin/platform/subscription-plans",{method:"POST",body:{...plan,amount:plan.amount,currency:plan.currency,entitlements,is_active:true}});toast.success("Subscription plan created");await refresh();}
+    catch(error){toast.error(error instanceof SyntaxError?"Entitlements must be valid JSON":describeApiError(error));}
+  }
+  async function createNotice(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    try{const draft=await apiRequest<{id:number}>("/admin/notices",{method:"POST",body:{...notice,audience:{}}});await apiRequest(`/admin/notices/${draft.id}/publish`,{method:"POST"});toast.success("Platform notice published");setNotice({title:"",message:"",severity:"info"});}
+    catch(error){toast.error(describeApiError(error));}
   }
 
   return <SiteLayout>
-    <PageHero eyebrow="Restricted administration" title="OneCore platform control" intro="This route is intentionally not linked from public navigation. Access is verified by the OneCore platform-admin API." />
+    <PageHero eyebrow="Restricted administration" title="OneCore platform control" intro="Platform-wide governance, customer lifecycle, subscription billing, payments and audit. This route is deliberately absent from public navigation." />
     <Section>
-      {!token ? <EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Ordinary customer accounts cannot access this area." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /> :
-      overview.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying platform administrator permissions…</div> :
-      overview.isError ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive" /> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">The server must authorize the account as root_superadmin or platform_admin. Hiding this URL is not a security control; backend authorization is mandatory.</p></div> :
-      <div className="space-y-8">
-        <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform data from the protected API</p><Button variant="outline" onClick={()=>overview.refetch()} disabled={overview.isFetching}><RefreshCw className="mr-2 size-4" /> Refresh</Button></div>
-        <div className="grid gap-4 md:grid-cols-3">
+      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area." action={<Link to="/login" className="text-primary underline">Sign in</Link>}/>:
+      overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying platform administrator permissions…</div>:
+      overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform database · privileged operations are audited</p><Button variant="outline" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
+        <nav className="flex flex-wrap gap-2" aria-label="Superadmin sections">{tabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"rounded-lg border px-3 py-2 text-sm "+(tab===item.id?"border-primary bg-primary text-primary-foreground":"bg-card hover:bg-muted")}>{item.label}</button>)}</nav>
+        {tab==="overview"&&<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>
-          <Metric icon={<Users className="size-5"/>} label="User accounts" value={overview.data.users}/>
-          <Metric icon={<Activity className="size-5"/>} label="Integration providers" value={overview.data.providers?.length ?? 0}/>
-        </div>
-        <div className="rounded-xl border bg-card p-6">
-          <h2 className="text-lg font-semibold">Publish a platform notice</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Creates a draft and publishes it through the protected platform notice workflow.</p>
-          <form onSubmit={publishDraft} className="mt-5 grid gap-4">
-            <label className="text-sm">Title<input required minLength={3} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-            <label className="text-sm">Message<textarea required maxLength={5000} rows={4} value={message} onChange={e=>setMessage(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
-            <label className="text-sm">Severity<select value={severity} onChange={e=>setSeverity(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label>
-            <div><Button type="submit" disabled={saving}>{saving?"Publishing…":"Publish notice"}</Button></div>
-          </form>
-        </div>
-        <div className="rounded-xl border bg-card p-6"><h2 className="font-semibold">Provider health</h2><pre className="mt-3 overflow-x-auto rounded-lg bg-muted p-4 text-xs">{JSON.stringify(overview.data.providers,null,2)}</pre></div>
-        <p className="text-xs text-muted-foreground">Administrative actions are executed by backend endpoints that enforce platform roles. High-impact governance, CMS, billing controls, user suspension and audit exports are not exposed here unless corresponding protected APIs exist.</p>
+          <Metric icon={<CreditCard className="size-5"/>} label="Active subscriptions" value={overview.data.active_subscriptions}/>
+          <Metric icon={<Activity className="size-5"/>} label="Pending payment reviews" value={overview.data.pending_subscription_payments}/>
+          <Metric icon={<CheckCircle2 className="size-5"/>} label="Active users" value={overview.data.active_users}/>
+          <Metric icon={<Building2 className="size-5"/>} label="Active organizations" value={overview.data.active_organizations}/>
+          <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
+          <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
+        </div>}
+        {tab==="organizations"&&<DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}/>}
+        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}/></>}
+        {tab==="subscriptions"&&<DataPanel title="Customer subscriptions" query={subscriptions} columns={["id","organization_id","organization","plan","status","starts_at","ends_at"]}/>}
+        {tab==="payments"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Payment review note<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Payments awaiting verification" query={payments} columns={["id","organization_id","subscription_id","amount","currency","method","external_reference","created_at"]} action={(row)=><div className="flex gap-2"><Button size="sm" onClick={()=>reviewPayment(Number(row.id),"verified")}><CheckCircle2 className="mr-1 size-4"/> Verify</Button><Button size="sm" variant="destructive" onClick={()=>reviewPayment(Number(row.id),"rejected")}><XCircle className="mr-1 size-4"/> Reject</Button></div>}/></>}
+        {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
+        {tab==="notices"&&<form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Publish platform notice</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Create and publish notice</Button></form>}
+        {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
+        <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>
   </SiteLayout>;
 }
-function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:number}) { return <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm">{label}</span></div><p className="mt-3 text-3xl font-semibold tabular-nums">{value.toLocaleString()}</p></div>; }
+function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:number}){return <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm">{label}</span></div><p className="mt-3 text-3xl font-semibold tabular-nums">{Number(value??0).toLocaleString()}</p></div>;}
+function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
+function DataPanel({title,query,columns,action}:{title:string;query:{data?:Row[];isPending:boolean;isError:boolean;error:unknown};columns:string[];action?:(row:Row)=>React.ReactNode}){
+  return <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{title}</h2>{query.isPending?<p className="mt-4 text-sm text-muted-foreground">Loading live platform records…</p>:query.isError?<p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(query.error)}</p>:!query.data?.length?<p className="mt-4 text-sm text-muted-foreground">No records returned by the platform API.</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(c=><th key={c} className="px-3 py-3 font-semibold capitalize">{c.replaceAll("_"," ")}</th>)}{action&&<th className="px-3 py-3">Action</th>}</tr></thead><tbody>{query.data.map((row,i)=><tr key={String(row.id??i)} className="border-t">{columns.map(c=><td key={c} className="max-w-[280px] truncate px-3 py-3">{row[c]==null?"—":typeof row[c]==="object"?JSON.stringify(row[c]):String(row[c])}</td>)}{action&&<td className="px-3 py-3">{action(row)}</td>}</tr>)}</tbody></table></div>}</div>;
+}
