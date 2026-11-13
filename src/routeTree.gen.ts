@@ -16,9 +16,11 @@ import { Route as CommunityRouteImport } from './routes/community'
 import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EventsRouteImport } from './routes/events'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
+import { Route as RegisterRouteImport } from './routes/register'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SolutionsRouteImport } from './routes/solutions'
 import { Route as StatusRouteImport } from './routes/status'
@@ -62,6 +64,11 @@ const EventsRoute = EventsRouteImport.update({
   path: '/events',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -75,6 +82,11 @@ const PricingRoute = PricingRouteImport.update({
 const ProductsRoute = ProductsRouteImport.update({
   id: '/products',
   path: '/products',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RegisterRoute = RegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SearchRoute = SearchRouteImport.update({
@@ -121,9 +133,11 @@ export interface FileRoutesByFullPath {
   '/developers': typeof DevelopersRoute
   '/docs': typeof DocsRoute
   '/events': typeof EventsRoute
+  '/login': typeof LoginRoute
   '/partners': typeof PartnersRoute
   '/pricing': typeof PricingRoute
   '/products': typeof ProductsRouteWithChildren
+  '/register': typeof RegisterRoute
   '/search': typeof SearchRoute
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
@@ -140,8 +154,10 @@ export interface FileRoutesByTo {
   '/developers': typeof DevelopersRoute
   '/docs': typeof DocsRoute
   '/events': typeof EventsRoute
+  '/login': typeof LoginRoute
   '/partners': typeof PartnersRoute
   '/pricing': typeof PricingRoute
+  '/register': typeof RegisterRoute
   '/search': typeof SearchRoute
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
@@ -159,9 +175,11 @@ export interface FileRoutesById {
   '/developers': typeof DevelopersRoute
   '/docs': typeof DocsRoute
   '/events': typeof EventsRoute
+  '/login': typeof LoginRoute
   '/partners': typeof PartnersRoute
   '/pricing': typeof PricingRoute
   '/products': typeof ProductsRouteWithChildren
+  '/register': typeof RegisterRoute
   '/search': typeof SearchRoute
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
@@ -180,9 +198,11 @@ export interface FileRouteTypes {
     | '/developers'
     | '/docs'
     | '/events'
+    | '/login'
     | '/partners'
     | '/pricing'
     | '/products'
+    | '/register'
     | '/search'
     | '/solutions'
     | '/status'
@@ -199,8 +219,10 @@ export interface FileRouteTypes {
     | '/developers'
     | '/docs'
     | '/events'
+    | '/login'
     | '/partners'
     | '/pricing'
+    | '/register'
     | '/search'
     | '/solutions'
     | '/status'
@@ -217,9 +239,11 @@ export interface FileRouteTypes {
     | '/developers'
     | '/docs'
     | '/events'
+    | '/login'
     | '/partners'
     | '/pricing'
     | '/products'
+    | '/register'
     | '/search'
     | '/solutions'
     | '/status'
@@ -237,9 +261,11 @@ export interface RootRouteChildren {
   DevelopersRoute: typeof DevelopersRoute
   DocsRoute: typeof DocsRoute
   EventsRoute: typeof EventsRoute
+  LoginRoute: typeof LoginRoute
   PartnersRoute: typeof PartnersRoute
   PricingRoute: typeof PricingRoute
   ProductsRoute: typeof ProductsRouteWithChildren
+  RegisterRoute: typeof RegisterRoute
   SearchRoute: typeof SearchRoute
   SolutionsRoute: typeof SolutionsRoute
   StatusRoute: typeof StatusRoute
@@ -298,6 +324,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/partners': {
       id: '/partners'
       path: '/partners'
@@ -317,6 +350,13 @@ declare module '@tanstack/react-router' {
       path: '/products'
       fullPath: '/products'
       preLoaderRoute: typeof ProductsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/register': {
+      id: '/register'
+      path: '/register'
+      fullPath: '/register'
+      preLoaderRoute: typeof RegisterRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/search': {
@@ -393,9 +433,11 @@ const rootRouteChildren: RootRouteChildren = {
   DevelopersRoute: DevelopersRoute,
   DocsRoute: DocsRoute,
   EventsRoute: EventsRoute,
+  LoginRoute: LoginRoute,
   PartnersRoute: PartnersRoute,
   PricingRoute: PricingRoute,
   ProductsRoute: ProductsRouteWithChildren,
+  RegisterRoute: RegisterRoute,
   SearchRoute: SearchRoute,
   SolutionsRoute: SolutionsRoute,
   StatusRoute: StatusRoute,
