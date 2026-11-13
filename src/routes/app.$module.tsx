@@ -418,7 +418,7 @@ function ModulePage() {
     const printWindow = window.open("","_blank");
     if (!printWindow) { toast.error("Allow pop-ups to print payslips"); return; }
     printWindow.opener = null;
-    printWindow.document.write(`<!doctype html><html><head><title>OneCore Payslips</title><style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}article{page-break-after:always;break-after:page;margin:0 0 28px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border:1px solid #ccc}th{width:42%;background:#f5f5f5}pre{white-space:pre-wrap;font-size:10px}@media print{button{display:none}}</style></head><body><h1>OneCore Payroll Payslips</h1><p>Generated from the authenticated payroll API response.</p>${sections}<script>window.onload=()=>window.print()<\/script></body></html>`);
+    printWindow.document.write(`<!doctype html><html><head><title>OneCore Payslips</title><style>body{font:14px Arial,sans-serif;color:#111;margin:24px}h1{font-size:22px}article{page-break-after:always;break-after:page;margin:0 0 28px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border:1px solid #ccc}th{width:42%;background:#f5f5f5}pre{white-space:pre-wrap;font-size:10px}@media print{button{display:none}}</style></head><body><h1>OneCore Payroll Payslips</h1><p>Generated from the authenticated payroll API response.</p>${sections}<script>window.onload=()=>window.print()</script></body></html>`);
     printWindow.document.close();
   }
 
