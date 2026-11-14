@@ -33,8 +33,6 @@ def _membership(role="staff"):
 
 def test_member_deny_override_takes_precedence_over_role_allow():
     from types import SimpleNamespace
-    from app.core.models import OrganizationRolePermission
-
     db = _DB(
         override=SimpleNamespace(allowed=False),
         role_permission=SimpleNamespace(allowed=True),
