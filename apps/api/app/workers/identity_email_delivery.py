@@ -1,5 +1,6 @@
 """Dedicated least-privilege worker for encrypted identity email delivery."""
 import logging
+import signal
 import smtplib
 import time
 from datetime import datetime, timedelta, timezone
@@ -15,8 +16,16 @@ from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import decrypt_identity_email_payload
 
 logger = logging.getLogger("onecore.identity_email_delivery")
+_shutdown_requested = False
+
+
+def _handle_shutdown(signum, _frame) -> None:
+    """Stop after the current bounded batch so SMTP and DB state can settle."""
+    global _shutdown_requested
+    _shutdown_requested = True
+    logger.info("Worker received signal %s; draining the current batch", signum)
 MAX_ATTEMPTS = 8
-BATCH_SIZE = 50
+BATCH_SIZE = 10
 STALE_SENDING_AFTER = timedelta(minutes=10)
 
 
@@ -169,11 +178,14 @@ def _write_heartbeat() -> None:
 
 
 def main() -> None:
+    global _shutdown_requested
     logging.basicConfig(level=logging.INFO)
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
     from app.workers.workflow_escalation_scheduler import run_workflow_escalation_scheduler
 
     last_escalation_scan = 0.0
-    while True:
+    while not _shutdown_requested:
         if time.monotonic() - last_escalation_scan >= 60:
             last_escalation_scan = time.monotonic()
             try:
@@ -190,7 +202,9 @@ def main() -> None:
             _write_heartbeat()
         except Exception:
             logger.exception("Identity email delivery iteration failed")
-        time.sleep(10)
+        if not _shutdown_requested:
+            time.sleep(10)
+    logger.info("Identity email worker stopped cleanly")
 
 
 if __name__ == "__main__":
