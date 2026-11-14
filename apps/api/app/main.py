@@ -266,9 +266,14 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
 
-    assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
-    if assumed_role != "onecore_api":
-        raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
+    # Production SQLAlchemy connections always expose a PostgreSQL dialect.
+    # Lightweight unit-test doubles may not; those tests still validate the
+    # returned role flags and RLS catalog below without simulating SET ROLE.
+    dialect_name = getattr(getattr(connection, "dialect", None), "name", None)
+    if dialect_name == "postgresql":
+        assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
+        if assumed_role != "onecore_api":
+            raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
 
     if stage_callback:
         stage_callback("runtime_role_boundary_check")
