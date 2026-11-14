@@ -79,7 +79,10 @@ def _assert_worker_role(db) -> None:
 
 def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
     engine = _worker_engine()
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    SessionLocal = sessionmaker(
+        bind=engine, autoflush=False, expire_on_commit=False,
+        info={"onecore_runtime_database_role": "onecore_identity_email_worker"},
+    )
     processed = 0
     try:
         with SessionLocal() as db:
@@ -167,14 +170,22 @@ def _write_heartbeat() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    from app.workers.workflow_escalation_scheduler import run_workflow_escalation_scheduler
+
+    last_escalation_scan = 0.0
     while True:
         try:
+            if time.monotonic() - last_escalation_scan >= 60:
+                escalations = run_workflow_escalation_scheduler()
+                if escalations:
+                    logger.info("Queued %s overdue workflow notifications", escalations)
+                last_escalation_scan = time.monotonic()
             processed = run_identity_email_worker()
             if processed:
                 logger.info("Processed %s identity email deliveries", processed)
             _write_heartbeat()
         except Exception:
-            logger.exception("Identity email worker iteration failed")
+            logger.exception("Identity email and workflow notification worker iteration failed")
         time.sleep(10)
 
 
