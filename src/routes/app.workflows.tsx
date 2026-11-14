@@ -28,6 +28,7 @@ type WorkflowRow = {
   message?: string;
   recipient_role?: string | null;
   read_by_user_ids?: number[];
+  is_read?: boolean;
   branch_id?: string | null;
 };
 
@@ -121,7 +122,7 @@ function WorkflowWorkspace() {
 
   const activeDefinitions = useMemo(() => (definitions.data ?? []).filter(item => item.status === "active"), [definitions.data]);
   const pendingTasks = tasks.data ?? [];
-  const unreadNotifications = (notifications.data ?? []).filter(item => !(item.read_by_user_ids ?? []).length);
+  const unreadNotifications = (notifications.data ?? []).filter(item => !item.is_read);
 
   const submitDefinition = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); createDefinition.mutate(); };
   const submitRequest = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); startWorkflow.mutate(); };
@@ -165,7 +166,7 @@ function WorkflowWorkspace() {
           notifications.isPending ? <p className="text-sm text-muted-foreground">Loading notifications…</p> :
           (notifications.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No workflow notifications.</p> :
           <div className="space-y-2">{notifications.data?.map(item => {
-            const read = (item.read_by_user_ids ?? []).length > 0;
+            const read = Boolean(item.is_read);
             return <article key={item.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3">
               <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><span className="text-xs uppercase tracking-wide text-muted-foreground">{(item.notification_type ?? "workflow").replaceAll("_", " ")}</span>{!read && <span className="size-2 rounded-full bg-primary"/>}</div><h3 className="mt-1 font-medium">{item.title}</h3><p className="mt-1 text-sm text-muted-foreground">{item.message}</p></div>
               {!read && <Button size="sm" variant="outline" disabled={markNotificationRead.isPending} onClick={() => markNotificationRead.mutate(item.id)}>Mark read</Button>}
