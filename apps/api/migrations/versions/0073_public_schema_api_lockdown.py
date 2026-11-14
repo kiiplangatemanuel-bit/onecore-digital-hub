@@ -62,6 +62,23 @@ def upgrade():
         if sequence:
             op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {sequence} TO onecore_api")
 
+    # Preserve the encrypted outbox's column-level API updates. The API
+    # can enqueue and cancel its own messages, but cannot mark them delivered,
+    # change retry state, or delete messages. The worker owns delivery updates.
+    op.execute("REVOKE ALL ON TABLE public.identity_email_deliveries FROM onecore_api")
+    op.execute("GRANT SELECT, INSERT ON TABLE public.identity_email_deliveries TO onecore_api")
+    op.execute(
+        "GRANT UPDATE (status, last_error, updated_at) "
+        "ON TABLE public.identity_email_deliveries TO onecore_api"
+    )
+    op.execute(
+        "GRANT USAGE, SELECT ON SEQUENCE public.identity_email_deliveries_id_seq TO onecore_api"
+    )
+    op.execute(
+        "GRANT SELECT, UPDATE ON TABLE public.identity_email_deliveries "
+        "TO onecore_identity_email_worker"
+    )
+
     # Alembic's bookkeeping table is migration-owner-only and must not be
     # visible to the Data API or the runtime API role.
     op.execute("ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY")
