@@ -42,6 +42,7 @@ services:
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: ./apps/api
     dockerCommand: python -m app.workers.identity_email_delivery
+    maxShutdownDelaySeconds: 300
     buildFilter:
       paths:
         - apps/api/**
