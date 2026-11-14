@@ -332,7 +332,7 @@ def test_recruitment_admin_can_review_only_careers_applications():
         db.add_all([applicant, recruiter, security])
         db.commit()
         vacancy = PortalWorkflowRecord(
-            portal_key="careers", record_type="vacancy", owner_user_id=None,
+            portal_key="careers", record_type="vacancy", owner_user_id=recruiter.id,
             organization_id=None, visibility="public", status="published",
             payload={"title": "Platform engineer"},
         )
