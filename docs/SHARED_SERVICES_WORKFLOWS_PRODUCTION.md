@@ -29,7 +29,7 @@ The workflow_engine API is backed by the existing tenant-owned records table and
 - GET /api/v1/workflows/tasks — list pending tasks assigned to the current user or their membership role.
 - GET /api/v1/workflows/instances/{id} — read one tenant/branch-visible instance.
 - POST /api/v1/workflows/instances/{id}/decision — approve/reject the current step (update permission).
-- GET /api/v1/workflows/escalations/due — list overdue tasks for organization managers.
+- GET /api/v1/workflows/escalations/due — list overdue tasks for organization administrators.
 
 Definitions support ordered steps, user/role assignment, SLA hours and a maker/checker switch. A maker cannot approve their own request when maker/checker is enabled. Each decision and lifecycle event is written to the existing audit log in the same transaction.
 
