@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,6 +32,8 @@ from app.api.accounting_completion import router as accounting_completion_router
 from app.api.accounting_pos import router as accounting_pos_router
 from app.api.mpesa import router as mpesa_router
 from app.api.mpesa_settlements import router as mpesa_settlements_router
+
+logger = logging.getLogger(__name__)
 from app.api.crm_campaigns import router as crm_campaigns_router
 from app.api.crm_automation import router as crm_automation_router
 from app.api.crm_analytics import router as crm_analytics_router
@@ -324,13 +327,26 @@ def _verify_rls_database_boundary(connection):
 def readiness():
     from fastapi import HTTPException
     from app.core.database import engine
+    stage = "database_connect"
+    production = settings.app_env.strip().lower() in {"production", "prod"}
     try:
         with engine.connect() as connection:
+            stage = "database_ping"
             connection.execute(text("SELECT 1"))
-            if settings.app_env.strip().lower() in {"production", "prod"}:
+            if production:
+                stage = "runtime_role_and_rls"
                 _verify_rls_database_boundary(connection)
-    except Exception:
-        raise HTTPException(status_code=503, detail="Service dependencies or tenant-security controls are not ready")
+    except Exception as exc:
+        # Never log exception text: DB driver exceptions can contain connection
+        # details. The stage and exception class are enough to narrow the fault.
+        logger.error(
+            "Readiness check failed: stage=%s exception_type=%s production=%s runtime_role_configured=%s",
+            stage,
+            type(exc).__name__,
+            production,
+            bool(__import__("os").getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip()),
+        )
+        raise HTTPException(status_code=503, detail="Service dependencies or tenant-security controls are not ready") from None
     return {"status": "ready", "service": "onecore-api"}
 
 @app.get("/", response_class=HTMLResponse)
