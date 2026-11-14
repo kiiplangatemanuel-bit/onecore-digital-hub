@@ -66,7 +66,11 @@ def run_workflow_escalation_scheduler(limit_per_organization: int = 500) -> int:
                         module_key="workflow_engine",
                         record_type="workflow.instance",
                     )
-                    .order_by(Record.id.asc())
+                    .filter(
+                        Record.data["status"].as_string() == "pending",
+                        Record.data["due_at"].as_string() <= now.isoformat(),
+                    )
+                    .order_by(Record.data["due_at"].as_string(), Record.id.asc())
                     .limit(max(1, min(int(limit_per_organization), 2000)))
                     .all()
                 )
