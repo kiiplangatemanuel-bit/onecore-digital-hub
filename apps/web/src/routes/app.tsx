@@ -35,6 +35,7 @@ const workspaceModules = [
   { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
   { slug:"platform-admin", title:"OneCore Platform Administration", description:"Restricted customer, user, subscription, plan and platform audit controls.", icon:ShieldCheck },
   { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
+  { slug:"workflows", title:"Approval Workflows", description:"Assigned approvals, maker/checker controls, approval chains and overdue tasks.", icon:Workflow },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
   { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
 ];
