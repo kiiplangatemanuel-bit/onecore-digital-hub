@@ -115,8 +115,6 @@ jobs:
         run: python -m pytest -q
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         run: |
-          pg_dump --version
-          pg_restore --version
           mkdir -p /tmp/pgtools
           cat > /tmp/pgtools/pg_dump <<'EOF'
           #!/usr/bin/env bash
@@ -129,7 +127,8 @@ jobs:
           chmod +x /tmp/pgtools/pg_dump /tmp/pgtools/pg_restore
           export PATH="/tmp/pgtools:$PATH"
           echo "/tmp/pgtools" >> "$GITHUB_PATH"
-          docker run --rm postgres:17 pg_dump --version
+          pg_dump --version
+          pg_restore --version
           psql "postgresql://postgres@localhost:5432/onecore_test" -v ON_ERROR_STOP=1 -c "CREATE DATABASE onecore_restore_test"
           ONECORE_BACKUP_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_test" \
             python scripts/postgres_backup.py backup --output /tmp/onecore-ci-backup.dump
