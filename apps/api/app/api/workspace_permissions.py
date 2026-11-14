@@ -83,11 +83,12 @@ def list_role_permissions(
     return [{
         "role": role,
         "permissions": {
-            key: configured.get((role, key), allowed)
-            for key, allowed in _default_matrix(role).items()
-        } | {
-            key: value for (row_role, key), value in configured.items()
-            if row_role == role and key not in _default_matrix(role)
+            f"{module}.{action}": configured.get(
+                (role, f"{module}.{action}"),
+                module in ROLE_MODULES.get(role, set()) and action in ROLE_PERMISSIONS.get(role, set()),
+            )
+            for module in sorted(ALL_TENANT_MODULES)
+            for action in sorted(ACTIONS)
         },
     } for role in role_codes]
 
