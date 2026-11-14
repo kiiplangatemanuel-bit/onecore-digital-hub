@@ -83,7 +83,7 @@ def test_root_role_change_is_audited_and_invalidates_existing_tokens():
             )
             target = User(
                 email="support-role-test@example.com", full_name="Support Operator",
-                password_hash="unused", platform_role=None, auth_version=7,
+                password_hash="unused", platform_role="customer", auth_version=7,
             )
             db.add_all([root, target])
             db.commit()
