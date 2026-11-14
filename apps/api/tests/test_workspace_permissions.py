@@ -65,6 +65,7 @@ def test_workspace_permission_admin_routes_are_registered():
     from app.main import app
 
     paths = app.openapi()["paths"]
+    assert "/api/v1/workspace/dashboard" in paths
     assert "/api/v1/workspace/permissions/roles" in paths
     assert "/api/v1/workspace/permissions/roles/{role_code}" in paths
     assert "/api/v1/workspace/permissions/memberships/{membership_id}/overrides/{permission_key}" in paths
