@@ -53,7 +53,7 @@ def backup(args):
     manifest_path = target.with_suffix(target.suffix + ".manifest.json")
     temporary_manifest = manifest_path.with_suffix(manifest_path.suffix + ".tmp")
     try:
-        run(["pg_dump", *conn, "--format=custom", "--no-owner", "--no-acl", "--file", str(target)], env)
+        run(["pg_dump", *conn, "--format=custom", "--no-owner", "--file", str(target)], env)
         run(["pg_restore", "--list", str(target)], env)
         digest = sha256(target)
         manifest = {"format":"onecore-postgresql-custom-v1","database":database,
@@ -106,7 +106,7 @@ def restore(args):
         env=env, check=True, capture_output=True, text=True)
     if int(probe.stdout.strip() or "0") != 0:
         raise SystemExit("Restore target is not empty; refusing to overwrite existing data")
-    run(["pg_restore", "--exit-on-error", "--no-owner", "--no-acl", "--dbname", database,
+    run(["pg_restore", "--exit-on-error", "--no-owner", "--dbname", database,
          "--host", conn[1], "--port", conn[3], "--username", conn[5], str(archive)], env)
     smoke = subprocess.run(["psql", *conn, "--tuples-only", "--no-align", "--command",
         "SELECT CASE WHEN to_regclass('public.alembic_version') IS NOT NULL AND to_regclass('public.organizations') IS NOT NULL AND to_regclass('public.memberships') IS NOT NULL AND to_regclass('public.accounting_journals') IS NOT NULL THEN 'ok' ELSE 'missing' END"],
