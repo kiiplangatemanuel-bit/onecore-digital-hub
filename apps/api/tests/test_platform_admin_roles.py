@@ -60,3 +60,70 @@ def test_scoped_platform_guards_allow_only_their_operations_role():
     with pytest.raises(HTTPException) as denied:
         support_guard(SimpleNamespace(platform_role="cms_admin"))
     assert denied.value.status_code == 403
+
+
+def test_root_role_change_is_audited_and_invalidates_existing_tokens():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import set_platform_user_role
+    from app.core.database import Base
+    from app.core.models import AuditEvent, User
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[User.__table__, AuditEvent.__table__])
+    try:
+        with Session(engine) as db:
+            root = User(
+                email="root-role-test@example.com", full_name="Root Admin",
+                password_hash="unused", platform_role="root_superadmin",
+            )
+            target = User(
+                email="support-role-test@example.com", full_name="Support Operator",
+                password_hash="unused", platform_role=None, auth_version=7,
+            )
+            db.add_all([root, target])
+            db.commit()
+            db.refresh(root)
+            db.refresh(target)
+
+            result = set_platform_user_role(
+                target.id,
+                PlatformRoleIn(platform_role="support_admin", reason="Approved support assignment"),
+                user=root,
+                db=db,
+            )
+
+            db.refresh(target)
+            event = db.query(AuditEvent).filter_by(action="platform.user_role_changed").one()
+            assert result["platform_role"] == "support_admin"
+            assert target.auth_version == 8
+            assert event.actor_user_id == root.id
+            assert event.resource_id == str(target.id)
+            assert "Approved support assignment" in event.detail
+    finally:
+        engine.dispose()
+
+
+def test_root_role_assignment_cannot_change_self_or_another_root():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import set_platform_user_role
+    from app.core.database import Base
+    from app.core.models import AuditEvent, User
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[User.__table__, AuditEvent.__table__])
+    try:
+        with Session(engine) as db:
+            root = User(email="root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            second_root = User(email="root2@example.test", full_name="Root 2", password_hash="x", platform_role="root_superadmin")
+            db.add_all([root, second_root])
+            db.commit()
+            with pytest.raises(HTTPException) as self_change:
+                set_platform_user_role(root.id, PlatformRoleIn(platform_role="platform_admin", reason="Change self"), user=root, db=db)
+            assert self_change.value.status_code == 409
+            with pytest.raises(HTTPException) as root_change:
+                set_platform_user_role(second_root.id, PlatformRoleIn(platform_role="platform_admin", reason="Change root"), user=root, db=db)
+            assert root_change.value.status_code == 409
+    finally:
+        engine.dispose()
