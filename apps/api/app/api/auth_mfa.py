@@ -263,18 +263,24 @@ def complete_mfa_challenge(
 ):
     now = _now()
     row = db.query(MFAChallenge).filter_by(token_hash=_digest(payload.challenge_token)).with_for_update().first()
-    if not row or row.consumed_at is not None:
-        raise HTTPException(401, "MFA challenge is invalid or expired.")
-    if _utc(row.expires_at) <= now or row.attempts >= MAX_CHALLENGE_ATTEMPTS:
+    if not row:
+        raise HTTPException(401, "MFA challenge is not valid. Sign in again to request a new challenge.")
+    if row.consumed_at is not None:
+        raise HTTPException(401, "MFA challenge has already been used. Sign in again to request a new challenge.")
+    if _utc(row.expires_at) <= now:
         row.consumed_at = now
         db.commit()
-        raise HTTPException(401, "MFA challenge is invalid or expired.")
+        raise HTTPException(401, "MFA challenge has expired. Sign in again to request a new challenge.")
+    if row.attempts >= MAX_CHALLENGE_ATTEMPTS:
+        row.consumed_at = now
+        db.commit()
+        raise HTTPException(401, "Too many incorrect MFA attempts. Sign in again to request a new challenge.")
     user = db.get(User, row.user_id)
     factor = db.query(UserMFAFactor).filter_by(user_id=row.user_id).with_for_update().first()
     if not user or not user.is_active or int(user.auth_version or 0) != int(row.auth_version) or not factor or factor.enabled_at is None:
         row.consumed_at = now
         db.commit()
-        raise HTTPException(401, "MFA challenge is invalid or expired.")
+        raise HTTPException(401, "MFA challenge is no longer valid for this account. Sign in again to request a new challenge.")
     auth_method = _verify_and_consume_code(db, user, factor, payload.code, now)
     if auth_method:
         row.consumed_at = now
@@ -291,11 +297,14 @@ def complete_mfa_challenge(
             "token_type": "bearer",
         }
     row.attempts = int(row.attempts or 0) + 1
-    if row.attempts >= MAX_CHALLENGE_ATTEMPTS:
+    locked = row.attempts >= MAX_CHALLENGE_ATTEMPTS
+    if locked:
         row.consumed_at = now
     _audit(db, user, "account.mfa.challenge_failed", f"attempt={row.attempts}")
     db.commit()
-    raise HTTPException(401, "Authenticator or recovery code is invalid.")
+    if locked:
+        raise HTTPException(401, "Too many incorrect MFA attempts. Sign in again to request a new challenge.")
+    raise HTTPException(401, "Authenticator or recovery code is incorrect. Check the current six-digit code and try again.")
 
 
 @router.post("/recovery-codes/rotate")

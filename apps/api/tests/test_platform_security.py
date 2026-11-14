@@ -121,7 +121,6 @@ def test_supabase_database_url_takes_precedence_over_local_database_url():
     assert settings.database_connection_url.startswith("postgresql://")
 
 
-
 def test_supabase_connection_url_uses_psycopg_and_enforces_tls():
     from app.core.database import normalized_database_url
 
@@ -143,7 +142,6 @@ def test_supabase_transaction_pooler_url_is_normalized():
     assert url.query["sslmode"] == "require"
 
 
-
 def test_supabase_connection_refuses_ssl_disable():
     from app.core.database import normalized_database_url
 
@@ -151,8 +149,6 @@ def test_supabase_connection_refuses_ssl_disable():
         "postgresql://postgres:secret@db.project-ref.supabase.co:5432/postgres?sslmode=disable"
     )
     assert url.query["sslmode"] == "require"
-
-
 
 
 def test_database_url_is_the_application_orm_url_and_supabase_is_legacy_fallback():
@@ -268,3 +264,115 @@ def test_production_accepts_project_qualified_shared_pooler_username():
         trusted_hosts="api.example.com",
         force_https=True,
     )
+
+
+def test_alembic_url_rendering_preserves_password_and_qualified_username():
+    from sqlalchemy.engine import make_url
+    from app.core.database import normalized_database_url
+
+    parsed = normalized_database_url(
+        "postgresql://postgres.qeazbjdhteklkpkchllf:p%40ss%2Fword@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
+    )
+    rendered = parsed.render_as_string(hide_password=False)
+    reparsed = make_url(rendered)
+
+    assert reparsed.username == "postgres.qeazbjdhteklkpkchllf"
+    assert reparsed.password == "p@ss/word"
+    assert "***" not in rendered
+
+
+def test_legacy_supabase_url_does_not_override_explicit_database_url_for_alembic():
+    from app.core.config import Settings
+
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql://postgres.qeazbjdhteklkpkchllf:runtime-secret@aws-0-eu-west-1.pooler.supabase.com:5432/postgres",
+        supabase_db_url="postgresql://postgres:legacy-secret@aws-0-eu-west-1.pooler.supabase.com:5432/postgres",
+    )
+    assert settings.alembic_connection_url.startswith(
+        "postgresql://postgres.qeazbjdhteklkpkchllf:"
+    )
+
+
+def test_internal_health_probes_bypass_https_enforcement(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "force_https", True)
+    with TestClient(app, base_url="http://testserver") as client:
+        health = client.get("/health")
+        ready = client.get("/ready")
+        public_page = client.get("/")
+
+    assert health.status_code == 200
+    assert ready.status_code == 200
+    assert public_page.status_code == 400
+
+
+def test_health_probe_host_middleware_only_exempts_health_paths():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.main import HealthProbeTrustedHostMiddleware
+
+    probe_app = FastAPI()
+    probe_app.add_middleware(
+        HealthProbeTrustedHostMiddleware,
+        allowed_hosts=["onecore-digital-hub.onrender.com"],
+    )
+
+    @probe_app.get("/ready")
+    def ready_probe():
+        return {"status": "ready"}
+
+    @probe_app.get("/private")
+    def private_route():
+        return {"status": "private"}
+
+    with TestClient(probe_app, base_url="http://127.0.0.1:10000") as client:
+        assert client.get("/ready").status_code == 200
+        assert client.get("/private").status_code == 400
+
+
+def test_render_runtime_requires_explicit_production_app_env(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="APP_ENV must be production"):
+        Settings(_env_file=None, app_env="development")
+
+
+def test_worker_engine_normalizes_supabase_transaction_pooler_connection(monkeypatch):
+    import app.core.database as database
+
+    captured = {}
+
+    def fake_create_engine(url, **kwargs):
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return "engine"
+
+    monkeypatch.setattr(database, "create_engine", fake_create_engine)
+    result = database.create_worker_engine(
+        "postgresql://onecore_worker.project-ref:p%40ss@aws-0-eu-west-1.pooler.supabase.com:6543/postgres",
+        "onecore-test-worker",
+    )
+
+    assert result == "engine"
+    assert captured["url"].drivername == "postgresql+psycopg"
+    assert captured["url"].query["sslmode"] == "require"
+    assert captured["kwargs"]["connect_args"]["application_name"] == "onecore-test-worker"
+    assert captured["kwargs"]["connect_args"]["prepare_threshold"] is None
+    assert captured["kwargs"]["pool_pre_ping"] is True
+
+
+def test_production_readiness_assumes_onecore_api_runtime_role(monkeypatch):
+    from sqlalchemy import text
+    from app.core.config import settings
+    from app.core.database import engine
+    from app.main import _verify_rls_database_boundary
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", "onecore_api")
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+        _verify_rls_database_boundary(connection)

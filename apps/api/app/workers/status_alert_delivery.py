@@ -1,15 +1,16 @@
 """Reliable email delivery worker for the public Status Centre."""
 import logging
+import os
 import smtplib
 import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
-from sqlalchemy import and_, create_engine, or_, text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.core.database import normalized_database_url
+from app.core.database import create_worker_engine
 from app.core.models import StatusAlertDelivery
 
 logger = logging.getLogger("onecore.status_alert_delivery")
@@ -20,6 +21,8 @@ BATCH_SIZE = 50
 def _send_email(item: StatusAlertDelivery) -> None:
     if not settings.integration_email_enabled or not settings.email_host or not settings.email_from:
         raise RuntimeError("Status alert email delivery is not configured")
+    if settings.app_env.strip().lower() in {"production", "prod"} and not settings.email_use_starttls:
+        raise RuntimeError("Production Status alert email delivery requires STARTTLS")
     message = EmailMessage()
     message["Subject"] = item.subject
     message["From"] = settings.email_from
@@ -35,11 +38,16 @@ def _send_email(item: StatusAlertDelivery) -> None:
 
 def run_status_alert_worker(limit: int = BATCH_SIZE) -> int:
     database_url = settings.status_alert_worker_database_url.strip()
+    production = settings.app_env.strip().lower() in {"production", "prod"}
     if not database_url:
-        if settings.app_env.strip().lower() in {"production", "prod"}:
+        if production:
             raise RuntimeError("STATUS_ALERT_WORKER_DATABASE_URL must use the dedicated NOBYPASSRLS worker role")
         database_url = settings.database_connection_url
-    engine = create_engine(normalized_database_url(database_url), pool_pre_ping=True)
+    if production and os.getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_status_alert_worker":
+        raise RuntimeError(
+            "ONECORE_DATABASE_RUNTIME_ROLE must be onecore_status_alert_worker for this worker"
+        )
+    engine = create_worker_engine(database_url, "onecore-status-alert-worker")
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     processed = 0
     try:

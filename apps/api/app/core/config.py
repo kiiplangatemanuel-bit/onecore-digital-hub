@@ -1,4 +1,5 @@
 import ipaddress
+import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, model_validator
 
@@ -121,18 +122,29 @@ class Settings(BaseSettings):
         """Migration URL: explicit ALEMBIC_DATABASE_URL, then compatibility fallbacks."""
         return (
             self.alembic_database_url.strip()
-            or self.supabase_db_url.strip()
             or self.database_connection_url
+            or self.supabase_db_url.strip()
         )
 
     @model_validator(mode="after")
     def validate_production_security(self):
         production = self.app_env.strip().lower() in {"production", "prod"}
+        # Render is a production hosting environment for this API. Failing fast
+        # prevents the development default from silently disabling the RLS role
+        # switch and production security validation when APP_ENV is omitted.
+        if os.getenv("RENDER", "").strip().lower() == "true" and not production:
+            raise ValueError("APP_ENV must be production on Render deployments")
         if production:
             if self.debug:
                 raise ValueError("DEBUG must be false in production")
             if self.secret_key == "unsafe-development-key-change-me" or len(self.secret_key) < 32:
                 raise ValueError("SECRET_KEY must be a unique random value of at least 32 characters in production")
+            # Fail startup if production MFA seed encryption is not configured.
+            from cryptography.fernet import Fernet
+            try:
+                Fernet(self.mfa_encryption_key.strip().encode("ascii"))
+            except (ValueError, UnicodeEncodeError) as exc:
+                raise ValueError("MFA_ENCRYPTION_KEY must be a valid Fernet key in production") from exc
             # Validate both effective connections to prevent ORM/migration drift.
             from sqlalchemy.engine import make_url
             for setting_name, connection_value in (

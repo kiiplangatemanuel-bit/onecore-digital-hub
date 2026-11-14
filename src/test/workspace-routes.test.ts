@@ -15,6 +15,8 @@ describe("private workspace routes", () => {
   });
 
   it("registers Superadmin without exposing it in public navigation or search", () => {
+    expect(resolves("/admin")).toBe(true);
+    expect(resolves("/admin/login")).toBe(true);
     expect(resolves("/superadmin")).toBe(true);
     const publicLinks = [...primaryNav, ...companyNav, ...searchIndex];
     expect(publicLinks.some((item) => item.to.toLowerCase().includes("superadmin"))).toBe(false);

@@ -31,7 +31,10 @@ use the editor.
 
 ## Project rules (OneCore)
 
-- The root frontend remains the Lovable editing source for compatibility. The `sync-lovable-frontend` workflow mirrors its `src/`, `public/` and build configuration into `apps/web/` for Vercel. Edit the root frontend; do not hand-edit the mirrored copy.
+- The root frontend remains the Lovable editing source for compatibility. The `sync-lovable-frontend` workflow mirrors its `src/`, `public/` and build configuration into `apps/web/` for the single Vercel frontend deployment. Edit the root frontend; do not hand-edit the mirrored copy.
+- OneCore has one canonical public domain: `https://onecore.co.ke`. Support, status, developers, docs, customer workspace and administration are route paths, not separate portal domains or frontend deployments.
+- Canonical platform administration paths are `/admin/login` and `/admin`. Keep them out of public navigation, search and sitemaps; enforce platform permissions and MFA through the backend.
+- Use role-, organization-, branch-, permission- and entitlement-driven navigation. Do not create an independent operational portal for an industry, team or job title.
 
 - Public links (header, footer, search) come only from `src/lib/site.ts`; keep route definitions centralized there so every surface stays consistent.
 - Private areas (customer workspace, administration) are never added to `site.ts`, robots.txt, or any public component — `src/test/site-navigation.test.ts` guards this.

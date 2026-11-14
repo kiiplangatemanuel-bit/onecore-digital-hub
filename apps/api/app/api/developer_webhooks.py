@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import secrets
 import socket
 from urllib.parse import urlsplit
@@ -12,11 +13,11 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, text, create_engine
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import SessionLocal, get_db
+from app.core.database import SessionLocal, create_worker_engine, get_db
 from app.core.models import (
     AuditEvent, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
     Membership, Organization, PortalWorkflowRecord, User,
@@ -230,7 +231,6 @@ def list_developer_webhooks(
             func.count(DeveloperWebhookDelivery.id),
         ).filter_by(endpoint_id=endpoint.id).group_by(DeveloperWebhookDelivery.status).all()) if endpoint else {}
         result.append({
-            "id": record.id,
             "workflow_record_id": record.id,
             "name": (record.payload or {}).get("name", "Webhook"),
             "endpoint_url": endpoint.endpoint_url if endpoint else (record.payload or {}).get("endpoint_url", ""),
@@ -494,8 +494,18 @@ def process_webhook_deliveries(db: Session, limit: int = 25) -> list[dict]:
 def run_webhook_worker(batch_size: int = 25):
     if not 1 <= batch_size <= 250:
         raise ValueError("Webhook batch size must be between 1 and 250")
-    if settings.webhook_worker_database_url:
-        worker_engine = create_engine(settings.webhook_worker_database_url, pool_pre_ping=True)
+    database_url = settings.webhook_worker_database_url.strip()
+    production = settings.app_env.strip().lower() in {"production", "prod"}
+    if production and not database_url:
+        raise RuntimeError(
+            "WEBHOOK_WORKER_DATABASE_URL must use the dedicated NOBYPASSRLS worker role"
+        )
+    if production and os.getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_webhook_worker":
+        raise RuntimeError(
+            "ONECORE_DATABASE_RUNTIME_ROLE must be onecore_webhook_worker for this worker"
+        )
+    if database_url:
+        worker_engine = create_worker_engine(database_url, "onecore-webhook-worker")
         try:
             from sqlalchemy.orm import sessionmaker
             worker_session = sessionmaker(bind=worker_engine, expire_on_commit=False)
@@ -505,48 +515,3 @@ def run_webhook_worker(batch_size: int = 25):
             worker_engine.dispose()
     with SessionLocal() as db:
         return process_webhook_deliveries(db, batch_size)
-
-
-@router.post("/webhooks/{workflow_record_id}/activate")
-def activate_webhook_by_id(
-    workflow_record_id: int,
-    user: User = Depends(current_user),
-    db: Session = Depends(get_db),
-):
-    """Path-addressable activation for the authenticated developer workspace."""
-    record = db.query(PortalWorkflowRecord).filter_by(
-        id=workflow_record_id, portal_key="developers", record_type="webhook"
-    ).with_for_update().first()
-    if not record:
-        raise HTTPException(404, "Webhook not found")
-    _active_developer(db, user, record.organization_id)
-    endpoint_url = str((record.payload or {}).get("endpoint_url", ""))
-    events = (record.payload or {}).get("events", [])
-    _validate_endpoint(endpoint_url)
-    if not isinstance(events, list) or not events or set(events) - ALLOWED_EVENTS:
-        raise HTTPException(422, "Webhook must subscribe to supported event types")
-    endpoint = db.query(DeveloperWebhookEndpoint).filter_by(workflow_record_id=record.id).first()
-    if endpoint and endpoint.active:
-        raise HTTPException(409, "Webhook is already active; rotate its signing secret instead")
-    secret = "whsec_" + secrets.token_urlsafe(36)
-    if endpoint:
-        endpoint.secret_encrypted = _encrypt(secret)
-        endpoint.endpoint_url = endpoint_url
-        endpoint.events = sorted(set(events))
-        endpoint.active = True
-        endpoint.rotated_at = _now()
-    else:
-        endpoint = DeveloperWebhookEndpoint(
-            workflow_record_id=record.id, organization_id=record.organization_id,
-            endpoint_url=endpoint_url, events=sorted(set(events)),
-            secret_encrypted=_encrypt(secret), active=True,
-        )
-        db.add(endpoint)
-    db.add(AuditEvent(
-        actor_user_id=user.id, organization_id=record.organization_id,
-        action="developer.webhook.activated", resource_type="developer_webhook",
-        resource_id=str(record.id), detail="Signing secret issued once",
-    ))
-    db.commit()
-    db.refresh(endpoint)
-    return {"workflow_record_id": record.id, "active": True, "signing_secret": secret}

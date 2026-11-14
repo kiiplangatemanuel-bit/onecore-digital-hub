@@ -1,8 +1,19 @@
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+
+
+class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
+    """Allow only health endpoints to be reached through internal probe hostnames."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") in {"/health", "/ready"}:
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 from sqlalchemy import text
 from app.core.platform_security import LoginRateLimiter
 from fastapi.responses import HTMLResponse
@@ -55,6 +66,8 @@ from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
 
+logger = logging.getLogger(__name__)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db = SessionLocal()
@@ -73,7 +86,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
 if trusted_hosts and "*" not in trusted_hosts:
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+    app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
                    allow_credentials=False,
@@ -208,7 +221,8 @@ async def platform_security_middleware(request, call_next):
         "/api/v1/auth/register-organization", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
     }
     response = None
-    if settings.force_https and request.url.scheme != "https":
+    is_health_probe = request.url.path in {"/health", "/ready"}
+    if settings.force_https and request.url.scheme != "https" and not is_health_probe:
         response = JSONResponse({"detail": "HTTPS is required", "request_id": request_id}, status_code=400)
     elif public_write_request and not request.app.state.public_write_rate_limiter.allow(client_ip):
         response = JSONResponse(
@@ -248,8 +262,16 @@ async def platform_security_middleware(request, call_next):
 def health():
     return {"status": "ok", "service": "onecore-api"}
 
-def _verify_rls_database_boundary(connection):
-    """Reject production DB roles that bypass RLS or critical tables without forced policies."""
+def _verify_rls_database_boundary(connection, stage_callback=None):
+    """Assume and verify the API runtime role before checking production RLS."""
+    from app.core.runtime_role import apply_runtime_database_role
+
+    assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
+    if assumed_role != "onecore_api":
+        raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
+
+    if stage_callback:
+        stage_callback("runtime_role_boundary_check")
     role = connection.execute(text("""
         SELECT current_user AS role_name, r.rolsuper AS is_superuser,
                r.rolbypassrls AS bypasses_rls
@@ -287,6 +309,8 @@ def _verify_rls_database_boundary(connection):
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
+    if stage_callback:
+        stage_callback("rls_catalog_check")
     rows = connection.execute(text(f"""
         SELECT c.relname, c.relrowsecurity AS rls_enabled,
                c.relforcerowsecurity AS rls_forced,
@@ -309,13 +333,27 @@ def _verify_rls_database_boundary(connection):
 def readiness():
     from fastapi import HTTPException
     from app.core.database import engine
+    stage = "database_connect"
+    production = settings.app_env.strip().lower() in {"production", "prod"}
     try:
         with engine.connect() as connection:
+            stage = "database_ping"
             connection.execute(text("SELECT 1"))
-            if settings.app_env.strip().lower() in {"production", "prod"}:
-                _verify_rls_database_boundary(connection)
-    except Exception:
-        raise HTTPException(status_code=503, detail="Service dependencies or tenant-security controls are not ready")
+            if production:
+                stage = "runtime_role_and_rls"
+                def set_readiness_stage(value):
+                    nonlocal stage
+                    stage = value
+                _verify_rls_database_boundary(connection, stage_callback=set_readiness_stage)
+    except Exception as exc:
+        logger.error(
+            "Readiness check failed: stage=%s exception_type=%s production=%s runtime_role_configured=%s",
+            stage,
+            type(exc).__name__,
+            production,
+            bool(__import__("os").getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip()),
+        )
+        raise HTTPException(status_code=503, detail="Service dependencies or tenant-security controls are not ready") from None
     return {"status": "ready", "service": "onecore-api"}
 
 @app.get("/", response_class=HTMLResponse)
