@@ -11,9 +11,36 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import require_platform_admin
+from app.core.security import require_platform_admin, require_root_superadmin
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
+
+# Platform roles are application-level privileges, separate from tenant membership roles.
+# Only Root Superadmin can assign them. Every role below is MFA-gated by security.py.
+PLATFORM_ROLE_CATALOG = [
+    {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap."},
+    {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration."},
+    {"code": "security_admin", "name": "Security Admin", "scope": "Security posture, access reviews, security events and compliance controls."},
+    {"code": "cms_admin", "name": "CMS Admin", "scope": "Public content, announcements and publishing workflows."},
+    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue, ticket assignment, escalation and customer assistance."},
+    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Developer access, API credentials, webhooks and integration operations."},
+    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows, service operations and platform maintenance."},
+    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination, service-impact communications and response actions."},
+    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination, deployment approvals and change records."},
+    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Platform analytics, operational reporting and aggregate insights."},
+    {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment workflow administration."},
+]
+PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
+
+
+class PlatformRoleIn(BaseModel):
+    platform_role: Literal[
+        "platform_admin", "security_admin", "cms_admin", "support_admin",
+        "developer_api_admin", "maintenance_admin", "incident_commander",
+        "release_manager", "analytics_admin", "recruitment_admin",
+    ]
+    reason: str = Field(min_length=3, max_length=500)
+
 
 
 def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
@@ -31,6 +58,42 @@ def _user(row, membership_count=0):
     return {"id": row.id, "email": row.email, "full_name": row.full_name,
             "platform_role": row.platform_role, "is_active": row.is_active,
             "created_at": row.created_at.isoformat(), "organization_count": membership_count}
+
+
+
+@router.get("/roles")
+def list_platform_roles(user: User = Depends(require_platform_admin)):
+    """Return the supported privileged roles without exposing tenant membership roles."""
+    return PLATFORM_ROLE_CATALOG
+
+
+@router.patch("/users/{user_id}/role")
+def set_platform_user_role(
+    user_id: int,
+    payload: PlatformRoleIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only role assignment. auth_version invalidates every previously issued token."""
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "User not found")
+    if row.id == user.id:
+        raise HTTPException(409, "You cannot change your own platform role")
+    if row.platform_role == "root_superadmin":
+        raise HTTPException(409, "Root Superadmin accounts are managed through secure bootstrap")
+    if row.platform_role == payload.platform_role:
+        return _user(row)
+    previous_role = row.platform_role or "none"
+    row.platform_role = payload.platform_role
+    row.auth_version = (row.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_role_changed", "user", row.id,
+        f"from={previous_role};to={payload.platform_role};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return _user(row)
 
 
 @router.get("/overview")
