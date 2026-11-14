@@ -331,10 +331,18 @@ def test_recruitment_admin_can_review_only_careers_applications():
                         platform_role="security_admin")
         db.add_all([applicant, recruiter, security])
         db.commit()
+        vacancy = PortalWorkflowRecord(
+            portal_key="careers", record_type="vacancy", owner_user_id=None,
+            organization_id=None, visibility="public", status="published",
+            payload={"title": "Platform engineer"},
+        )
+        db.add(vacancy)
+        db.commit()
+        db.refresh(vacancy)
 
         application = create_portal_record(
             "careers", "application",
-            PortalRecordCreate(payload={"vacancy_id": "vacancy-001", "cover_letter": "I would like to apply."}),
+            PortalRecordCreate(payload={"vacancy_id": vacancy.id, "cover_letter": "I would like to apply."}),
             applicant, db,
         )
         assert application["status"] == "submitted"
