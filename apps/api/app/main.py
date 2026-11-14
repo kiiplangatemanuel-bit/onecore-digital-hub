@@ -3,6 +3,16 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+
+
+class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
+    """Allow only health endpoints to be reached through internal probe hostnames."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") in {"/health", "/ready"}:
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 from sqlalchemy import text
 from app.core.platform_security import LoginRateLimiter
 from fastapi.responses import HTMLResponse
@@ -71,7 +81,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
 if trusted_hosts and "*" not in trusted_hosts:
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+    app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
                    allow_credentials=False,
