@@ -1,3 +1,5 @@
+import logging
+
 from alembic import context
 from sqlalchemy import engine_from_config, pool, text
 from app.core.config import settings
@@ -14,10 +16,40 @@ from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan table
 from app.core import platform_commerce_models  # noqa: F401 - register subscription and document tables
 
 config = context.config
+logger = logging.getLogger("alembic.env")
+
+# Identify the selected source without ever logging credentials. DATABASE_URL
+# must beat the legacy SUPABASE_DB_URL fallback unless an explicit migration URL
+# was supplied.
+if settings.alembic_database_url.strip():
+    database_url_source = "ALEMBIC_DATABASE_URL"
+elif settings.database_url.strip() and settings.database_url.strip() != "sqlite:///./onecore.db":
+    database_url_source = "DATABASE_URL"
+elif settings.supabase_db_url.strip():
+    database_url_source = "SUPABASE_DB_URL"
+else:
+    database_url_source = "DATABASE_URL"
+
 # Keep the parsed SQLAlchemy URL until it is rendered deliberately. str(URL)
 # masks the password as "***", which causes PostgreSQL authentication failures
 # when Alembic later parses that string and attempts to connect.
 database_url = normalized_database_url(settings.alembic_connection_url)
+database_host = (database_url.host or "").lower()
+database_username = database_url.username or ""
+if database_host.endswith(".pooler.supabase.com") and "." not in database_username:
+    raise RuntimeError(
+        "The selected Supabase shared-pooler URL requires a project-qualified "
+        "username (for example postgres.<project-ref>). "
+        f"Selected source: {database_url_source}; username is not project-qualified."
+    )
+logger.info(
+    "Alembic database target selected: source=%s host=%s port=%s database=%s username=%s",
+    database_url_source,
+    database_url.host or "",
+    database_url.port or "",
+    database_url.database or "",
+    database_username,
+)
 database_url_for_config = database_url.render_as_string(hide_password=False)
 # Alembic ConfigParser treats '%' as interpolation syntax, so escape it here.
 config.set_main_option("sqlalchemy.url", database_url_for_config.replace("%", "%%"))
