@@ -1,0 +1,200 @@
+"""Role- and branch-aware workspace dashboard aggregations."""
+from datetime import datetime, time, timezone
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
+
+from app.core.authorization import ALL_TENANT_MODULES, branch_scope_ids, has_effective_permission
+from app.core.database import get_db
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest
+from app.core.models import (
+    AccountingInvoice, AccountingJournal, CRMLead, InventoryProduct, Membership,
+    NoticeDismissal, POSSale, Record, SchoolLearner, SystemNotice, User,
+)
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.api.workspace_access import _active_subscription, _entitled_modules
+
+router = APIRouter(prefix="/api/v1/workspace", tags=["workspace dashboard"])
+
+
+def _branch_filter(query, model, branch_ids):
+    if branch_ids is None:
+        return query
+    if not branch_ids:
+        return query.filter(False)
+    return query.filter(or_(model.branch_id.is_(None), model.branch_id.in_(branch_ids)))
+
+
+def _count(query) -> int:
+    return int(query.scalar() or 0)
+
+
+@router.get("/dashboard")
+def workspace_dashboard(
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Return KPIs, assigned workflow tasks and live notices for this member."""
+    organization_id = membership.organization_id
+    role = (membership.role or "").lower()
+    now = datetime.now(timezone.utc)
+    branch_ids = branch_scope_ids(membership)
+    subscription, plan = _active_subscription(db, organization_id)
+    entitlements = _entitled_modules(plan.entitlements if plan else None)
+    modules = {
+        module for module in ALL_TENANT_MODULES
+        if module in entitlements and has_effective_permission(db, membership, module, "read")
+    }
+    kpis = []
+
+    if "crm" in modules:
+        query = db.query(func.count(CRMLead.id)).filter(CRMLead.organization_id == organization_id)
+        query = _branch_filter(query, CRMLead, branch_ids)
+        kpis.append({"key": "crm_leads", "module": "crm", "label": "Sales leads", "value": _count(query)})
+
+    if "billing" in modules:
+        query = db.query(func.count(AccountingInvoice.id)).filter(
+            AccountingInvoice.organization_id == organization_id,
+            AccountingInvoice.due_date < now,
+            AccountingInvoice.total > AccountingInvoice.amount_paid,
+            AccountingInvoice.status.notin_(("paid", "cancelled", "void")),
+        )
+        query = _branch_filter(query, AccountingInvoice, branch_ids)
+        kpis.append({"key": "overdue_invoices", "module": "billing", "label": "Overdue invoices", "value": _count(query)})
+
+    if "finance" in modules:
+        query = db.query(func.count(AccountingJournal.id)).filter(
+            AccountingJournal.organization_id == organization_id,
+            AccountingJournal.status == "draft",
+        )
+        query = _branch_filter(query, AccountingJournal, branch_ids)
+        kpis.append({"key": "draft_journals", "module": "finance", "label": "Draft journals", "value": _count(query)})
+
+    if "inventory" in modules:
+        value = _count(db.query(func.count(InventoryProduct.id)).filter(
+            InventoryProduct.organization_id == organization_id,
+            InventoryProduct.is_active.is_(True),
+        ))
+        kpis.append({"key": "active_products", "module": "inventory", "label": "Active products", "value": value})
+
+    if "pos" in modules:
+        start_of_day = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
+        query = db.query(func.count(POSSale.id)).filter(
+            POSSale.organization_id == organization_id, POSSale.created_at >= start_of_day,
+        )
+        query = _branch_filter(query, POSSale, branch_ids)
+        kpis.append({"key": "today_pos_sales", "module": "pos", "label": "Today's POS sales", "value": _count(query)})
+
+    if "hr" in modules:
+        employees = db.query(func.count(HREmployee.id)).filter(
+            HREmployee.organization_id == organization_id, HREmployee.employment_status == "active",
+        )
+        employees = _branch_filter(employees, HREmployee, branch_ids)
+        kpis.append({"key": "active_employees", "module": "hr", "label": "Active employees", "value": _count(employees)})
+        leave = db.query(func.count(HRLeaveRequest.id)).filter(
+            HRLeaveRequest.organization_id == organization_id, HRLeaveRequest.status == "pending",
+        )
+        leave = _branch_filter(leave, HRLeaveRequest, branch_ids)
+        kpis.append({"key": "pending_leave", "module": "hr", "label": "Leave requests awaiting review", "value": _count(leave)})
+
+    if "school" in modules:
+        learners = db.query(func.count(SchoolLearner.id)).filter(
+            SchoolLearner.organization_id == organization_id,
+        )
+        learners = _branch_filter(learners, SchoolLearner, branch_ids)
+        kpis.append({"key": "school_learners", "module": "school", "label": "Learner records", "value": _count(learners)})
+
+    # Other industry modules use the shared record envelope where a dedicated
+    # aggregate is not yet registered. This is a real persisted-record count,
+    # not a fabricated KPI or placeholder.
+    for module in sorted(modules - {"crm", "billing", "finance", "inventory", "pos", "hr", "school", "workflows", "reports", "ai", "developer", "documents", "customer-admin"}):
+        query = db.query(func.count(Record.id)).filter(
+            Record.organization_id == organization_id, Record.module_key == module,
+        )
+        query = _branch_filter(query, Record, branch_ids)
+        kpis.append({"key": f"{module}_records", "module": module, "label": f"{module.replace('_', ' ').title()} records", "value": _count(query)})
+
+    task_query = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="workflow_engine", record_type="workflow_instance",
+    ).order_by(Record.id.desc()).limit(500)
+    task_query = _branch_filter(task_query, Record, branch_ids)
+    tasks = []
+    overdue = []
+    for row in task_query.all():
+        data = row.data or {}
+        if data.get("status") != "pending":
+            continue
+        assigned = user.id in data.get("assignee_user_ids", []) or (
+            data.get("assignee_role") and str(data.get("assignee_role")).lower() == role
+        )
+        if not assigned:
+            continue
+        due_at = data.get("due_at")
+        try:
+            is_overdue = bool(due_at and datetime.fromisoformat(due_at.replace("Z", "+00:00")) <= now)
+        except (TypeError, ValueError):
+            is_overdue = False
+        task = {
+            "id": row.id,
+            "title": data.get("title") or data.get("name") or "Approval task",
+            "module_key": data.get("module_key"),
+            "status": data.get("status"),
+            "due_at": due_at,
+            "branch_id": row.branch_id,
+            "overdue": is_overdue,
+        }
+        tasks.append(task)
+        if is_overdue:
+            overdue.append({
+                "key": f"overdue-workflow-{row.id}",
+                "severity": "warning",
+                "title": "Overdue approval",
+                "message": task["title"],
+                "created_at": due_at,
+                "task_id": row.id,
+            })
+
+    dismissed = {
+        row.notice_id for row in db.query(NoticeDismissal).filter_by(user_id=user.id).all()
+    }
+    notice_query = db.query(SystemNotice).filter(
+        SystemNotice.status == "published",
+        SystemNotice.starts_at <= now,
+        or_(SystemNotice.organization_id.is_(None), SystemNotice.organization_id == organization_id),
+        or_(SystemNotice.expires_at.is_(None), SystemNotice.expires_at > now),
+    ).order_by(SystemNotice.created_at.desc()).limit(100)
+    alerts = []
+    for notice in notice_query.all():
+        if notice.id in dismissed:
+            continue
+        audience = notice.audience or {}
+        if audience.get("user_ids") and user.id not in audience["user_ids"]:
+            continue
+        if audience.get("platform_roles") and user.platform_role not in audience["platform_roles"]:
+            continue
+        alerts.append({
+            "key": f"notice-{notice.id}",
+            "severity": notice.severity,
+            "title": notice.title,
+            "message": notice.message,
+            "created_at": notice.created_at.isoformat() if notice.created_at else None,
+        })
+    alerts.extend(overdue)
+    tasks.sort(key=lambda item: item["due_at"] or "9999")
+    return {
+        "organization_id": organization_id,
+        "membership_id": membership.id,
+        "role": role,
+        "active_branch_id": getattr(membership, "_active_branch_id", None),
+        "subscription_status": subscription.status if subscription else "no_active_subscription",
+        "modules": sorted(modules),
+        "kpis": kpis,
+        "pending_task_count": len(tasks),
+        "overdue_task_count": len(overdue),
+        "tasks": tasks[:12],
+        "alerts": alerts[:12],
+        "generated_at": now.isoformat(),
+    }
