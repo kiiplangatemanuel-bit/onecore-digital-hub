@@ -48,6 +48,10 @@ def upgrade():
         "ix_membership_permission_overrides_organization_id",
         "membership_permission_overrides", ["organization_id"],
     )
+    op.create_index(
+        "ix_membership_permission_overrides_membership_id",
+        "membership_permission_overrides", ["membership_id"],
+    )
 
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
