@@ -90,4 +90,4 @@ Production readiness is not inferred from a successful build. Execute and retain
 
 ## Current release boundary
 
-The workflow API and validation tests are being added on the existing feat/unified-onecore-admin branch. No production database migration, MFA change, branch switch, production deployment, backup restore, or UAT sign-off is implied by this code change.
+The workflow task queue, assignment/decision notifications and scheduled in-app overdue escalation are implemented in the current release-candidate branch and are undergoing CI verification. No production database migration, MFA change, branch switch, production deployment, backup restore, or UAT sign-off is implied by this code change.
