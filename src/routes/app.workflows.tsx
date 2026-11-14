@@ -17,7 +17,7 @@ type WorkflowRow = {
   module_key?: string;
   resource_type?: string;
   resource_id?: string;
-  status: string;
+  status?: string;
   current_step?: number;
   steps?: Array<{ name: string; assignee_role?: string | null; assignee_user_ids?: number[]; sla_hours: number }>;
   assignee_role?: string | null;
