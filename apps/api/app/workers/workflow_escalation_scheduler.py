@@ -12,6 +12,7 @@ from app.core.security import set_verified_organization_context
 from app.services.workflow_notifications import queue_workflow_notifications
 
 logger = logging.getLogger("onecore.workflow_escalation_scheduler")
+LOCK_KEY = 0x4F4E45434F524553  # transaction-scoped scheduler singleton
 
 
 def _due(data: dict, now: datetime) -> bool:
@@ -44,6 +45,15 @@ def run_workflow_escalation_scheduler(limit_per_organization: int = 500) -> int:
     queued = 0
     try:
         with SessionLocal() as db:
+            if db.bind.dialect.name == "postgresql":
+                acquired = db.execute(
+                    text("SELECT pg_try_advisory_xact_lock(:lock_key)"),
+                    {"lock_key": LOCK_KEY},
+                ).scalar_one()
+                if not acquired:
+                    logger.info("Workflow escalation scan skipped; another worker owns the lock")
+                    return 0
+
             if settings.app_env.strip().lower() in {"production", "prod"}:
                 role = db.execute(text("SELECT current_user")).scalar_one()
                 flags = db.execute(text("""
