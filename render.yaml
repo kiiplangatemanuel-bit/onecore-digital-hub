@@ -26,7 +26,7 @@ services:
       - key: ONECORE_DATABASE_RUNTIME_ROLE
         value: onecore_api
       - key: CORS_ORIGINS
-        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
+        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: PORTAL_REDIRECT_ORIGINS
         value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
       - key: TRUSTED_HOSTS
