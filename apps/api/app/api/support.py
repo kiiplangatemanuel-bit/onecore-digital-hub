@@ -18,7 +18,7 @@ from app.core.models import (
     AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
-from app.core.security import current_user, require_platform_roles
+from app.core.security import current_user, require_platform_admin
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
@@ -470,7 +470,7 @@ def download_ticket_attachment(
 @router.post("/admin/tickets/{ticket_number}/attachments/{attachment_id}/scan")
 def scan_support_attachment(
     ticket_number: str, attachment_id: int,
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     from app.services.support_scanner import scan_s3_attachment
 
@@ -504,7 +504,7 @@ def scan_support_attachment(
 @router.patch("/admin/tickets/{ticket_number}/attachments/{attachment_id}/scan")
 def set_support_attachment_scan_result(
     ticket_number: str, attachment_id: int, payload: SupportAttachmentScanResult,
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -526,7 +526,7 @@ def set_support_attachment_scan_result(
 @router.get("/admin/tickets/{ticket_number}/attachments/{attachment_id}/download")
 def download_support_attachment_admin(
     ticket_number: str, attachment_id: int,
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -541,7 +541,7 @@ def download_support_attachment_admin(
 def list_support_queue(
     status: str | None = Query(default=None, pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$"),
     limit: int = Query(default=100, ge=1, le=250),
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     query = db.query(SupportTicket)
     if status:
@@ -553,7 +553,7 @@ def list_support_queue(
 @router.get("/admin/tickets/{ticket_number}")
 def read_support_ticket_admin(
     ticket_number: str,
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -564,7 +564,7 @@ def read_support_ticket_admin(
 @router.post("/admin/tickets/{ticket_number}/messages", status_code=201)
 def reply_as_support(
     ticket_number: str, payload: SupportMessageIn,
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -582,7 +582,7 @@ def reply_as_support(
 @router.patch("/admin/tickets/{ticket_number}")
 def update_support_ticket(
     ticket_number: str, payload: SupportStatusIn,
-    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -592,7 +592,7 @@ def update_support_ticket(
         ticket.priority = payload.priority
     if payload.assigned_to_user_id is not None:
         assignee = db.get(User, payload.assigned_to_user_id)
-        if not assignee or not assignee.is_active or assignee.platform_role not in {"root_superadmin", "platform_admin", "support_admin"}:
+        if not assignee or not assignee.is_active or assignee.platform_role not in {"root_superadmin", "platform_admin"}:
             raise HTTPException(422, "Assignee must be an active platform administrator")
         ticket.assigned_to_user_id = assignee.id
     ticket.updated_at = datetime.now(timezone.utc)
