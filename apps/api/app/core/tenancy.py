@@ -68,7 +68,9 @@ def active_membership(
     if not membership or not org or not org.is_active:
         raise HTTPException(403, "No active access to this organization")
 
-    # Bind the verified tenant before reading subscription or permission rows protected by RLS.
+    # Bind the verified user and tenant before reading subscription or permission rows protected by RLS.
+    from app.core.security import set_verified_user_context
+    set_verified_user_context(db, user.id)
     set_verified_organization_context(db, organization_id)
 
     # Operational API paths are checked here so direct HTTP calls cannot bypass
