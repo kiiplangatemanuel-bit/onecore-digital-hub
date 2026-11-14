@@ -592,7 +592,7 @@ def update_support_ticket(
         ticket.priority = payload.priority
     if payload.assigned_to_user_id is not None:
         assignee = db.get(User, payload.assigned_to_user_id)
-        if not assignee or not assignee.is_active or assignee.platform_role not in {"root_superadmin", "platform_admin"}:
+        if not assignee or not assignee.is_active or assignee.platform_role not in {"root_superadmin", "platform_admin", "support_admin"}:
             raise HTTPException(422, "Assignee must be an active platform administrator")
         ticket.assigned_to_user_id = assignee.id
     ticket.updated_at = datetime.now(timezone.utc)
