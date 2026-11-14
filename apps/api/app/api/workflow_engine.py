@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 from app.core.database import get_db
-from app.core.models import AuditEvent, Membership, Record, User
+from app.core.models import AuditEvent, Branch, Membership, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
@@ -69,7 +69,7 @@ def _audit(db: Session, user: User, org_id: int, action: str, resource_id: int, 
                       resource_type="workflow", resource_id=str(resource_id), detail=detail[:1000]))
 
 
-def _visible_query(db: Session, membership, record_type: str):
+def _visible_query(db: Session, membership, record_type: str, include_org_wide: bool = False):
     query = db.query(Record).filter_by(
         organization_id=membership.organization_id,
         module_key="workflow_engine", record_type=record_type,
@@ -78,9 +78,29 @@ def _visible_query(db: Session, membership, record_type: str):
     if allowed is not None:
         if not allowed:
             return query.filter(Record.id == -1)
-        from sqlalchemy import or_
-        query = query.filter(or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed)))
+        if include_org_wide:
+            from sqlalchemy import or_
+            query = query.filter(or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed)))
+        else:
+            query = query.filter(Record.branch_id.in_(allowed))
     return query
+
+
+def _validated_branch_id(db: Session, membership, branch_id: Any, *, required_for_scoped: bool = True):
+    allowed = branch_scope_ids(membership)
+    if branch_id is None:
+        if required_for_scoped and allowed is not None:
+            raise HTTPException(422, "A branch_id is required for branch-scoped workflows")
+        return None
+    branch_id = str(branch_id).strip()
+    if not branch_id or not can_access_branch(membership, branch_id):
+        raise HTTPException(404, "Branch not found")
+    exists = db.query(Branch.id).filter(
+        Branch.id == branch_id, Branch.organization_id == membership.organization_id
+    ).first()
+    if not exists:
+        raise HTTPException(404, "Branch not found")
+    return branch_id
 
 
 def _view(row: Record):
@@ -97,7 +117,7 @@ def _assignee(step: dict[str, Any], user: User, membership) -> bool:
 @router.get("/definitions")
 def list_definitions(membership=Depends(active_membership), db: Session = Depends(get_db)):
     require_permission(membership, "read")
-    rows = _visible_query(db, membership, DEFINITION_TYPE).order_by(Record.id.desc()).limit(200).all()
+    rows = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).order_by(Record.id.desc()).limit(200).all()
     return [_view(row) for row in rows]
 
 
@@ -117,12 +137,10 @@ def create_definition(payload: dict[str, Any] = Body(...),
         }
         if active_ids != set(assigned_ids):
             raise HTTPException(422, "Every workflow assignee must be an active member of this organization")
-    branch_id = payload.get("branch_id")
-    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
-        raise HTTPException(404, "Branch not found")
+    branch_id = _validated_branch_id(db, membership, payload.get("branch_id"), required_for_scoped=False)
     row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
                  record_type=DEFINITION_TYPE, data=data,
-                 branch_id=str(branch_id) if branch_id else None, created_by=user.id)
+                 branch_id=branch_id, created_by=user.id)
     db.add(row)
     db.flush()
     _audit(db, user, membership.organization_id, "workflow.definition.created", row.id, data["name"])
@@ -145,9 +163,7 @@ def start_workflow(payload: dict[str, Any] = Body(...),
     module_key = str(payload.get("module_key", "")).strip()
     if definition.data.get("module_keys") and module_key not in definition.data["module_keys"]:
         raise HTTPException(403, "Workflow is not enabled for this module")
-    branch_id = payload.get("branch_id")
-    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
-        raise HTTPException(404, "Branch not found")
+    branch_id = _validated_branch_id(db, membership, payload.get("branch_id"))
     title = str(payload.get("title", "")).strip()
     if not title or len(title) > 180:
         raise HTTPException(422, "A title (1-180 characters) is required")
@@ -167,7 +183,7 @@ def start_workflow(payload: dict[str, Any] = Body(...),
     }
     row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
                  record_type=INSTANCE_TYPE, data=data,
-                 branch_id=str(branch_id) if branch_id else None, created_by=user.id)
+                 branch_id=branch_id, created_by=user.id)
     db.add(row)
     db.flush()
     _audit(db, user, membership.organization_id, "workflow.instance.started", row.id, title)
