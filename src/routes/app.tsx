@@ -33,6 +33,7 @@ const workspaceModules = [
   { slug:"documents", title:"Files & Documents", description:"Private files, folders, versions and expiring shares.", icon:FolderOpen },
   { slug:"developer", title:"Developer API Keys", description:"Issue, inspect and revoke organization API credentials.", icon:KeyRound },
   { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
+  { slug:"permissions", title:"Permissions", description:"Manage role permissions and individual member overrides.", icon:ShieldCheck },
   { slug:"platform-admin", title:"OneCore Platform Administration", description:"Restricted customer, user, subscription, plan and platform audit controls.", icon:ShieldCheck },
   { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
   { slug:"workflows", title:"Approval Workflows", description:"Assigned approvals, maker/checker controls, approval chains and overdue tasks.", icon:Workflow },
