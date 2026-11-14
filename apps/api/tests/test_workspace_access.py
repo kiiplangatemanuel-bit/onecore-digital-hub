@@ -38,6 +38,11 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert module_for_request_path("/api/v1/subscriptions/current") == "billing"
     assert module_for_request_path("/api/v1/crm/leads") == "crm"
     assert module_for_request_path("/api/v1/school/learners") == "school"
+    assert module_for_request_path("/api/v1/lab/orders") == "laboratory"
+    assert module_for_request_path("/api/v1/pharmacy-lab/claims/3/decision") == "billing"
+    assert module_for_request_path("/api/v1/integrations/mpesa/stk") == "billing"
+    assert module_for_request_path("/api/v1/integrations/mpesa/settlements/import") == "finance"
+    assert module_for_request_path("/api/v1/branches") == "customer-admin"
     assert module_for_request_path("/api/v1/records/finance") == "finance"
     assert module_for_request_path("/api/v1/workspace/access") is None
     assert module_for_request_path("/api/v1/auth/me") is None
