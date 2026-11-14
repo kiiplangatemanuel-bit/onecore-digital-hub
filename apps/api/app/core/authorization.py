@@ -16,12 +16,12 @@ ROLE_PERMISSIONS = {
     "teacher": {"read", "create", "update"},
     "guardian": {"read"},
     "school_admin": {"read", "create", "update", "delete", "manage"},
-    "hr_admin": {"read"},
-    "hr_manager": {"read"},
-    "payroll_manager": {"read"},
-    "payroll_approver": {"read"},
-    "payroll_payment": {"read"},
-    "payroll_accounting": {"read"},
+    "hr_admin": {"read", "create", "update"},
+    "hr_manager": {"read", "create", "update"},
+    "payroll_manager": {"read", "create", "update"},
+    "payroll_approver": {"read", "update"},
+    "payroll_payment": {"read", "update"},
+    "payroll_accounting": {"read", "update"},
 }
 
 def require_permission(membership, action: str) -> None:
@@ -155,9 +155,15 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
             action = "manage"
         else:
             action = "update" if tail in {
-                "approve", "reject", "post", "submit", "cancel", "close",
-                "reconcile", "void", "refund", "reverse", "activate", "deactivate",
-                "complete", "dispatch", "settle", "publish",
+                "approve", "reject", "post", "submit", "submit-for-approval",
+                "approval", "approval-decision", "decision", "mark-paid", "post-to-accounting",
+                "reverse-accounting-journal", "employment-status", "dispense", "refill",
+                "quarantine", "recall", "adjust", "return", "disposition", "convert",
+                "award", "receive", "inspect", "start-processing", "validate", "deliver",
+                "acknowledge", "rotate-key", "revoke", "calibration", "moderation",
+                "promotions", "allocate", "cancel", "close", "reconcile", "void",
+                "refund", "reverse", "activate", "deactivate", "complete", "dispatch",
+                "settle", "publish",
             } else "create"
     else:
         action = "read"
