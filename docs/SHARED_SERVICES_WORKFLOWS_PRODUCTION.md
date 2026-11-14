@@ -19,6 +19,17 @@ Shared service contracts are provider-neutral. Industry modules call the shared 
 
 Provider readiness in /api/v1/integrations means environment configuration is present; it is not proof that credentials are valid or that a provider transaction succeeds. Run provider sandbox/contract tests before enabling a provider for a tenant.
 
+## Integration-test coverage and remaining proof
+
+The release-candidate backend suite now includes:
+- Accounting: balanced journal posting, audit persistence, trial-balance totals and cross-tenant account rejection.
+- Payments: M-Pesa STK/B2C callback settlement, amount/phone/conversation matching, duplicate provider receipt rejection, ambiguous initiation recovery and statement reconciliation.
+- Documents: private-object upload contract, malware-scan gate, SHA-256 metadata, tenant-prefixed object key, immutable first version and audit record (S3 and scanner are mocked in CI).
+- Workflow: branch-scoped notification fan-out, encrypted outbox idempotency, overdue-time handling, MFA challenge single-use and factor-removal regressions.
+- Production database: forced-RLS readiness checks for tenant and account/MFA tables, plus least-privilege API/worker role tests.
+
+These are automated CI tests against disposable SQLite/PostgreSQL fixtures; they are not live Safaricom, SMTP, S3/ClamAV, or customer-tenant UAT. The central Business Intelligence/Advanced Analytics module remains a scaffold. Existing accounting trial-balance/cash-flow and customer/supplier statement endpoints are the current reporting surface; do not describe the cross-module report builder, scheduled exports or predictive analytics as production-complete.
+
 ## Configurable workflow engine
 
 The workflow_engine API is backed by the existing tenant-owned records table and audit_events; it adds no database or identity store.
@@ -90,4 +101,4 @@ Production readiness is not inferred from a successful build. Execute and retain
 
 ## Current release boundary
 
-The workflow task queue, assignment/decision notifications and scheduled in-app overdue escalation are implemented in the current release-candidate branch and are undergoing CI verification. No production database migration, MFA change, branch switch, production deployment, backup restore, or UAT sign-off is implied by this code change.
+The workflow task queue, assignment/decision notifications and overdue escalation are implemented in the release-candidate branch. A production security hotfix has enabled forced RLS on all 178 public tables, removed direct anon/authenticated table and function access, and restricted the email outbox grants; the matching Alembic migration remains to be recorded by the next controlled deployment. Production MFA code was left unchanged; challenge single-use, expiry, auth-version and missing-factor regression tests are included. The verified Vercel domains are onecore.co.ke and www.onecore.co.ke, and the Render API readiness endpoint returned HTTP 200 after its CORS update. The Render worker Blueprint is prepared but not provisioned because the workspace needs billing information for the paid worker plan. Production release remains blocked on CI for the latest head, migration deployment, worker SMTP/role configuration, complete reporting scope, external-provider sandbox checks and customer UAT sign-off.
