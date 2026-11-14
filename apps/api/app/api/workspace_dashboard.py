@@ -117,45 +117,46 @@ def workspace_dashboard(
         query = _branch_filter(query, Record, branch_ids)
         kpis.append({"key": f"{module}_records", "module": module, "label": f"{module.replace('_', ' ').title()} records", "value": _count(query)})
 
-    task_query = db.query(Record).filter_by(
-        organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
-    ).order_by(Record.id.desc()).limit(500)
-    task_query = _branch_filter(task_query, Record, branch_ids)
     tasks = []
     overdue = []
-    for row in task_query.all():
-        data = row.data or {}
-        if data.get("status") != "pending":
-            continue
-        assigned = user.id in data.get("assignee_user_ids", []) or (
-            data.get("assignee_role") and str(data.get("assignee_role")).lower() == role
-        )
-        if not assigned:
-            continue
-        due_at = data.get("due_at")
-        try:
-            is_overdue = bool(due_at and datetime.fromisoformat(due_at.replace("Z", "+00:00")) <= now)
-        except (TypeError, ValueError):
-            is_overdue = False
-        task = {
-            "id": row.id,
-            "title": data.get("title") or data.get("name") or "Approval task",
-            "module_key": data.get("module_key"),
-            "status": data.get("status"),
-            "due_at": due_at,
-            "branch_id": row.branch_id,
-            "overdue": is_overdue,
-        }
-        tasks.append(task)
-        if is_overdue:
-            overdue.append({
-                "key": f"overdue-workflow-{row.id}",
-                "severity": "warning",
-                "title": "Overdue approval",
-                "message": task["title"],
-                "created_at": due_at,
-                "task_id": row.id,
-            })
+    if "workflows" in modules:
+        task_query = db.query(Record).filter_by(
+            organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
+        ).order_by(Record.id.desc()).limit(500)
+        task_query = _branch_filter(task_query, Record, branch_ids)
+        for row in task_query.all():
+            data = row.data or {}
+            if data.get("status") != "pending":
+                continue
+            assigned = user.id in data.get("assignee_user_ids", []) or (
+                data.get("assignee_role") and str(data.get("assignee_role")).lower() == role
+            )
+            if not assigned:
+                continue
+            due_at = data.get("due_at")
+            try:
+                is_overdue = bool(due_at and datetime.fromisoformat(due_at.replace("Z", "+00:00")) <= now)
+            except (TypeError, ValueError):
+                is_overdue = False
+            task = {
+                "id": row.id,
+                "title": data.get("title") or data.get("name") or "Approval task",
+                "module_key": data.get("module_key"),
+                "status": data.get("status"),
+                "due_at": due_at,
+                "branch_id": row.branch_id,
+                "overdue": is_overdue,
+            }
+            tasks.append(task)
+            if is_overdue:
+                overdue.append({
+                    "key": f"overdue-workflow-{row.id}",
+                    "severity": "warning",
+                    "title": "Overdue approval",
+                    "message": task["title"],
+                    "created_at": due_at,
+                    "task_id": row.id,
+                })
 
     dismissed = {
         row.notice_id for row in db.query(NoticeDismissal).filter_by(user_id=user.id).all()
