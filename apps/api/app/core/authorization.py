@@ -26,7 +26,8 @@ ROLE_PERMISSIONS = {
 
 def require_permission(membership, action: str) -> None:
     """Raise 403 unless the membership role explicitly grants action."""
-    allowed = ROLE_PERMISSIONS.get((membership.role or "").lower(), set())
+    dynamic = getattr(membership, "_effective_permissions", None)
+    allowed = dynamic if dynamic is not None else ROLE_PERMISSIONS.get((membership.role or "").lower(), set())
     if action not in allowed:
         raise HTTPException(status_code=403, detail="Insufficient organization permissions")
 
