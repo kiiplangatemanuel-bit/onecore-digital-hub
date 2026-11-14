@@ -13,36 +13,10 @@ from app.core.models import Branch, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.authorization import ROLE_PERMISSIONS, branch_scope_ids
+from app.core.authorization import ROLE_PERMISSIONS, ROLE_MODULES, branch_scope_ids, has_effective_permission
 
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace access"])
 
-# Deliberately conservative defaults. Organization administrators receive the
-# complete tenant module set; specialist roles receive only their operational
-# areas. Subscription entitlements are intersected with these role grants.
-ALL_TENANT_MODULES = {
-    "crm", "billing", "finance", "hr", "inventory", "procurement", "pos",
-    "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
-    "hotel", "restaurant", "industry", "documents", "developer", "reports",
-    "workflows", "ai",
-}
-ROLE_MODULES = {
-    "org_admin": ALL_TENANT_MODULES | {"customer-admin"},
-    "branch_admin": ALL_TENANT_MODULES | {"customer-admin"},
-    "manager": {"crm", "billing", "inventory", "procurement", "pos", "reports", "workflows", "documents"},
-    "accountant": {"billing", "finance", "reports", "documents", "workflows"},
-    "staff": {"crm", "inventory", "pos", "documents", "workflows"},
-    "viewer": {"reports", "documents"},
-    "teacher": {"school", "documents", "workflows"},
-    "guardian": {"school"},
-    "school_admin": {"school", "billing", "reports", "documents", "workflows"},
-    "hr_admin": {"hr", "reports", "documents", "workflows"},
-    "hr_manager": {"hr", "reports", "documents", "workflows"},
-    "payroll_manager": {"hr", "finance", "reports", "documents", "workflows"},
-    "payroll_approver": {"hr", "finance", "reports", "workflows"},
-    "payroll_payment": {"hr", "finance", "reports"},
-    "payroll_accounting": {"hr", "finance", "reports"},
-}
 ALWAYS_AVAILABLE = {"support", "customer-admin"}
 PLATFORM_ROLES = {"root_superadmin", "platform_admin"}
 
@@ -87,10 +61,14 @@ def workspace_access(
 ):
     role = (membership.role or "").lower()
     subscription, plan = _active_subscription(db, membership.organization_id)
-    role_modules = ROLE_MODULES.get(role, set())
     entitlements = _entitled_modules(plan.entitlements if plan else None)
-    entitled = entitlements | (ALWAYS_AVAILABLE if role in {"org_admin", "branch_admin"} else set())
-    allowed = sorted((role_modules & entitled) | (ALWAYS_AVAILABLE & role_modules) | {"support"})
+    allowed_modules = {
+        module for module in ALL_TENANT_MODULES
+        if module in entitlements and has_effective_permission(db, membership, module, "read")
+    }
+    if role in {"org_admin", "branch_admin"}:
+        allowed_modules.add("customer-admin")
+    allowed = sorted(allowed_modules | {"support"})
 
     if user.platform_role in PLATFORM_ROLES:
         allowed = sorted(set(allowed) | {"platform-admin"})
