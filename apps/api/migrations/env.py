@@ -14,14 +14,19 @@ from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan table
 from app.core import platform_commerce_models  # noqa: F401 - register subscription and document tables
 
 config = context.config
-database_url = str(normalized_database_url(settings.alembic_connection_url))
-config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+# Keep the parsed SQLAlchemy URL until it is rendered deliberately. str(URL)
+# masks the password as "***", which causes PostgreSQL authentication failures
+# when Alembic later parses that string and attempts to connect.
+database_url = normalized_database_url(settings.alembic_connection_url)
+database_url_for_config = database_url.render_as_string(hide_password=False)
+# Alembic ConfigParser treats '%' as interpolation syntax, so escape it here.
+config.set_main_option("sqlalchemy.url", database_url_for_config.replace("%", "%%"))
 target_metadata = Base.metadata
 
 
 def run_migrations_offline():
     context.configure(
-        url=database_url,
+        url=database_url_for_config,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
