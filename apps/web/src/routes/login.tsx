@@ -41,7 +41,7 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
   const adminProfile = useQuery({ queryKey: ["admin-login-profile"], queryFn: api.me, enabled: adminMode && signedIn, retry: false });
-  const canOpenSuperadmin = ["root_superadmin", "platform_admin", "cms_admin"].includes(adminProfile.data?.platform_role ?? "");
+  const canOpenSuperadmin = ["root_superadmin", "platform_admin", "security_admin", "cms_admin", "recruitment_admin"].includes(adminProfile.data?.platform_role ?? "");
 
   return (
     <AuthShell title={adminMode ? "Administrator sign in" : "Log in"} subtitle={adminMode ? "Use your privileged OneCore account to continue to platform administration." : "Access your OneCore workspace."}
