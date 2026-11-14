@@ -42,3 +42,45 @@ def test_every_organization_owned_public_table_has_forced_rls_and_policy():
         "Every public table with organization_id must ENABLE and FORCE RLS "
         f"and have at least one policy; unsafe tables: {unsafe}"
     )
+
+
+
+def test_account_global_identity_tables_are_backend_only_with_forced_rls():
+    protected_tables = (
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges",
+    )
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT c.relname,
+                   c.relrowsecurity AS rls_enabled,
+                   c.relforcerowsecurity AS rls_forced,
+                   EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = ANY(:tables)
+        """), {"tables": list(protected_tables)}).mappings().all()
+        assert {row["relname"] for row in rows} == set(protected_tables)
+        assert all(row["rls_enabled"] and row["rls_forced"] and row["has_policy"] for row in rows)
+
+        public_grants = connection.execute(text("""
+            SELECT table_name, grantee, privilege_type
+            FROM information_schema.role_table_grants
+            WHERE table_schema = 'public'
+              AND grantee IN ('anon', 'authenticated')
+        """)).mappings().all()
+        assert public_grants == []
+
+        assert connection.execute(text(
+            "SELECT has_table_privilege('onecore_api', 'public.users', 'SELECT')"
+        )).scalar_one() is True
+        assert connection.execute(text(
+            "SELECT has_table_privilege('anon', 'public.users', 'SELECT')"
+        )).scalar_one() is False
+        assert connection.execute(text(
+            "SELECT has_function_privilege('anon', 'public.onecore_is_org_admin(integer)', 'EXECUTE')"
+        )).scalar_one() is False
+        assert connection.execute(text(
+            "SELECT has_function_privilege('onecore_api', 'public.onecore_is_org_admin(integer)', 'EXECUTE')"
+        )).scalar_one() is True
