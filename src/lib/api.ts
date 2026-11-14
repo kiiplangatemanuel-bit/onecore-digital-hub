@@ -20,7 +20,15 @@ export function getAccessToken(): string | null {
 export function getActiveOrganizationId(): string | null {
   return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_organization_id");
 }
-export function getActiveBranchId(): string | null {\n  return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_branch_id");\n}\nexport function setActiveBranchId(value: string | null) {\n  if (typeof window === "undefined") return;\n  if (value) window.sessionStorage.setItem("onecore_active_branch_id", value);\n  else window.sessionStorage.removeItem("onecore_active_branch_id");\n}\nexport function setActiveOrganizationId(value: string | null) {
+export function getActiveBranchId(): string | null {
+  return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_branch_id");
+}
+export function setActiveBranchId(value: string | null) {
+  if (typeof window === "undefined") return;
+  if (value) window.sessionStorage.setItem("onecore_active_branch_id", value);
+  else window.sessionStorage.removeItem("onecore_active_branch_id");
+}
+export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
@@ -50,6 +58,8 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   if (token) headers.Authorization = `Bearer ${token}`;
   const organizationId = getActiveOrganizationId();
   if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
   const req: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
   if (init.body !== undefined) { headers["Content-Type"] = "application/json"; req.body = JSON.stringify(init.body); }
   const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
@@ -64,6 +74,8 @@ export async function apiUpload<T>(path: string, file: File, fields: Record<stri
   if (token) headers.Authorization = `Bearer ${token}`;
   const organizationId = getActiveOrganizationId();
   if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
   const body = new FormData();
   body.append("file", file);
   for (const [key, value] of Object.entries(fields)) body.append(key, value);
