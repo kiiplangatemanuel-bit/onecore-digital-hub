@@ -17,6 +17,8 @@ def test_platform_role_catalog_contains_all_privileged_operations_roles():
         "recruitment_admin",
     }
     assert all(role["name"] and role["scope"] for role in PLATFORM_ROLE_CATALOG)
+    assignable = {role["code"] for role in PLATFORM_ROLE_CATALOG if role["assignable"]}
+    assert assignable == {"platform_admin", "security_admin", "cms_admin", "recruitment_admin"}
 
 
 def test_every_platform_operations_role_requires_mfa():
@@ -38,6 +40,8 @@ def test_role_assignment_payload_rejects_root_role_and_requires_reason():
     ).platform_role == "security_admin"
     with pytest.raises(ValidationError):
         PlatformRoleIn(platform_role="root_superadmin", reason="Not assignable")
+    with pytest.raises(ValidationError):
+        PlatformRoleIn(platform_role="support_admin", reason="Not enabled by current RLS")
     with pytest.raises(ValidationError):
         PlatformRoleIn(platform_role="support_admin", reason="x")
 
@@ -88,18 +92,18 @@ def test_root_role_change_is_audited_and_invalidates_existing_tokens():
 
             result = set_platform_user_role(
                 target.id,
-                PlatformRoleIn(platform_role="support_admin", reason="Approved support assignment"),
+                PlatformRoleIn(platform_role="recruitment_admin", reason="Approved recruitment assignment"),
                 user=root,
                 db=db,
             )
 
             db.refresh(target)
             event = db.query(AuditEvent).filter_by(action="platform.user_role_changed").one()
-            assert result["platform_role"] == "support_admin"
+            assert result["platform_role"] == "recruitment_admin"
             assert target.auth_version == 8
             assert event.actor_user_id == root.id
             assert event.resource_id == str(target.id)
-            assert "Approved support assignment" in event.detail
+            assert "Approved recruitment assignment" in event.detail
     finally:
         engine.dispose()
 
