@@ -35,8 +35,7 @@ PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 
 class PlatformRoleIn(BaseModel):
     platform_role: Literal[
-        "platform_admin", "security_admin", "cms_admin", "support_admin",
-        "recruitment_admin",
+        "platform_admin", "security_admin", "cms_admin", "recruitment_admin",
     ]
     reason: str = Field(min_length=3, max_length=500)
 
