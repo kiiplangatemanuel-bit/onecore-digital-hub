@@ -10,8 +10,9 @@ navigation or public search. Public services such as `/support`, `/status`, and
 
 - Administrator sign-in reuses the existing password and MFA challenge flow.
 - Privileged API access continues to require the existing verified MFA session.
-- The frontend role checks only shape navigation. Every privileged operation is
-  independently authorized by the backend.
+- The administrator sign-in checks the authenticated platform role before
+  offering the Superadmin workspace. The frontend role checks only shape
+  navigation; every privileged operation is independently authorized by the backend.
 - Root Superadmin is the only role that can assign platform roles.
 - Role assignment requires a reason, writes a platform audit event, and
   increments the target account's `auth_version`, invalidating previously
