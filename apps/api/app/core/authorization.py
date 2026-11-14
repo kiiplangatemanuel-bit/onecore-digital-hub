@@ -17,11 +17,11 @@ ROLE_PERMISSIONS = {
     "guardian": {"read"},
     "school_admin": {"read", "create", "update", "delete", "manage"},
     "hr_admin": {"read", "create", "update"},
-    "hr_manager": {"read", "create", "update"},
-    "payroll_manager": {"read", "create", "update"},
+    "hr_manager": {"read", "update"},
+    "payroll_manager": {"read", "update"},
     "payroll_approver": {"read", "update"},
     "payroll_payment": {"read", "update"},
-    "payroll_accounting": {"read", "update"},
+    "payroll_accounting": {"read"},
 }
 
 def require_permission(membership, action: str) -> None:
@@ -150,7 +150,11 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
         action = "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        if tail in {"settings", "mapping", "policy", "definitions", "templates", "config",
+        if path.startswith("/api/v1/hr/"):
+            action = "update"  # HR route-level role guards authorize the specific operation.
+        elif path.startswith("/api/v1/payroll/"):
+            action = "read" if tail == "post-to-accounting" else "update"
+        elif tail in {"settings", "mapping", "policy", "definitions", "templates", "config",
                     "configuration", "roles", "domains", "branches", "members", "invitations"}:
             action = "manage"
         else:
