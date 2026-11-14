@@ -88,8 +88,8 @@ def queue_workflow_notifications(
             continue
         except RuntimeError as exc:
             # Email configuration must not block the underlying financial or
-            # operational approval transaction. The worker will deliver queued
-            # items once configuration is corrected.
+            # operational approval transaction. Delivery remains disabled until
+            # the required encryption, site URL and SMTP settings are configured.
             logger.warning(
                 "Workflow email was not queued: workflow_id=%s recipient_id=%s reason=%s",
                 workflow_row.id,
