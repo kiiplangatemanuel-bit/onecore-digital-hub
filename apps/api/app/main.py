@@ -260,15 +260,15 @@ async def platform_security_middleware(request, call_next):
 def health():
     return {"status": "ok", "service": "onecore-api"}
 
-def _verify_rls_database_boundary(connection):
+def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
 
-    assumed_role = apply_runtime_database_role(connection)
+    assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
     if assumed_role != "onecore_api":
         raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
 
-    role = connection.execute(text("""
+    if stage_callback:\n        stage_callback("runtime_role_boundary_check")\n    role = connection.execute(text("""
         SELECT current_user AS role_name, r.rolsuper AS is_superuser,
                r.rolbypassrls AS bypasses_rls
         FROM pg_roles r WHERE r.rolname = current_user
@@ -305,7 +305,7 @@ def _verify_rls_database_boundary(connection):
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
-    rows = connection.execute(text(f"""
+    if stage_callback:\n        stage_callback("rls_catalog_check")\n    rows = connection.execute(text(f"""
         SELECT c.relname, c.relrowsecurity AS rls_enabled,
                c.relforcerowsecurity AS rls_forced,
                EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
