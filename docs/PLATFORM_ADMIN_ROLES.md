@@ -48,3 +48,5 @@ This implementation does not add or modify Alembic migrations, database
 schemas, production records, MFA challenge logic, recovery-code logic, or
 session verification rules. Role changes use the existing account
 authentication-version invalidation mechanism.
+
+A notice creator cannot approve their own draft. The workspace hides the publish action for the creator; a different authorized administrator must approve it.
