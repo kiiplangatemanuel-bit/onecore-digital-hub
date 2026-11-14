@@ -18,7 +18,7 @@ from app.core.models import (
     AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
-from app.core.security import current_user, require_platform_admin
+from app.core.security import current_user, require_platform_roles
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
@@ -470,7 +470,7 @@ def download_ticket_attachment(
 @router.post("/admin/tickets/{ticket_number}/attachments/{attachment_id}/scan")
 def scan_support_attachment(
     ticket_number: str, attachment_id: int,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_roles("support_admin")), db: Session = Depends(get_db),
 ):
     from app.services.support_scanner import scan_s3_attachment
 
