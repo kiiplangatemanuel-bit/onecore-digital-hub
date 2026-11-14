@@ -15,7 +15,7 @@ type Override = { permission_key: string; allowed: boolean; reason: string; upda
 const actions = ["read", "create", "update", "delete", "manage"] as const;
 const moduleKeys = [
   "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "school",
-  "hospital", "pharmacy", "laboratory", "sacco", "property", "hotel", "restaurant",
+  "hospital", "pharmacy", "laboratory", "sacco", "property", "hotel", "restaurant", "customer-admin",
   "industry", "documents", "developer", "reports", "workflows", "ai",
 ];
 
