@@ -1,10 +1,15 @@
 import pytest
+from types import SimpleNamespace
 
 
 class _Result:
-    def __init__(self, row=None, rows=None):
+    def __init__(self, row=None, rows=None, scalar=None):
         self.row = row
         self.rows = rows or []
+        self.scalar = scalar
+
+    def scalar_one(self):
+        return self.scalar
 
     def mappings(self):
         return self
@@ -20,9 +25,15 @@ class _Connection:
     def __init__(self, role, tables):
         self.role = role
         self.tables = tables
+        self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
-        if "FROM pg_roles" in str(statement):
+        sql = str(statement)
+        if "SET LOCAL ROLE" in sql:
+            return _Result()
+        if "SELECT current_user" in sql:
+            return _Result(scalar="onecore_api")
+        if "FROM pg_roles" in sql:
             return _Result(row=self.role)
         return _Result(rows=self.tables)
 
