@@ -1,8 +1,5 @@
-from app.api.workspace_access import (
-    ALL_TENANT_MODULES,
-    ROLE_MODULES,
-    _entitled_modules,
-)
+from app.api.workspace_access import ALL_TENANT_MODULES, _entitled_modules
+from app.core.authorization import ROLE_MODULES
 
 
 def test_module_entitlements_fail_closed_when_missing_or_malformed():
