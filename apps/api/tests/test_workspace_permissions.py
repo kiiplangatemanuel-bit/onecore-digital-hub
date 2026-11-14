@@ -72,6 +72,13 @@ def test_workspace_permission_admin_routes_are_registered():
     assert "/api/v1/workspace/permissions/memberships/{membership_id}/overrides/{permission_key}" in paths
 
 
+def test_role_matrix_replacement_endpoint_is_documented():
+    from app.main import app
+
+    operation = app.openapi()["paths"]["/api/v1/workspace/permissions/roles/{role_code}"]["put"]
+    assert operation["responses"]["200"]
+
+
 def test_permission_key_validation_rejects_unknown_modules():
     from fastapi import HTTPException
     from app.api.workspace_permissions import _validate_permission_key
