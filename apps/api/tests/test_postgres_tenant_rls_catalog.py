@@ -93,3 +93,13 @@ def test_account_global_identity_tables_are_backend_only_with_forced_rls():
         assert connection.execute(text(
             "SELECT has_table_privilege('anon', 'public.alembic_version', 'SELECT')"
         )).scalar_one() is False
+
+
+
+def test_supabase_data_api_roles_exist_in_postgres_ci():
+    with engine.connect() as connection:
+        roles = set(connection.execute(text("""
+            SELECT rolname FROM pg_roles
+            WHERE rolname IN ('anon', 'authenticated')
+        """)).scalars().all())
+    assert roles == {"anon", "authenticated"}
