@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_DB: onecore_test
@@ -113,8 +113,15 @@ jobs:
           PY
       - name: Run backend API, migration, and tenant-isolation tests
         run: python -m pytest -q
+      - name: Install PostgreSQL 17 client for version-matched backup and restore
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         run: |
+          pg_dump --version
+          pg_restore --version
           mkdir -p /tmp/pgtools
           cat > /tmp/pgtools/pg_dump <<'EOF'
           #!/usr/bin/env bash
