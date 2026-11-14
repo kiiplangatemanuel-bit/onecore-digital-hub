@@ -95,7 +95,7 @@ def workspace_access(
     if user.platform_role in PLATFORM_ROLES:
         allowed = sorted(set(allowed) | {"platform-admin"})
 
-    branch_ids = branch_scope_ids(membership)
+    branch_ids = branch_scope_ids(membership, include_selected=False)
     branch_query = db.query(Branch).filter_by(
         organization_id=membership.organization_id, is_active=True
     )
