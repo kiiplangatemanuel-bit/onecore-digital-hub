@@ -54,7 +54,7 @@ def can_access_branch(membership, branch_id) -> bool:
 
 # Role-to-module grants are a second boundary after subscription entitlements.
 ALL_TENANT_MODULES = {
-    "crm", "billing", "finance", "hr", "inventory", "procurement", "pos",
+    "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "customer-admin",
     "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
     "hotel", "restaurant", "industry", "documents", "developer", "reports",
     "workflows", "ai",
