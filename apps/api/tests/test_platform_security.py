@@ -363,3 +363,16 @@ def test_worker_engine_normalizes_supabase_transaction_pooler_connection(monkeyp
     assert captured["kwargs"]["connect_args"]["application_name"] == "onecore-test-worker"
     assert captured["kwargs"]["connect_args"]["prepare_threshold"] is None
     assert captured["kwargs"]["pool_pre_ping"] is True
+
+
+def test_production_readiness_assumes_onecore_api_runtime_role(monkeypatch):
+    from sqlalchemy import text
+    from app.core.config import settings
+    from app.core.database import engine
+    from app.main import _verify_rls_database_boundary
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", "onecore_api")
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+        _verify_rls_database_boundary(connection)
