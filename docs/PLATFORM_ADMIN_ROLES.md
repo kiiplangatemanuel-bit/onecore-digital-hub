@@ -3,7 +3,8 @@
 All OneCore experiences are served from the canonical domain `https://onecore.co.ke`.
 The administrator sign-in is `/admin/login`; the restricted, noindex platform
 control workspace remains `/superadmin`. Neither path is linked from public
-navigation or public search.
+navigation or public search. Public services such as `/support`, `/status`, and
+`/developers` remain internal paths on the same domain.
 
 ## Authentication and authorization
 
