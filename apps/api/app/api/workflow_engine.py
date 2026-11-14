@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User
+from app.core.models import AuditEvent, Membership, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
@@ -107,6 +107,16 @@ def create_definition(payload: dict[str, Any] = Body(...),
                       db: Session = Depends(get_db)):
     require_permission(membership, "manage")
     data = validate_definition(payload)
+    assigned_ids = sorted({uid for step in data["steps"] for uid in step["assignee_user_ids"]})
+    if assigned_ids:
+        active_ids = {
+            row[0] for row in db.query(Membership.user_id).filter(
+                Membership.organization_id == membership.organization_id,
+                Membership.is_active.is_(True), Membership.user_id.in_(assigned_ids),
+            ).all()
+        }
+        if active_ids != set(assigned_ids):
+            raise HTTPException(422, "Every workflow assignee must be an active member of this organization")
     branch_id = payload.get("branch_id")
     if branch_id is not None and not can_access_branch(membership, str(branch_id)):
         raise HTTPException(404, "Branch not found")
