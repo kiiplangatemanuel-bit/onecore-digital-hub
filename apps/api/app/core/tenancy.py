@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -49,8 +50,8 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
 
 def active_membership(
     request: Request,
-    x_organization_id: int | None = Header(default=None, alias="X-Organization-ID"),
-    x_branch_id: str | None = Header(default=None, alias="X-Branch-ID"),
+    x_organization_id: Annotated[int | None, Header(alias="X-Organization-ID")] = None,
+    x_branch_id: Annotated[str | None, Header(alias="X-Branch-ID")] = None,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
