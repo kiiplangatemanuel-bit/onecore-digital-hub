@@ -90,7 +90,7 @@ def workspace_access(
     role_modules = ROLE_MODULES.get(role, set())
     entitlements = _entitled_modules(plan.entitlements if plan else None)
     entitled = entitlements | (ALWAYS_AVAILABLE if role in {"org_admin", "branch_admin"} else set())
-    allowed = sorted((role_modules & entitled) | (ALWAYS_AVAILABLE & role_modules))
+    allowed = sorted((role_modules & entitled) | (ALWAYS_AVAILABLE & role_modules) | {"support"})
 
     if user.platform_role in PLATFORM_ROLES:
         allowed = sorted(set(allowed) | {"platform-admin"})
