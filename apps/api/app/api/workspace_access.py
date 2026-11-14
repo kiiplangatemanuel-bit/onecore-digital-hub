@@ -13,7 +13,7 @@ from app.core.models import Branch, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.authorization import ROLE_PERMISSIONS, ROLE_MODULES, branch_scope_ids, has_effective_permission
+from app.core.authorization import ALL_TENANT_MODULES, ROLE_PERMISSIONS, branch_scope_ids, has_effective_permission
 
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace access"])
 
