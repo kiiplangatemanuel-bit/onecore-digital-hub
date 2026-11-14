@@ -48,4 +48,5 @@ def test_selected_branch_overrides_membership_branch_scope():
     membership = SimpleNamespace(branch_scope="*", _active_branch_id="branch-2")
     assert branch_scope_ids(membership) == ["branch-2"]
     assert can_access_branch(membership, "branch-2")
+    assert can_access_branch(membership, None)  # organization-wide records remain visible
     assert not can_access_branch(membership, "branch-1")
