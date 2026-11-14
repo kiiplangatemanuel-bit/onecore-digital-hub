@@ -8,6 +8,7 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
+export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
   const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
@@ -103,6 +104,7 @@ export const api = {
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
+  workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
