@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: onecore-api
+    name: onecore-digital-hub
     runtime: docker
     plan: free
+    region: ohio
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: ./apps/api
     healthCheckPath: /ready
