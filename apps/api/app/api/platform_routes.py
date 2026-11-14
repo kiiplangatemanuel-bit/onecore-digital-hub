@@ -110,6 +110,16 @@ def remove_domain(domain_id:int,membership=Depends(active_membership),user:User=
     host=row.hostname; db.delete(row); db.commit()
     _audit(db,user.id,membership.organization_id,"domain.removed","custom_domain",domain_id,host)
 
+@router.get("/admin/notices")
+def list_admin_notices(user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
+    rows=db.query(SystemNotice).order_by(SystemNotice.created_at.desc()).limit(250).all()
+    return [{
+        "id":row.id,"title":row.title,"message":row.message,"severity":row.severity,
+        "status":row.status,"organization_id":row.organization_id,
+        "created_by":row.created_by,"approved_by":row.approved_by,
+        "created_at":row.created_at.isoformat(),
+    } for row in rows]
+
 @router.post("/admin/notices",status_code=201)
 def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     starts=payload.starts_at or datetime.now(timezone.utc)
