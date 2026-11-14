@@ -157,7 +157,7 @@ def start_workflow(payload: dict[str, Any] = Body(...),
     definition_id = payload.get("definition_id")
     if not isinstance(definition_id, int) or definition_id <= 0:
         raise HTTPException(422, "definition_id is required")
-    definition = _visible_query(db, membership, DEFINITION_TYPE).filter_by(id=definition_id).first()
+    definition = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).filter_by(id=definition_id).first()
     if not definition or definition.data.get("status") != "active":
         raise HTTPException(404, "Workflow definition not found")
     module_key = str(payload.get("module_key", "")).strip()
