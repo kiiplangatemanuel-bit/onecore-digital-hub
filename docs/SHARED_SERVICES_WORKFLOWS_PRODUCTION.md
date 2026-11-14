@@ -30,10 +30,14 @@ The workflow_engine API is backed by the existing tenant-owned records table and
 - GET /api/v1/workflows/instances/{id} — read one tenant/branch-visible instance.
 - POST /api/v1/workflows/instances/{id}/decision — approve/reject the current step (update permission).
 - GET /api/v1/workflows/escalations/due — list overdue tasks for organization administrators.
+- GET /api/v1/workflows/notifications — list notifications addressed to the current user or membership role.
+- POST /api/v1/workflows/notifications/{id}/read — mark the current user's notification as read.
 
 Definitions support ordered steps, user/role assignment, SLA hours and a maker/checker switch. A maker cannot approve their own request when maker/checker is enabled. Each decision and lifecycle event is written to the existing audit log in the same transaction.
 
-Current limitation: the escalation endpoint is a due-task queue for a manager/operator; it does not itself send notifications or run a scheduler. Automated escalation delivery, parallel/quorum approvals, workflow version migration and provider dispatch need a durable worker/outbox implementation before they are described as production-complete. Role assignment must be restricted to active members of the same organization.
+Automated in-app escalation now runs from the API lifespan every five minutes. A PostgreSQL advisory lock prevents duplicate dispatch across API instances; each overdue workflow step creates one tenant/branch-scoped notification for the configured escalation role (default `org_admin`) and assigned users. The next approval step resets its escalation marker. Assignment, next-step and final-decision notifications are written in the same transaction as the workflow change. The workspace exposes the notification inbox and per-user read state.
+
+Remaining limitations: this implementation delivers in-app notifications only. Email, SMS, WhatsApp, push and webhook fan-out still require the central notification engine's durable multi-channel outbox, preferences, templates, provider receipts and retry policies. Parallel/quorum approvals and workflow version migration are also not implemented. Role assignment must be restricted to active members of the same organization.
 
 ## Industry module integration map
 
