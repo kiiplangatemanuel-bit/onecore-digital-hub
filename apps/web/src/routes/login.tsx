@@ -19,8 +19,21 @@ function Login() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
+  const [challengeNotice, setChallengeNotice] = useState("");
+  const [challengeExpired, setChallengeExpired] = useState(false);
   const login = useMutation({ mutationFn: api.login });
-  const challenge = useMutation({ mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value) });
+  const challenge = useMutation({
+    mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
+    onError: (error) => {
+      const message = describeApiError(error);
+      setChallengeNotice(message);
+      if (/sign in again to request a new challenge/i.test(message)) {
+        setChallengeExpired(true);
+        setCode("");
+        login.reset();
+      }
+    },
+  });
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -28,6 +41,11 @@ function Login() {
     const parsed = loginSchema.safeParse({ email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
+    setChallengeNotice("");
+    setChallengeExpired(false);
+    setCode("");
+    challenge.reset();
+    login.reset();
     login.mutate(parsed.data);
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -41,12 +59,19 @@ function Login() {
     <AuthShell title="Log in" subtitle="Access your OneCore workspace."
       footer={<>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
       {!configured && <ApiPendingNotice feature="Sign-in" />}
-      {(login.isError || challenge.isError) && (
+      {(login.isError || challenge.isError || challengeNotice) && (
         <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(login.error ?? challenge.error)}
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />{challengeNotice || describeApiError(login.error ?? challenge.error)}
         </div>
       )}
-      {login.data?.mfa_required && typeof login.data.challenge_token === "string" ? (
+      {challengeExpired ? (
+        <form onSubmit={onSubmit} noValidate className="space-y-4">
+          <p className="text-sm text-muted-foreground">Your previous MFA challenge is no longer valid. Enter your password again to receive a fresh challenge.</p>
+          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
+          <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
+          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Sign in and get a new code"}</Button>
+        </form>
+      ) : login.data?.mfa_required && typeof login.data.challenge_token === "string" ? (
         <form onSubmit={onMfaSubmit} className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
           <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
