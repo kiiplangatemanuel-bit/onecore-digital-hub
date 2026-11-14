@@ -9,7 +9,7 @@ from app.core.authorization import ALL_TENANT_MODULES, branch_scope_ids, has_eff
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest
 from app.core.models import (
-    AccountingInvoice, AccountingJournal, CRMLead, InventoryProduct, Membership,
+    AccountingInvoice, AccountingJournal, CRMLead, InventoryProduct,
     NoticeDismissal, POSSale, Record, SchoolLearner, SystemNotice, User,
 )
 from app.core.security import current_user
