@@ -18,17 +18,17 @@ router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administrati
 # Platform roles are application-level privileges, separate from tenant membership roles.
 # Only Root Superadmin can assign them. Every role below is MFA-gated by security.py.
 PLATFORM_ROLE_CATALOG = [
-    {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap."},
-    {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration."},
-    {"code": "security_admin", "name": "Security Admin", "scope": "Security posture, access reviews, security events and compliance controls."},
-    {"code": "cms_admin", "name": "CMS Admin", "scope": "Public content, announcements and publishing workflows."},
-    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue, ticket assignment, escalation and customer assistance."},
-    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Developer access, API credentials, webhooks and integration operations."},
-    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows, service operations and platform maintenance."},
-    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination, service-impact communications and response actions."},
-    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination, deployment approvals and change records."},
-    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Platform analytics, operational reporting and aggregate insights."},
-    {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment workflow administration."},
+    {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap.", "assignable": False},
+    {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
+    {"code": "security_admin", "name": "Security Admin", "scope": "Trust and security portal review workflows and security governance.", "assignable": True},
+    {"code": "cms_admin", "name": "CMS Admin", "scope": "Platform notices, announcements and two-person publishing workflows.", "assignable": True},
+    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration; assignment is disabled until the existing support RLS policy authorizes this role.", "assignable": False},
+    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Platform-wide developer and integration governance; dedicated global admin APIs are not yet enabled.", "assignable": False},
+    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows and service operations; dedicated admin APIs are not yet enabled.", "assignable": False},
+    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination and response; dedicated admin APIs are not yet enabled.", "assignable": False},
+    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination and approvals; dedicated admin APIs are not yet enabled.", "assignable": False},
+    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Platform analytics; global data access is not enabled by the current database security policies.", "assignable": False},
+    {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment portal workflow administration.", "assignable": True},
 ]
 PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 
@@ -36,8 +36,7 @@ PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 class PlatformRoleIn(BaseModel):
     platform_role: Literal[
         "platform_admin", "security_admin", "cms_admin", "support_admin",
-        "developer_api_admin", "maintenance_admin", "incident_commander",
-        "release_manager", "analytics_admin", "recruitment_admin",
+        "recruitment_admin",
     ]
     reason: str = Field(min_length=3, max_length=500)
 
