@@ -84,3 +84,12 @@ def test_account_global_identity_tables_are_backend_only_with_forced_rls():
         assert connection.execute(text(
             "SELECT has_function_privilege('onecore_api', 'public.onecore_is_org_admin(integer)', 'EXECUTE')"
         )).scalar_one() is True
+
+        alembic = connection.execute(text("""
+            SELECT relrowsecurity, relforcerowsecurity
+            FROM pg_class WHERE oid = 'public.alembic_version'::regclass
+        """)).one()
+        assert alembic[0] is True and alembic[1] is True
+        assert connection.execute(text(
+            "SELECT has_table_privilege('anon', 'public.alembic_version', 'SELECT')"
+        )).scalar_one() is False
