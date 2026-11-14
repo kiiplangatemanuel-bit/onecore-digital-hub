@@ -293,8 +293,9 @@ const modules: Record<string, ModuleConfig> = {
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]}
+  permissions: { title: "Permissions", description: "Organization role permissions and individual member overrides.", resources: [] },
 };
-
+ 
 export const Route = createFileRoute("/app/$module")({
   head: ({ params }) => pageHead({ title: "OneCore workspace module", description: "Authenticated OneCore business operations.", path: "/app/" + params.module, noindex: true }),
   component: ModulePage,
