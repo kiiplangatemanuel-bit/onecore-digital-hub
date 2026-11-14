@@ -51,7 +51,7 @@ function Login() {
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const token = login.data?.challenge_token;
-    if (typeof token === "string" && code.trim()) challenge.mutate({ token, value: code.trim() });
+    if (typeof token === "string" && code.trim()) { setChallengeNotice(""); challenge.mutate({ token, value: code.trim() }); }
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
 
