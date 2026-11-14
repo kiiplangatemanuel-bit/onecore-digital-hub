@@ -58,6 +58,7 @@ from app.api.industry_workflows import router as industry_workflows_router
 from app.api.workflow_engine import router as workflow_engine_router
 from app.api.workspace_access import router as workspace_access_router
 from app.api.workspace_permissions import router as workspace_permissions_router
+from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
@@ -162,6 +163,7 @@ app.include_router(industry_workflows_router)
 app.include_router(workflow_engine_router)
 app.include_router(workspace_access_router)
 app.include_router(workspace_permissions_router)
+app.include_router(workspace_dashboard_router)
 
 @app.get("/school", response_class=HTMLResponse)
 def school_ui():
