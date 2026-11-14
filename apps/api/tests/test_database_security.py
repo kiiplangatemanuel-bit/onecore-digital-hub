@@ -38,7 +38,7 @@ class _Connection:
         sql = str(statement)
         if "SET LOCAL ROLE" in sql:
             return _Result()
-        if "SELECT current_user" in sql:
+        if "SELECT current_user" in sql and "FROM pg_roles" not in sql:
             return _Result(scalar="onecore_api")
         if "FROM pg_roles" in sql:
             return _Result(row=self.role)
