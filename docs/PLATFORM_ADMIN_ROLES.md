@@ -50,3 +50,15 @@ session verification rules. Role changes use the existing account
 authentication-version invalidation mechanism.
 
 A notice creator cannot approve their own draft. The workspace hides the publish action for the creator; a different authorized administrator must approve it.
+
+## Role-specific operational workspaces
+
+The same authenticated `/superadmin` workspace presents only the sections allowed to the signed-in platform role:
+
+- Root Superadmin: platform governance, users and role assignments, subscriptions, payment review, plans, notices, audit, security reports and recruitment applications.
+- Platform Admin: general platform operations, customer lifecycle, subscriptions, payment review, plans, notices and audit. Confidential security and recruitment case queues are excluded.
+- Security Admin: confidential trust/security reports only. The existing workflow enforces the security-specific role when listing and updating cases.
+- Recruitment Admin: candidate applications only. The existing workflow enforces the recruitment-specific role and its permitted application status transitions.
+- CMS Admin: platform notice drafts and publication. A different authorized CMS administrator must approve a draft; creators cannot publish their own notices.
+
+Support Admin remains reserved because the existing support-ticket row-level security policies grant global ticket access only to Root Superadmin and Platform Admin. Developer/API, maintenance, incident, release and global analytics roles remain reserved until their own backend authorization and database policies exist. No role is granted merely to make a navigation tab visible.
