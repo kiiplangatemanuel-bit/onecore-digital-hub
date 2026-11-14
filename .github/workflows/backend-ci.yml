@@ -113,6 +113,17 @@ jobs:
           PY
       - name: Run backend API, migration, and tenant-isolation tests
         run: python -m pytest -q
+      - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql "postgresql://postgres@localhost:5432/onecore_test" -v ON_ERROR_STOP=1 -c "CREATE DATABASE onecore_restore_test"
+          ONECORE_BACKUP_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_test" \
+            python scripts/postgres_backup.py backup --output /tmp/onecore-ci-backup.dump
+          python scripts/postgres_backup.py verify --archive /tmp/onecore-ci-backup.dump
+          ONECORE_RESTORE_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_restore_test" \
+            python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
+            --confirm-target onecore_restore_test --allow-restore
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
