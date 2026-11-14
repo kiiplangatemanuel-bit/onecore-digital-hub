@@ -1,5 +1,6 @@
 """Encrypted transactional email enqueueing for account verification and recovery."""
 import json
+import hashlib
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -45,7 +46,7 @@ def _enqueue(
     body: str,
     expires_at: datetime,
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -163,3 +164,54 @@ def decrypt_identity_email_payload(row: IdentityEmailDelivery) -> dict[str, str]
     if not all(isinstance(payload[key], str) for key in payload):
         raise RuntimeError("Identity email payload fields must be text")
     return payload
+
+
+
+def queue_workflow_email(
+    db,
+    *,
+    user_id: int,
+    email: str,
+    full_name: str,
+    workflow_id: int,
+    workflow_title: str,
+    step_name: str,
+    step_index: int,
+    kind: str,
+    due_at: str,
+) -> IdentityEmailDelivery:
+    """Queue an idempotent encrypted workflow assignment or overdue reminder."""
+    if kind not in {"workflow_assignment", "workflow_escalation"}:
+        raise ValueError("Unsupported workflow email kind")
+    event_material = (
+        f"workflow:{int(workflow_id)}:step:{int(step_index)}:"
+        f"kind:{kind}:due:{str(due_at)}"
+    )
+    token_hash = hashlib.sha256(event_material.encode("utf-8")).hexdigest()
+    url = settings.public_site_url.rstrip("/") + "/app/workflows"
+    if kind == "workflow_assignment":
+        subject = f"Approval assigned: {workflow_title}"
+        intro = "A OneCore approval request has been assigned to you."
+    else:
+        subject = f"Overdue approval: {workflow_title}"
+        intro = "A OneCore approval request is overdue and needs attention."
+    body = (
+        f"Hello {full_name or 'OneCore user'},\n\n"
+        f"{intro}\n\n"
+        f"Request: {workflow_title}\n"
+        f"Approval step: {step_name}\n"
+        f"Due: {due_at}\n\n"
+        f"Open your OneCore approval queue: {url}\n\n"
+        "This message contains no sensitive request payload. Sign in to OneCore "
+        "to review the request and its authorized details."
+    )
+    return _enqueue(
+        db,
+        user_id=user_id,
+        purpose=kind,
+        token_hash=token_hash,
+        recipient_email=email,
+        subject=subject,
+        body=body,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
