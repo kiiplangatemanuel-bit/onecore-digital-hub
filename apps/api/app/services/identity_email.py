@@ -1,7 +1,7 @@
 """Encrypted transactional email enqueueing for account verification and recovery."""
 import json
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
