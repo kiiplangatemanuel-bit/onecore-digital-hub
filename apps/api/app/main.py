@@ -258,7 +258,13 @@ def health():
     return {"status": "ok", "service": "onecore-api"}
 
 def _verify_rls_database_boundary(connection):
-    """Reject production DB roles that bypass RLS or critical tables without forced policies."""
+    """Assume and verify the API runtime role before checking production RLS."""
+    from app.core.runtime_role import apply_runtime_database_role
+
+    assumed_role = apply_runtime_database_role(connection)
+    if assumed_role != "onecore_api":
+        raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
+
     role = connection.execute(text("""
         SELECT current_user AS role_name, r.rolsuper AS is_superuser,
                r.rolbypassrls AS bypasses_rls
