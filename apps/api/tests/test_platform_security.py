@@ -306,3 +306,27 @@ def test_internal_health_probes_bypass_https_enforcement(monkeypatch):
     assert health.status_code == 200
     assert ready.status_code == 200
     assert public_page.status_code == 400
+
+
+def test_health_probe_host_middleware_only_exempts_health_paths():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.main import HealthProbeTrustedHostMiddleware
+
+    probe_app = FastAPI()
+    probe_app.add_middleware(
+        HealthProbeTrustedHostMiddleware,
+        allowed_hosts=["onecore-digital-hub.onrender.com"],
+    )
+
+    @probe_app.get("/ready")
+    def ready_probe():
+        return {"status": "ready"}
+
+    @probe_app.get("/private")
+    def private_route():
+        return {"status": "private"}
+
+    with TestClient(probe_app, base_url="http://127.0.0.1:10000") as client:
+        assert client.get("/ready").status_code == 200
+        assert client.get("/private").status_code == 400
