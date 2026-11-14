@@ -25,6 +25,8 @@ describe("public navigation", () => {
     const all = [...primaryNav, ...companyNav, ...searchIndex];
     for (const l of all) expect(l.to.toLowerCase()).not.toContain("superadmin");
     expect(searchSite("superadmin")).toEqual([]);
+    expect(all.some((item) => item.to.toLowerCase().includes("/admin"))).toBe(false);
+    expect(searchSite("admin login").every((item) => !item.to.toLowerCase().includes("/admin"))).toBe(true);
     expect(searchSite("admin login").every((r) => !r.to.includes("superadmin"))).toBe(true);
   });
 });
