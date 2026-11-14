@@ -18,6 +18,7 @@ from app.core.tenancy import active_membership
 router = APIRouter(prefix="/api/v1/workflows", tags=["workflow-engine"])
 DEFINITION_TYPE = "workflow.definition"
 INSTANCE_TYPE = "workflow.instance"
+NOTIFICATION_TYPE = "workflow.notification"
 TERMINAL = {"approved", "rejected", "cancelled"}
 
 
@@ -49,9 +50,13 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         sla_hours = step.get("sla_hours", 72)
         if not isinstance(sla_hours, int) or not 1 <= sla_hours <= 8760:
             raise HTTPException(422, f"Step {index + 1} sla_hours must be between 1 and 8760")
+        escalation_role = str(step.get("escalation_role", "org_admin")).strip().lower()
+        if not escalation_role or len(escalation_role) > 64:
+            raise HTTPException(422, f"Step {index + 1} has an invalid escalation_role")
         normalized.append({
             "name": step_name, "assignee_user_ids": users,
-            "assignee_role": role or None, "sla_hours": sla_hours,
+            "assignee_role": role or None, "escalation_role": escalation_role,
+            "sla_hours": sla_hours,
         })
     modules = payload.get("module_keys", [])
     if not isinstance(modules, list) or any(not isinstance(x, str) or not x.strip() for x in modules):
@@ -101,6 +106,36 @@ def _validated_branch_id(db: Session, membership, branch_id: Any, *, required_fo
     if not exists:
         raise HTTPException(404, "Branch not found")
     return branch_id
+
+
+
+def _queue_notification(db: Session, *, organization_id: int, branch_id: str | None,
+                        created_by: int, notification_type: str, title: str, message: str,
+                        recipient_user_ids: list[int] | None = None,
+                        recipient_role: str | None = None, instance_id: int | None = None,
+                        module_key: str = "workflow_engine"):
+    data = {
+        "notification_type": notification_type,
+        "instance_id": instance_id,
+        "title": title[:200],
+        "message": message[:1000],
+        "module_key": module_key,
+        "recipient_user_ids": sorted(set(recipient_user_ids or [])),
+        "recipient_role": recipient_role.lower() if recipient_role else None,
+        "read_by_user_ids": [],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    db.add(Record(
+        organization_id=organization_id, module_key="workflow_engine",
+        record_type=NOTIFICATION_TYPE, data=data,
+        branch_id=branch_id, created_by=created_by,
+    ))
+
+
+def _is_notification_recipient(data: dict[str, Any], user: User, membership) -> bool:
+    return user.id in data.get("recipient_user_ids", []) or (
+        data.get("recipient_role") and membership.role.lower() == data["recipient_role"]
+    )
 
 
 def _view(row: Record):
@@ -180,6 +215,7 @@ def start_workflow(payload: dict[str, Any] = Body(...),
         "due_at": (now + timedelta(hours=first_step["sla_hours"])).isoformat(),
         "assignee_user_ids": first_step["assignee_user_ids"],
         "assignee_role": first_step["assignee_role"],
+        "escalation_sent_at": None, "escalation_count": 0,
     }
     row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
                  record_type=INSTANCE_TYPE, data=data,
@@ -187,6 +223,14 @@ def start_workflow(payload: dict[str, Any] = Body(...),
     db.add(row)
     db.flush()
     _audit(db, user, membership.organization_id, "workflow.instance.started", row.id, title)
+    _queue_notification(
+        db, organization_id=membership.organization_id, branch_id=branch_id,
+        created_by=user.id, notification_type="workflow_assignment",
+        title=f"Approval assigned: {title}",
+        message=f"A new approval request is awaiting your review: {title}",
+        recipient_user_ids=first_step["assignee_user_ids"],
+        recipient_role=first_step["assignee_role"], instance_id=row.id, module_key=module_key,
+    )
     db.commit()
     db.refresh(row)
     return _view(row)
@@ -262,10 +306,32 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
             "current_step": next_index, "assignee_user_ids": next_step["assignee_user_ids"],
             "assignee_role": next_step["assignee_role"],
             "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
+            "escalation_sent_at": None, "escalation_count": 0,
+            "escalation_notification_id": None,
         })
     row.data = data
     _audit(db, user, membership.organization_id, f"workflow.{decision}", row.id,
            f"step={step_index}; actor={user.id}")
+    if data["status"] == "pending":
+        next_step = steps[data["current_step"]]
+        _queue_notification(
+            db, organization_id=membership.organization_id, branch_id=row.branch_id,
+            created_by=user.id, notification_type="workflow_assignment",
+            title=f"Approval assigned: {data['title']}",
+            message=f"The request is ready for the next approval step: {next_step['name']}",
+            recipient_user_ids=next_step["assignee_user_ids"],
+            recipient_role=next_step.get("assignee_role"), instance_id=row.id,
+            module_key=data.get("module_key", "workflow_engine"),
+        )
+    else:
+        _queue_notification(
+            db, organization_id=membership.organization_id, branch_id=row.branch_id,
+            created_by=user.id, notification_type=f"workflow_{decision}",
+            title=f"Approval {data['status']}: {data['title']}",
+            message=f"Your approval request has been {data['status']}.",
+            recipient_user_ids=[data["maker_user_id"]], instance_id=row.id,
+            module_key=data.get("module_key", "workflow_engine"),
+        )
     db.commit()
     db.refresh(row)
     return _view(row)
@@ -288,3 +354,46 @@ def due_escalations(membership=Depends(active_membership), db: Session = Depends
         if due_at <= now:
             due.append(_view(row))
     return due
+
+
+
+@router.get("/notifications")
+def list_workflow_notifications(
+    membership=Depends(active_membership), user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    rows = _visible_query(db, membership, NOTIFICATION_TYPE).order_by(
+        Record.id.desc()
+    ).limit(200).all()
+    result = []
+    for row in rows:
+        data = row.data or {}
+        if _is_notification_recipient(data, user, membership):
+            result.append(_view(row))
+    return result
+
+
+@router.post("/notifications/{notification_id}/read")
+def mark_workflow_notification_read(
+    notification_id: int, membership=Depends(active_membership),
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    require_permission(membership, "update")
+    row = _visible_query(db, membership, NOTIFICATION_TYPE).filter_by(
+        id=notification_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Workflow notification not found")
+    data = dict(row.data or {})
+    if not _is_notification_recipient(data, user, membership):
+        raise HTTPException(403, "You are not a recipient of this notification")
+    read_by = list(data.get("read_by_user_ids", []))
+    if user.id not in read_by:
+        read_by.append(user.id)
+    data["read_by_user_ids"] = read_by
+    data["last_read_at"] = datetime.now(timezone.utc).isoformat()
+    row.data = data
+    db.commit()
+    db.refresh(row)
+    return _view(row)
