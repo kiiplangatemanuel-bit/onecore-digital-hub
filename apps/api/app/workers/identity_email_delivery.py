@@ -174,18 +174,22 @@ def main() -> None:
 
     last_escalation_scan = 0.0
     while True:
-        try:
-            if time.monotonic() - last_escalation_scan >= 60:
+        if time.monotonic() - last_escalation_scan >= 60:
+            last_escalation_scan = time.monotonic()
+            try:
                 escalations = run_workflow_escalation_scheduler()
                 if escalations:
                     logger.info("Queued %s overdue workflow notifications", escalations)
-                last_escalation_scan = time.monotonic()
+            except Exception:
+                logger.exception("Workflow escalation scan failed")
+
+        try:
             processed = run_identity_email_worker()
             if processed:
                 logger.info("Processed %s identity email deliveries", processed)
             _write_heartbeat()
         except Exception:
-            logger.exception("Identity email and workflow notification worker iteration failed")
+            logger.exception("Identity email delivery iteration failed")
         time.sleep(10)
 
 
