@@ -1,5 +1,6 @@
 """Lock down Supabase public-schema access to the trusted OneCore API role."""
 from alembic import op
+import sqlalchemy as sa
 
 revision = "0073_public_schema_api_lockdown"
 down_revision = "0072_managed_file_versions"
@@ -47,6 +48,17 @@ def upgrade():
             USING (true)
             WITH CHECK (true)
         """)
+        # These tables are account-global, and the API role needs explicit
+        # table/sequence rights after broad Data API grants are revoked.
+        op.execute(
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.{table} TO onecore_api"
+        )
+        sequence = bind.execute(
+            sa.text("SELECT pg_get_serial_sequence(:table_name, 'id')"),
+            {"table_name": f"public.{table}"},
+        ).scalar_one_or_none()
+        if sequence:
+            op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {sequence} TO onecore_api")
 
     # Alembic's bookkeeping table is migration-owner-only and must not be
     # visible to the Data API or the runtime API role.
