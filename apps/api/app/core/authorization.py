@@ -173,6 +173,12 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
 def has_effective_permission(db, membership, module: str, action: str) -> bool:
     """Resolve member override > organization role matrix > safe role default."""
     permission_key = f"{module}.{action}"
+    cache = getattr(membership, "_effective_permission_cache", None)
+    if cache is None:
+        cache = {}
+        membership._effective_permission_cache = cache
+    if permission_key in cache:
+        return cache[permission_key]
     from app.core.models import MembershipPermissionOverride, OrganizationRolePermission
 
     override = db.query(MembershipPermissionOverride).filter_by(
@@ -181,7 +187,8 @@ def has_effective_permission(db, membership, module: str, action: str) -> bool:
         permission_key=permission_key,
     ).first()
     if override is not None:
-        return bool(override.allowed)
+        cache[permission_key] = bool(override.allowed)
+        return cache[permission_key]
 
     configured = db.query(OrganizationRolePermission).filter_by(
         organization_id=membership.organization_id,
@@ -189,9 +196,11 @@ def has_effective_permission(db, membership, module: str, action: str) -> bool:
         permission_key=permission_key,
     ).first()
     if configured is not None:
-        return bool(configured.allowed)
+        cache[permission_key] = bool(configured.allowed)
+        return cache[permission_key]
 
     # Defaults preserve the existing least-privilege role matrix. An unknown
     # role has no implicit permissions; org_admin retains tenant governance.
     role = (membership.role or "").lower()
-    return module in ROLE_MODULES.get(role, set()) and action in ROLE_PERMISSIONS.get(role, set())
+    cache[permission_key] = module in ROLE_MODULES.get(role, set()) and action in ROLE_PERMISSIONS.get(role, set())
+    return cache[permission_key]
