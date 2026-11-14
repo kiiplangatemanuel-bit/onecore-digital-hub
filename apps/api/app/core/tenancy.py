@@ -27,6 +27,8 @@ def _subscription_modules(entitlements: dict | None) -> set[str]:
 
 
 def _has_active_module_entitlement(db: Session, organization_id: int, module: str) -> bool:
+    if module == "customer-admin":
+        return True  # tenant administration is always available to authorized admins
     now = datetime.now(timezone.utc)
     rows = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
