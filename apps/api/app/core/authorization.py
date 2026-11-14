@@ -42,8 +42,9 @@ def branch_scope_ids(membership, include_selected: bool = True):
 
 def can_access_branch(membership, branch_id) -> bool:
     selected = getattr(membership, "_active_branch_id", None)
-    if selected and branch_id is not None:
-        return str(branch_id) == str(selected)
+    if selected:
+        # Null branch IDs represent organization-wide records, not another branch.
+        return branch_id is None or str(branch_id) == str(selected)
     allowed = branch_scope_ids(membership)
     if allowed is None:
         return True
