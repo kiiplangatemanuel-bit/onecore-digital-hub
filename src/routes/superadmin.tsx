@@ -35,7 +35,7 @@ function Superadmin() {
   const isCoreAdmin=role==="root_superadmin"||role==="platform_admin";
   const visibleTabs=isCoreAdmin?tabs:role==="cms_admin"?tabs.filter(item=>item.id==="notices"):role==="support_admin"?tabs.filter(item=>item.id==="support"):[];
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab]);
-  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&(isCoreAdmin||role==="analytics_admin"),retry:false});
+  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&isCoreAdmin,retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles"),retry:false});
   const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles",retry:false});
@@ -110,7 +110,7 @@ function Superadmin() {
         {tab==="roles"&&<div className="space-y-5">
           <div className="rounded-xl border bg-card p-5">
             <h2 className="font-semibold">Privileged platform role catalogue</h2>
-            {roles.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading supported roles…</p>:roles.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(roles.error)}</p>:<div className="mt-4 grid gap-3 md:grid-cols-2">{roles.data.map(role=><div key={String(role.code)} className="rounded-lg border p-4"><p className="font-semibold">{String(role.name)}</p><p className="mt-1 text-xs font-mono text-muted-foreground">{String(role.code)}</p><p className="mt-2 text-sm text-muted-foreground">{String(role.scope)}</p><p className="mt-2 text-xs text-primary">MFA required</p></div>)}</div>}
+            {roles.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading supported roles…</p>:roles.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(roles.error)}</p>:<div className="mt-4 grid gap-3 md:grid-cols-2">{roles.data.map(role=><div key={String(role.code)} className="rounded-lg border p-4"><p className="font-semibold">{String(role.name)}</p><p className="mt-1 text-xs font-mono text-muted-foreground">{String(role.code)}</p><p className="mt-2 text-sm text-muted-foreground">{String(role.scope)}</p><p className="mt-2 text-xs text-primary">MFA required</p><p className="mt-1 text-xs text-muted-foreground">{role.assignable===true?"Available for assignment":"Not enabled for assignment"}</p></div>)}</div>}
           </div>
           <div className="rounded-lg border bg-card p-3"><p className="text-sm">Role changes require Root Superadmin approval and a reason. Changing a role increments the account authentication version, invalidating existing access tokens.</p><label className="mt-3 block text-sm">Reason for role change<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>
           <DataPanel title="Assign platform roles" query={users} columns={["id","email","full_name","platform_role","is_active"]} action={me.data?.platform_role==="root_superadmin"?(row)=><UserRoleAction row={row} roles={roles.data??[]} onSave={(value)=>changePlatformRole(Number(row.id),value)}/>:undefined}/>
@@ -129,7 +129,7 @@ function Superadmin() {
 function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:string)=>void}){
   const current=String(row.platform_role??"");
   const [value,setValue]=useState(current);
-  const assignable=roles.filter(role=>String(role.code)!=="root_superadmin");
+  const assignable=roles.filter(role=>role.assignable===true);
   if(current==="root_superadmin")return <span className="text-xs text-muted-foreground">Root role is bootstrap-managed</span>;
   return <div className="flex min-w-[220px] items-center gap-2">
     <select aria-label={`Platform role for ${String(row.email)}`} value={value} onChange={e=>setValue(e.target.value)} className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs">
