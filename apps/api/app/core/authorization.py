@@ -79,6 +79,21 @@ ROLE_MODULES = {
 
 # Ordered longest/specific prefixes first to avoid ambiguous route classification.
 MODULE_PATH_PREFIXES = (
+    ("/api/v1/integrations/mpesa/settlements", "finance"),
+    ("/api/v1/integrations/mpesa", "billing"),
+    ("/api/v1/pharmacy-lab/billing", "billing"),
+    ("/api/v1/pharmacy-lab/claims", "billing"),
+    ("/api/v1/pharmacy-lab", "pharmacy"),
+    ("/api/v1/pharmacy", "pharmacy"),
+    ("/api/v1/lab", "laboratory"),
+    ("/api/v1/platform/programme", "customer-admin"),
+    ("/api/v1/domains", "customer-admin"),
+    ("/api/v1/branches", "customer-admin"),
+    ("/api/v1/members", "customer-admin"),
+    ("/api/v1/invitations", "customer-admin"),
+    ("/api/v1/branding", "customer-admin"),
+    ("/api/v1/admin/notices", "customer-admin"),
+    ("/api/v1/integrations", "developer"),
     ("/api/v1/accounting/invoices", "billing"),
     ("/api/v1/accounting/aging", "billing"),
     ("/api/v1/subscriptions", "billing"),
