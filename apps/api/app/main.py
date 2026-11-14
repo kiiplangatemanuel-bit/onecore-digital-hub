@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import logging
 from pathlib import Path
 from fastapi import FastAPI
@@ -65,8 +66,25 @@ from app.core import platform_commerce_models  # noqa: F401 - register subscript
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
+from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 
 logger = logging.getLogger(__name__)
+
+async def _workflow_escalation_loop():
+    # A PostgreSQL advisory lock inside the worker ensures only one API instance
+    # dispatches overdue notifications, even if the service later scales out.
+    await asyncio.sleep(60)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_due_workflow_escalations)
+            if processed:
+                logger.info("Dispatched %s workflow escalation notifications", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Workflow escalation scheduler iteration failed")
+        await asyncio.sleep(300)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -81,7 +99,13 @@ async def lifespan(app: FastAPI):
                 db.commit()
     finally:
         db.close()
-    yield
+    escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    try:
+        yield
+    finally:
+        escalation_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await escalation_task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
