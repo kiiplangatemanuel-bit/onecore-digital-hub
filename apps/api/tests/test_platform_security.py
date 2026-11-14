@@ -279,3 +279,16 @@ def test_alembic_url_rendering_preserves_password_and_qualified_username():
     assert reparsed.username == "postgres.qeazbjdhteklkpkchllf"
     assert reparsed.password == "p@ss/word"
     assert "***" not in rendered
+
+
+def test_legacy_supabase_url_does_not_override_explicit_database_url_for_alembic():
+    from app.core.config import Settings
+
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql://postgres.qeazbjdhteklkpkchllf:runtime-secret@aws-0-eu-west-1.pooler.supabase.com:5432/postgres",
+        supabase_db_url="postgresql://postgres:legacy-secret@aws-0-eu-west-1.pooler.supabase.com:5432/postgres",
+    )
+    assert settings.alembic_connection_url.startswith(
+        "postgresql://postgres.qeazbjdhteklkpkchllf:"
+    )
