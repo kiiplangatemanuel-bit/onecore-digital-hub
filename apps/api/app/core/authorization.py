@@ -167,5 +167,5 @@ def has_effective_permission(db, membership, module: str, action: str) -> bool:
 
     # Defaults preserve the existing least-privilege role matrix. An unknown
     # role has no implicit permissions; org_admin retains tenant governance.
-    defaults = ROLE_PERMISSIONS.get((membership.role or "").lower(), set())
-    return action in defaults
+    role = (membership.role or "").lower()
+    return module in ROLE_MODULES.get(role, set()) and action in ROLE_PERMISSIONS.get(role, set())
