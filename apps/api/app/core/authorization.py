@@ -78,6 +78,9 @@ ROLE_MODULES = {
 
 # Ordered longest/specific prefixes first to avoid ambiguous route classification.
 MODULE_PATH_PREFIXES = (
+    ("/api/v1/accounting/invoices", "billing"),
+    ("/api/v1/accounting/aging", "billing"),
+    ("/api/v1/subscriptions", "billing"),
     ("/api/v1/accounting", "finance"),
     ("/api/v1/billing", "billing"),
     ("/api/v1/inventory", "inventory"),
