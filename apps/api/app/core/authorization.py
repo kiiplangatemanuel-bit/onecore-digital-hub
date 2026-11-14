@@ -118,3 +118,54 @@ def module_for_request_path(path: str) -> str | None:
         if path == prefix or path.startswith(prefix + "/"):
             return module
     return None
+
+
+def request_module_action(path: str, method: str) -> tuple[str, str] | None:
+    """Resolve the module and coarse action required by an HTTP operation."""
+    module = module_for_request_path(path)
+    if not module:
+        return None
+    verb = method.upper()
+    if verb in {"GET", "HEAD", "OPTIONS"}:
+        action = "read"
+    elif verb == "DELETE":
+        action = "delete"
+    elif verb in {"PUT", "PATCH"}:
+        action = "update"
+    elif verb == "POST":
+        tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        action = "update" if tail in {
+            "approve", "reject", "post", "submit", "cancel", "close",
+            "reconcile", "void", "refund", "reverse", "activate", "deactivate",
+            "complete", "dispatch", "settle", "publish",
+        } else "create"
+    else:
+        action = "read"
+    return module, action
+
+
+def has_effective_permission(db, membership, module: str, action: str) -> bool:
+    """Resolve member override > organization role matrix > safe role default."""
+    permission_key = f"{module}.{action}"
+    from app.core.models import MembershipPermissionOverride, OrganizationRolePermission
+
+    override = db.query(MembershipPermissionOverride).filter_by(
+        organization_id=membership.organization_id,
+        membership_id=membership.id,
+        permission_key=permission_key,
+    ).first()
+    if override is not None:
+        return bool(override.allowed)
+
+    configured = db.query(OrganizationRolePermission).filter_by(
+        organization_id=membership.organization_id,
+        role_code=(membership.role or "").lower(),
+        permission_key=permission_key,
+    ).first()
+    if configured is not None:
+        return bool(configured.allowed)
+
+    # Defaults preserve the existing least-privilege role matrix. An unknown
+    # role has no implicit permissions; org_admin retains tenant governance.
+    defaults = ROLE_PERMISSIONS.get((membership.role or "").lower(), set())
+    return action in defaults
