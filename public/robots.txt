@@ -1,6 +1,8 @@
 User-agent: *
 Allow: /
 Disallow: /app/
+Disallow: /admin/
+Disallow: /superadmin/
 Disallow: /auth/
 Disallow: /files/
 Disallow: /api/

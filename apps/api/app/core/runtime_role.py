@@ -15,7 +15,7 @@ from app.core.config import settings
 _ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
-def apply_runtime_database_role(connection) -> str | None:
+def apply_runtime_database_role(connection, stage_callback=None) -> str | None:
     if connection.dialect.name != "postgresql":
         return None
     environment = settings.app_env.strip().lower()
@@ -27,12 +27,17 @@ def apply_runtime_database_role(connection) -> str | None:
             "ONECORE_DATABASE_RUNTIME_ROLE must name a pre-provisioned least-privilege PostgreSQL role"
         )
     # The strict identifier allowlist makes identifier quoting safe. SET LOCAL
-    # is transaction-scoped, so pooled connections cannot leak a role to the
-    # next request and rollback automatically restores the login role.
+    # is transaction-scoped, so pooled connections cannot leak a role.
+    if stage_callback:
+        stage_callback("runtime_role_set")
     connection.execute(text(f'SET LOCAL ROLE "{role}"'))
+    if stage_callback:
+        stage_callback("runtime_role_identity")
     actual = connection.execute(text("SELECT current_user")).scalar_one()
     if actual != role:
         raise RuntimeError("PostgreSQL did not assume the configured runtime role")
+    if stage_callback:
+        stage_callback("runtime_role_flags")
     flags = connection.execute(text("""
         SELECT r.rolsuper AS is_superuser, r.rolbypassrls AS bypasses_rls
         FROM pg_roles r WHERE r.rolname = current_user

@@ -28,6 +28,18 @@ def normalized_database_url(value: str):
     return url
 
 
+def create_worker_engine(value: str, application_name: str):
+    """Create a worker engine with the same psycopg/TLS/pooler rules as the API."""
+    url = normalized_database_url(value)
+    connect_args = {}
+    if url.get_backend_name() == "postgresql":
+        connect_args["application_name"] = application_name
+        # Supabase transaction-mode PgBouncer cannot retain prepared statements.
+        if (url.host or "").lower().endswith(".pooler.supabase.com") and url.port == 6543:
+            connect_args["prepare_threshold"] = None
+    return create_engine(url, connect_args=connect_args, pool_pre_ping=True)
+
+
 DATABASE_URL = normalized_database_url(settings.database_connection_url)
 _is_sqlite = DATABASE_URL.get_backend_name() == "sqlite"
 _is_transaction_pooler = (

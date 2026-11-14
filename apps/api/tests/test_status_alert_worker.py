@@ -64,3 +64,23 @@ def test_status_alert_worker_retries_failures_with_bounded_backoff(tmp_path, mon
         assert delivery.next_attempt_at > datetime.now(timezone.utc)
         assert delivery.last_error == "TimeoutError"
     engine.dispose()
+
+
+def test_production_status_alert_email_requires_starttls(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from app.core.config import settings
+    from app.workers.status_alert_delivery import _send_email
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "integration_email_enabled", True)
+    monkeypatch.setattr(settings, "email_host", "smtp.example.test")
+    monkeypatch.setattr(settings, "email_from", "status@example.test")
+    monkeypatch.setattr(settings, "email_use_starttls", False)
+
+    with pytest.raises(RuntimeError, match="requires STARTTLS"):
+        _send_email(SimpleNamespace(
+            subject="Status update",
+            recipient_email="user@example.test",
+            body="Test message",
+        ))

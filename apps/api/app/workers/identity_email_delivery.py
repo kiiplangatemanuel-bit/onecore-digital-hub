@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 
-from sqlalchemy import and_, create_engine, or_, text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
-from app.core.database import normalized_database_url
+from app.core.database import create_worker_engine
 from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import decrypt_identity_email_payload
 
@@ -60,13 +60,7 @@ def _worker_engine():
         )
     if not database_url:
         database_url = settings.database_connection_url
-    url = normalized_database_url(database_url)
-    connect_args = {}
-    if url.get_backend_name() == "postgresql":
-        connect_args["application_name"] = "onecore-identity-email-worker"
-        if (url.host or "").lower().endswith(".pooler.supabase.com") and url.port == 6543:
-            connect_args["prepare_threshold"] = None
-    return create_engine(url, connect_args=connect_args, pool_pre_ping=True)
+    return create_worker_engine(database_url, "onecore-identity-email-worker")
 
 
 def _assert_worker_role(db) -> None:

@@ -18,7 +18,7 @@ ALEMBIC_DATABASE_URL=postgresql://<migration-login>.<project-ref>:<migration-pas
 SUPABASE_DB_URL=postgresql://postgres.<project-ref>:<database-password>@<supabase-host>:5432/postgres?sslmode=require
 ```
 
-The ORM selects `DATABASE_URL` first, then `SUPABASE_DB_URL` for compatibility (and local SQLite remains available in development). Alembic selects `ALEMBIC_DATABASE_URL` first, then `SUPABASE_DB_URL`, then the effective ORM URL. Production validates both effective URLs as Supabase PostgreSQL and rejects bare `postgres` usernames for shared-pooler connections. Both connections normalize PostgreSQL URLs to psycopg v3 and enforce Supabase TLS. Transaction-mode pooler connections on port 6543 disable psycopg prepared statements. The backend database configuration also supports bounded connection-pool sizing and recycling. Do not guess a project hostname or pooler username.
+The ORM selects `DATABASE_URL` first, then `SUPABASE_DB_URL` for compatibility (and local SQLite remains available in development). Alembic selects `ALEMBIC_DATABASE_URL` first, then the effective ORM URL (which prefers `DATABASE_URL`), and only then the legacy `SUPABASE_DB_URL` fallback. Alembic renders SQLAlchemy URLs with `hide_password=False` because the default `str(URL)` representation masks the password and would cause authentication failures. Production validates both effective URLs as Supabase PostgreSQL and rejects bare `postgres` usernames for shared-pooler connections. Both connections normalize PostgreSQL URLs to psycopg v3 and enforce Supabase TLS. Transaction-mode pooler connections on port 6543 disable psycopg prepared statements. The backend database configuration also supports bounded connection-pool sizing and recycling. Do not guess a project hostname or pooler username.
 
 ## Support file attachments
 
@@ -84,7 +84,7 @@ Set `WEBHOOK_WORKER_DATABASE_URL` to a connection URI using this login. Do not g
 
 Public Status incidents enqueue idempotent email deliveries for matching active Status alert subscriptions in the same transaction as the incident publication/update. The worker retries transient delivery failures with bounded exponential backoff (maximum eight attempts). Run `python -m app.workers.status_alert_delivery` as a private worker process; do not expose it through the API.
 
-Provision a separate `NOBYPASSRLS` role and set `STATUS_ALERT_WORKER_DATABASE_URL` only in the worker's secret environment:
+Provision a separate `NOBYPASSRLS` role and set `STATUS_ALERT_WORKER_DATABASE_URL` only in the worker's secret environment. Also set `ONECORE_DATABASE_RUNTIME_ROLE=onecore_status_alert_worker` on that worker service:
 
 ```sql
 CREATE ROLE onecore_status_alert_worker LOGIN PASSWORD '<generated-secret>' NOBYPASSRLS;

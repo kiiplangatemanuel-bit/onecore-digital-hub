@@ -139,6 +139,45 @@ def test_totp_time_step_cannot_be_replayed_across_challenges(monkeypatch):
     engine.dispose()
 
 
+def test_expired_challenge_is_consumed_and_returns_relogin_instruction(monkeypatch):
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        issued_at = mfa._now()
+        monkeypatch.setattr(mfa, "_now", lambda: issued_at)
+        challenge = issue_mfa_challenge(db, user)
+        monkeypatch.setattr(mfa, "_now", lambda: issued_at + timedelta(minutes=6))
+        with pytest.raises(HTTPException) as expired:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="123456"
+            ), db)
+        assert expired.value.status_code == 401
+        assert "expired" in expired.value.detail.lower()
+        assert "sign in again" in expired.value.detail.lower()
+        row = db.query(MFAChallenge).filter_by(user_id=user.id).one()
+        assert row.consumed_at is not None
+    engine.dispose()
+
+
+def test_auth_version_change_invalidates_challenge_with_relogin_instruction(monkeypatch):
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        challenge = issue_mfa_challenge(db, user)
+        user.auth_version = int(user.auth_version or 0) + 1
+        db.commit()
+        with pytest.raises(HTTPException) as invalid:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="123456"
+            ), db)
+        assert invalid.value.status_code == 401
+        assert "no longer valid" in invalid.value.detail.lower()
+        assert "sign in again" in invalid.value.detail.lower()
+    engine.dispose()
+
+
 def test_challenge_locks_after_five_invalid_attempts(monkeypatch):
     monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
     engine = _engine()
@@ -152,6 +191,8 @@ def test_challenge_locks_after_five_invalid_attempts(monkeypatch):
                     challenge_token=challenge["challenge_token"], code="not-a-valid-code"
                 ), db)
             assert invalid.value.status_code == 401
+        assert "too many" in invalid.value.detail.lower()
+        assert "sign in again" in invalid.value.detail.lower()
         row = db.query(MFAChallenge).filter_by(token_hash=hashlib.sha256(
             challenge["challenge_token"].encode()
         ).hexdigest()).one()
