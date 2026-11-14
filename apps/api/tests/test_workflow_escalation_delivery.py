@@ -70,3 +70,11 @@ def test_workflow_escalation_scheduler_only_selects_overdue_pending_items():
     assert not _due({"status": "pending", "due_at": (now + timedelta(hours=1)).isoformat()}, now)
     assert not _due({"status": "approved", "due_at": (now - timedelta(hours=1)).isoformat()}, now)
     assert not _due({"status": "pending", "due_at": "invalid"}, now)
+
+
+def test_workflow_escalation_due_check_normalizes_offset_timestamps():
+    now = datetime.fromisoformat("2026-11-14T12:00:00+00:00")
+    overdue = {"status": "pending", "due_at": "2026-11-14T14:30:00+03:00"}
+    not_due = {"status": "pending", "due_at": "2026-11-14T15:30:00+03:00"}
+    assert _due(overdue, now)
+    assert not _due(not_due, now)
