@@ -32,12 +32,18 @@ def require_permission(membership, action: str) -> None:
 
 def branch_scope_ids(membership):
     """Return None for unrestricted access, otherwise the allowed branch IDs."""
+    selected = getattr(membership, "_active_branch_id", None)
+    if selected:
+        return [str(selected)]
     raw = (membership.branch_scope or "").strip()
     if raw == "*":
         return None
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 def can_access_branch(membership, branch_id) -> bool:
+    selected = getattr(membership, "_active_branch_id", None)
+    if selected and branch_id is not None:
+        return str(branch_id) == str(selected)
     allowed = branch_scope_ids(membership)
     if allowed is None:
         return True
