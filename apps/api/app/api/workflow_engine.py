@@ -181,7 +181,9 @@ def create_definition(payload: dict[str, Any] = Body(...),
     _audit(db, user, membership.organization_id, "workflow.definition.created", row.id, data["name"])
     db.commit()
     db.refresh(row)
-    return _view(row)
+    item = _view(row)
+    item["is_read"] = True
+    return item
 
 
 @router.post("/instances", status_code=201)
@@ -370,7 +372,9 @@ def list_workflow_notifications(
     for row in rows:
         data = row.data or {}
         if _is_notification_recipient(data, user, membership):
-            result.append(_view(row))
+            item = _view(row)
+            item["is_read"] = user.id in data.get("read_by_user_ids", [])
+            result.append(item)
     return result
 
 
