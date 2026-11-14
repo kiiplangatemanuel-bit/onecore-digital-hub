@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ export const Route = createFileRoute("/login")({
 
 function Login() {
   const configured = isApiConfigured();
+  const navigate = useNavigate();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [challengeNotice, setChallengeNotice] = useState("");
@@ -24,6 +25,11 @@ function Login() {
   const login = useMutation({ mutationFn: api.login });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
+    onSuccess: () => {
+      // The API client persists the access token before this callback.
+      // Leave the MFA screen immediately after the one-time challenge succeeds.
+      void navigate({ to: "/app" });
+    },
     onError: (error) => {
       const message = describeApiError(error);
       setChallengeNotice(message);
@@ -64,7 +70,12 @@ function Login() {
           <AlertCircle className="mt-0.5 size-4 shrink-0" />{challengeNotice || describeApiError(login.error ?? challenge.error)}
         </div>
       )}
-      {challengeExpired ? (
+      {signedIn ? (
+        <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
+          MFA verified. Opening your OneCore workspace…
+          <a href="/app" className="mt-3 block font-semibold text-primary underline">Open your workspace →</a>
+        </div>
+      ) : challengeExpired ? (
         <form onSubmit={onSubmit} noValidate className="space-y-4">
           <p className="text-sm text-muted-foreground">Your previous MFA challenge is no longer valid. Enter your password again to receive a fresh challenge.</p>
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
@@ -81,11 +92,6 @@ function Login() {
         <div role="status" className="rounded-lg border p-4 text-sm">
           Privileged accounts must enrol in multi-factor authentication before accessing OneCore.
           <a href="/mfa-setup" className="mt-3 block font-semibold text-primary underline">Set up MFA →</a>
-        </div>
-      ) : signedIn ? (
-        <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
-          Signed in successfully. Your secure session is ready.
-          <a href="/app" className="mt-3 block font-semibold text-primary underline">Open your workspace →</a>
         </div>
       ) : (
         <form onSubmit={onSubmit} noValidate className="space-y-4">
