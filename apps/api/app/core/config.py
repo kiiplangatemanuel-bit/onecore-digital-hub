@@ -1,4 +1,5 @@
 import ipaddress
+import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, model_validator
 
@@ -128,6 +129,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_production_security(self):
         production = self.app_env.strip().lower() in {"production", "prod"}
+        # Render is a production hosting environment for this API. Failing fast
+        # prevents the development default from silently disabling the RLS role
+        # switch and production security validation when APP_ENV is omitted.
+        if os.getenv("RENDER", "").strip().lower() == "true" and not production:
+            raise ValueError("APP_ENV must be production on Render deployments")
         if production:
             if self.debug:
                 raise ValueError("DEBUG must be false in production")
