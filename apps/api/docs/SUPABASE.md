@@ -84,7 +84,7 @@ Set `WEBHOOK_WORKER_DATABASE_URL` to a connection URI using this login. Do not g
 
 Public Status incidents enqueue idempotent email deliveries for matching active Status alert subscriptions in the same transaction as the incident publication/update. The worker retries transient delivery failures with bounded exponential backoff (maximum eight attempts). Run `python -m app.workers.status_alert_delivery` as a private worker process; do not expose it through the API.
 
-Provision a separate `NOBYPASSRLS` role and set `STATUS_ALERT_WORKER_DATABASE_URL` only in the worker's secret environment:
+Provision a separate `NOBYPASSRLS` role and set `STATUS_ALERT_WORKER_DATABASE_URL` only in the worker's secret environment. Also set `ONECORE_DATABASE_RUNTIME_ROLE=onecore_status_alert_worker` on that worker service:
 
 ```sql
 CREATE ROLE onecore_status_alert_worker LOGIN PASSWORD '<generated-secret>' NOBYPASSRLS;
