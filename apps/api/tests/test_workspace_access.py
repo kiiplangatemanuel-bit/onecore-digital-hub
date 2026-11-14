@@ -28,3 +28,24 @@ def test_workspace_access_route_is_registered():
     from app.main import app
 
     assert "/api/v1/workspace/access" in app.openapi()["paths"]
+
+
+def test_operational_api_paths_resolve_to_entitlement_modules():
+    from app.core.authorization import module_for_request_path
+
+    assert module_for_request_path("/api/v1/accounting/journals") == "finance"
+    assert module_for_request_path("/api/v1/crm/leads") == "crm"
+    assert module_for_request_path("/api/v1/school/learners") == "school"
+    assert module_for_request_path("/api/v1/records/finance") == "finance"
+    assert module_for_request_path("/api/v1/workspace/access") is None
+    assert module_for_request_path("/api/v1/auth/me") is None
+
+
+def test_selected_branch_overrides_membership_branch_scope():
+    from types import SimpleNamespace
+    from app.core.authorization import branch_scope_ids, can_access_branch
+
+    membership = SimpleNamespace(branch_scope="*", _active_branch_id="branch-2")
+    assert branch_scope_ids(membership) == ["branch-2"]
+    assert can_access_branch(membership, "branch-2")
+    assert not can_access_branch(membership, "branch-1")
