@@ -42,6 +42,8 @@ def upgrade():
     for table in _BACKEND_TABLES:
         op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")
+        # Idempotent for a security hotfix applied before the Alembic release.
+        op.execute(f"DROP POLICY IF EXISTS onecore_backend_only ON public.{table}")
         op.execute(f"""
             CREATE POLICY onecore_backend_only ON public.{table}
             FOR ALL TO onecore_api
