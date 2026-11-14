@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin
+from app.core.security import current_user, require_platform_admin, require_platform_roles
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -111,7 +111,7 @@ def remove_domain(domain_id:int,membership=Depends(active_membership),user:User=
     _audit(db,user.id,membership.organization_id,"domain.removed","custom_domain",domain_id,host)
 
 @router.post("/admin/notices",status_code=201)
-def create_notice(payload:NoticeIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     starts=payload.starts_at or datetime.now(timezone.utc)
     expires=payload.expires_at
     if starts.tzinfo is None: starts=starts.replace(tzinfo=timezone.utc)
@@ -128,7 +128,7 @@ def create_notice(payload:NoticeIn,user:User=Depends(require_platform_admin),db:
     return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat()}
 
 @router.put("/admin/notices/{notice_id}")
-def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row: raise HTTPException(404,"Notice not found")
     if row.status!="draft": raise HTTPException(409,"Only draft notices can be edited")
@@ -147,7 +147,7 @@ def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platfor
     return {"id":row.id,"status":row.status}
 
 @router.post("/admin/notices/{notice_id}/publish")
-def publish_notice(notice_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def publish_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row or row.status!="draft": raise HTTPException(404,"Draft notice not found")
     if row.created_by==user.id:
@@ -190,7 +190,7 @@ def dismiss_notice(notice_id:int,user:User=Depends(current_user),db:Session=Depe
     return
 
 @router.post("/admin/notices/{notice_id}/withdraw")
-def withdraw_notice(notice_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def withdraw_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row: raise HTTPException(404,"Notice not found")
     row.status="withdrawn";db.commit()
