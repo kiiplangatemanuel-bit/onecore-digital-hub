@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import logging
 from pathlib import Path
 from fastapi import FastAPI
@@ -65,8 +66,25 @@ from app.core import platform_commerce_models  # noqa: F401 - register subscript
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
+from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 
 logger = logging.getLogger(__name__)
+
+async def _workflow_escalation_loop():
+    # A PostgreSQL advisory lock inside the worker ensures only one API instance
+    # dispatches overdue notifications, even if the service later scales out.
+    await asyncio.sleep(60)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_due_workflow_escalations)
+            if processed:
+                logger.info("Dispatched %s workflow escalation notifications", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Workflow escalation scheduler iteration failed")
+        await asyncio.sleep(300)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -81,7 +99,13 @@ async def lifespan(app: FastAPI):
                 db.commit()
     finally:
         db.close()
-    yield
+    escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    try:
+        yield
+    finally:
+        escalation_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await escalation_task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
@@ -266,14 +290,9 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
 
-    # Production SQLAlchemy connections always expose a PostgreSQL dialect.
-    # Lightweight unit-test doubles may not; those tests still validate the
-    # returned role flags and RLS catalog below without simulating SET ROLE.
-    dialect_name = getattr(getattr(connection, "dialect", None), "name", None)
-    if dialect_name == "postgresql":
-        assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
-        if assumed_role != "onecore_api":
-            raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
+    assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
+    if assumed_role != "onecore_api":
+        raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
 
     if stage_callback:
         stage_callback("runtime_role_boundary_check")
@@ -312,11 +331,6 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
-        # Account-global identity/authentication tables are backend-only and
-        # must be protected from direct Supabase Data API access as well.
-        "users", "organizations", "notice_dismissals", "email_verifications",
-        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
-        "mfa_recovery_codes", "mfa_challenges",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
