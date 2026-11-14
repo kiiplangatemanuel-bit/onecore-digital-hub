@@ -10,6 +10,7 @@ from app.core.security import current_user, set_verified_organization_context
 from app.core.host_routing import organization_for_host
 from app.core.authorization import (
     ROLE_MODULES, branch_scope_ids, can_access_branch, module_for_request_path,
+    request_module_action, has_effective_permission,
 )
 
 
@@ -67,16 +68,22 @@ def active_membership(
     if not membership or not org or not org.is_active:
         raise HTTPException(403, "No active access to this organization")
 
+    # Bind the verified tenant before reading subscription or permission rows protected by RLS.
+    set_verified_organization_context(db, organization_id)
+
     # Operational API paths are checked here so direct HTTP calls cannot bypass
     # the frontend module filter. Unknown/shared routes are intentionally not
     # guessed into a module; they remain subject to their own route permissions.
-    module = module_for_request_path(request.url.path)
+    resolved = request_module_action(request.url.path, request.method)
+    module = resolved[0] if resolved else module_for_request_path(request.url.path)
     if module:
         role_modules = ROLE_MODULES.get((membership.role or "").lower(), set())
         if module not in role_modules:
             raise HTTPException(403, "Your organization role does not grant access to this module")
         if not _has_active_module_entitlement(db, organization_id, module):
             raise HTTPException(403, "This module is not included in the organization's active subscription")
+        if resolved and not has_effective_permission(db, membership, module, resolved[1]):
+            raise HTTPException(403, f"Your organization permissions do not allow {resolved[1]} access to {module}")
 
     # A selected branch is resolved server-side against both tenant ownership
     # and the membership's branch allow-list. Handlers must still apply this
@@ -95,6 +102,4 @@ def active_membership(
         request.state.active_branch_id = None
         membership._active_branch_id = None
 
-    # RLS tenant context is set only after membership and selected branch checks.
-    set_verified_organization_context(db, organization_id)
     return membership
