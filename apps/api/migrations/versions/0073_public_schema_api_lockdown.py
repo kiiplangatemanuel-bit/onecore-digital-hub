@@ -115,6 +115,17 @@ def upgrade():
         $$;
     """)
 
+    # Pin the remaining public trigger helpers flagged by the Supabase
+    # advisor, even though they are SECURITY INVOKER functions.
+    for function_name in (
+        "onecore_guard_sacco_loan_disbursement",
+        "onecore_require_verified_sacco_disbursement",
+        "onecore_reject_sacco_ledger_mutation",
+    ):
+        op.execute(
+            f"ALTER FUNCTION public.{function_name}() SET search_path = pg_catalog, public"
+        )
+
     # New tables/functions created by future Alembic revisions must not inherit
     # Supabase's broad default API grants.
     op.execute("""
