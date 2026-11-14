@@ -1,7 +1,9 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.workflow_engine import validate_definition
+from types import SimpleNamespace
+
+from app.api.workflow_engine import _validated_branch_id, validate_definition
 
 
 def test_workflow_definition_normalizes_sequential_maker_checker_steps():
@@ -41,3 +43,17 @@ def test_workflow_definition_rejects_more_than_twenty_steps():
             "steps": [{"name": f"Step {i}", "assignee_role": "manager"} for i in range(21)],
         })
     assert error.value.status_code == 422
+
+
+
+def test_branch_scoped_workflow_requires_explicit_branch():
+    membership = SimpleNamespace(organization_id=7, branch_scope="branch-a")
+    with pytest.raises(HTTPException) as error:
+        _validated_branch_id(None, membership, None)
+    assert error.value.status_code == 422
+    assert "branch_id is required" in error.value.detail
+
+
+def test_unrestricted_membership_can_create_organization_wide_workflow():
+    membership = SimpleNamespace(organization_id=7, branch_scope="*")
+    assert _validated_branch_id(None, membership, None) is None
