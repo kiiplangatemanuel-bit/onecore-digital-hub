@@ -113,11 +113,6 @@ jobs:
           PY
       - name: Run backend API, migration, and tenant-isolation tests
         run: python -m pytest -q
-      - name: Install PostgreSQL 17 client for version-matched backup and restore
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-17
-          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
       - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
         run: |
           pg_dump --version
@@ -125,15 +120,16 @@ jobs:
           mkdir -p /tmp/pgtools
           cat > /tmp/pgtools/pg_dump <<'EOF'
           #!/usr/bin/env bash
-          docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD="${PGPASSWORD:-}" postgres:16 pg_dump "$@"
+          docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD="${PGPASSWORD:-}" postgres:17 pg_dump "$@"
           EOF
           cat > /tmp/pgtools/pg_restore <<'EOF'
           #!/usr/bin/env bash
-          docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD="${PGPASSWORD:-}" postgres:16 pg_restore "$@"
+          docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD="${PGPASSWORD:-}" postgres:17 pg_restore "$@"
           EOF
           chmod +x /tmp/pgtools/pg_dump /tmp/pgtools/pg_restore
+          export PATH="/tmp/pgtools:$PATH"
           echo "/tmp/pgtools" >> "$GITHUB_PATH"
-          docker run --rm postgres:16 pg_dump --version
+          docker run --rm postgres:17 pg_dump --version
           psql "postgresql://postgres@localhost:5432/onecore_test" -v ON_ERROR_STOP=1 -c "CREATE DATABASE onecore_restore_test"
           ONECORE_BACKUP_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_test" \
             python scripts/postgres_backup.py backup --output /tmp/onecore-ci-backup.dump
