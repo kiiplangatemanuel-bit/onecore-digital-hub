@@ -54,7 +54,6 @@ function PermissionsWorkspace() {
     retry: false,
   });
 
-  const selectedMatrix = roles.data?.find(item => item.role === selectedRole)?.permissions ?? {};
   const permissionKeys = useMemo(
     () => moduleKeys.flatMap(module => actions.map(action => `${module}.${action}`)),
     [],
