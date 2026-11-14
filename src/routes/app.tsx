@@ -42,7 +42,8 @@ const workspaceModules = [
 
 function Workspace() {
   const token = getAccessToken();
-  const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");\n  const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
+  const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
+  const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
   const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg, retry: false });
