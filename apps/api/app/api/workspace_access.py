@@ -68,6 +68,8 @@ def workspace_access(
     }
     if role in {"org_admin", "branch_admin"}:
         allowed_modules.add("customer-admin")
+    if role == "org_admin":
+        allowed_modules.add("permissions")
     allowed = sorted(allowed_modules | {"support"})
 
     if user.platform_role in PLATFORM_ROLES:
