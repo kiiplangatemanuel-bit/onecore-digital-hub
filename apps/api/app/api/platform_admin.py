@@ -16,7 +16,8 @@ from app.core.security import require_platform_admin, require_root_superadmin
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
 # Platform roles are application-level privileges, separate from tenant membership roles.
-# Only Root Superadmin can assign them. Every role below is MFA-gated by security.py.
+# Only Root Superadmin can assign enabled roles. MFA is enforced by the existing security.py policy;
+# this role registry adds no database schema or migration changes.
 PLATFORM_ROLE_CATALOG = [
     {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap.", "assignable": False},
     {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
