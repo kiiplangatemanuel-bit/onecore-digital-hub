@@ -1,13 +1,19 @@
+from datetime import date
 from decimal import Decimal
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine
+from app.core.database import Base
+from app.core.models import (AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Membership, Organization, User)
 from app.core.schemas import AccountingAccountIn, AccountingJournalIn
 from app.services.accounting import validate_journal_lines
 from app.main import app
+from app.api import routes as accounting_routes
 
 
 def test_journal_requires_balanced_debits_and_credits():
@@ -56,3 +62,71 @@ def test_accounting_tables_and_routes_exist():
     assert "/api/v1/accounting/accounts" in paths
     assert "/api/v1/accounting/journals" in paths
     assert "/api/v1/accounting/trial-balance" in paths
+
+
+def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant_accounts(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+
+    with Session(engine) as db:
+        org_a = Organization(name="Tenant A", slug="tenant-a", currency="KES")
+        org_b = Organization(name="Tenant B", slug="tenant-b", currency="KES")
+        user = User(email="finance-a@example.test", full_name="Finance A", password_hash="unused")
+        db.add_all([org_a, org_b, user])
+        db.flush()
+        membership = Membership(
+            user_id=user.id, organization_id=org_a.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
+        cash = AccountingAccount(
+            organization_id=org_a.id, code="1000", name="Cash", account_type="asset",
+            created_by=user.id, is_active=True,
+        )
+        revenue = AccountingAccount(
+            organization_id=org_a.id, code="4000", name="Revenue", account_type="income",
+            created_by=user.id, is_active=True,
+        )
+        foreign = AccountingAccount(
+            organization_id=org_b.id, code="1000", name="Other tenant cash", account_type="asset",
+            created_by=user.id, is_active=True,
+        )
+        db.add_all([membership, cash, revenue, foreign])
+        db.commit()
+
+        payload = AccountingJournalIn(
+            entry_date=date(2026, 11, 14),
+            reference="UAT-REVENUE-001",
+            memo="Verified test receipt",
+            lines=[
+                {"account_id": cash.id, "debit": "250.00", "credit": "0.00"},
+                {"account_id": revenue.id, "debit": "0.00", "credit": "250.00"},
+            ],
+        )
+        posted = accounting_routes.post_accounting_journal(payload, membership, user, db)
+        assert posted["status"] == "posted"
+        assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
+        assert db.query(AccountingJournalLine).filter_by(organization_id=org_a.id).count() == 2
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org_a.id, action="accounting.journal.posted"
+        ).count() == 1
+
+        report = accounting_routes.accounting_trial_balance(membership, db)
+        assert report["balanced"] is True
+        assert Decimal(report["total_debits"]) == Decimal("250.00")
+        assert Decimal(report["total_credits"]) == Decimal("250.00")
+        assert {row["code"] for row in report["accounts"]} == {"1000", "4000"}
+
+        cross_tenant_payload = AccountingJournalIn(
+            entry_date=date(2026, 11, 14),
+            lines=[
+                {"account_id": foreign.id, "debit": "10.00", "credit": "0.00"},
+                {"account_id": revenue.id, "debit": "0.00", "credit": "10.00"},
+            ],
+        )
+        with pytest.raises(HTTPException) as denied:
+            accounting_routes.post_accounting_journal(cross_tenant_payload, membership, user, db)
+        assert denied.value.status_code == 404
+        assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
+
+    engine.dispose()
