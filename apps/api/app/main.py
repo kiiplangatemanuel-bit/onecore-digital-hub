@@ -268,7 +268,9 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     if assumed_role != "onecore_api":
         raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
 
-    if stage_callback:\n        stage_callback("runtime_role_boundary_check")\n    role = connection.execute(text("""
+    if stage_callback:
+        stage_callback("runtime_role_boundary_check")
+    role = connection.execute(text("""
         SELECT current_user AS role_name, r.rolsuper AS is_superuser,
                r.rolbypassrls AS bypasses_rls
         FROM pg_roles r WHERE r.rolname = current_user
@@ -305,7 +307,9 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
-    if stage_callback:\n        stage_callback("rls_catalog_check")\n    rows = connection.execute(text(f"""
+    if stage_callback:
+        stage_callback("rls_catalog_check")
+    rows = connection.execute(text(f"""
         SELECT c.relname, c.relrowsecurity AS rls_enabled,
                c.relforcerowsecurity AS rls_forced,
                EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
@@ -335,7 +339,10 @@ def readiness():
             connection.execute(text("SELECT 1"))
             if production:
                 stage = "runtime_role_and_rls"
-                _verify_rls_database_boundary(connection)
+                def set_readiness_stage(value):
+                    nonlocal stage
+                    stage = value
+                _verify_rls_database_boundary(connection, stage_callback=set_readiness_stage)
     except Exception as exc:
         # Never log exception text: DB driver exceptions can contain connection
         # details. The stage and exception class are enough to narrow the fault.
