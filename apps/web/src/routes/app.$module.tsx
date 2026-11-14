@@ -293,6 +293,7 @@ const modules: Record<string, ModuleConfig> = {
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]},
+  // Dedicated route supplies the editable role matrix and member override controls.
   permissions: { title: "Permissions", description: "Organization role permissions and individual member overrides.", resources: [] },
 };
  
