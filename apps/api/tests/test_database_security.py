@@ -54,6 +54,9 @@ def _tables():
         "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions", "managed_file_versions",
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges",
     )
     return [
         {"relname": name, "rls_enabled": True, "rls_forced": True, "has_policy": True}
