@@ -3,7 +3,7 @@
 -- Do not add broad table UPDATE/DELETE grants here: SACCO ledger and approval
 -- permissions are intentionally column-scoped by the migration chain.
 
-DO $
+DO $$
 BEGIN
     -- Supabase Data API roles are present in production; create equivalent
     -- locked-down roles in disposable PostgreSQL CI databases.
