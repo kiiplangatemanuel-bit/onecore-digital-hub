@@ -204,7 +204,10 @@ async def platform_security_middleware(request, call_next):
         "/api/v1/auth/register-organization", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
     }
     response = None
-    if settings.force_https and request.url.scheme != "https":
+    # Render and Docker perform internal HTTP probes against these endpoints.
+    # Keep the application routes HTTPS-only, but never reject infrastructure health checks.
+    is_health_probe = request.url.path in {"/health", "/ready"}
+    if settings.force_https and request.url.scheme != "https" and not is_health_probe:
         response = JSONResponse({"detail": "HTTPS is required", "request_id": request_id}, status_code=400)
     elif public_write_request and not request.app.state.public_write_rate_limiter.allow(client_ip):
         response = JSONResponse(
