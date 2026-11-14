@@ -36,3 +36,20 @@ This increment moves authorization enforcement into the shared FastAPI tenant-me
 ## Deployment policy
 
 Keep this work on the draft PR. Do not merge, deploy to production, run migrations against production, or use production credentials for staging validation. Staging requires a separate database and explicitly approved staging infrastructure.
+
+
+## Persisted permissions increment
+
+- Added `organization_role_permissions` and `membership_permission_overrides` with unique tenant-scoped keys, foreign keys, forced RLS, and explicit least-privilege grants to `onecore_api`.
+- Added organization-admin APIs to read and replace a role's complete permission matrix, list a member's overrides, set an explicit allow/deny override with a reason, and remove an override.
+- Permission precedence is member override, then organization role matrix, then the existing least-privilege role default. Explicit member deny therefore wins over role allow.
+- The shared tenant dependency now binds verified user and organization context before reading RLS-protected subscription/permission records, then enforces module read access and the HTTP operation's action. Existing endpoint `require_permission` guards receive the resolved effective action set, so persisted grants are not rejected by the former static-only helper.
+- Workspace access now derives visible modules from the effective permission matrix intersected with subscription entitlements.
+- Org-admin role defaults are protected from role-matrix replacement; an administrator cannot override their own or another org-admin membership. All changes create audit events.
+- Added migration `0075_tenant_permission_matrix`, which merges the existing 0074 workflow and 0073 subscription-price branches. It is code only and has not been applied to production.
+
+### Remaining validation for this increment
+
+- Backend CI must pass migration-head upgrade against clean PostgreSQL, tenant RLS tests, API authorization tests and restore rehearsal.
+- Every business router still needs a complete route inventory, including custom authentication and callback exceptions. The central route map is not yet proof that every business API path has been classified.
+- A guided frontend permissions editor is still required; the current increment exposes audited APIs and the backend contract only.
