@@ -118,7 +118,7 @@ def workspace_dashboard(
         kpis.append({"key": f"{module}_records", "module": module, "label": f"{module.replace('_', ' ').title()} records", "value": _count(query)})
 
     task_query = db.query(Record).filter_by(
-        organization_id=organization_id, module_key="workflow_engine", record_type="workflow_instance",
+        organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
     ).order_by(Record.id.desc()).limit(500)
     task_query = _branch_filter(task_query, Record, branch_ids)
     tasks = []
