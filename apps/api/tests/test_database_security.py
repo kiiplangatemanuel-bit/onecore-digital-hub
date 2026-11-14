@@ -2,6 +2,13 @@ import pytest
 from types import SimpleNamespace
 
 
+@pytest.fixture(autouse=True)
+def _runtime_role_settings(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", "onecore_api")
+
+
 class _Result:
     def __init__(self, row=None, rows=None, scalar=None):
         self.row = row
