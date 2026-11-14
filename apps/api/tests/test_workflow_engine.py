@@ -91,3 +91,28 @@ def test_workflow_escalation_skips_future_and_terminal_instances():
     data["status"] = "approved"
     data["due_at"] = (now - timedelta(hours=1)).isoformat()
     assert build_escalation_notification(data, now) is None
+
+
+def test_workflow_notification_fanout_respects_branch_scope():
+    from app.services.workflow_notifications import _eligible_memberships
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+        def filter(self, *_args):
+            return self
+        def all(self):
+            return self.rows
+
+    rows = [
+        SimpleNamespace(branch_scope="branch-a", is_active=True, organization_id=7),
+        SimpleNamespace(branch_scope="branch-b", is_active=True, organization_id=7),
+        SimpleNamespace(branch_scope="*", is_active=True, organization_id=7),
+        SimpleNamespace(branch_scope="", is_active=True, organization_id=7),
+    ]
+    class DB:
+        def query(self, _model):
+            return Query(rows)
+
+    assert _eligible_memberships(DB(), 7, "branch-a") == [rows[0], rows[2]]
+    assert _eligible_memberships(DB(), 7, None) == [rows[2]]
