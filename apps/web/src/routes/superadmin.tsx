@@ -9,12 +9,12 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"security"|"recruitment";
+type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"},{id:"security",label:"Security reports"},{id:"recruitment",label:"Recruitment"}
+  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
 ];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
@@ -33,11 +33,7 @@ function Superadmin() {
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
   const isCoreAdmin=role==="root_superadmin"||role==="platform_admin";
-  const visibleTabs=role==="root_superadmin"?tabs:
-    role==="platform_admin"?tabs.filter(item=>item.id!=="security"&&item.id!=="recruitment"):
-    role==="security_admin"?tabs.filter(item=>item.id==="security"):
-    role==="recruitment_admin"?tabs.filter(item=>item.id==="recruitment"):
-    role==="cms_admin"?tabs.filter(item=>item.id==="notices"):[];
+  const visibleTabs=isCoreAdmin?tabs:role==="cms_admin"?tabs.filter(item=>item.id==="notices"):role==="support_admin"?tabs.filter(item=>item.id==="support"):[];
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&isCoreAdmin,retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
@@ -48,10 +44,8 @@ function Superadmin() {
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const securityReports=useQuery({queryKey:["superadmin-security-reports"],queryFn:()=>apiRequest<Row[]>("/portals/trust/records?record_type=security_report&limit=100"),enabled:!!token&&tab==="security"&&(role==="security_admin"||role==="root_superadmin"),retry:false});
-  const applications=useQuery({queryKey:["superadmin-recruitment"],queryFn:()=>apiRequest<Row[]>("/portals/careers/records?record_type=application&limit=100"),enabled:!!token&&tab==="recruitment"&&(role==="recruitment_admin"||role==="root_superadmin"),retry:false});
-  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||securityReports.isFetching||applications.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-security-reports","superadmin-recruitment"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
@@ -67,13 +61,6 @@ function Superadmin() {
     }catch(error){toast.error(describeApiError(error));}
   }
 
-  async function advancePortalCase(portal:"trust"|"careers",row:Row,nextStatus:string){
-    try{
-      await apiRequest(`/portals/${portal}/records/${Number(row.id)}`,{method:"PATCH",body:{status:nextStatus}});
-      toast.success(portal==="trust"?"Security report updated":"Application status updated");
-      await refresh();
-    }catch(error){toast.error(describeApiError(error));}
-  }
   async function reviewPayment(id:number,decision:"verified"|"rejected"){
     try{await apiRequest(`/admin/platform/subscription-payments/${id}/review`,{method:"POST",body:{decision,note:paymentNote}});toast.success("Payment review recorded");await refresh();}
     catch(error){toast.error(describeApiError(error));}
@@ -134,18 +121,10 @@ function Superadmin() {
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
         {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={(row)=>row.status==="draft"?(Number(row.created_by)===Number(me.data?.id)?<span className="text-xs text-muted-foreground">Awaiting a second approver</span>:<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Approve and publish</Button>):undefined}/><form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice draft</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Save notice draft</Button></form></div>}
         {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
-        {tab==="security"&&<DataPanel title="Confidential security reports" query={securityReports} columns={["id","status","payload","created_at","updated_at"]} action={(row)=><div className="flex flex-wrap gap-1">{portalNextStatuses("trust",String(row.status)).map(next=><Button key={next} size="sm" variant="outline" onClick={()=>advancePortalCase("trust",row,next)}>{next}</Button>)}</div>}/>}
-        {tab==="recruitment"&&<DataPanel title="Candidate applications" query={applications} columns={["id","status","payload","created_at","updated_at"]} action={(row)=><div className="flex flex-wrap gap-1">{portalNextStatuses("careers",String(row.status)).map(next=><Button key={next} size="sm" variant="outline" onClick={()=>advancePortalCase("careers",row,next)}>{next}</Button>)}</div>}/>}
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>
   </SiteLayout>;
-}
-function portalNextStatuses(portal:"trust"|"careers",status:string):string[]{
-  const transitions:Record<string,string[]> = portal==="trust"
-    ? {submitted:["acknowledged"],acknowledged:["investigating"],investigating:["resolved"],resolved:["closed"]}
-    : {submitted:["screening","rejected","withdrawn"],screening:["interview","rejected","withdrawn"],interview:["offer","rejected","withdrawn"],offer:["withdrawn"]};
-  return transitions[status]??[];
 }
 function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:string)=>void}){
   const current=String(row.platform_role??"");
