@@ -90,8 +90,10 @@ def active_membership(
         if not branch:
             raise HTTPException(404, "Branch not found")
         request.state.active_branch_id = branch.id
+        membership._active_branch_id = branch.id
     else:
         request.state.active_branch_id = None
+        membership._active_branch_id = None
 
     # RLS tenant context is set only after membership and selected branch checks.
     set_verified_organization_context(db, organization_id)
