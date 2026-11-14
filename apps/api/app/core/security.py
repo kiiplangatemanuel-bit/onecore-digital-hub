@@ -241,3 +241,10 @@ def require_platform_admin(user: User = Depends(current_user)) -> User:
     if user.platform_role not in {"root_superadmin", "platform_admin"}:
         raise HTTPException(403, "Platform administrator role required")
     return user
+
+
+def require_root_superadmin(user: User = Depends(current_user)) -> User:
+    """Require the highest platform role; current_user enforces privileged MFA first."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(status_code=403, detail="Root Superadmin role required")
+    return user
