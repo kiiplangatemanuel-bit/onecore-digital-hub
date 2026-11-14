@@ -30,10 +30,10 @@ def require_permission(membership, action: str) -> None:
     if action not in allowed:
         raise HTTPException(status_code=403, detail="Insufficient organization permissions")
 
-def branch_scope_ids(membership):
-    """Return None for unrestricted access, otherwise the allowed branch IDs."""
+def branch_scope_ids(membership, include_selected: bool = True):
+    """Return allowed branch IDs, optionally narrowed to the selected branch."""
     selected = getattr(membership, "_active_branch_id", None)
-    if selected:
+    if include_selected and selected:
         return [str(selected)]
     raw = (membership.branch_scope or "").strip()
     if raw == "*":
