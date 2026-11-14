@@ -77,12 +77,11 @@ def active_membership(
     resolved = request_module_action(request.url.path, request.method)
     module = resolved[0] if resolved else module_for_request_path(request.url.path)
     if module:
-        role_modules = ROLE_MODULES.get((membership.role or "").lower(), set())
-        if module not in role_modules:
-            raise HTTPException(403, "Your organization role does not grant access to this module")
+        if not has_effective_permission(db, membership, module, "read"):
+            raise HTTPException(403, "Your organization permissions do not grant access to this module")
         if not _has_active_module_entitlement(db, organization_id, module):
             raise HTTPException(403, "This module is not included in the organization's active subscription")
-        if resolved and not has_effective_permission(db, membership, module, resolved[1]):
+        if resolved and resolved[1] != "read" and not has_effective_permission(db, membership, module, resolved[1]):
             raise HTTPException(403, f"Your organization permissions do not allow {resolved[1]} access to {module}")
 
     # A selected branch is resolved server-side against both tenant ownership
