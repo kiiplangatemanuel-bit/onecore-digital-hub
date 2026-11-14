@@ -121,7 +121,6 @@ def test_supabase_database_url_takes_precedence_over_local_database_url():
     assert settings.database_connection_url.startswith("postgresql://")
 
 
-
 def test_supabase_connection_url_uses_psycopg_and_enforces_tls():
     from app.core.database import normalized_database_url
 
@@ -143,7 +142,6 @@ def test_supabase_transaction_pooler_url_is_normalized():
     assert url.query["sslmode"] == "require"
 
 
-
 def test_supabase_connection_refuses_ssl_disable():
     from app.core.database import normalized_database_url
 
@@ -151,8 +149,6 @@ def test_supabase_connection_refuses_ssl_disable():
         "postgresql://postgres:secret@db.project-ref.supabase.co:5432/postgres?sslmode=disable"
     )
     assert url.query["sslmode"] == "require"
-
-
 
 
 def test_database_url_is_the_application_orm_url_and_supabase_is_legacy_fallback():
@@ -268,3 +264,18 @@ def test_production_accepts_project_qualified_shared_pooler_username():
         trusted_hosts="api.example.com",
         force_https=True,
     )
+
+
+def test_alembic_url_rendering_preserves_password_and_qualified_username():
+    from sqlalchemy.engine import make_url
+    from app.core.database import normalized_database_url
+
+    parsed = normalized_database_url(
+        "postgresql://postgres.qeazbjdhteklkpkchllf:p%40ss%2Fword@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
+    )
+    rendered = parsed.render_as_string(hide_password=False)
+    reparsed = make_url(rendered)
+
+    assert reparsed.username == "postgres.qeazbjdhteklkpkchllf"
+    assert reparsed.password == "p@ss/word"
+    assert "***" not in rendered
