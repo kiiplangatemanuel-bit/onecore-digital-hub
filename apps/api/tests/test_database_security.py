@@ -1,10 +1,22 @@
 import pytest
+from types import SimpleNamespace
+
+
+@pytest.fixture(autouse=True)
+def _runtime_role_settings(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", "onecore_api")
 
 
 class _Result:
-    def __init__(self, row=None, rows=None):
+    def __init__(self, row=None, rows=None, scalar=None):
         self.row = row
         self.rows = rows or []
+        self.scalar = scalar
+
+    def scalar_one(self):
+        return self.scalar
 
     def mappings(self):
         return self
@@ -20,9 +32,15 @@ class _Connection:
     def __init__(self, role, tables):
         self.role = role
         self.tables = tables
+        self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
-        if "FROM pg_roles" in str(statement):
+        sql = str(statement)
+        if "SET LOCAL ROLE" in sql:
+            return _Result()
+        if "SELECT current_user" in sql and "FROM pg_roles" not in sql:
+            return _Result(scalar="onecore_api")
+        if "FROM pg_roles" in sql:
             return _Result(row=self.role)
         return _Result(rows=self.tables)
 
@@ -54,9 +72,6 @@ def _tables():
         "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions", "managed_file_versions",
-        "users", "organizations", "notice_dismissals", "email_verifications",
-        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
-        "mfa_recovery_codes", "mfa_challenges",
     )
     return [
         {"relname": name, "rls_enabled": True, "rls_forced": True, "has_policy": True}
