@@ -135,11 +135,15 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
         action = "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        action = "update" if tail in {
-            "approve", "reject", "post", "submit", "cancel", "close",
-            "reconcile", "void", "refund", "reverse", "activate", "deactivate",
-            "complete", "dispatch", "settle", "publish",
-        } else "create"
+        if tail in {"settings", "mapping", "policy", "definitions", "templates", "config",
+                    "configuration", "roles", "domains", "branches", "members", "invitations"}:
+            action = "manage"
+        else:
+            action = "update" if tail in {
+                "approve", "reject", "post", "submit", "cancel", "close",
+                "reconcile", "void", "refund", "reverse", "activate", "deactivate",
+                "complete", "dispatch", "settle", "publish",
+            } else "create"
     else:
         action = "read"
     return module, action
