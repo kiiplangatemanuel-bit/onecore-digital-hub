@@ -121,8 +121,8 @@ class Settings(BaseSettings):
         """Migration URL: explicit ALEMBIC_DATABASE_URL, then compatibility fallbacks."""
         return (
             self.alembic_database_url.strip()
-            or self.supabase_db_url.strip()
             or self.database_connection_url
+            or self.supabase_db_url.strip()
         )
 
     @model_validator(mode="after")
