@@ -109,10 +109,12 @@ def replace_role_permission_matrix(
         for module in ALL_TENANT_MODULES
         for action in ACTIONS
     }
+    submitted = set()
     for item in payload.permissions:
         key = _validate_permission_key(item.permission_key)
-        if key in normalized:
+        if key in submitted:
             raise HTTPException(422, f"Duplicate permission key: {key}")
+        submitted.add(key)
         normalized[key] = item.allowed
 
     db.query(OrganizationRolePermission).filter_by(
@@ -175,6 +177,8 @@ def set_membership_override(
     ).first()
     if not target:
         raise HTTPException(404, "Active membership not found")
+    if target.id == membership.id or (target.role or "").lower() == "org_admin":
+        raise HTTPException(409, "Overrides cannot change an organization administrator's own or peer access")
     row = db.query(MembershipPermissionOverride).filter_by(
         organization_id=membership.organization_id,
         membership_id=membership_id,
@@ -220,6 +224,13 @@ def remove_membership_override(
     ).first()
     if not row:
         raise HTTPException(404, "Permission override not found")
+    target = db.query(Membership).filter_by(
+        id=membership_id, organization_id=membership.organization_id,
+    ).first()
+    if not target:
+        raise HTTPException(404, "Membership not found")
+    if target.id == membership.id or (target.role or "").lower() == "org_admin":
+        raise HTTPException(409, "Overrides cannot change an organization administrator's own or peer access")
     db.delete(row)
     _audit(
         db, user, membership.organization_id, "workspace.member_permission_override_removed",
