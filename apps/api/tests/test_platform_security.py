@@ -330,3 +330,12 @@ def test_health_probe_host_middleware_only_exempts_health_paths():
     with TestClient(probe_app, base_url="http://127.0.0.1:10000") as client:
         assert client.get("/ready").status_code == 200
         assert client.get("/private").status_code == 400
+
+
+def test_render_runtime_requires_explicit_production_app_env(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="APP_ENV must be production"):
+        Settings(_env_file=None, app_env="development")
