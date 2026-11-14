@@ -21,6 +21,8 @@ BATCH_SIZE = 50
 def _send_email(item: StatusAlertDelivery) -> None:
     if not settings.integration_email_enabled or not settings.email_host or not settings.email_from:
         raise RuntimeError("Status alert email delivery is not configured")
+    if settings.app_env.strip().lower() in {"production", "prod"} and not settings.email_use_starttls:
+        raise RuntimeError("Production Status alert email delivery requires STARTTLS")
     message = EmailMessage()
     message["Subject"] = item.subject
     message["From"] = settings.email_from
