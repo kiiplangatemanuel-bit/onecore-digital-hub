@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import secrets
 import socket
 from urllib.parse import urlsplit
@@ -12,11 +13,11 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, text, create_engine
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import SessionLocal, get_db
+from app.core.database import SessionLocal, create_worker_engine, get_db
 from app.core.models import (
     AuditEvent, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
     Membership, Organization, PortalWorkflowRecord, User,
@@ -493,8 +494,18 @@ def process_webhook_deliveries(db: Session, limit: int = 25) -> list[dict]:
 def run_webhook_worker(batch_size: int = 25):
     if not 1 <= batch_size <= 250:
         raise ValueError("Webhook batch size must be between 1 and 250")
-    if settings.webhook_worker_database_url:
-        worker_engine = create_engine(settings.webhook_worker_database_url, pool_pre_ping=True)
+    database_url = settings.webhook_worker_database_url.strip()
+    production = settings.app_env.strip().lower() in {"production", "prod"}
+    if production and not database_url:
+        raise RuntimeError(
+            "WEBHOOK_WORKER_DATABASE_URL must use the dedicated NOBYPASSRLS worker role"
+        )
+    if production and os.getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_webhook_worker":
+        raise RuntimeError(
+            "ONECORE_DATABASE_RUNTIME_ROLE must be onecore_webhook_worker for this worker"
+        )
+    if database_url:
+        worker_engine = create_worker_engine(database_url, "onecore-webhook-worker")
         try:
             from sqlalchemy.orm import sessionmaker
             worker_session = sessionmaker(bind=worker_engine, expire_on_commit=False)
