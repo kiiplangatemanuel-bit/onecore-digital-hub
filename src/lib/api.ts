@@ -20,7 +20,7 @@ export function getAccessToken(): string | null {
 export function getActiveOrganizationId(): string | null {
   return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_organization_id");
 }
-export function setActiveOrganizationId(value: string | null) {
+export function getActiveBranchId(): string | null {\n  return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_branch_id");\n}\nexport function setActiveBranchId(value: string | null) {\n  if (typeof window === "undefined") return;\n  if (value) window.sessionStorage.setItem("onecore_active_branch_id", value);\n  else window.sessionStorage.removeItem("onecore_active_branch_id");\n}\nexport function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
