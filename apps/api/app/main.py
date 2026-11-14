@@ -307,6 +307,11 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        # Account-global identity/authentication tables are backend-only and
+        # must be protected from direct Supabase Data API access as well.
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
