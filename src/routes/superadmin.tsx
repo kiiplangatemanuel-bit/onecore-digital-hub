@@ -5,14 +5,14 @@ import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileTex
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
+import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"organizations"|"users"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
+type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
-  {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},
+  {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
   {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
 ];
@@ -30,20 +30,30 @@ function Superadmin() {
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
 
+  const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token,retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
-  const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&tab==="users",retry:false});
+  const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles"),retry:false});
+  const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles",retry:false});
   const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions",retry:false});
   const payments=useQuery({queryKey:["superadmin-payments"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-payments?status=pending_verification"),enabled:!!token&&tab==="payments",retry:false});
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const busy=overview.isFetching||organizations.isFetching||users.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||audit.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||audit.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
     try{await apiRequest(`/admin/platform/${kind}/${id}/status`,{method:"PATCH",body:{is_active:!isActive,reason:reason.trim()||"Administrative action"}});toast.success("Platform record updated");await refresh();}
     catch(error){toast.error(describeApiError(error));}
+  }
+  async function changePlatformRole(id:number,platform_role:string){
+    if(!window.confirm("Change this user's platform role? Their existing sessions will be invalidated and privileged roles require MFA enrollment or verification."))return;
+    try{
+      await apiRequest(`/admin/platform/users/${id}/role`,{method:"PATCH",body:{platform_role,reason:reason.trim()||"Approved platform role change"}});
+      toast.success("Platform role updated. The user must sign in again.");
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
   }
   async function reviewPayment(id:number,decision:"verified"|"rejected"){
     try{await apiRequest(`/admin/platform/subscription-payments/${id}/review`,{method:"POST",body:{decision,note:paymentNote}});toast.success("Payment review recorded");await refresh();}
@@ -81,6 +91,15 @@ function Superadmin() {
         </div>}
         {tab==="organizations"&&<DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}/>}
         {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}/></>}
+        {tab==="roles"&&<div className="space-y-5">
+          <div className="rounded-xl border bg-card p-5">
+            <h2 className="font-semibold">Privileged platform role catalogue</h2>
+            {roles.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading supported roles…</p>:roles.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(roles.error)}</p>:<div className="mt-4 grid gap-3 md:grid-cols-2">{roles.data.map(role=><div key={String(role.code)} className="rounded-lg border p-4"><p className="font-semibold">{String(role.name)}</p><p className="mt-1 text-xs font-mono text-muted-foreground">{String(role.code)}</p><p className="mt-2 text-sm text-muted-foreground">{String(role.scope)}</p><p className="mt-2 text-xs text-primary">MFA required</p></div>)}</div>}
+          </div>
+          <div className="rounded-lg border bg-card p-3"><p className="text-sm">Role changes require Root Superadmin approval and a reason. Changing a role increments the account authentication version, invalidating existing access tokens.</p><label className="mt-3 block text-sm">Reason for role change<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>
+          <DataPanel title="Assign platform roles" query={users} columns={["id","email","full_name","platform_role","is_active"]} action={me.data?.platform_role==="root_superadmin"?(row)=><UserRoleAction row={row} roles={roles.data??[]} onSave={(value)=>changePlatformRole(Number(row.id),value)}/>:undefined}/>
+          {me.data?.platform_role!=="root_superadmin"&&<p className="text-sm text-muted-foreground">Role assignment is restricted to Root Superadmin. Your current platform role is read-only here.</p>}
+        </div>}
         {tab==="subscriptions"&&<DataPanel title="Customer subscriptions" query={subscriptions} columns={["id","organization_id","organization","plan","status","starts_at","ends_at"]}/>}
         {tab==="payments"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Payment review note<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Payments awaiting verification" query={payments} columns={["id","organization_id","subscription_id","amount","currency","method","external_reference","created_at"]} action={(row)=><div className="flex gap-2"><Button size="sm" onClick={()=>reviewPayment(Number(row.id),"verified")}><CheckCircle2 className="mr-1 size-4"/> Verify</Button><Button size="sm" variant="destructive" onClick={()=>reviewPayment(Number(row.id),"rejected")}><XCircle className="mr-1 size-4"/> Reject</Button></div>}/></>}
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
@@ -90,6 +109,20 @@ function Superadmin() {
       </div>}
     </Section>
   </SiteLayout>;
+}
+function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:string)=>void}){
+  const current=String(row.platform_role??"");
+  const [value,setValue]=useState(current);
+  const assignable=roles.filter(role=>String(role.code)!=="root_superadmin");
+  if(current==="root_superadmin")return <span className="text-xs text-muted-foreground">Root role is bootstrap-managed</span>;
+  return <div className="flex min-w-[220px] items-center gap-2">
+    <select aria-label={`Platform role for ${String(row.email)}`} value={value} onChange={e=>setValue(e.target.value)} className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs">
+      <option value="">Select role</option>
+      {value&&!assignable.some(role=>String(role.code)===value)&&<option value={value}>{value}</option>}
+      {assignable.map(role=><option key={String(role.code)} value={String(role.code)}>{String(role.name)}</option>)}
+    </select>
+    <Button size="sm" variant="outline" disabled={!value||value===current} onClick={()=>onSave(value)}>Save</Button>
+  </div>;
 }
 function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm">{label}</span></div><p className="mt-3 text-3xl font-semibold tabular-nums">{Number(value??0).toLocaleString()}</p></div>;}
 function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
