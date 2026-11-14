@@ -378,6 +378,7 @@ function ModulePage() {
   const config = modules[module];
   const token = getAccessToken();
   const org = getActiveOrganizationId() ?? "";
+  const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[] }>("/workspace/access"), enabled: !!token && !!org, retry: false });
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
@@ -476,6 +477,9 @@ function ModulePage() {
     <Section>
       {!token ? <EmptyNotice title="Sign in required" body="This module requires an authenticated OneCore account." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /> :
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
+      access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
+      access.isError ? <EmptyNotice title="Access could not be verified" body={describeApiError(access.error)} action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
+      !access.data.modules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
