@@ -1,0 +1,264 @@
+"""Tenant-safe configurable approval workflows backed by the existing records/audit tables.
+
+This first-party engine intentionally reuses the shared database and tenant context:
+no parallel database, identity store, or MFA flow is introduced.
+"""
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
+from app.core.database import get_db
+from app.core.models import AuditEvent, Record, User
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+
+router = APIRouter(prefix="/api/v1/workflows", tags=["workflow-engine"])
+DEFINITION_TYPE = "workflow.definition"
+INSTANCE_TYPE = "workflow.instance"
+TERMINAL = {"approved", "rejected", "cancelled"}
+
+
+def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
+    """Normalize and validate a sequential approval chain."""
+    if not isinstance(payload, dict):
+        raise HTTPException(422, "Workflow definition must be an object")
+    name = str(payload.get("name", "")).strip()
+    steps = payload.get("steps")
+    if not name or len(name) > 120:
+        raise HTTPException(422, "A workflow name (1-120 characters) is required")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+        raise HTTPException(422, "A workflow must contain between 1 and 20 approval steps")
+    normalized = []
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise HTTPException(422, f"Step {index + 1} must be an object")
+        step_name = str(step.get("name", "")).strip()
+        users = step.get("assignee_user_ids", [])
+        role = str(step.get("assignee_role", "")).strip().lower()
+        if not step_name or len(step_name) > 100:
+            raise HTTPException(422, f"Step {index + 1} requires a name")
+        if not isinstance(users, list) or any(not isinstance(uid, int) or uid <= 0 for uid in users):
+            raise HTTPException(422, f"Step {index + 1} has invalid assignee_user_ids")
+        if not users and not role:
+            raise HTTPException(422, f"Step {index + 1} requires a user or role assignee")
+        if len(users) != len(set(users)):
+            raise HTTPException(422, f"Step {index + 1} contains duplicate assignees")
+        sla_hours = step.get("sla_hours", 72)
+        if not isinstance(sla_hours, int) or not 1 <= sla_hours <= 8760:
+            raise HTTPException(422, f"Step {index + 1} sla_hours must be between 1 and 8760")
+        normalized.append({
+            "name": step_name, "assignee_user_ids": users,
+            "assignee_role": role or None, "sla_hours": sla_hours,
+        })
+    modules = payload.get("module_keys", [])
+    if not isinstance(modules, list) or any(not isinstance(x, str) or not x.strip() for x in modules):
+        raise HTTPException(422, "module_keys must be a list of non-empty module keys")
+    return {
+        "name": name, "description": str(payload.get("description", ""))[:1000],
+        "module_keys": sorted(set(x.strip() for x in modules)),
+        "maker_checker": bool(payload.get("maker_checker", True)),
+        "steps": normalized, "version": 1, "status": "active",
+    }
+
+
+def _audit(db: Session, user: User, org_id: int, action: str, resource_id: int, detail: str = ""):
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=org_id, action=action,
+                      resource_type="workflow", resource_id=str(resource_id), detail=detail[:1000]))
+
+
+def _visible_query(db: Session, membership, record_type: str):
+    query = db.query(Record).filter_by(
+        organization_id=membership.organization_id,
+        module_key="workflow_engine", record_type=record_type,
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return query.filter(Record.id == -1)
+        from sqlalchemy import or_
+        query = query.filter(or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed)))
+    return query
+
+
+def _view(row: Record):
+    return {**(row.data or {}), "id": row.id, "branch_id": row.branch_id,
+            "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat()}
+
+
+def _assignee(step: dict[str, Any], user: User, membership) -> bool:
+    return user.id in step.get("assignee_user_ids", []) or (
+        step.get("assignee_role") and membership.role.lower() == step["assignee_role"]
+    )
+
+
+@router.get("/definitions")
+def list_definitions(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = _visible_query(db, membership, DEFINITION_TYPE).order_by(Record.id.desc()).limit(200).all()
+    return [_view(row) for row in rows]
+
+
+@router.post("/definitions", status_code=201)
+def create_definition(payload: dict[str, Any] = Body(...),
+                      membership=Depends(active_membership), user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    data = validate_definition(payload)
+    branch_id = payload.get("branch_id")
+    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
+        raise HTTPException(404, "Branch not found")
+    row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
+                 record_type=DEFINITION_TYPE, data=data,
+                 branch_id=str(branch_id) if branch_id else None, created_by=user.id)
+    db.add(row)
+    db.flush()
+    _audit(db, user, membership.organization_id, "workflow.definition.created", row.id, data["name"])
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.post("/instances", status_code=201)
+def start_workflow(payload: dict[str, Any] = Body(...),
+                   membership=Depends(active_membership), user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    definition_id = payload.get("definition_id")
+    if not isinstance(definition_id, int) or definition_id <= 0:
+        raise HTTPException(422, "definition_id is required")
+    definition = _visible_query(db, membership, DEFINITION_TYPE).filter_by(id=definition_id).first()
+    if not definition or definition.data.get("status") != "active":
+        raise HTTPException(404, "Workflow definition not found")
+    module_key = str(payload.get("module_key", "")).strip()
+    if definition.data.get("module_keys") and module_key not in definition.data["module_keys"]:
+        raise HTTPException(403, "Workflow is not enabled for this module")
+    branch_id = payload.get("branch_id")
+    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
+        raise HTTPException(404, "Branch not found")
+    title = str(payload.get("title", "")).strip()
+    if not title or len(title) > 180:
+        raise HTTPException(422, "A title (1-180 characters) is required")
+    now = datetime.now(timezone.utc)
+    first_step = definition.data["steps"][0]
+    data = {
+        "definition_id": definition.id, "definition_version": definition.data["version"],
+        "module_key": module_key, "resource_type": str(payload.get("resource_type", ""))[:100],
+        "resource_id": str(payload.get("resource_id", ""))[:100], "title": title,
+        "description": str(payload.get("description", ""))[:2000],
+        "maker_user_id": user.id, "status": "pending", "current_step": 0,
+        "steps": definition.data["steps"], "maker_checker": definition.data["maker_checker"],
+        "history": [], "created_at": now.isoformat(),
+        "due_at": (now + timedelta(hours=first_step["sla_hours"])).isoformat(),
+        "assignee_user_ids": first_step["assignee_user_ids"],
+        "assignee_role": first_step["assignee_role"],
+    }
+    row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
+                 record_type=INSTANCE_TYPE, data=data,
+                 branch_id=str(branch_id) if branch_id else None, created_by=user.id)
+    db.add(row)
+    db.flush()
+    _audit(db, user, membership.organization_id, "workflow.instance.started", row.id, title)
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.get("/tasks")
+def list_my_tasks(status: str = Query(default="pending", max_length=30),
+                  membership=Depends(active_membership), user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = _visible_query(db, membership, INSTANCE_TYPE).order_by(Record.id.desc()).limit(500).all()
+    result = []
+    for row in rows:
+        data = row.data or {}
+        if data.get("status") != status:
+            continue
+        if user.id in data.get("assignee_user_ids", []) or (
+            data.get("assignee_role") and membership.role.lower() == data["assignee_role"]
+        ):
+            result.append(_view(row))
+    return result
+
+
+@router.get("/instances/{instance_id}")
+def get_workflow(instance_id: int, membership=Depends(active_membership),
+                 db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    row = _visible_query(db, membership, INSTANCE_TYPE).filter_by(id=instance_id).first()
+    if not row:
+        raise HTTPException(404, "Workflow instance not found")
+    return _view(row)
+
+
+@router.post("/instances/{instance_id}/decision")
+def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
+                    membership=Depends(active_membership), user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    require_permission(membership, "update")
+    row = _visible_query(db, membership, INSTANCE_TYPE).filter_by(id=instance_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Workflow instance not found")
+    data = dict(row.data or {})
+    if data.get("status") != "pending":
+        raise HTTPException(409, "Workflow is no longer awaiting a decision")
+    step_index = data.get("current_step", 0)
+    steps = data.get("steps", [])
+    if step_index >= len(steps):
+        raise HTTPException(409, "Workflow has no active approval step")
+    step = steps[step_index]
+    if not _assignee(step, user, membership):
+        raise HTTPException(403, "You are not assigned to this approval step")
+    if data.get("maker_checker") and data.get("maker_user_id") == user.id:
+        raise HTTPException(403, "Maker/checker policy prohibits approving your own submission")
+    decision = str(payload.get("decision", "")).lower()
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(422, "decision must be approve or reject")
+    comment = str(payload.get("comment", ""))[:1000]
+    now = datetime.now(timezone.utc)
+    data.setdefault("history", []).append({
+        "step": step_index, "step_name": step["name"], "decision": decision,
+        "actor_user_id": user.id, "comment": comment, "at": now.isoformat(),
+    })
+    if decision == "reject":
+        data["status"] = "rejected"
+        data["completed_at"] = now.isoformat()
+    elif step_index + 1 == len(steps):
+        data["status"] = "approved"
+        data["completed_at"] = now.isoformat()
+    else:
+        next_index = step_index + 1
+        next_step = steps[next_index]
+        data.update({
+            "current_step": next_index, "assignee_user_ids": next_step["assignee_user_ids"],
+            "assignee_role": next_step["assignee_role"],
+            "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
+        })
+    row.data = data
+    _audit(db, user, membership.organization_id, f"workflow.{decision}", row.id,
+           f"step={step_index}; actor={user.id}")
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.get("/escalations/due")
+def due_escalations(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    """Return overdue pending tasks for an authorized manager to triage."""
+    require_permission(membership, "manage")
+    now = datetime.now(timezone.utc)
+    rows = _visible_query(db, membership, INSTANCE_TYPE).filter(
+        Record.data["status"].as_string() == "pending"
+    ).order_by(Record.id.asc()).limit(500).all()
+    due = []
+    for row in rows:
+        try:
+            due_at = datetime.fromisoformat(row.data["due_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if due_at <= now:
+            due.append(_view(row))
+    return due
