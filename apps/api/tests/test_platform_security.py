@@ -339,3 +339,27 @@ def test_render_runtime_requires_explicit_production_app_env(monkeypatch):
     monkeypatch.setenv("RENDER", "true")
     with pytest.raises(ValidationError, match="APP_ENV must be production"):
         Settings(_env_file=None, app_env="development")
+
+
+def test_worker_engine_normalizes_supabase_transaction_pooler_connection(monkeypatch):
+    import app.core.database as database
+
+    captured = {}
+
+    def fake_create_engine(url, **kwargs):
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return "engine"
+
+    monkeypatch.setattr(database, "create_engine", fake_create_engine)
+    result = database.create_worker_engine(
+        "postgresql://onecore_worker.project-ref:p%40ss@aws-0-eu-west-1.pooler.supabase.com:6543/postgres",
+        "onecore-test-worker",
+    )
+
+    assert result == "engine"
+    assert captured["url"].drivername == "postgresql+psycopg"
+    assert captured["url"].query["sslmode"] == "require"
+    assert captured["kwargs"]["connect_args"]["application_name"] == "onecore-test-worker"
+    assert captured["kwargs"]["connect_args"]["prepare_threshold"] is None
+    assert captured["kwargs"]["pool_pre_ping"] is True
