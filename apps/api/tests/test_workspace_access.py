@@ -22,6 +22,7 @@ def test_role_module_grants_are_narrower_than_subscription_entitlements():
     assert "finance" not in ROLE_MODULES["staff"]
     assert "pos" in ROLE_MODULES["staff"]
     assert "platform-admin" not in ALL_TENANT_MODULES
+    assert "customer-admin" in ALL_TENANT_MODULES
 
 
 def test_workspace_access_route_is_registered():
