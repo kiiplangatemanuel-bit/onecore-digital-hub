@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import require_platform_admin, require_root_superadmin
+from app.core.security import require_platform_admin, require_root_superadmin, require_platform_roles
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -97,7 +97,7 @@ def set_platform_user_role(
 
 
 @router.get("/overview")
-def platform_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def platform_overview(user: User = Depends(require_platform_roles("analytics_admin")), db: Session = Depends(get_db)):
     return {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
