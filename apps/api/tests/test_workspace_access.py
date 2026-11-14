@@ -34,6 +34,8 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     from app.core.authorization import module_for_request_path
 
     assert module_for_request_path("/api/v1/accounting/journals") == "finance"
+    assert module_for_request_path("/api/v1/accounting/invoices") == "billing"
+    assert module_for_request_path("/api/v1/subscriptions/current") == "billing"
     assert module_for_request_path("/api/v1/crm/leads") == "crm"
     assert module_for_request_path("/api/v1/school/learners") == "school"
     assert module_for_request_path("/api/v1/records/finance") == "finance"
