@@ -45,6 +45,8 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/apps/api
       SUPABASE_DB_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
       ONECORE_CI_RLS_ROLE: onecore_ci_runtime
+      # Ephemeral test-only key; never used by Render or production deployments.
+      MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
