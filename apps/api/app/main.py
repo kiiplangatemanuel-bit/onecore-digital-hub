@@ -43,6 +43,7 @@ from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
 from app.api.industry_workflows import router as industry_workflows_router
+from app.api.workflow_engine import router as workflow_engine_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
@@ -119,6 +120,7 @@ app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
 app.include_router(industry_workflows_router)
+app.include_router(workflow_engine_router)
 
 @app.get("/school", response_class=HTMLResponse)
 def school_ui():

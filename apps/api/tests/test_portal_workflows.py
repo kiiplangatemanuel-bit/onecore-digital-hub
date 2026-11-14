@@ -318,3 +318,45 @@ def test_verified_identity_is_bound_to_database_session_for_rls():
         assert authenticated.id == user.id
         assert db.info["onecore_user_id"] == user.id
     engine.dispose()
+
+
+
+def test_recruitment_admin_can_review_only_careers_applications():
+    engine = _db()
+    with Session(engine) as db:
+        applicant = User(email="candidate@example.com", full_name="Candidate", password_hash="unused")
+        recruiter = User(email="recruiter@example.com", full_name="Recruiter", password_hash="unused",
+                         platform_role="recruitment_admin")
+        security = User(email="security@example.com", full_name="Security", password_hash="unused",
+                        platform_role="security_admin")
+        db.add_all([applicant, recruiter, security])
+        db.commit()
+        vacancy = PortalWorkflowRecord(
+            portal_key="careers", record_type="vacancy", owner_user_id=recruiter.id,
+            organization_id=None, visibility="public", status="published",
+            payload={"title": "Platform engineer"},
+        )
+        db.add(vacancy)
+        db.commit()
+        db.refresh(vacancy)
+
+        application = create_portal_record(
+            "careers", "application",
+            PortalRecordCreate(payload={"vacancy_id": vacancy.id, "cover_letter": "I would like to apply."}),
+            applicant, db,
+        )
+        assert application["status"] == "submitted"
+        assert len(list_portal_records("careers", "application", None, 50, recruiter, db)) == 1
+        assert list_portal_records("careers", "application", None, 50, security, db) == []
+
+        reviewed = update_portal_record(
+            "careers", application["id"], PortalRecordUpdate(status="screening"), recruiter, db
+        )
+        assert reviewed["status"] == "screening"
+
+        with pytest.raises(HTTPException) as denied:
+            update_portal_record(
+                "careers", application["id"], PortalRecordUpdate(status="interview"), security, db
+            )
+        assert denied.value.status_code == 404
+    engine.dispose()

@@ -11,9 +11,35 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import require_platform_admin
+from app.core.security import require_platform_admin, require_root_superadmin
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
+
+# Platform roles are application-level privileges, separate from tenant membership roles.
+# Only Root Superadmin can assign enabled roles. MFA is enforced by the existing security.py policy;
+# this role registry adds no database schema or migration changes.
+PLATFORM_ROLE_CATALOG = [
+    {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap.", "assignable": False},
+    {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
+    {"code": "security_admin", "name": "Security Admin", "scope": "Trust and security portal review workflows and security governance.", "assignable": True},
+    {"code": "cms_admin", "name": "CMS Admin", "scope": "Platform notices, announcements and two-person publishing workflows.", "assignable": True},
+    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration; assignment is disabled until the existing support RLS policy authorizes this role.", "assignable": False},
+    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Platform-wide developer and integration governance; dedicated global admin APIs are not yet enabled.", "assignable": False},
+    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows and service operations; dedicated admin APIs are not yet enabled.", "assignable": False},
+    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination and response; dedicated admin APIs are not yet enabled.", "assignable": False},
+    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination and approvals; dedicated admin APIs are not yet enabled.", "assignable": False},
+    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Platform analytics; global data access is not enabled by the current database security policies.", "assignable": False},
+    {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment portal workflow administration.", "assignable": True},
+]
+PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
+
+
+class PlatformRoleIn(BaseModel):
+    platform_role: Literal[
+        "platform_admin", "security_admin", "cms_admin", "recruitment_admin",
+    ]
+    reason: str = Field(min_length=3, max_length=500)
+
 
 
 def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
@@ -31,6 +57,42 @@ def _user(row, membership_count=0):
     return {"id": row.id, "email": row.email, "full_name": row.full_name,
             "platform_role": row.platform_role, "is_active": row.is_active,
             "created_at": row.created_at.isoformat(), "organization_count": membership_count}
+
+
+
+@router.get("/roles")
+def list_platform_roles(user: User = Depends(require_platform_admin)):
+    """Return the supported privileged roles without exposing tenant membership roles."""
+    return PLATFORM_ROLE_CATALOG
+
+
+@router.patch("/users/{user_id}/role")
+def set_platform_user_role(
+    user_id: int,
+    payload: PlatformRoleIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only role assignment. auth_version invalidates every previously issued token."""
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "User not found")
+    if row.id == user.id:
+        raise HTTPException(409, "You cannot change your own platform role")
+    if row.platform_role == "root_superadmin":
+        raise HTTPException(409, "Root Superadmin accounts are managed through secure bootstrap")
+    if row.platform_role == payload.platform_role:
+        return _user(row)
+    previous_role = row.platform_role or "none"
+    row.platform_role = payload.platform_role
+    row.auth_version = (row.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_role_changed", "user", row.id,
+        f"from={previous_role};to={payload.platform_role};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return _user(row)
 
 
 @router.get("/overview")

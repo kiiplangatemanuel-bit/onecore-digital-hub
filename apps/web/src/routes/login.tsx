@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
@@ -16,6 +16,10 @@ export const Route = createFileRoute("/login")({
 });
 
 function Login() {
+  return <LoginForm />;
+}
+
+export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
@@ -36,10 +40,12 @@ function Login() {
     if (typeof token === "string" && code.trim()) challenge.mutate({ token, value: code.trim() });
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
+  const adminProfile = useQuery({ queryKey: ["admin-login-profile"], queryFn: api.me, enabled: adminMode && signedIn, retry: false });
+  const canOpenSuperadmin = ["root_superadmin", "platform_admin", "security_admin", "cms_admin", "recruitment_admin"].includes(adminProfile.data?.platform_role ?? "");
 
   return (
-    <AuthShell title="Log in" subtitle="Access your OneCore workspace."
-      footer={<>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
+    <AuthShell title={adminMode ? "Administrator sign in" : "Log in"} subtitle={adminMode ? "Use your privileged OneCore account to continue to platform administration." : "Access your OneCore workspace."}
+      footer={adminMode ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></> : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
       {!configured && <ApiPendingNotice feature="Sign-in" />}
       {(login.isError || challenge.isError) && (
         <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -60,7 +66,17 @@ function Login() {
       ) : signedIn ? (
         <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
           Signed in successfully. Your secure session is ready.
-          <a href="/app" className="mt-3 block font-semibold text-primary underline">Open your workspace →</a>
+          {adminMode ? adminProfile.isPending ? (
+            <p className="mt-3 text-muted-foreground">Checking your platform role…</p>
+          ) : adminProfile.isError ? (
+            <p className="mt-3 text-destructive">{describeApiError(adminProfile.error)}</p>
+          ) : canOpenSuperadmin ? (
+            <a href="/superadmin" className="mt-3 block font-semibold text-primary underline">Continue to your authorized platform workspace →</a>
+          ) : (
+            <p className="mt-3 text-muted-foreground">Your account is authenticated, but this role does not have access to the Superadmin workspace. Contact the Root Superadmin if you need a different platform role.</p>
+          ) : (
+            <a href="/app" className="mt-3 block font-semibold text-primary underline">Open your workspace →</a>
+          )}
         </div>
       ) : (
         <form onSubmit={onSubmit} noValidate className="space-y-4">
