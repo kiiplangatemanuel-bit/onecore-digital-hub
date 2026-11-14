@@ -104,7 +104,11 @@ def replace_role_permission_matrix(
     role = role_code.strip().lower()
     if role not in ROLE_MODULES or role == "org_admin":
         raise HTTPException(422, "Unknown or protected organization role")
-    normalized = {}
+    normalized = {
+        f"{module}.{action}": False
+        for module in ALL_TENANT_MODULES
+        for action in ACTIONS
+    }
     for item in payload.permissions:
         key = _validate_permission_key(item.permission_key)
         if key in normalized:
