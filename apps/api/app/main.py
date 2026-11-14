@@ -57,6 +57,7 @@ from app.api.platform_admin import router as platform_admin_router
 from app.api.industry_workflows import router as industry_workflows_router
 from app.api.workflow_engine import router as workflow_engine_router
 from app.api.workspace_access import router as workspace_access_router
+from app.api.workspace_permissions import router as workspace_permissions_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
@@ -160,6 +161,7 @@ app.include_router(platform_admin_router)
 app.include_router(industry_workflows_router)
 app.include_router(workflow_engine_router)
 app.include_router(workspace_access_router)
+app.include_router(workspace_permissions_router)
 
 @app.get("/school", response_class=HTMLResponse)
 def school_ui():
@@ -333,6 +335,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.
         "users", "organizations", "notice_dismissals", "email_verifications",
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
