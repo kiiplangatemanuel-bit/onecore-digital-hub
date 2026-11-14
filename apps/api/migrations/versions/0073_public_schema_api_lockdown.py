@@ -59,8 +59,9 @@ def upgrade():
     op.execute(
         "REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated"
     )
+    op.execute("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO onecore_api")
     op.execute("""
-        DO $$
+        DO $
         DECLARE
             item record;
         BEGIN
