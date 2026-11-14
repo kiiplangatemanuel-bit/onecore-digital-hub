@@ -98,5 +98,5 @@ def workspace_access(
         "branch_scope": "*" if branch_ids is None else branch_ids,
         "branches": [{"id": item.id, "code": item.code, "name": item.name} for item in branches],
         "actions": sorted(ROLE_PERMISSIONS.get(role, set())),
-        "policy": "subscription_entitlements_intersected_with_membership_role",
+        "policy": "subscription_entitlements_intersected_with_role_and_member_permissions",
     }
