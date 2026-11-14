@@ -44,6 +44,9 @@ def test_active_membership_binds_rls_context_only_after_membership_verification(
             return organization
 
     bound = []
+    user_bound = []
+    from app.core import security
+    monkeypatch.setattr(security, "set_verified_user_context", lambda db, user_id: user_bound.append(user_id))
     monkeypatch.setattr(tenancy, "organization_for_host", lambda db, host: None)
     monkeypatch.setattr(tenancy, "set_verified_organization_context", lambda db, org_id: bound.append(org_id))
     request = Request({
@@ -52,9 +55,12 @@ def test_active_membership_binds_rls_context_only_after_membership_verification(
         "client": ("127.0.0.1", 1234), "root_path": "",
     })
 
-    result = tenancy.active_membership(request, 42, SimpleNamespace(id=7), Database())
+    result = tenancy.active_membership(
+        request, x_organization_id=42, user=SimpleNamespace(id=7), db=Database()
+    )
 
     assert result is membership
+    assert user_bound == [7]
     assert bound == [42]
 
 
@@ -79,6 +85,9 @@ def test_active_membership_does_not_bind_rls_context_for_inactive_membership(mon
             return SimpleNamespace(id=42, is_active=True)
 
     bound = []
+    user_bound = []
+    from app.core import security
+    monkeypatch.setattr(security, "set_verified_user_context", lambda db, user_id: user_bound.append(user_id))
     monkeypatch.setattr(tenancy, "organization_for_host", lambda db, host: None)
     monkeypatch.setattr(tenancy, "set_verified_organization_context", lambda db, org_id: bound.append(org_id))
     request = Request({
@@ -88,9 +97,12 @@ def test_active_membership_does_not_bind_rls_context_for_inactive_membership(mon
     })
 
     with pytest.raises(HTTPException) as error:
-        tenancy.active_membership(request, 42, SimpleNamespace(id=7), Database())
+        tenancy.active_membership(
+            request, x_organization_id=42, user=SimpleNamespace(id=7), db=Database()
+        )
 
     assert error.value.status_code == 403
+    assert user_bound == []
     assert bound == []
 
 
