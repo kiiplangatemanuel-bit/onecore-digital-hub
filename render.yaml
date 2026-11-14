@@ -57,8 +57,8 @@ services:
       # API tokens or decrypt MFA factors.
       - key: SECRET_KEY
         generateValue: true
-      - key: MFA_ENCRYPTION_KEY
-        generateValue: true
+      - key: ONECORE_PROCESS_ROLE
+        value: identity_email_worker
       # Scheduler connection: use the existing restricted onecore_login URL.
       # ALEMBIC_DATABASE_URL is validated by settings but never runs migrations.
       - key: DATABASE_URL
