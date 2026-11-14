@@ -48,7 +48,10 @@ def queue_workflow_notifications(
     memberships = _eligible_memberships(db, organization_id, workflow_row.branch_id)
     recipient_ids = set()
     for membership in memberships:
-        if membership.user_id in assigned_ids or (role and membership.role.lower() == role):
+        is_assignee = membership.user_id in assigned_ids or (role and membership.role.lower() == role)
+        if is_assignee and not (
+            data.get("maker_checker") and data.get("maker_user_id") == membership.user_id
+        ):
             recipient_ids.add(membership.user_id)
         if include_org_admins and membership.role.lower() == "org_admin":
             recipient_ids.add(membership.user_id)
