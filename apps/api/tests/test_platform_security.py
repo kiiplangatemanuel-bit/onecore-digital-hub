@@ -292,3 +292,17 @@ def test_legacy_supabase_url_does_not_override_explicit_database_url_for_alembic
     assert settings.alembic_connection_url.startswith(
         "postgresql://postgres.qeazbjdhteklkpkchllf:"
     )
+
+
+def test_internal_health_probes_bypass_https_enforcement(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "force_https", True)
+    with TestClient(app, base_url="http://testserver") as client:
+        health = client.get("/health")
+        ready = client.get("/ready")
+        public_page = client.get("/")
+
+    assert health.status_code == 200
+    assert ready.status_code == 200
+    assert public_page.status_code == 400
