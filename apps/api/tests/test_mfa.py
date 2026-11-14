@@ -418,7 +418,9 @@ def test_mfa_challenge_rejects_unknown_and_already_consumed_tokens(monkeypatch):
 
         user = _user(db)
         _enable(db, user)
-        fixed_now = mfa._now()
+        # _enable consumed the enrollment TOTP step; use the next step so
+        # this challenge test does not accidentally exercise TOTP replay.
+        fixed_now = mfa._now() + timedelta(seconds=30)
         monkeypatch.setattr(mfa, "_now", lambda: fixed_now)
         challenge = issue_mfa_challenge(db, user)
         factor = db.query(UserMFAFactor).filter_by(user_id=user.id).one()
