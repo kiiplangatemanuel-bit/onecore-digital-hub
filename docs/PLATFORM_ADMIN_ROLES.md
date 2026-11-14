@@ -1,0 +1,48 @@
+# OneCore platform administration and privileged roles
+
+All OneCore experiences are served from the canonical domain `https://onecore.co.ke`.
+The administrator sign-in is `/admin/login`; the restricted, noindex platform
+control workspace remains `/superadmin`. Neither path is linked from public
+navigation or public search.
+
+## Authentication and authorization
+
+- Administrator sign-in reuses the existing password and MFA challenge flow.
+- Privileged API access continues to require the existing verified MFA session.
+- The frontend role checks only shape navigation. Every privileged operation is
+  independently authorized by the backend.
+- Root Superadmin is the only role that can assign platform roles.
+- Role assignment requires a reason, writes a platform audit event, and
+  increments the target account's `auth_version`, invalidating previously
+  issued access tokens.
+- Root accounts cannot be promoted, demoted, or modified through the general
+  role-assignment endpoint; bootstrap remains the controlled root-account path.
+- Tenant membership roles remain separate from platform roles.
+
+## Role registry
+
+| Role | Current access status |
+|---|---|
+| Root Superadmin | Bootstrap-managed; full platform governance |
+| Platform Admin | Assignable; existing platform administration APIs |
+| Security Admin | Assignable; existing trust/security portal workflows |
+| CMS Admin | Assignable; platform notice drafts and two-person publication |
+| Recruitment Admin | Assignable; existing careers/recruitment portal workflows |
+| Support Admin | Not assignable through this UI; current support RLS policy does not authorize this role |
+| Developer/API Admin | Reserved; dedicated global administration APIs are not enabled |
+| Maintenance Admin | Reserved; dedicated maintenance APIs are not enabled |
+| Incident Commander | Reserved; dedicated incident APIs are not enabled |
+| Release Manager | Reserved; dedicated release APIs are not enabled |
+| Analytics Admin | Reserved; current database policies do not authorize global analytics access |
+
+Reserved roles remain recognized by the existing MFA policy, but are not
+assignable until their backend permission checks and, where applicable,
+database row-level security policies support their intended scope. Do not
+broaden tenant or platform access to make a dashboard appear functional.
+
+## Database and MFA preservation
+
+This implementation does not add or modify Alembic migrations, database
+schemas, production records, MFA challenge logic, recovery-code logic, or
+session verification rules. Role changes use the existing account
+authentication-version invalidation mechanism.
