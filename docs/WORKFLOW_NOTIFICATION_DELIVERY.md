@@ -22,14 +22,19 @@ python -m app.workers.identity_email_delivery
 Use the same repository and Docker context as the API (`apps/api/Dockerfile`, context `apps/api`). Configure these environment-variable names on the worker, using the existing production values without committing or copying secrets into source control:
 
 - `APP_ENV=production`
-- `DATABASE_URL` — the same restricted application login used by the API and granted membership in `onecore_api`
+- `DATABASE_URL` — the same restricted application login used by the API; the scheduler assumes `onecore_api` transaction-locally
+- `ALEMBIC_DATABASE_URL` — valid Supabase PostgreSQL URL required by production settings validation; the worker does not run migrations
 - `IDENTITY_EMAIL_WORKER_DATABASE_URL` — a dedicated login granted membership in `onecore_identity_email_worker`
 - `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`
 - `SECRET_KEY`
 - `MFA_ENCRYPTION_KEY`
+- `CORS_ORIGINS` — explicit HTTPS origins
+- `PORTAL_REDIRECT_ORIGINS` — explicit HTTPS origins
+- `TRUSTED_HOSTS` — explicit hostnames; no wildcard
+- `FORCE_HTTPS=true`
 - `IDENTITY_EMAIL_ENCRYPTION_KEY`
 - `PUBLIC_SITE_URL`
 - `INTEGRATION_EMAIL_ENABLED=true`
 - `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM`, `EMAIL_USE_STARTTLS=true`
 
-The worker is not deployed by this code change. Render currently has only the API web service in this workspace. A background worker is a separate paid Render service; do not provision it or change the API's live configuration until its plan/cost and the production SMTP settings are approved. Render's service-type guidance recommends a background worker for continuously polling a durable queue: https://render.com/docs/service-types
+The worker is not deployed by this code change. Render currently has only the API web service in this workspace. A background worker is a separate Render service; provision it only after its plan/cost and production SMTP settings are approved. Before enabling it, run `apps/api/scripts/provision_runtime_roles.sql` using the migration-owner connection and verify the worker login is a member of `onecore_identity_email_worker`. The API must have the same `IDENTITY_EMAIL_ENCRYPTION_KEY` and email configuration for queueing. Keep `ALEMBIC_DATABASE_URL` migration-owner-only; do not give it to the worker as a credential. The worker requires `DATABASE_URL` for the scheduler's transaction-local `onecore_api` role and `IDENTITY_EMAIL_WORKER_DATABASE_URL` for the outbox delivery role. Render's service-type guidance recommends a background worker for continuously polling a durable queue: https://render.com/docs/service-types
