@@ -363,7 +363,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     if missing or unsafe:
         raise RuntimeError("Critical tenant RLS schema is incomplete or unsafe")
 
-    branch_policy_gaps = connection.execute(text("""
+    branch_policy_gaps = [row[0] for row in connection.execute(text("""
         SELECT c.relname
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -380,7 +380,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
                 AND NOT p.polpermissive
           )
         ORDER BY c.relname
-    """)).scalars().all()
+    """)).all()]
     if branch_policy_gaps:
         raise RuntimeError("Branch RLS policies are missing from one or more branch-owned tables")
 
