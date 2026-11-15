@@ -1240,7 +1240,7 @@ class MpesaPaymentIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
-        CheckConstraint("((payment_id IS NOT NULL)::int + (healthcare_invoice_id IS NOT NULL)::int + (sacco_loan_application_id IS NOT NULL)::int) = 1",
+        CheckConstraint("((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
                         name="ck_mpesa_payment_intent_one_source"),
         Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
         Index("ix_mpesa_sacco_application_status", "sacco_loan_application_id", "status"),
