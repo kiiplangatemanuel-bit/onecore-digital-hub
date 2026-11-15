@@ -133,7 +133,10 @@ def set_verified_branch_scope(db: Session, branch_scope: str) -> None:
     """Set transaction-local branch scope derived from a verified membership."""
     normalized = str(branch_scope or "").strip()
     if normalized != "*":
-        values = [part.strip() for part in normalized.split(",") if part.strip()]
+        parts = normalized.split(",") if normalized else []
+        if any(not part.strip() for part in parts):
+            raise ValueError("Invalid verified branch scope")
+        values = [part.strip() for part in parts]
         if len(values) != len(set(values)) or any(
             len(value) > 100 or not all(ch.isalnum() or ch in "_-" for ch in value)
             for value in values
