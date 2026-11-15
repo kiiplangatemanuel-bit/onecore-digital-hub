@@ -2,7 +2,7 @@ name: OneCore Backend CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
     paths:
       - "apps/api/**"
       - "apps/web/src/test/api-live.integration.test.ts"
