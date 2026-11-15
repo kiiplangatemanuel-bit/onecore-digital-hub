@@ -535,6 +535,8 @@ def decide_service_contract_amendment(
     decision = str(payload.get("decision") or "").lower()
     if decision not in {"approved", "rejected"}:
         raise HTTPException(422, "Amendment decision must be approved or rejected")
+    if int(amendment_data.get("requested_by") or 0) == user.id:
+        raise HTTPException(403, "The amendment requester cannot approve or reject their own amendment")
     contract = db.query(Record).filter_by(
         id=amendment_data.get("contract_id"), organization_id=membership.organization_id,
         module_key="industry_operations", record_type="services.contracts",
