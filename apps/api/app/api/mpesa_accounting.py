@@ -212,6 +212,12 @@ def approve_batch(batch_id: int, membership=Depends(active_membership),
     mapping = db.query(MpesaAccountingMapping).filter_by(organization_id=membership.organization_id).first()
     if not mapping:
         raise HTTPException(409, "M-Pesa accounting mapping is missing")
+    _validate_mapping(db, membership.organization_id, _mapping_payload(mapping))
+    if batch.exception_lines != 0 or batch.total_lines != len(lines) or batch.matched_lines != len(lines):
+        raise HTTPException(409, "Settlement batch line counts are inconsistent")
+    statement_total = sum((Decimal(str(row.amount)) for row in lines), Decimal("0.00")).quantize(CENT)
+    if statement_total != Decimal(str(batch.total_amount)).quantize(CENT) or statement_total != Decimal(str(batch.matched_amount)).quantize(CENT):
+        raise HTTPException(409, "Settlement totals changed; reconcile the batch again")
     journal_lines = _journal_lines(batch, lines, mapping)
     entry_date = max(row.transaction_at for row in lines).astimezone(timezone.utc)
     _assert_period_open(db, membership.organization_id, entry_date)
