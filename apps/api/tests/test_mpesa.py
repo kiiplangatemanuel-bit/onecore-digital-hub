@@ -973,3 +973,67 @@ def test_sacco_stk_callback_quarantines_receipt_already_used_by_another_intent()
         organization_id=1, application_id=301,
     ).count() == 0
     db.close()
+
+
+def test_sacco_stk_failed_callback_is_terminal_against_later_success_replay():
+    from app.api.mpesa import _stk_callback
+
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    failed = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301",
+        "ResultCode": 1032,
+        "ResultDesc": "Request cancelled by user",
+    }}}
+    success_replay = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301",
+        "ResultCode": 0,
+        "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO-FAILED-REPLAY"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+
+    assert _stk_callback(db, token, failed) is True
+    db.refresh(intent)
+    assert intent.status == "failed"
+    original_description = intent.result_description
+
+    assert _stk_callback(db, token, success_replay) is True
+    db.refresh(intent)
+    assert intent.status == "failed"
+    assert intent.result_description == original_description
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 0
+    db.close()
+
+
+def test_sacco_stk_callback_rejects_wrong_merchant_request_id():
+    from app.api.mpesa import _stk_callback
+
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    intent.merchant_request_id = "merchant-sacco-expected"
+    db.commit()
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301",
+        "MerchantRequestID": "merchant-sacco-other",
+        "ResultCode": 0,
+        "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO-WRONG-MERCHANT"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+
+    assert _stk_callback(db, token, body) is False
+    db.refresh(intent)
+    assert intent.status == "pending"
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 0
+    db.close()
