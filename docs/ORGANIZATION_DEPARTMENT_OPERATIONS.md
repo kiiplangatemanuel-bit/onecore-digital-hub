@@ -1,5 +1,7 @@
 # Organization, department and employee operations
 
+All backend examples below use the versioned `/api/v1` API prefix.
+
 This increment adds a real department-task lifecycle to the unified OneCore workspace.
 It reuses the existing organization memberships, branch scope, PostgreSQL RLS,
 workflow notification inbox and audit events. It does not create a second identity
