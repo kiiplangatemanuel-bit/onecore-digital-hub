@@ -115,6 +115,8 @@ def set_verified_organization_context(db: Session, organization_id: int) -> None
     value = int(organization_id)
     if value <= 0:
         raise ValueError("A positive organization ID is required")
+    if not hasattr(db, "info"):
+        db.info = {}
     db.info["onecore_organization_id"] = value
     # Never broaden branch scope when a handler changes tenant context. A
     # verified interactive membership or trusted worker must set it explicitly.
@@ -144,6 +146,8 @@ def set_verified_branch_scope(db: Session, branch_scope: str) -> None:
         ):
             raise ValueError("Invalid verified branch scope")
         normalized = ",".join(values)
+    if not hasattr(db, "info"):
+        db.info = {}
     db.info["onecore_branch_scope"] = normalized
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         db.execute(
