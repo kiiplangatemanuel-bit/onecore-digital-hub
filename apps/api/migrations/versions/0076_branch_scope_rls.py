@@ -13,6 +13,16 @@ def upgrade():
     if bind.dialect.name != "postgresql":
         return
 
+    runtime_roles = set(bind.execute(sa.text("""
+        SELECT rolname FROM pg_roles
+        WHERE rolname IN ('onecore_api', 'onecore_ci_runtime')
+    """)).scalars().all())
+    if "onecore_api" not in runtime_roles:
+        raise RuntimeError("onecore_api role must exist before branch RLS migration")
+    # CI provisions its NOBYPASSRLS test role before migrations. Production
+    # contains only onecore_api, so the production policy stays least-privilege.
+    policy_roles = ", ".join('"' + role.replace('"', '""') + '"' for role in sorted(runtime_roles))
+
     tables = bind.execute(sa.text("""
         SELECT c.relname
         FROM pg_class c
@@ -31,7 +41,7 @@ def upgrade():
         policy = "onecore_branch_scope_restrictive"
         op.execute(f"""
             CREATE POLICY {policy} ON public.{quoted}
-            AS RESTRICTIVE FOR ALL TO onecore_api
+            AS RESTRICTIVE FOR ALL TO {policy_roles}
             USING (
                 branch_id IS NULL
                 OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
