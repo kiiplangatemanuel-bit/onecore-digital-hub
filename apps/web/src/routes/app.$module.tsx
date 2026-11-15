@@ -188,6 +188,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations, audit history and organization configuration.", resources:[
     resource("role-permissions","Role Permissions","/workspace/permissions/roles"),
+    resource("member-overrides","Individual Permission Overrides","/workspace/permissions/roles"),
     resource("members","Organization Members","/members","",{},[
       {label:"Update member role and access",method:"PATCH",path:"/members/{id}",body:json({role:"viewer",branch_scope:"*",is_active:true})}
     ]),
@@ -393,6 +394,58 @@ type OrganizationModuleSettings = {
 
 type RolePermissionRow = { role: string; permissions: Record<string, boolean> };
 
+
+type MembershipOverride = { permission_key: string; allowed: boolean; reason: string; updated_at?: string | null };
+
+function MembershipOverrideEditor({ org, role }: { org: string; role: string }) {
+  const qc = useQueryClient();
+  const [membershipId, setMembershipId] = useState("");
+  const [permissionKey, setPermissionKey] = useState("hr.read");
+  const [allowed, setAllowed] = useState(true);
+  const [reason, setReason] = useState("");
+  const validId = /^\d+$/.test(membershipId);
+  const overrides = useQuery({
+    queryKey: ["membership-permission-overrides", org, membershipId],
+    queryFn: () => apiRequest<MembershipOverride[]>("/workspace/permissions/memberships/" + membershipId + "/overrides"),
+    enabled: role === "org_admin" && validId,
+    retry: false,
+  });
+  const save = useMutation({
+    mutationFn: () => apiRequest("/workspace/permissions/memberships/" + membershipId + "/overrides/" + encodeURIComponent(permissionKey), {
+      method: "PUT", body: { allowed, reason: reason.trim() },
+    }),
+    onSuccess: async () => {
+      toast.success("Member permission override saved");
+      setReason("");
+      await qc.invalidateQueries({ queryKey: ["membership-permission-overrides", org, membershipId] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const remove = useMutation({
+    mutationFn: (key: string) => apiRequest("/workspace/permissions/memberships/" + membershipId + "/overrides/" + encodeURIComponent(key), { method: "DELETE" }),
+    onSuccess: async () => {
+      toast.success("Member override removed");
+      await qc.invalidateQueries({ queryKey: ["membership-permission-overrides", org, membershipId] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  if (role !== "org_admin") return <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">Only the organization administrator can configure individual permission overrides.</div>;
+  return <div className="space-y-4 rounded-xl border bg-card p-5">
+    <div><h3 className="font-semibold">Individual member permission overrides</h3><p className="mt-1 text-sm text-muted-foreground">Use the membership ID from Organization Members. Overrides are audited and cannot change an organization administrator's own or peer access.</p></div>
+    <label className="block max-w-sm text-sm">Membership ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" inputMode="numeric" value={membershipId} onChange={event => setMembershipId(event.target.value)} placeholder="Membership ID"/></label>
+    {validId && <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-sm">Permission key<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={permissionKey} onChange={event => setPermissionKey(event.target.value)} placeholder="finance.read"/></label>
+        <label className="block text-sm">Reason<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={reason} onChange={event => setReason(event.target.value)} minLength={3} maxLength={500} required/></label>
+      </div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allowed} onChange={event => setAllowed(event.target.checked)} className="size-4"/>Allow this permission (unchecked explicitly denies it)</label>
+      <Button disabled={save.isPending || permissionKey.trim().length < 3 || reason.trim().length < 3} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save member override"}</Button>
+      {overrides.isError ? <p className="text-sm text-destructive">{describeApiError(overrides.error)}</p> : overrides.isPending ? <p className="text-sm text-muted-foreground">Loading current overrides…</p> :
+        <div className="space-y-2"><h4 className="font-medium">Current overrides</h4>{(overrides.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No individual overrides for this membership.</p> : overrides.data?.map(item => <div key={item.permission_key} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.permission_key} · {item.allowed ? "Allowed" : "Denied"}</p><p className="text-xs text-muted-foreground">{item.reason}</p></div><Button size="sm" variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(item.permission_key)}>Remove override</Button></div>)}</div>}
+    </div>}
+  </div>;
+}
+
 function RolePermissionEditor({ org, role }: { org: string; role: string }) {
   const qc = useQueryClient();
   const matrix = useQuery({
@@ -585,6 +638,7 @@ function ModulePage() {
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
           <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>
+        {module==="customer-admin" && current?.id==="member-overrides" && <MembershipOverrideEditor org={org} role={access.data.role ?? ""}/>}
         {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}\n        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
