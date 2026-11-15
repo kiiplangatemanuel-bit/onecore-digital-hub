@@ -79,6 +79,34 @@ def _kind(domain: str, resource_type: str):
         raise HTTPException(404, "Unknown industry resource")
     return resource_type
 
+# Some resource names are shared across industries but represent different
+# operational state machines. Domain overrides take precedence over the
+# generic resource lifecycle map.
+DOMAIN_TRANSITIONS = {
+    "hotel": {
+        "reservations": {
+            "draft": {"confirmed", "cancelled"},
+            "confirmed": {"checked_in", "cancelled", "no_show"},
+            "checked_in": {"checked_out"},
+        },
+    },
+    "restaurant": {
+        "reservations": {
+            "draft": {"confirmed", "cancelled"},
+            "confirmed": {"seated", "cancelled", "no_show"},
+            "seated": {"completed", "cancelled"},
+        },
+    },
+}
+
+
+def allowed_transitions(domain: str, resource_type: str, current_status: str) -> set[str]:
+    """Return the lifecycle targets for this specific industry resource."""
+    states = DOMAIN_TRANSITIONS.get(domain, {}).get(resource_type)
+    if states is None:
+        states = TRANSITIONS.get(resource_type, {})
+    return set(states.get(current_status, set()))
+
 
 def _view(row: Record):
     return {**(row.data or {}), "id": row.id, "organization_id": row.organization_id,
@@ -183,7 +211,7 @@ def transition_industry_record(domain: str, resource_type: str, record_id: int,
     if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
         raise HTTPException(404, "Resource not found")
     current = str((row.data or {}).get("status", "draft"))
-    allowed = TRANSITIONS.get(kind, {}).get(current, set())
+    allowed = allowed_transitions(domain, kind, current)
     if target not in allowed:
         raise HTTPException(409, f"Invalid {kind} transition: {current} -> {target}")
     row.data = {**(row.data or {}), "status": target,
