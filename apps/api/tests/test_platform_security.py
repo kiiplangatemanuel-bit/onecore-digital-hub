@@ -439,6 +439,28 @@ def test_render_staging_accepts_isolated_render_postgresql_and_requires_secure_v
     )
 
 
+def test_render_staging_rejects_untrusted_external_database_host(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="Render-managed PostgreSQL hostname"):
+        Settings(
+            _env_file=None,
+            app_env="staging",
+            debug=False,
+            secret_key="s" * 48,
+            database_url="postgresql+psycopg://onecore_login:secret@attacker.example:5432/onecore_staging",
+            alembic_database_url="postgresql+psycopg://owner:secret@attacker.example:5432/onecore_staging",
+            cors_origins="https://onecore-digital-hub.vercel.app",
+            portal_redirect_origins="https://onecore-digital-hub.vercel.app",
+            trusted_hosts="onecore-staging-api.onrender.com",
+            force_https=True,
+            mfa_encryption_key=Fernet.generate_key().decode(),
+        )
+
+
 def test_render_staging_rejects_database_url_pointing_at_a_different_database(monkeypatch):
     from pydantic import ValidationError
     from app.core.config import Settings

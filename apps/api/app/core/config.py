@@ -169,8 +169,11 @@ class Settings(BaseSettings):
                 # Render staging/production may use an isolated Render-managed
                 # PostgreSQL instance. Keep Supabase host validation everywhere
                 # else; never silently accept arbitrary external DB hosts.
-                if not is_supabase_host and not (render_hosted and host):
-                    raise ValueError(f"{setting_name} host must belong to Supabase or the configured Render PostgreSQL instance")
+                is_render_postgres_host = host.endswith(".render.com") or host.endswith(".internal")
+                if not is_supabase_host and not (render_hosted and is_render_postgres_host):
+                    raise ValueError(
+                        f"{setting_name} host must belong to Supabase or a Render-managed PostgreSQL hostname"
+                    )
                 if host.endswith(".pooler.supabase.com"):
                     username = (database.username or "").strip()
                     if "." not in username or not username.rsplit(".", 1)[-1]:
