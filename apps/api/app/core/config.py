@@ -163,7 +163,7 @@ class Settings(BaseSettings):
                 except Exception as exc:
                     raise ValueError(f"{setting_name} must be a valid SQLAlchemy URL") from exc
                 if database.get_backend_name() != "postgresql":
-                    raise ValueError(f"{setting_name} must use Supabase PostgreSQL in production")
+                    raise ValueError(f"{setting_name} must use PostgreSQL in production or staging")
                 host = (database.host or "").lower()
                 is_supabase_host = host.endswith(".supabase.co") or host.endswith(".pooler.supabase.com")
                 # Render staging/production may use an isolated Render-managed
@@ -175,6 +175,9 @@ class Settings(BaseSettings):
                     username = (database.username or "").strip()
                     if "." not in username or not username.rsplit(".", 1)[-1]:
                         raise ValueError(f"{setting_name} using the shared pooler requires a project-qualified username such as postgres.<project-ref>")
+            database_urls = [make_url(value) for value in (self.database_connection_url, self.alembic_connection_url)]
+            if (database_urls[0].host or "").lower() != (database_urls[1].host or "").lower() or database_urls[0].database != database_urls[1].database:
+                raise ValueError("DATABASE_URL and ALEMBIC_DATABASE_URL must target the same PostgreSQL database")
             origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
             if not origins or "*" in origins or any(not origin.startswith("https://") for origin in origins):
                 raise ValueError("CORS_ORIGINS must contain explicit HTTPS origins in production")
