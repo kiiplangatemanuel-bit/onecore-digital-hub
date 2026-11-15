@@ -17,6 +17,10 @@ def upgrade():
                   sa.ForeignKey("healthcare_resources.id", ondelete="RESTRICT"),
                   nullable=True),
     )
+    op.add_column(
+        "mpesa_payment_intents",
+        sa.Column("requested_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
+    )
     op.create_index(
         "ix_mpesa_payment_intents_healthcare_invoice_id",
         "mpesa_payment_intents", ["healthcare_invoice_id"],
@@ -37,6 +41,7 @@ def downgrade():
     op.drop_index("uq_mpesa_payment_receipt_nonempty", table_name="mpesa_payment_intents")
     op.drop_index("ix_mpesa_healthcare_invoice_status", table_name="mpesa_payment_intents")
     op.drop_index("ix_mpesa_payment_intents_healthcare_invoice_id", table_name="mpesa_payment_intents")
+    op.drop_column("mpesa_payment_intents", "requested_by")
     op.drop_column("mpesa_payment_intents", "healthcare_invoice_id")
     op.alter_column("mpesa_payment_intents", "payment_id",
                     existing_type=sa.Integer(), nullable=False)
