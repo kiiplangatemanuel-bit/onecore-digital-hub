@@ -121,6 +121,25 @@ def allowed_transitions(domain: str, resource_type: str, current_status: str) ->
     return set(states.get(current_status, set()))
 
 
+def _validate_record_branch(membership, branch_id, *, required=False):
+    """Enforce explicit branch ownership for branch-scoped industry records."""
+    allowed = branch_scope_ids(membership)
+    if branch_id is None:
+        if required and allowed is not None:
+            raise HTTPException(422, "branch_id is required for branch-scoped industry records")
+        return
+    if not can_access_branch(membership, str(branch_id)):
+        raise HTTPException(404, "Branch not found")
+
+
+def _assert_record_branch_access(membership, row):
+    allowed = branch_scope_ids(membership)
+    if allowed is not None and (row.branch_id is None or row.branch_id not in allowed):
+        raise HTTPException(404, "Resource not found")
+    if row.branch_id is not None and not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Resource not found")
+
+
 def _view(row: Record):
     return {**(row.data or {}), "id": row.id, "organization_id": row.organization_id,
             "branch_id": row.branch_id, "created_at": row.created_at.isoformat(),
@@ -149,7 +168,7 @@ def list_industry_records(domain: str, resource_type: str,
     if allowed_branches is not None:
         if not allowed_branches:
             return []
-        query = query.filter(or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed_branches)))
+        query = query.filter(Record.branch_id.in_(allowed_branches))
     if status:
         query = query.filter(Record.data["status"].as_string() == status)
     return [_view(row) for row in query.order_by(Record.id.desc()).limit(500).all()]
