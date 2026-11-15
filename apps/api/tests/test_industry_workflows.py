@@ -204,12 +204,29 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
                 branch_id=None, created_by=user.id),
         ])
         db.commit()
+        unscoped = db.query(Record).filter_by(
+            organization_id=org.id, branch_id=None, record_type="property.properties",
+        ).one()
         membership = SimpleNamespace(
             organization_id=org.id, branch_scope="branch-a",
-            _effective_permissions={"read", "create"},
+            _effective_permissions={"read", "create", "update"},
         )
         visible = list_industry_records("property", "properties", membership=membership, db=db)
         assert [row["name"] for row in visible] == ["Branch A"]
+        from app.api.industry_workflows import update_industry_record, transition_industry_record
+        with pytest.raises(HTTPException) as blocked_update:
+            update_industry_record(
+                "property", "properties", unscoped.id, {"name": "Unauthorized"},
+                membership=membership, user=user, db=db,
+            )
+        assert blocked_update.value.status_code == 404
+        with pytest.raises(HTTPException) as blocked_transition:
+            transition_industry_record(
+                "property", "properties", unscoped.id,
+                {"status": "active", "reason": "Branch isolation test"},
+                membership=membership, user=user, db=db,
+            )
+        assert blocked_transition.value.status_code == 404
         with pytest.raises(HTTPException) as missing_branch:
             create_industry_record(
                 "property", "properties", {"name": "Must be scoped"},
