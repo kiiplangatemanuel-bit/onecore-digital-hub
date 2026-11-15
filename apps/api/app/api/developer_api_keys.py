@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, User,
+    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery,
+    DeveloperWebhookEndpoint, Membership, Organization, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -62,6 +63,104 @@ def _key_out(key: DeveloperApiKey, usage_count: int = 0) -> dict:
         "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None,
         "revoked_at": key.revoked_at.isoformat() if key.revoked_at else None,
         "created_at": key.created_at.isoformat(), "usage_count": usage_count,
+    }
+
+
+
+
+@router.get("/overview")
+def developer_application_overview(
+    organization_id: int = Query(gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    active=Depends(active_membership),
+):
+    if getattr(active, "organization_id", None) != organization_id:
+        raise HTTPException(404, "Developer resource not found")
+    membership = _membership(db, user, organization_id)
+    key_query = db.query(DeveloperApiKey).filter_by(organization_id=organization_id)
+    if membership.role != "org_admin":
+        key_query = key_query.filter_by(created_by_user_id=user.id)
+    keys = key_query.all()
+    key_ids = [key.id for key in keys]
+    now = _now()
+    since = now - timedelta(hours=24)
+    usage_query = db.query(DeveloperApiKeyUsage).filter(
+        DeveloperApiKeyUsage.organization_id == organization_id,
+        DeveloperApiKeyUsage.occurred_at >= since,
+    )
+    if membership.role != "org_admin":
+        usage_query = usage_query.filter(DeveloperApiKeyUsage.api_key_id.in_(key_ids)) if key_ids else usage_query.filter(DeveloperApiKeyUsage.id == -1)
+    total = usage_query.count()
+    errors = usage_query.filter(DeveloperApiKeyUsage.status_code >= 400).count()
+    endpoints = db.query(DeveloperWebhookEndpoint).filter_by(organization_id=organization_id).all()
+    endpoint_ids = [endpoint.id for endpoint in endpoints]
+    delivery_counts = {}
+    if endpoint_ids:
+        delivery_counts = dict(db.query(
+            DeveloperWebhookDelivery.status, func.count(DeveloperWebhookDelivery.id)
+        ).filter(
+            DeveloperWebhookDelivery.organization_id == organization_id,
+            DeveloperWebhookDelivery.endpoint_id.in_(endpoint_ids),
+        ).group_by(DeveloperWebhookDelivery.status).all())
+    active_keys = 0
+    for key in keys:
+        expires = key.expires_at
+        if expires is not None and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if key.revoked_at is None and (expires is None or expires > now):
+            active_keys += 1
+    return {
+        "generated_at": now.isoformat(),
+        "api_keys": {"total": len(keys), "active": active_keys, "revoked_or_expired": len(keys) - active_keys},
+        "requests_last_24h": total,
+        "errors_last_24h": errors,
+        "error_rate_percent": round(errors / total * 100, 2) if total else 0.0,
+        "webhooks": {
+            "total_endpoints": len(endpoints),
+            "active_endpoints": sum(1 for endpoint in endpoints if endpoint.active),
+            "delivery_counts_by_status": delivery_counts,
+        },
+    }
+
+
+@router.get("/documentation")
+def developer_documentation(
+    user: User = Depends(current_user),
+    active=Depends(active_membership),
+):
+    if (active.role or "").lower() not in {"org_admin", "developer"}:
+        raise HTTPException(404, "Developer documentation not found")
+    return {
+        "openapi_spec_path": "/openapi.json",
+        "interactive_api_docs_path": "/docs",
+        "authentication_header": "X-OneCore-API-Key",
+        "key_prefixes": {"sandbox": "oc_test_", "production": "oc_live_"},
+        "supported_scopes": sorted(ALLOWED_SCOPES),
+        "organization_read_endpoint": "GET /api/v1/developer/v1/organization",
+        "integration_api_families": [
+            {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
+            {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
+            {"name": "Documents", "api_prefix": "/api/v1/files", "module": "documents"},
+            {"name": "Approval workflows", "api_prefix": "/api/v1/workflows", "module": "workflows"},
+            {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
+        ],
+        "current_api_key_scope_limit": "organization:read",
+        "scope_note": "The currently issued developer API keys are limited to organization:read. Other module APIs require their own user-session authorization and subscription entitlement until additional least-privilege API scopes are implemented.",
+        "webhook_signature_headers": {
+            "event": "X-OneCore-Event",
+            "event_id": "X-OneCore-Event-Id",
+            "timestamp": "X-OneCore-Timestamp",
+            "signature": "X-OneCore-Signature",
+            "signature_format": "sha256=<hex HMAC-SHA256(timestamp + '.' + raw_body)>",
+        },
+        "webhook_events": ["organization.updated", "application.created", "application.updated", "sandbox.created", "sandbox.updated"],
+        "security_notes": [
+            "API key plaintext is displayed only once at issuance.",
+            "Production API keys can only be issued by an organization administrator.",
+            "Webhook endpoints must use public HTTPS destinations.",
+            "Webhook deliveries are signed, idempotent per endpoint/event and retried with bounded backoff.",
+        ],
     }
 
 

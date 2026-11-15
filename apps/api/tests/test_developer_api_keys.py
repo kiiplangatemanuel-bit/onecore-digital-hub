@@ -6,7 +6,7 @@ import pytest
 
 from app.core.database import Base
 from app.core.models import (
-    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, User,
+    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, Record, User,
     OrganizationRolePermission, MembershipPermissionOverride,
 )
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
@@ -20,7 +20,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__,
+        AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
     ])
@@ -289,3 +289,13 @@ def test_developer_role_cannot_issue_production_api_keys():
             )
         assert denied.value.status_code == 403
     engine.dispose()
+
+
+def test_developer_monitoring_and_documentation_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/developer/overview" in paths
+    assert "get" in paths["/api/v1/developer/overview"]
+    assert "/api/v1/developer/documentation" in paths
+    assert "get" in paths["/api/v1/developer/documentation"]

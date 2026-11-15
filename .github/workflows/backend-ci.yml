@@ -89,9 +89,14 @@ jobs:
           finally:
               engine.dispose()
           PY
-      - name: Apply all Alembic migration heads to clean PostgreSQL
+      - name: Require one Alembic head and upgrade clean PostgreSQL to it
         id: migrate_postgres
-        run: alembic upgrade heads 2>&1 | tee /tmp/onecore-backend-migrations.log
+        run: |
+          HEADS="$(alembic heads)"
+          printf '%s\\n' "$HEADS"
+          test "$(printf '%s\\n' "$HEADS" | grep -c '(head)')" -eq 1
+          alembic upgrade head 2>&1 | tee /tmp/onecore-backend-migrations.log
+          alembic current
       - name: Provision isolated NOBYPASSRLS test role and narrowly scoped grants
         run: |
           python - <<'PY'
