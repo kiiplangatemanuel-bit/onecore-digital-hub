@@ -48,8 +48,9 @@ export function SiteHeader(){
   });
   const authenticated=!!token&&user.isSuccess;
   const allowed=access.data?.modules??[];
+  const fullPlatformAdmin=["root_superadmin","platform_admin"].includes(user.data?.platform_role?.toLowerCase()??"");
   const links=admin
-    ? [{label:"Dashboard",to:"/superadmin"},...adminLinks.map(([slug,label])=>({label,to:`/superadmin#${slug}` }))]
+    ? fullPlatformAdmin ? [{label:"Dashboard",to:"/superadmin"},...adminLinks.map(([slug,label])=>({label,to:`/superadmin#${slug}`}))] : [{label:"Platform notices",to:"/superadmin#notices"}]
     : [{label:"Dashboard",to:"/app"},...workspaceModules.filter(([slug])=>allowed.includes(slug)).map(([slug,label])=>({label,to:slug==="support"?"/support":`/app/${slug}`}))];
   const signOut=()=>{api.logout();setToken(null);setOpen(false);window.location.assign("/");};
 
