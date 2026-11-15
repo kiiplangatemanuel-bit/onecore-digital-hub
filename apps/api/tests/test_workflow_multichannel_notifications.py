@@ -180,6 +180,7 @@ def test_workflow_notification_channel_fanout_obeys_opt_in_and_encrypts_rows(mon
     assert all(payload["callback_url"].endswith(payload["callback_token"]) for payload in payloads)
     assert all(row.callback_token_hash == hashlib.sha256(payload["callback_token"].encode()).hexdigest()
                for row, payload in zip(db.rows, payloads))
+    assert "onecore_user_id" not in db.info
 
 
 def test_provider_receipt_parser_supports_sms_and_meta_whatsapp():
@@ -388,6 +389,7 @@ def test_multichannel_migration_adds_forced_rls_and_worker_column_grants():
     assert 'down_revision = "0080_sacco_disbursement_general_ledger_link"' in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "onecore_identity_email_worker" in source
+    assert "onecore_ci_runtime" in source
     assert "provider_callback_token_hash" in source
     assert "onecore_branch_scope_restrictive" in source
 
@@ -503,3 +505,10 @@ def test_twilio_form_receipt_rejects_invalid_signature_before_database_access(mo
     with pytest.raises(HTTPException) as error:
         asyncio.run(_receive_provider_receipt(request, token, None))
     assert error.value.status_code == 403
+
+
+def test_production_readiness_gate_requires_workflow_delivery_rls():
+    from pathlib import Path
+
+    main_source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
+    assert '"workflow_notification_deliveries"' in main_source
