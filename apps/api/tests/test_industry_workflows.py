@@ -52,10 +52,12 @@ def test_shared_resource_names_use_industry_specific_lifecycles():
     }
 
 
-def test_unknown_domain_lifecycle_does_not_inherit_another_domain_override():
+def test_domain_without_override_uses_generic_resource_lifecycle():
     from app.api.industry_workflows import allowed_transitions
 
-    assert allowed_transitions("property", "reservations", "confirmed") == set()
+    assert allowed_transitions("property", "reservations", "confirmed") == set(
+        TRANSITIONS["reservations"]["confirmed"]
+    )
 
 
 
