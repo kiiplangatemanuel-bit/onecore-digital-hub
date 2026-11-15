@@ -1226,6 +1226,7 @@ class MpesaPaymentIntent(Base):
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("pos_payments.id"), unique=True, nullable=True)
     healthcare_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), nullable=True, index=True)
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     phone_number: Mapped[str] = mapped_column(String(16))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     checkout_request_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
