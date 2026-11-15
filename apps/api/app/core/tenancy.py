@@ -114,7 +114,7 @@ def active_membership(
     # Enforce membership scope at the PostgreSQL row-security boundary. A
     # selected branch narrows the scope to that branch; no selection preserves
     # only the membership's explicitly assigned branch list.
-    verified_scope = str(x_branch_id) if x_branch_id else (membership.branch_scope or "")
+    verified_scope = str(x_branch_id) if x_branch_id else (getattr(membership, "branch_scope", "") or "")
     set_verified_branch_scope(db, verified_scope)
 
     return membership
