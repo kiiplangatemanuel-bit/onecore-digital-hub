@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -220,6 +221,17 @@ def _fee_payment_fingerprint(data: dict) -> str:
     return hashlib.sha256(
         json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+
+def _fee_payment_lock_key(organization_id: int, idempotency_key: str) -> int:
+    material = f"school-fee-payment:{organization_id}:{idempotency_key}".encode("utf-8")
+    return int.from_bytes(hashlib.sha256(material).digest()[:8], "big", signed=True)
+
+
+def _lock_fee_payment_idempotency_key(db: Session, organization_id: int, idempotency_key: str) -> None:
+    # PostgreSQL transaction-scoped lock closes the cross-learner duplicate-key race.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                   {"lock_key": _fee_payment_lock_key(organization_id, idempotency_key)})
 
 
 class FeeAllocationIn(BaseModel):
@@ -538,6 +550,7 @@ def create_fee_charge(payload:FeeChargeIn,m=Depends(active_membership),
 def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
                        u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"create")
+    _lock_fee_payment_idempotency_key(db,m.organization_id,payload.idempotency_key)
     _learner(db,m,payload.learner_id,for_update=True)
     data=payload.model_dump(mode="json")
     fingerprint=_fee_payment_fingerprint(data)
