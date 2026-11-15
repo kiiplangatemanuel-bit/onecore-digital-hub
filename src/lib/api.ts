@@ -111,8 +111,15 @@ export const api = {
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
-    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope: body.audience ?? "customer" });
-    const res = await fetch(`${base}/api/v1/auth/login`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
+    // Keep both authentication contracts aligned during the backend rollout:
+    // the deployed API reads the audience query parameter (workplace/admin),
+    // while the newer API reads the OAuth2 scope field (customer/admin).
+    const audience = body.audience === "admin" ? "admin" : "workplace";
+    const scope = body.audience === "admin" ? "admin" : body.audience === "developer" ? "developer" : "customer";
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
+    const url = new URL(`${base}/api/v1/auth/login`);
+    url.searchParams.set("audience", audience);
+    const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
     return persistAuth(await parseResponse<AuthResponse>(res));
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
