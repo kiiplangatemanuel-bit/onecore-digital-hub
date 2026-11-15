@@ -59,6 +59,7 @@ def test_http_method_maps_to_permission_action():
     assert request_module_action("/api/v1/crm/leads", "POST") == ("crm", "create")
     assert request_module_action("/api/v1/accounting/journals/4/post", "POST") == ("finance", "update")
     assert request_module_action("/api/v1/inventory/products/4", "DELETE") == ("inventory", "delete")
+    assert request_module_action("/api/v1/workflows/department-tasks", "POST") == ("workflows", "update")
 
 
 def test_workspace_permission_admin_routes_are_registered():
