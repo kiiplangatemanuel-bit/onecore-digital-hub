@@ -725,6 +725,11 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
         raise HTTPException(404, "Healthcare invoice not found")
     patient, emergency, _ = _patient_access(db,m,u,invoice.patient_id,"patient.read",write=False)
     _need(db,m,u,"billing.manage",patient.branch_id)
+    method = payload.get("method")
+    if method not in {"cash","card","bank","mpesa","insurance"}:
+        raise HTTPException(422,"Unsupported payment method")
+    if method == "mpesa":
+        raise HTTPException(409, "M-Pesa invoice payments require a provider-confirmed settlement workflow; a manually entered receipt reference cannot confirm funds received")
     if payload.get("idempotency_key"):
         retry=db.query(HealthcareResource).filter_by(organization_id=m.organization_id,
             resource_type="invoice_payment",idempotency_key=payload["idempotency_key"]).first()
@@ -742,11 +747,6 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     if amount > balance:
         raise HTTPException(422,"Payment exceeds the outstanding invoice balance")
     reference = _required_text(payload,"reference",100)
-    method = payload.get("method")
-    if method not in {"cash","card","bank","mpesa","insurance"}:
-        raise HTTPException(422,"Unsupported payment method")
-    if method == "mpesa":
-        raise HTTPException(409, "M-Pesa invoice payments require a provider-confirmed settlement workflow; a manually entered receipt reference cannot confirm funds received")
     payment = _create(db,m,u,"invoice_payment",{"invoice_id":invoice.id,"reference":reference,
         "method":method,"paid_at":NOW().isoformat(),"recorded_by":u.id},patient.branch_id,patient.id,
         parent_id=invoice.id,status="posted",external_key=reference,amount=amount,currency=invoice.currency,
