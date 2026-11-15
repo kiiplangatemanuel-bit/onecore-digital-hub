@@ -107,8 +107,8 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(Membership.id)
         ).scalar_one()
 
-        branch_a1_id = f"br-a1-{suffix}"
-        branch_a2_id = f"br-a2-{suffix}"
+        branch_a1_id = f"a1-{suffix[:32]}"
+        branch_a2_id = f"a2-{suffix[:32]}"
         connection.execute(insert(Branch).values(
             id=branch_a1_id, organization_id=org_a_id, code="A1",
             name="Tenant A branch 1", address="", is_active=True, created_at=now,
