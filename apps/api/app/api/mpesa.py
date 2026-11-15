@@ -261,7 +261,9 @@ def _stk_callback(db: Session, token: str, body: dict):
         intent.merchant_request_id = str(callback.get("MerchantRequestID") or "")[:100]
     elif checkout_id != str(intent.checkout_request_id or ""):
         return False
-    if intent.status == "success":
+    # A provider failure or quarantined callback is terminal for this token.
+    # A replay must not turn a failed/exception intent into a paid transaction.
+    if intent.status in {"success", "failed", "exception"}:
         return True
     code = callback.get("ResultCode")
     intent.result_code = str(code if code is not None else "")[:40]
@@ -497,7 +499,9 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
         return False
     set_verified_organization_context(db, intent.organization_id)
     set_verified_branch_scope(db, intent.branch_id)
-    if intent.status == "success":
+    # Keep terminal provider results immutable across callback retries. A timeout
+    # remains non-terminal because a definitive result callback may arrive later.
+    if intent.status in {"success", "failed", "exception"}:
         return True
     result = body.get("Result") or body
     callback_conversation = str(result.get("ConversationID") or "")

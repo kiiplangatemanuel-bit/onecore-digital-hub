@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
@@ -23,14 +23,27 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
+  const mfaSubmitInFlight = useRef(false);
   const login = useMutation({ mutationFn: api.login });
   const navigate = useNavigate();
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
-      // Do not route an administrator to the platform console until its role
-      // has been checked by the existing adminProfile query below.
+      // Keep the one-time challenge locked after success; a second submit must
+      // never replay it while the administrator profile query is running.
+      // Do not route an administrator until its role has been checked below.
       if (!adminMode) void navigate({ to: "/app" });
+    },
+    onError: (error) => {
+      mfaSubmitInFlight.current = false;
+      const message = error instanceof Error ? error.message : describeApiError(error);
+      if (message.toLowerCase().includes("challenge has already been used")) {
+        // The server has consumed this challenge (for example, a duplicate
+        // request reached it). Discard it and require a fresh password login.
+        setCode("");
+        login.reset();
+        challenge.reset();
+      }
     },
   });
 
@@ -45,11 +58,16 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const token = login.data?.challenge_token;
-    if (typeof token === "string" && code.trim()) challenge.mutate({ token, value: code.trim() });
+    if (mfaSubmitInFlight.current || typeof token !== "string" || !code.trim()) return;
+    mfaSubmitInFlight.current = true;
+    challenge.mutate({ token, value: code.trim() });
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
   const adminProfile = useQuery({ queryKey: ["admin-login-profile"], queryFn: api.me, enabled: adminMode && signedIn, retry: false });
   const canOpenSuperadmin = ["root_superadmin", "platform_admin", "cms_admin"].includes(adminProfile.data?.platform_role ?? "");
+  useEffect(() => {
+    if (adminMode && canOpenSuperadmin) void navigate({ to: "/superadmin" });
+  }, [adminMode, canOpenSuperadmin, navigate]);
 
   return (
     <AuthShell title={adminMode ? "Administrator sign in" : "Log in"} subtitle={adminMode ? "Use your privileged OneCore account to continue to platform administration." : "Access your OneCore workspace."}
@@ -60,7 +78,7 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
           <AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(login.error ?? challenge.error)}
         </div>
       )}
-      {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
+      {login.data?.mfa_required && typeof login.data.challenge_token === "string" && !challenge.data?.access_token ? (
         <form onSubmit={onMfaSubmit} className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
           <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />

@@ -225,6 +225,12 @@ def test_industry_linked_relationship_ids_cannot_be_reassigned_after_creation():
         ("property", "leases", "unit_id"),
         ("hotel", "reservations", "room_id"),
         ("restaurant", "reservations", "table_id"),
+        ("services", "appointments", "booking_id"),
+        ("services", "job_cards", "booking_id"),
+        ("services", "work_orders", "equipment_id"),
+        ("services", "tasks", "project_id"),
+        ("services", "contracts", "quotation_id"),
+        ("services", "recurring_billing", "contract_id"),
     ):
         with pytest.raises(HTTPException) as denied:
             _assert_linked_relationship_immutable(domain, kind, {field: 999})
@@ -307,6 +313,407 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
                 membership=membership, user=user, db=db,
             )
         assert missing_branch.value.status_code == 422
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_services_reject_overlapping_technician_assignments_and_inactive_technicians():
+    from app.api.industry_workflows import _assert_service_technician_capacity
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Capacity", slug="service-capacity", currency="KES")
+        user = User(email="service-capacity@example.test", full_name="Dispatcher", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        technician = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.technicians", data={"status": "active", "name": "Technician A"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(technician)
+        db.flush()
+        existing = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.appointments",
+            data={"status": "scheduled", "technician_id": technician.id,
+                  "scheduled_start": "2026-11-16T09:00:00Z",
+                  "scheduled_end": "2026-11-16T10:00:00Z"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        candidate = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.job_cards",
+            data={"status": "assigned", "technician_id": technician.id,
+                  "scheduled_start": "2026-11-16T09:30:00+00:00",
+                  "scheduled_end": "2026-11-16T11:00:00+00:00"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([existing, candidate])
+        db.flush()
+        with pytest.raises(HTTPException) as overlap:
+            _assert_service_technician_capacity(db, membership, candidate, "job_cards")
+        assert overlap.value.status_code == 409
+
+        candidate.data = {
+            "status": "assigned", "technician_id": technician.id,
+            "scheduled_start": "2026-11-16T10:00:00Z",
+            "scheduled_end": "2026-11-16T11:00:00Z",
+        }
+        _assert_service_technician_capacity(db, membership, candidate, "job_cards")
+
+        technician.data = {"status": "inactive"}
+        with pytest.raises(HTTPException) as inactive:
+            _assert_service_technician_capacity(db, membership, candidate, "job_cards")
+        assert inactive.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_services_relationships_reject_cross_branch_and_dangling_links():
+    from app.api.industry_workflows import _validate_initial_linked_relationship
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Links", slug="service-links", currency="KES")
+        user = User(email="service-links@example.test", full_name="Dispatcher", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        technician = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.technicians", data={"status": "active"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        booking = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.bookings", data={"status": "confirmed"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([technician, booking])
+        db.flush()
+        appointment = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.appointments",
+            data={"status": "draft", "booking_id": booking.id, "technician_id": technician.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(appointment)
+        db.flush()
+        _validate_initial_linked_relationship(db, membership, appointment, "services", "appointments")
+
+        foreign_technician = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.technicians", data={"status": "active"},
+            branch_id="branch-b", created_by=user.id,
+        )
+        db.add(foreign_technician)
+        db.flush()
+        appointment.data = {"booking_id": booking.id, "technician_id": foreign_technician.id}
+        with pytest.raises(HTTPException) as cross_branch:
+            _validate_initial_linked_relationship(db, membership, appointment, "services", "appointments")
+        assert cross_branch.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_gl():
+    from datetime import date, datetime, timezone
+    from decimal import Decimal
+    from app.api.services_billing import (
+        convert_service_quotation_to_contract, create_service_recurring_billing,
+        generate_service_recurring_invoice, reconcile_service_recurring_billing,
+        create_service_contract_amendment, decide_service_contract_amendment,
+    )
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
+        AccountingJournal, AccountingJournalLine, CRMContact,
+    )
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Billing", slug="service-billing", currency="KES")
+        user = User(email="service-billing@example.test", full_name="Service Manager", password_hash="x")
+        approver = User(email="service-approver@example.test", full_name="Service Approver", password_hash="x")
+        db.add_all([org, user, approver])
+        db.flush()
+        contact = CRMContact(
+            organization_id=org.id, full_name="Service Customer",
+            email="service-customer@example.test", created_by=user.id,
+        )
+        receivable = AccountingAccount(
+            organization_id=org.id, code="1100", name="Accounts receivable",
+            account_type="asset", created_by=user.id,
+        )
+        revenue = AccountingAccount(
+            organization_id=org.id, code="4100", name="Service revenue",
+            account_type="revenue", created_by=user.id,
+        )
+        tax = AccountingAccount(
+            organization_id=org.id, code="2200", name="Output tax",
+            account_type="liability", created_by=user.id,
+        )
+        cash = AccountingAccount(
+            organization_id=org.id, code="1000", name="Bank",
+            account_type="asset", created_by=user.id,
+        )
+        db.add_all([contact, receivable, revenue, tax, cash])
+        db.flush()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"create", "read", "update", "manage"},
+        )
+        quotation = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.quotations",
+            data={"status": "accepted", "contact_id": contact.id, "currency": "KES",
+                  "description": "Annual equipment maintenance", "total_amount": "12000.00"},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(quotation)
+        db.flush()
+
+        converted = convert_service_quotation_to_contract(
+            quotation.id, {}, membership=membership, user=user, db=db,
+        )
+        contract = db.query(Record).filter_by(id=converted["contract_id"]).one()
+        assert quotation.data["status"] == "converted"
+        replay_conversion = convert_service_quotation_to_contract(
+            quotation.id, {}, membership=membership, user=user, db=db,
+        )
+        assert replay_conversion["status"] == "already_converted"
+        assert replay_conversion["contract_id"] == contract.id
+        assert contract.data["quotation_id"] == quotation.id
+        assert contract.data["amount"] == "12000.00"
+        contract.data = {**contract.data, "status": "active"}
+        db.flush()
+
+        schedule = create_service_recurring_billing(
+            contract.id,
+            {
+                "frequency_months": 1, "due_days": 14,
+                "next_invoice_date": "2026-10-31", "amount": "1000.00",
+                "control_account_id": receivable.id, "revenue_account_id": revenue.id,
+                "tax_rate": "16", "tax_account_id": tax.id,
+            },
+            membership=membership, user=user, db=db,
+        )
+        billing = db.query(Record).filter_by(id=schedule["recurring_billing_id"]).one()
+        billing.data = {**billing.data, "status": "active"}
+        db.flush()
+
+        generated = generate_service_recurring_invoice(
+            billing.id, as_of=date(2026, 11, 15),
+            membership=membership, user=user, db=db,
+        )
+        assert generated["status"] == "generated"
+        assert generated["amount"] == "1160.00"
+        assert generated["next_invoice_date"] == "2026-11-30"
+
+        invoice = db.query(AccountingInvoice).filter_by(id=generated["invoice_id"]).one()
+        assert invoice.status == "posted"
+        assert invoice.total == Decimal("1160.00")
+        line = db.query(AccountingInvoiceLine).filter_by(invoice_id=invoice.id).one()
+        assert line.tax_amount == Decimal("160.00")
+        journal = db.query(AccountingJournal).filter_by(id=generated["journal_id"]).one()
+        journal_lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
+        assert sum((Decimal(str(row.debit)) for row in journal_lines), Decimal("0")) == Decimal("1160.00")
+        assert sum((Decimal(str(row.credit)) for row in journal_lines), Decimal("0")) == Decimal("1160.00")
+        assert billing.data["generated_invoices"][0]["invoice_id"] == invoice.id
+        replay = generate_service_recurring_invoice(
+            billing.id, as_of=date(2026, 11, 15),
+            membership=membership, user=user, db=db,
+        )
+        assert replay["status"] == "not_due"
+        assert db.query(AccountingInvoice).filter_by(organization_id=org.id).count() == 1
+
+        from app.api.routes import _accounting_make_journal
+        payment_journal = _accounting_make_journal(
+            db, membership, user, date(2026, 11, 15), "SRV-PAY-001", "Service invoice payment",
+            [
+                {"account_id": cash.id, "description": "Customer receipt", "debit": Decimal("500.00"), "credit": Decimal("0")},
+                {"account_id": receivable.id, "description": "Reduce service receivable", "debit": Decimal("0"), "credit": Decimal("500.00")},
+            ], None,
+        )
+        db.add(AccountingInvoicePayment(
+            organization_id=org.id, invoice_id=invoice.id, payment_account_id=cash.id,
+            journal_id=payment_journal.id, amount=Decimal("500.00"),
+            payment_date=datetime(2026, 11, 15, tzinfo=timezone.utc),
+            reference="SRV-PAY-001", idempotency_key="srv-payment-001", created_by=user.id,
+        ))
+        invoice.amount_paid = Decimal("500.00")
+        invoice.status = "partially_paid"
+        db.flush()
+        reconciliation = reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )
+        assert reconciliation["status"] == "reconciled"
+        assert reconciliation["outstanding"] == "660.00"
+
+        amendment = create_service_contract_amendment(
+            contract.id,
+            {"amount": "1500.00", "end_date": "2027-12-31", "reason": "Annual contract rate revision"},
+            membership=membership, user=user, db=db,
+        )
+        with pytest.raises(HTTPException) as self_approval:
+            decide_service_contract_amendment(
+                amendment["amendment_id"], {"decision": "approved"},
+                membership=membership, user=user, db=db,
+            )
+        assert self_approval.value.status_code == 403
+        decision = decide_service_contract_amendment(
+            amendment["amendment_id"], {"decision": "approved", "note": "Reviewed and accepted"},
+            membership=membership, user=approver, db=db,
+        )
+        assert decision["status"] == "approved"
+        assert contract.data["amount"] == "1500.00"
+        assert billing.data["amount"] == "1500.00"
+        assert contract.data["amendment_history"][-1]["amendment_id"] == amendment["amendment_id"]
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_service_recurring_invoice_retry_uses_backoff_and_stops_after_five_failures(monkeypatch):
+    from datetime import datetime, timezone
+    import app.api.services_billing as service_billing
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Retry", slug="service-retry", currency="KES")
+        user = User(email="service-retry@example.test", full_name="Billing Manager", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        billing = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.recurring_billing",
+            data={"status": "active", "retry_attempts": 0, "retry_exhausted": False},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(billing)
+        db.flush()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"manage", "create", "read"},
+        )
+
+        def fail_generation(*args, **kwargs):
+            raise HTTPException(503, "Simulated accounting dependency failure")
+
+        monkeypatch.setattr(service_billing, "generate_service_recurring_invoice", fail_generation)
+        first = service_billing.retry_service_recurring_invoice(
+            billing.id, membership=membership, user=user, db=db,
+        )
+        assert first["status"] == "retry_scheduled"
+        assert first["attempts"] == 1
+        billing.data = {**billing.data, "next_retry_at": None, "retry_attempts": 4}
+        db.flush()
+        fifth = service_billing.retry_service_recurring_invoice(
+            billing.id, membership=membership, user=user, db=db,
+        )
+        assert fifth["status"] == "retry_exhausted"
+        assert fifth["attempts"] == 5
+        assert billing.data["retry_exhausted"] is True
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_services_recurring_billing_schedule_and_history_are_immutable_via_generic_patch():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+    for protected in ("generated_invoices", "next_invoice_date", "amount", "control_account_id", "retry_attempts", "next_retry_at", "last_error", "retry_exhausted"):
+        with pytest.raises(HTTPException) as denied:
+            _assert_linked_relationship_immutable("services", "recurring_billing", {protected: "tampered"})
+        assert denied.value.status_code == 422
+
+
+def test_service_contract_amendment_history_and_decision_fields_are_immutable_via_generic_patch():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+    for protected in ("contract_id", "status", "decided_by", "decided_at"):
+        with pytest.raises(HTTPException) as denied:
+            _assert_linked_relationship_immutable("services", "contract_amendments", {protected: "tampered"})
+        assert denied.value.status_code == 422
+    with pytest.raises(HTTPException) as history:
+        _assert_linked_relationship_immutable("services", "contracts", {"amendment_history": []})
+    assert history.value.status_code == 422
+
+
+def test_service_recurring_invoice_waits_until_schedule_is_due():
+    from datetime import date
+    from app.api.services_billing import generate_service_recurring_invoice
+    from app.core.models import AccountingAccount, CRMContact
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Billing Not Due", slug="service-billing-not-due", currency="KES")
+        user = User(email="service-billing-not-due@example.test", full_name="Manager", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        contact = CRMContact(organization_id=org.id, full_name="Customer", created_by=user.id)
+        receivable = AccountingAccount(
+            organization_id=org.id, code="1100", name="Receivables",
+            account_type="asset", created_by=user.id,
+        )
+        revenue = AccountingAccount(
+            organization_id=org.id, code="4100", name="Revenue",
+            account_type="revenue", created_by=user.id,
+        )
+        db.add_all([contact, receivable, revenue])
+        db.flush()
+        contract = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.contracts",
+            data={"status": "active"}, branch_id=None, created_by=user.id,
+        )
+        billing = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.recurring_billing",
+            data={"status": "active", "contract_id": 0, "contact_id": contact.id,
+                  "amount": "1000.00", "currency": "KES", "frequency_months": 1,
+                  "due_days": 14, "next_invoice_date": "2026-12-01",
+                  "control_account_id": receivable.id, "revenue_account_id": revenue.id,
+                  "tax_rate": "0", "generated_invoices": []},
+            branch_id=None, created_by=user.id,
+        )
+        db.add_all([contract, billing])
+        db.flush()
+        billing.data = {**billing.data, "contract_id": contract.id}
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"create"},
+        )
+        result = generate_service_recurring_invoice(
+            billing.id, as_of=date(2026, 11, 30),
+            membership=membership, user=user, db=db,
+        )
+        assert result["status"] == "not_due"
+        assert db.query(Record).filter_by(
+            organization_id=org.id, record_type="services.recurring_billing",
+        ).one().data["generated_invoices"] == []
     finally:
         db.close()
         Base.metadata.drop_all(engine)
