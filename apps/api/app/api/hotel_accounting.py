@@ -72,6 +72,21 @@ def _post_folio_entry(db, membership, user, folio, payload):
         return {"status": "already_applied", **prior}
 
     amount = _money(payload.amount)
+    if payload.entry_type == "payment":
+        if payload.payment_method in {"card", "bank_transfer"} and not payload.provider_reference.strip():
+            raise HTTPException(422, "Card and bank-transfer payments require a provider or bank reference")
+        if payload.provider_reference.strip():
+            folios = db.query(Record).filter_by(
+                organization_id=membership.organization_id, module_key="industry_operations",
+                record_type="hotel.folios",
+            ).with_for_update().all()
+            duplicate_reference = any(
+                entry.get("entry_type") == "payment"
+                and entry.get("provider_reference") == payload.provider_reference.strip()
+                for other in folios for entry in ((other.data or {}).get("entries") or [])
+            )
+            if duplicate_reference:
+                raise HTTPException(409, "Guest payment reference has already been recorded on a hotel folio")
     balance_due = _money(data.get("balance_due", "0"))
     deposit_balance = _money(data.get("deposit_balance", "0"))
     account_ids = set()
