@@ -1,5 +1,6 @@
 from base64 import b64decode
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 import hashlib
 from types import SimpleNamespace
@@ -763,7 +764,7 @@ def test_healthcare_invoice_callback_rejects_unmatched_checkout_request(monkeypa
 
 
 def _seed_sacco_mpesa_callback(db, *, intent_status="pending", branch_id="branch-1"):
-    today = date.today()
+    today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
     product = SaccoLoanProduct(
         id=300, organization_id=1, branch_id=branch_id, code="TEST-LOAN",
         name="Test loan", currency="KES", minimum_principal=Decimal("100.00"),
@@ -888,4 +889,79 @@ def test_sacco_stk_callback_rejects_cross_branch_loan_link():
     assert intent.status == "exception"
     assert "outside the intent branch" in intent.result_description
     assert db.query(SaccoLoanRepayment).count() == 0
+    db.close()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_message"),
+    [
+        (
+            [
+                {"Name": "Amount", "Value": 299},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCOAMT001"},
+                {"Name": "PhoneNumber", "Value": 254712345678},
+            ],
+            "Callback amount does not match requested tender",
+        ),
+        (
+            [
+                {"Name": "Amount", "Value": 300},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCOPHONE1"},
+                {"Name": "PhoneNumber", "Value": 254711111111},
+            ],
+            "Callback phone number is missing or does not match the requested payer",
+        ),
+    ],
+)
+def test_sacco_stk_callback_quarantines_tender_and_payer_mismatches(metadata, expected_message):
+    from app.api.mpesa import _stk_callback
+
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": metadata},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert expected_message in intent.result_description
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 0
+    db.close()
+
+
+def test_sacco_stk_callback_quarantines_receipt_already_used_by_another_intent():
+    from app.api.mpesa import _stk_callback
+
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    other = MpesaPaymentIntent(
+        id=305, organization_id=1, branch_id="branch-1",
+        payment_id=None, healthcare_invoice_id=None,
+        sacco_loan_application_id=None, requested_by=11,
+        phone_number="254712345678", amount=Decimal("300.00"),
+        callback_token_hash=hashlib.sha256(b"other-token").hexdigest(),
+        status="success", mpesa_receipt_number="SACCO300ABC",
+    )
+    # The existing receipt may belong to a different payment source. It must
+    # never be applied again to this SACCO repayment.
+    db.add(other)
+    db.commit()
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO300ABC"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert "already been applied to another payment" in intent.result_description
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 0
     db.close()
