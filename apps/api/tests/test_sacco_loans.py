@@ -1157,6 +1157,15 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert "FORCE ROW LEVEL SECURITY" in mapping_migration
     gl_link_migration = (root / "migrations" / "versions" / "0078_sacco_repayment_general_ledger_link.py").read_text(encoding="utf-8")
     assert 'revision = "0078_sacco_repayment_general_ledger_link"' in gl_link_migration
+    mpesa_posting_migration = (root / "migrations" / "versions" / "0080_mpesa_accounting_posting.py").read_text(encoding="utf-8")
+    assert 'revision = "0080_mpesa_accounting_posting"' in mpesa_posting_migration
+    healthcare_mpesa_migration = (root / "migrations" / "versions" / "0081_healthcare_mpesa_invoice_intents.py").read_text(encoding="utf-8")
+    assert 'revision = "0081_healthcare_mpesa_invoice_intents"' in healthcare_mpesa_migration
+    assert 'down_revision = "0080_mpesa_accounting_posting"' in healthcare_mpesa_migration
+    sacco_mpesa_migration = (root / "migrations" / "versions" / "0082_sacco_mpesa_loan_intents.py").read_text(encoding="utf-8")
+    assert 'revision = "0082_sacco_mpesa_loan_intents"' in sacco_mpesa_migration
+    assert 'down_revision = "0081_healthcare_mpesa_invoice_intents"' in sacco_mpesa_migration
+    assert "uq_mpesa_sacco_active_intent" in sacco_mpesa_migration
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
