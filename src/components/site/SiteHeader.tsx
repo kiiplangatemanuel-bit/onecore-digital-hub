@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LogOut, Menu, Settings, LayoutDashboard, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { api, apiRequest, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
