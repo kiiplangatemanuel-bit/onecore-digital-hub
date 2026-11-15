@@ -33,7 +33,6 @@ Verified in CI on `8d54b327191260348ef1ca4352201143b342acce`: all Alembic migrat
 
 - Customer UAT for hospital invoice, payment, insurer settlement, pharmacy dispense and laboratory billing.
 - Production-like integration verification with a least-privilege runtime role.
-- Customer UAT for hospital invoice, payment, insurer settlement, pharmacy dispense and laboratory billing.
 - Independent review of chart-of-account mapping by each customer; account IDs are never guessed or auto-created.
 - Production-like integration verification and operational monitoring evidence for the target environment.
 - External insurer, payment and analyzer provider integrations remain subject to real credentials, contracts and provider-side test evidence.
