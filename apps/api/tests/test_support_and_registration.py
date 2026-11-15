@@ -13,11 +13,11 @@ from app.core.models import (
     SupportTicket, User,
 )
 from app.core.schemas import (
-    EmailVerificationIn, OrganizationRegistrationIn, SupportMessageIn,
+    ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, SupportMessageIn,
     SupportTicketCreateIn,
 )
 from app.api.support import _create_ticket, _guest_ticket
-from app.api.auth_workflows import register_organization, verify_email
+from app.api.auth_workflows import register_applicant, register_organization, verify_email
 
 
 def test_support_tables_and_indexes_are_registered():
@@ -148,3 +148,46 @@ def test_registration_route_keeps_json_request_body_contract():
     assert "requestBody" in operation
     schema = operation["requestBody"]["content"]["application/json"]["schema"]
     assert schema["$ref"].endswith("/OrganizationRegistrationIn")
+
+
+def test_applicant_registration_creates_standalone_account_and_verification(monkeypatch):
+    import app.api.auth_workflows as workflows
+    monkeypatch.setattr(workflows.settings, "identity_email_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(workflows.settings, "integration_email_enabled", True)
+    monkeypatch.setattr(workflows.settings, "email_host", "smtp.example.test")
+    monkeypatch.setattr(workflows.settings, "email_from", "no-reply@example.test")
+    monkeypatch.setattr(workflows.settings, "public_site_url", "https://onecore.example.test")
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__,
+    ])
+    with Session(engine) as db:
+        payload = ApplicantRegistrationIn(
+            full_name="Job Applicant", email="candidate@example.com",
+            password="long-secure-password",
+        )
+        result = register_applicant(payload, db)
+        user = db.query(User).filter_by(email="candidate@example.com").one()
+        assert result["status"] == "verification_required"
+        assert user.is_active is False
+        assert user.platform_role == "customer"
+        assert db.query(Membership).filter_by(user_id=user.id).count() == 0
+        delivery = db.query(IdentityEmailDelivery).filter_by(
+            user_id=user.id, purpose="email_verification"
+        ).one()
+        encrypted_payload = decrypt_identity_email_payload(delivery)
+        verify_url = next(line for line in encrypted_payload["body"].splitlines() if "/verify-email?token=" in line)
+        token = unquote(verify_url.split("token=", 1)[1])
+        assert verify_email(EmailVerificationIn(token=token), db)["status"] == "verified"
+        db.refresh(user)
+        assert user.is_active is True
+    engine.dispose()
+
+
+def test_applicant_registration_route_is_public_and_registered():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/auth/register-applicant" in paths
+    operation = app.openapi()["paths"]["/api/v1/auth/register-applicant"]["post"]
+    assert "requestBody" in operation
+    assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/ApplicantRegistrationIn")
