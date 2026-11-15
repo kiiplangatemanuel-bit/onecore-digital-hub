@@ -690,6 +690,7 @@ def _disbursement_out(row: SaccoLoanDisbursement) -> dict:
         "request_note": row.request_note, "requested_by": row.requested_by,
         "reviewed_by": row.reviewed_by, "reviewed_at": row.reviewed_at,
         "review_note": row.review_note, "created_at": row.created_at,
+        "general_ledger_journal_id": row.general_ledger_journal_id,
     }
 
 
@@ -814,6 +815,9 @@ def verify_loan_disbursement(
         # Flush evidence first: the PostgreSQL application trigger requires a
         # visible verified disbursement before allowing the loan to become active.
         db.flush()
+        _post_sacco_disbursement_to_general_ledger(
+            db, membership, user, application, row,
+        )
         application.status = "active"
         db.query(SaccoLoanInstallment).filter(
             SaccoLoanInstallment.organization_id == membership.organization_id,
@@ -934,6 +938,103 @@ def _repayment_journal_out(row: SaccoLoanRepaymentJournalLine) -> dict:
         "debit": format(row.debit, ".2f"), "credit": format(row.credit, ".2f"),
         "currency": row.currency, "branch_id": row.branch_id,
     }
+
+
+def _post_sacco_disbursement_to_general_ledger(
+    db: Session, membership: Membership, user: User,
+    application: SaccoLoanApplication, disbursement: SaccoLoanDisbursement,
+) -> AccountingJournal:
+    """Recognize the loan principal receivable and cash outflow exactly once."""
+    if disbursement.general_ledger_journal_id:
+        journal = db.query(AccountingJournal).filter_by(
+            id=disbursement.general_ledger_journal_id,
+            organization_id=membership.organization_id,
+        ).first()
+        if journal:
+            return journal
+        raise HTTPException(409, "SACCO disbursement has a broken general-ledger journal link")
+
+    if disbursement.amount != application.principal:
+        raise HTTPException(409, "Verified disbursement does not equal the approved loan principal")
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not mapping:
+        raise HTTPException(409, "Configure SACCO cash and principal ledger accounts before verifying disbursements")
+    if mapping.currency != disbursement.currency:
+        raise HTTPException(409, "SACCO disbursement currency does not match its configured general-ledger mapping")
+
+    account_ids = [
+        mapping.cash_clearing_account_id,
+        mapping.loan_principal_receivable_account_id,
+        mapping.loan_interest_income_account_id,
+    ]
+    if len(set(account_ids)) != 3:
+        raise HTTPException(409, "SACCO ledger mapping must use three distinct accounts")
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_(account_ids),
+        AccountingAccount.is_active.is_(True),
+    ).all()
+    by_id = {account.id: account for account in accounts}
+    if len(by_id) != 3:
+        raise HTTPException(409, "A configured SACCO ledger account is missing, inactive or outside this organization")
+    expected = {
+        mapping.cash_clearing_account_id: "asset",
+        mapping.loan_principal_receivable_account_id: "asset",
+        mapping.loan_interest_income_account_id: "income",
+    }
+    if any(by_id[key].account_type != value for key, value in expected.items()):
+        raise HTTPException(409, "Configured SACCO ledger account types have changed; review the mapping")
+
+    period_start = datetime.combine(disbursement.value_date, datetime.min.time(), tzinfo=timezone.utc)
+    period_end = datetime.combine(disbursement.value_date, datetime.max.time(), tzinfo=timezone.utc)
+    closed_period = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == membership.organization_id,
+        AccountingFiscalPeriod.status == "closed",
+        AccountingFiscalPeriod.start_date <= period_end,
+        AccountingFiscalPeriod.end_date >= period_start,
+    ).first()
+    if closed_period:
+        raise HTTPException(409, "The SACCO disbursement date falls inside a closed accounting period")
+
+    journal = AccountingJournal(
+        organization_id=membership.organization_id,
+        branch_id=application.branch_id,
+        journal_number="JRN-" + __import__("uuid").uuid4().hex[:16].upper(),
+        reference=f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}",
+        memo=f"SACCO loan principal disbursement {disbursement.external_reference}",
+        status="posted",
+        entry_date=period_start,
+        created_by=user.id,
+        posted_by=user.id,
+        posted_at=datetime.now(timezone.utc),
+    )
+    db.add(journal)
+    db.flush()
+    db.add_all([
+        AccountingJournalLine(
+            organization_id=membership.organization_id,
+            journal_id=journal.id,
+            account_id=mapping.loan_principal_receivable_account_id,
+            branch_id=application.branch_id,
+            description="SACCO loan principal disbursed",
+            debit=disbursement.amount,
+            credit=Decimal("0.00"),
+        ),
+        AccountingJournalLine(
+            organization_id=membership.organization_id,
+            journal_id=journal.id,
+            account_id=mapping.cash_clearing_account_id,
+            branch_id=application.branch_id,
+            description="SACCO cash clearing paid out",
+            debit=Decimal("0.00"),
+            credit=disbursement.amount,
+        ),
+    ])
+    db.flush()
+    disbursement.general_ledger_journal_id = journal.id
+    return journal
 
 
 def _post_sacco_repayment_to_general_ledger(
