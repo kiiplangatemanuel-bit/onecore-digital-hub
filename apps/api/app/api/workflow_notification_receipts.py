@@ -154,8 +154,10 @@ async def _receive_provider_receipt(request: Request, callback_token: str | None
             raise HTTPException(400, "Invalid Twilio receipt body")
         auth_token = settings.sms_api_key.split(":", 1)[1] if ":" in settings.sms_api_key else ""
         signature = request.headers.get("X-Twilio-Signature", "")
-        signed_url = str(request.url)
-        expected = _twilio_signature(signed_url, raw, auth_token) if auth_token else ""
+        signed_url = (
+            settings.workflow_notification_callback_base_url.rstrip("/") + "/" + callback_token
+        ) if settings.workflow_notification_callback_base_url.strip() else ""
+        expected = _twilio_signature(signed_url, raw, auth_token) if auth_token and signed_url else ""
         if not auth_token or not signature or not hmac.compare_digest(signature, expected):
             raise HTTPException(403, "Twilio receipt signature verification failed")
         payload = {
