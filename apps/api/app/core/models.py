@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, JSON, Text, Index, Numeric, Integer, BigInteger, text
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, JSON, Text, Index, Numeric, Integer, BigInteger, CheckConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -1239,6 +1239,8 @@ class MpesaPaymentIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
+        CheckConstraint("(payment_id IS NOT NULL) <> (healthcare_invoice_id IS NOT NULL)",
+                        name="ck_mpesa_payment_intent_one_source"),
         Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
         Index("uq_mpesa_payment_receipt_nonempty", "mpesa_receipt_number", unique=True,
               postgresql_where=text("mpesa_receipt_number <> ''"),
