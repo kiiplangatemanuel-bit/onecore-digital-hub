@@ -276,14 +276,6 @@ def initiate_hotel_folio_stk_push(folio_id: int, payload: HotelFolioSTKPushIn,
     amount = _money(payload.amount)
     if amount != amount.quantize(Decimal("1")) or amount > _money(data.get("balance_due", "0")):
         raise HTTPException(422, "Amount must be whole KES and cannot exceed the outstanding folio balance")
-    active_intents = db.query(HotelMpesaPaymentIntent).filter(
-        HotelMpesaPaymentIntent.organization_id == membership.organization_id,
-        HotelMpesaPaymentIntent.folio_id == folio.id,
-        HotelMpesaPaymentIntent.status.in_(("initiating", "pending", "unknown")),
-    ).with_for_update().all()
-    reserved_amount = sum((Decimal(str(item.amount)) for item in active_intents), Decimal("0.00"))
-    if reserved_amount + amount > _money(data.get("balance_due", "0")):
-        raise HTTPException(409, "Other pending M-Pesa requests already reserve part of this folio balance")
     accounts = _accounting_get_accounts(db, membership.organization_id,
                                         [payload.payment_account_id, payload.receivable_account_id])
     if any(accounts[x].account_type != "asset" for x in (payload.payment_account_id, payload.receivable_account_id)):
@@ -297,6 +289,14 @@ def initiate_hotel_folio_stk_push(folio_id: int, payload: HotelFolioSTKPushIn,
         if old.status in {"initiating", "pending", "success", "unknown"}:
             return {"intent_id": old.id, "status": old.status, "checkout_request_id": old.checkout_request_id}
         raise HTTPException(409, "Previous request is terminal; reconcile it before creating another")
+    active_intents = db.query(HotelMpesaPaymentIntent).filter(
+        HotelMpesaPaymentIntent.organization_id == membership.organization_id,
+        HotelMpesaPaymentIntent.folio_id == folio.id,
+        HotelMpesaPaymentIntent.status.in_(("initiating", "pending", "unknown")),
+    ).with_for_update().all()
+    reserved_amount = sum((Decimal(str(item.amount)) for item in active_intents), Decimal("0.00"))
+    if reserved_amount + amount > _money(data.get("balance_due", "0")):
+        raise HTTPException(409, "Other pending M-Pesa requests already reserve part of this folio balance")
     try:
         phone = normalize_phone(payload.phone_number)
     except ValueError as exc:
