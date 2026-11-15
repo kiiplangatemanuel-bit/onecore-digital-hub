@@ -7,7 +7,7 @@ No payment is settled from the initiation response.
 import base64
 import hashlib
 import secrets
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from urllib.parse import urljoin, urlparse
 
