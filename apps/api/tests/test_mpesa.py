@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from app.api.mpesa import normalize_phone, stk_password
 from app.core.database import Base
-from app.core.models import (AuditEvent, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
+from app.core.models import (AuditEvent, Organization, User, Record, HotelMpesaPaymentIntent, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
 from app.core.schemas import POSPaymentIn, POSRefundIn
 from app.main import app
 
@@ -35,10 +35,13 @@ def test_stk_password_uses_shortcode_passkey_and_timestamp():
 
 def test_mpesa_intent_models_and_api_routes_are_registered():
     assert MpesaPaymentIntent.__tablename__ == "mpesa_payment_intents"
+    assert HotelMpesaPaymentIntent.__tablename__ == "hotel_mpesa_payment_intents"
     assert MpesaRefundIntent.__tablename__ == "mpesa_refund_intents"
     paths = set(app.openapi()["paths"])
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/payments/{payment_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/callbacks/stk/{token}" in paths
+    assert "/api/v1/integrations/mpesa/hotel/folios/{folio_id}/stk-push" in paths
+    assert "/api/v1/integrations/mpesa/callbacks/hotel-stk/{token}" in paths
     assert "/api/v1/integrations/mpesa/pos/returns/{return_id}/refunds/{refund_id}/b2c" in paths
     assert "/api/v1/integrations/mpesa/callbacks/b2c/result/{token}" in paths
     assert "/api/v1/integrations/mpesa/callbacks/b2c/timeout/{token}" in paths
@@ -447,3 +450,57 @@ def test_b2c_callback_can_complete_before_initiation_response_is_saved(monkeypat
     assert intent.status == "success"
     assert intent.conversation_id == "AG_EARLY"
     db.close()
+
+
+
+def test_hotel_stk_callback_posts_folio_payment_once_and_is_replay_safe(monkeypatch):
+    from app.api import hotel_accounting
+    from app.api.mpesa import _hotel_stk_callback
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    org = Organization(name="Hotel M-Pesa", slug="hotel-mpesa", currency="KES")
+    user = User(email="hotel-mpesa@example.test", full_name="Hotel Operator", password_hash="x")
+    db.add_all([org, user])
+    db.flush()
+    folio = Record(
+        organization_id=org.id, module_key="industry_operations",
+        record_type="hotel.folios",
+        data={"status": "open", "balance_due": "500.00", "deposit_balance": "0.00", "entries": []},
+        branch_id="branch-1", created_by=user.id,
+    )
+    db.add(folio)
+    db.flush()
+    token = "hotel-stk-callback-token"
+    intent = HotelMpesaPaymentIntent(
+        organization_id=org.id, branch_id="branch-1", folio_id=folio.id,
+        payment_account_id=10, receivable_account_id=11,
+        phone_number="254712345678", amount=Decimal("250.00"),
+        idempotency_key="hotel-stk-idempotency-01",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        checkout_request_id="hotel_checkout_01", status="pending",
+    )
+    db.add(intent)
+    db.commit()
+    posted = []
+    monkeypatch.setattr(hotel_accounting, "_post_folio_entry",
+                        lambda *args, **kwargs: (posted.append((args, kwargs)) or {"journal_id": 991}))
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "hotel_checkout_01", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 250},
+            {"Name": "MpesaReceiptNumber", "Value": "HOTEL123ABC"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _hotel_stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "success"
+    assert intent.mpesa_receipt_number == "HOTEL123ABC"
+    assert len(posted) == 1
+    assert posted[0][0][4].payment_method == "mpesa"
+    assert posted[0][0][4].provider_reference == "HOTEL123ABC"
+    assert _hotel_stk_callback(db, token, body) is True
+    assert len(posted) == 1
+    db.close()
+    engine.dispose()
