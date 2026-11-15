@@ -95,6 +95,22 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBeNull();
   });
 
+  it("does not redirect an authenticated administrator without a superadmin role", async () => {
+    vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
+      access_token: "verified-admin-access-token",
+      token_type: "bearer",
+    });
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 2,
+      email: "support@example.test",
+      full_name: "Support Operator",
+      platform_role: "support_admin",
+    });
+    await completeMfaLogin(true);
+    await screen.findByText(/does not have access to the Superadmin workspace/i);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("does not send administrator MFA sessions to the customer workspace", async () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
@@ -107,9 +123,8 @@ describe("MFA login navigation", () => {
       platform_role: "platform_admin",
     });
     await completeMfaLogin(true);
-    await screen.findByRole("link", { name: /authorized platform workspace/i });
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
     expect(completeChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
     expect(currentUser).toHaveBeenCalled();
-    expect(navigateMock).not.toHaveBeenCalled();
   });
 });
