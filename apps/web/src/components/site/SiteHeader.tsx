@@ -48,9 +48,9 @@ export function SiteHeader() {
 
   const accountLinks = (
     <>
-      <Link to={dashboardPath as "/app" | "/superadmin"} onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">
+      <a href={dashboardPath} onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">
         <span className="inline-flex items-center gap-2"><LayoutDashboard className="size-4" /> Dashboard</span>
-      </Link>
+      </a>
       <a href="/app/customer-admin" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">
         <span className="inline-flex items-center gap-2"><Settings className="size-4" /> Settings</span>
       </a>
