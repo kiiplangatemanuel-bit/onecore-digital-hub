@@ -1,0 +1,87 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
+import { LoginForm } from "@/routes/login";
+
+const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
+
+vi.mock("@tanstack/react-router", () => ({
+  createFileRoute: () => (options: unknown) => options,
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
+    <a href={to} className={className}>{children}</a>,
+  useNavigate: () => navigateMock,
+}));
+
+function renderLogin(adminMode = false) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <LoginForm adminMode={adminMode} />
+    </QueryClientProvider>,
+  );
+}
+
+async function completeMfaLogin(adminMode = false) {
+  renderLogin(adminMode);
+  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+  await screen.findByText(/Enter the six-digit code/i);
+  fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Verify and continue" }));
+}
+
+describe("MFA login navigation", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
+    navigateMock.mockReset();
+    window.sessionStorage.clear();
+    vi.spyOn(api, "login").mockResolvedValue({
+      mfa_required: true,
+      challenge_token: "test-challenge-token",
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      access_token: "verified-access-token",
+      token_type: "bearer",
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("opens the customer workspace after the API accepts the MFA challenge", async () => {
+    await completeMfaLogin(false);
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.onecore.test/api/v1/auth/mfa/challenge",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
+  });
+
+  it("does not send administrator MFA sessions to the customer workspace", async () => {
+    const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
+      access_token: "verified-admin-access-token",
+      token_type: "bearer",
+    });
+    const currentUser = vi.spyOn(api, "me").mockResolvedValue({
+      id: 1,
+      email: "operator@example.test",
+      full_name: "Platform Operator",
+      platform_role: "platform_admin",
+    });
+
+    await completeMfaLogin(true);
+    await screen.findByRole("link", { name: /authorized platform workspace/i });
+
+    expect(completeChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
+    expect(currentUser).toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
