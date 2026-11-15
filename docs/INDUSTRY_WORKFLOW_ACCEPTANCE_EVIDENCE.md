@@ -27,8 +27,8 @@
 
 ## CI evidence and limits
 
-- At commit `14a50cc91efe8fe75c710fb2b666222e40a57d8f`, GitHub Actions backend CI completed successfully with **598 passed**; frontend CI also completed successfully.
-- Subsequent commits add stricter pharmacy/lab GL reconciliation, concurrent healthcare posting protection, duplicate account-role rejection, and property/hotel/restaurant linked-lifecycle synchronization tests. CI for the current head must pass before those changes are considered verified.
+- At feature-branch commit `12aac785ac063af46e59b8fbf8328f2055434b58`, GitHub Actions backend CI completed successfully with **601 passed, 8 warnings**; frontend CI also completed successfully.
+- On that commit, CI applied all Alembic migration heads to a clean PostgreSQL database, provisioned the restricted NOBYPASSRLS test role, passed backend API/migration/tenant-isolation tests, completed PostgreSQL backup/checksum/isolated-restore rehearsal, started the migrated API and passed the frontend API-client integration check.
 - CI uses isolated test infrastructure. It is not evidence of a production migration, production backup restoration, live external-provider integration, monitoring alert delivery, or customer UAT.
 - No production deployment or production database migration is authorized by this work.
 
