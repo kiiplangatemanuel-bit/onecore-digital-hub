@@ -44,6 +44,14 @@ def login(
     user = db.query(User).filter(User.email == form.username.lower()).first()
     if not user or not verify_password(form.password, user.password_hash) or not user.is_active:
         raise HTTPException(401, "Incorrect email or password")
+    # The OAuth2 scope field carries the requested OneCore login audience.
+    # Older non-browser clients with no scope retain the legacy behavior; the
+    # first-party customer/admin/developer pages always send an explicit audience.
+    audiences = set(getattr(form, "scopes", []) or [])
+    if "customer" in audiences and platform_role_requires_mfa(user.platform_role):
+        raise HTTPException(403, "Platform administrator accounts must use the administrator sign-in page")
+    if "admin" in audiences and not platform_role_requires_mfa(user.platform_role):
+        raise HTTPException(403, "This account is not assigned a platform administrator role")
     # Login has no authenticated-user dependency, so bind the password-verified
     # identity explicitly before any RLS-protected audit write.
     set_verified_user_context(db, user.id)
