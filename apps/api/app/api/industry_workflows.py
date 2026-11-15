@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User, Organization, InventoryProduct, InventoryStockMovement, POSSale, POSPayment, POSAccountingLink
+from app.core.models import AuditEvent, Record, User, Organization, InventoryProduct, InventoryStockMovement, POSSale, POSPayment, POSAccountingLink, AccountingJournal
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -463,11 +463,19 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
             ).all()
             paid_total = sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0"))
             organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
+            try:
+                order_total = Decimal(str(order_data.get("total_amount", "0")))
+            except Exception:
+                raise HTTPException(422, "Restaurant order total_amount is invalid")
+            journal = db.query(AccountingJournal).filter_by(
+                id=accounting_link.journal_id if accounting_link else None,
+                organization_id=membership.organization_id, status="posted",
+            ).first()
             if (not sale or not organization or sale.currency != organization.currency
-                    or not accounting_link or not accounting_link.journal_id or not payments
+                    or not accounting_link or not accounting_link.journal_id or not journal or not payments
                     or any(payment.status == "unsettled" for payment in payments)
                     or paid_total != Decimal(str(sale.total_amount))
-                    or Decimal(str(order_data.get("total_amount", "0"))) != Decimal(str(sale.total_amount))):
+                    or order_total != Decimal(str(sale.total_amount))):
                 raise HTTPException(409, "Restaurant POS tender and general-ledger reconciliation is incomplete")
         elif target in {"in_kitchen", "ready", "served"}:
             expected, next_state = {
