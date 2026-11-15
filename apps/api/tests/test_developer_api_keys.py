@@ -289,3 +289,13 @@ def test_developer_role_cannot_issue_production_api_keys():
             )
         assert denied.value.status_code == 403
     engine.dispose()
+
+
+def test_developer_monitoring_and_documentation_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/developer/overview" in paths
+    assert "get" in paths["/api/v1/developer/overview"]
+    assert "/api/v1/developer/documentation" in paths
+    assert "get" in paths["/api/v1/developer/documentation"]
