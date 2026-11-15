@@ -27,8 +27,8 @@ Implementation evidence is not customer acceptance. These categories remain **In
 
 ## CI evidence and limitations
 
-- At commit `14a50cc91efe8fe75c710fb2b666222e40a57d8f`, backend CI passed **598 tests** and frontend CI passed. This predates the latest reconciliation and linked-lifecycle regression additions.
-- The current feature-branch head's backend/frontend CI must pass before those latest changes are considered verified.
+- At feature-branch commit `12aac785ac063af46e59b8fbf8328f2055434b58`, GitHub Actions backend CI passed **601 tests, 8 warnings** and frontend CI passed.
+- On that commit, CI applied all Alembic migration heads to a clean PostgreSQL database, provisioned the restricted NOBYPASSRLS test role, passed backend API/migration/tenant-isolation tests, completed PostgreSQL backup/checksum/isolated-restore rehearsal, started the migrated API and passed the frontend API-client integration check.
 - CI is isolated evidence only; it does not prove production migration, production backup restoration, live provider integration, monitoring alert delivery or customer UAT.
 - No production deployment or production database migration is authorized by this implementation work.
 
