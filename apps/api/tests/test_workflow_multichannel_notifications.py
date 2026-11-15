@@ -283,6 +283,9 @@ def test_workflow_notification_worker_retries_transient_provider_failure(tmp_pat
         db.commit()
 
     monkeypatch.setattr(worker, "_worker_engine", lambda: engine)
+    monkeypatch.setattr(worker, "decrypt_workflow_channel_payload", lambda _ciphertext: {
+        "to": "+254712345678", "body": "Approval", "callback_token": "token", "callback_url": "https://api.test/token",
+    })
     def fail_send(_row, _payload):
         raise worker.ProviderDeliveryError("provider timeout", retryable=True)
     monkeypatch.setattr(worker, "_send", fail_send)
@@ -313,6 +316,9 @@ def test_workflow_notification_worker_marks_nonretryable_provider_failure_failed
         db.commit()
 
     monkeypatch.setattr(worker, "_worker_engine", lambda: engine)
+    monkeypatch.setattr(worker, "decrypt_workflow_channel_payload", lambda _ciphertext: {
+        "to": "+254712345678", "body": "Approval", "callback_token": "token", "callback_url": "https://api.test/token",
+    })
     monkeypatch.setattr(
         worker, "_send",
         lambda _row, _payload: (_ for _ in ()).throw(
