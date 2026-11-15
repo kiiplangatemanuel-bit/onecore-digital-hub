@@ -225,6 +225,13 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
         raise HTTPException(502, intent.result_description)
     intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
     response_checkout_id = str(response["CheckoutRequestID"])
+    response_merchant_id = str(response.get("MerchantRequestID") or "")
+    if (intent.merchant_request_id and response_merchant_id
+            and intent.merchant_request_id != response_merchant_id):
+        intent.status = "exception"
+        intent.result_description = "Daraja initiation response does not match callback-bound merchant request"
+        db.commit()
+        raise HTTPException(502, intent.result_description)
     if intent.status == "success" and intent.checkout_request_id:
         return {"intent_id": intent.id, "status": "success",
                 "checkout_request_id": intent.checkout_request_id,
@@ -342,7 +349,8 @@ def initiate_healthcare_invoice_stk_push(
         db.commit()
         raise HTTPException(502, intent.result_description)
     intent.checkout_request_id = response_checkout_id[:100]
-    intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
+    if response_merchant_id:
+        intent.merchant_request_id = response_merchant_id[:100]
     if intent.status == "initiating":
         intent.status = "pending"
     _audit(db, membership.organization_id, user.id, "mpesa.healthcare.stk.initiated",
@@ -365,13 +373,18 @@ def _stk_callback(db: Session, token: str, body: dict):
     set_verified_branch_scope(db, intent.branch_id)
     callback = (body.get("Body") or {}).get("stkCallback") or {}
     checkout_id = str(callback.get("CheckoutRequestID") or "")
+    callback_merchant_id = str(callback.get("MerchantRequestID") or "")
     if not checkout_id:
+        return False
+    if (intent.merchant_request_id and callback_merchant_id
+            and callback_merchant_id != intent.merchant_request_id):
         return False
     if not intent.checkout_request_id and intent.status in {"initiating", "unknown"}:
         # The callback URL token securely binds the first callback if the STK
         # initiation response was lost after Safaricom accepted the request.
         intent.checkout_request_id = checkout_id[:100]
-        intent.merchant_request_id = str(callback.get("MerchantRequestID") or "")[:100]
+        if callback_merchant_id:
+            intent.merchant_request_id = callback_merchant_id[:100]
     elif checkout_id != str(intent.checkout_request_id or ""):
         return False
     if intent.status == "success":
