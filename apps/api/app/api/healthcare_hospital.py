@@ -745,6 +745,8 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     method = payload.get("method")
     if method not in {"cash","card","bank","mpesa","insurance"}:
         raise HTTPException(422,"Unsupported payment method")
+    if method == "mpesa":
+        raise HTTPException(409, "M-Pesa invoice payments require a provider-confirmed settlement workflow; a manually entered receipt reference cannot confirm funds received")
     payment = _create(db,m,u,"invoice_payment",{"invoice_id":invoice.id,"reference":reference,
         "method":method,"paid_at":NOW().isoformat(),"recorded_by":u.id},patient.branch_id,patient.id,
         parent_id=invoice.id,status="posted",external_key=reference,amount=amount,currency=invoice.currency,
