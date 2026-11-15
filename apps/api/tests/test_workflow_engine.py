@@ -192,3 +192,18 @@ def test_all_approval_policy_completes_final_step_at_threshold():
     assert _apply_step_decision(data, 0, 1, "approve", "", now) is False
     assert _apply_step_decision(data, 0, 2, "approve", "", now) is True
     assert data["status"] == "approved" and data["completed_at"] == now.isoformat()
+
+
+def test_parallel_step_rejection_terminates_without_waiting_for_quorum():
+    from app.api.workflow_engine import _apply_step_decision
+    now = datetime.now(timezone.utc)
+    data = {
+        "status": "pending", "current_step": 0,
+        "steps": [{"name": "Risk review", "approval_mode": "quorum",
+                   "required_approvals": 2, "assignee_user_ids": [1, 2, 3]}],
+        "step_approvals": {"0": [1]}, "history": [],
+    }
+    assert _apply_step_decision(data, 0, 2, "reject", "Material risk", now) is True
+    assert data["status"] == "rejected"
+    assert data["completed_at"] == now.isoformat()
+    assert len(data["history"]) == 1
