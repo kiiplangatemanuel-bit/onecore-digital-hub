@@ -403,12 +403,22 @@ def transfer_patient(admission_id: int, payload: dict, m=Depends(active_membersh
     _need(db, m, u, "inpatient.clinical.manage", patient.branch_id)
     if admission.status != "admitted":
         raise HTTPException(409, "Only admitted patients can be transferred")
-    target = _resource(db, m, int(payload.get("target_bed_id", 0)), "bed", lock=True)
+    target_id = int(payload.get("target_bed_id", 0))
+    data = _payload(admission); old_id = int(data["bed_id"])
+    if old_id == target_id: raise HTTPException(422, "Target bed is already assigned")
+    # Lock both beds in a stable ID order. Opposing transfers must not acquire
+    # the same pair in opposite order, which can deadlock under PostgreSQL.
+    locked_beds = db.query(HealthcareResource).filter(
+        HealthcareResource.organization_id == m.organization_id,
+        HealthcareResource.resource_type == "bed",
+        HealthcareResource.id.in_([old_id, target_id]),
+    ).order_by(HealthcareResource.id.asc()).with_for_update().all()
+    beds_by_id = {bed.id: bed for bed in locked_beds}
+    if len(beds_by_id) != 2 or any(not can_access_branch(m, bed.branch_id) for bed in locked_beds):
+        raise HTTPException(404, "Admission bed or target bed not found")
+    old, target = beds_by_id[old_id], beds_by_id[target_id]
     if target.branch_id != patient.branch_id or target.status != "available":
         raise HTTPException(409, "Target bed is not available in the patient's branch")
-    data = _payload(admission); old_id = int(data["bed_id"])
-    if old_id == target.id: raise HTTPException(422, "Target bed is already assigned")
-    old = _resource(db, m, old_id, "bed", lock=True)
     if old.status != "occupied": raise HTTPException(409, "Current bed occupancy is inconsistent")
     old.status = "available"; old.updated_by = u.id; old.updated_at = NOW()
     target.status = "occupied"; target.updated_by = u.id; target.updated_at = NOW()
