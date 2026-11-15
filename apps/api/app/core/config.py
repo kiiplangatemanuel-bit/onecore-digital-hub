@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     force_https: bool = False
     login_rate_limit_attempts: int = Field(default=5, ge=1, le=30)
     login_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
+    redis_url: str = ""  # Optional shared rate-limit store; ingress/WAF remains required in production.
     database_url: str = "sqlite:///./onecore.db"
     alembic_database_url: str = ""
     webhook_worker_database_url: str = ""
@@ -173,8 +174,11 @@ class Settings(BaseSettings):
                 # Render staging/production may use an isolated Render-managed
                 # PostgreSQL instance. Keep Supabase host validation everywhere
                 # else; never silently accept arbitrary external DB hosts.
-                if not is_supabase_host and not (render_hosted and host):
-                    raise ValueError(f"{setting_name} host must belong to Supabase or the configured Render PostgreSQL instance")
+                is_render_postgres_host = host.endswith(".render.com") or host.endswith(".internal")
+                if not is_supabase_host and not (render_hosted and is_render_postgres_host):
+                    raise ValueError(
+                        f"{setting_name} host must belong to Supabase or a Render-managed PostgreSQL hostname"
+                    )
                 if host.endswith(".pooler.supabase.com"):
                     username = (database.username or "").strip()
                     if "." not in username or not username.rsplit(".", 1)[-1]:

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { LoginForm } from "@/routes/login";
 
 const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
@@ -65,6 +65,55 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
+  it("submits a one-time MFA challenge only once while verification is pending", async () => {
+    let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
+    const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
+      () => new Promise((resolve) => { resolveChallenge = resolve; }),
+    );
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 1, email: "root@example.test", full_name: "Root Admin", platform_role: "root_superadmin",
+    });
+    renderLogin(true);
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "root@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await screen.findByText(/Enter the six-digit code/i);
+    fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
+    const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
+    if (!verifyForm) throw new Error("MFA verification form was not rendered");
+    fireEvent.submit(verifyForm);
+    fireEvent.submit(verifyForm);
+    expect(completeChallenge).toHaveBeenCalledTimes(1);
+    resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+  });
+
+  it("discards an already-consumed challenge and returns to password sign-in", async () => {
+    vi.spyOn(api, "completeMfaChallenge").mockRejectedValue(
+      new ApiError("MFA challenge has already been used. Sign in again to request a new challenge.", 401),
+    );
+    await completeMfaLogin(true);
+    await screen.findByLabelText("Work email");
+    expect(screen.queryByLabelText("Authenticator or recovery code")).not.toBeInTheDocument();
+    expect(window.sessionStorage.getItem("onecore_access_token")).toBeNull();
+  });
+
+  it("does not redirect an authenticated administrator without a superadmin role", async () => {
+    vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
+      access_token: "verified-admin-access-token",
+      token_type: "bearer",
+    });
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 2,
+      email: "support@example.test",
+      full_name: "Support Operator",
+      platform_role: "support_admin",
+    });
+    await completeMfaLogin(true);
+    await screen.findByText(/does not have access to the Superadmin workspace/i);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("does not send administrator MFA sessions to the customer workspace", async () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
@@ -77,9 +126,8 @@ describe("MFA login navigation", () => {
       platform_role: "platform_admin",
     });
     await completeMfaLogin(true);
-    await screen.findByRole("link", { name: /authorized platform workspace/i });
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
     expect(completeChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
     expect(currentUser).toHaveBeenCalled();
-    expect(navigateMock).not.toHaveBeenCalled();
   });
 });

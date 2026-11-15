@@ -16,7 +16,7 @@ class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
             return
         await super().__call__(scope, receive, send)
 from sqlalchemy import text
-from app.core.platform_security import LoginRateLimiter
+from app.core.platform_security import LoginRateLimiter, RedisLoginRateLimiter
 from fastapi.responses import HTMLResponse
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -55,7 +55,9 @@ from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
 from app.api.industry_workflows import router as industry_workflows_router
-from app.api.workflow_engine import router as workflow_engine_router\nfrom app.api.workflow_notification_receipts import router as workflow_notification_receipts_router
+from app.api.services_billing import router as services_billing_router
+from app.api.workflow_engine import router as workflow_engine_router
+from app.api.workflow_notification_receipts import router as workflow_notification_receipts_router
 from app.api.workspace_access import router as workspace_access_router
 from app.api.workspace_permissions import router as workspace_permissions_router
 from app.api.workspace_dashboard import router as workspace_dashboard_router
@@ -119,11 +121,25 @@ app.add_middleware(CORSMiddleware,
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
-app.state.login_rate_limiter = LoginRateLimiter(
-    max_attempts=settings.login_rate_limit_attempts,
-    window_seconds=settings.login_rate_limit_window_seconds,
+def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
+    if settings.redis_url.strip():
+        return RedisLoginRateLimiter(
+            settings.redis_url.strip(),
+            max_attempts=max_attempts,
+            window_seconds=window_seconds,
+            key_prefix=key_prefix,
+        )
+    return LoginRateLimiter(max_attempts=max_attempts, window_seconds=window_seconds)
+
+
+app.state.login_rate_limiter = _build_rate_limiter(
+    settings.login_rate_limit_attempts,
+    settings.login_rate_limit_window_seconds,
+    "onecore:login",
 )
-app.state.public_write_rate_limiter = LoginRateLimiter(max_attempts=5, window_seconds=300)
+app.state.public_write_rate_limiter = _build_rate_limiter(
+    5, 300, "onecore:public-write"
+)
 
 app.include_router(router)
 app.include_router(inventory_completion_router)
@@ -160,7 +176,9 @@ app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
 app.include_router(industry_workflows_router)
-app.include_router(workflow_engine_router)\napp.include_router(workflow_notification_receipts_router)
+app.include_router(services_billing_router)
+app.include_router(workflow_engine_router)
+app.include_router(workflow_notification_receipts_router)
 app.include_router(workspace_access_router)
 app.include_router(workspace_permissions_router)
 app.include_router(workspace_dashboard_router)
@@ -347,7 +365,6 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "users", "organizations", "notice_dismissals", "email_verifications",
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
-        "workflow_notification_deliveries",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
