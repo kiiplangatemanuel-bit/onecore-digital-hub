@@ -34,6 +34,7 @@ class FolioEntryIn(BaseModel):
     receivable_account_id: int | None = Field(default=None, gt=0)
     revenue_account_id: int | None = Field(default=None, gt=0)
     cash_account_id: int | None = Field(default=None, gt=0)
+    payment_account_id: int | None = Field(default=None, gt=0)
     guest_deposit_liability_account_id: int | None = Field(default=None, gt=0)
     payment_method: str = Field(default="cash", pattern=r"^(cash|card|bank_transfer)$")
     provider_reference: str = Field(default="", max_length=120)
@@ -63,7 +64,9 @@ def _post_folio_entry(db, membership, user, folio, payload):
     if prior:
         comparable = (prior.get("entry_type") == payload.entry_type
                       and _money(prior.get("amount")) == _money(payload.amount)
-                      and prior.get("description") == payload.description.strip())
+                      and prior.get("description") == payload.description.strip()
+                      and prior.get("payment_method", "cash") == payload.payment_method
+                      and prior.get("provider_reference", "") == payload.provider_reference.strip())
         if not comparable:
             raise HTTPException(409, "Folio idempotency key was already used for a different entry")
         return {"status": "already_applied", **prior}
@@ -169,6 +172,8 @@ def _post_folio_entry(db, membership, user, folio, payload):
         "idempotency_key": payload.idempotency_key,
         "journal_id": journal.id,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
+        **({"payment_method": payload.payment_method, "provider_reference": payload.provider_reference.strip()}
+           if payload.entry_type == "payment" else {}),
     }
     entries.append(event)
     data.update(entries=entries, balance_due=str(balance_due), deposit_balance=str(deposit_balance))
