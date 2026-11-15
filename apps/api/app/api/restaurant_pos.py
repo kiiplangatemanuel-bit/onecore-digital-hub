@@ -74,6 +74,13 @@ def link_restaurant_order_pos_checkout(order_id: int, payload: dict = Body(...),
     if existing not in (None, "") and str(existing) != str(sale_id):
         raise HTTPException(409, "A POS sale is already linked to this restaurant order")
     sale, link = _validated_paid_pos_sale(db, membership, order, sale_id)
+    other_orders = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="industry_operations",
+        record_type="restaurant.orders", branch_id=order.branch_id,
+    ).with_for_update().all()
+    if any(other.id != order.id and str((other.data or {}).get("pos_sale_id")) == str(sale.id)
+           for other in other_orders):
+        raise HTTPException(409, "POS sale is already allocated to another restaurant order")
     order.data = {**(order.data or {}), "pos_sale_id": sale.id,
                   "pos_accounting_journal_id": link.journal_id}
     from datetime import datetime, timezone
