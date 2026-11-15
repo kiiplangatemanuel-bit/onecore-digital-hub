@@ -583,6 +583,23 @@ def test_hotel_guest_partial_payment_reduces_folio_and_posts_balanced_journal_on
         replay = _post_folio_entry(db, membership, user, folio, payment)
         assert replay["status"] == "already_applied"
         assert db.query(AccountingJournal).count() == 1
+        missing_card_reference = FolioEntryIn(
+            entry_type="payment", amount=Decimal("100.00"), description="Card payment",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-card-001",
+            payment_account_id=cash.id, receivable_account_id=receivable.id, payment_method="card",
+        )
+        with pytest.raises(HTTPException) as missing_reference:
+            _post_folio_entry(db, membership, user, folio, missing_card_reference)
+        assert missing_reference.value.status_code == 422
+        duplicate_reference = FolioEntryIn(
+            entry_type="payment", amount=Decimal("100.00"), description="Duplicate bank reference",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-bank-001",
+            payment_account_id=cash.id, receivable_account_id=receivable.id,
+            payment_method="bank_transfer", provider_reference="FRONTDESK-001",
+        )
+        with pytest.raises(HTTPException) as reused_reference:
+            _post_folio_entry(db, membership, user, folio, duplicate_reference)
+        assert reused_reference.value.status_code == 409
         excessive = FolioEntryIn(
             entry_type="payment", amount=Decimal("7000.00"), description="Overpayment attempt",
             effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-002",
