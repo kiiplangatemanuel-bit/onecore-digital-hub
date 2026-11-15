@@ -55,16 +55,23 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(422, f"Step {index + 1} requires a user or role assignee")
         if len(users) != len(set(users)):
             raise HTTPException(422, f"Step {index + 1} contains duplicate assignees")
-        approval_mode = str(step.get("approval_mode", "all")).strip().lower()
+        approval_mode = str(step.get("approval_mode", "any")).strip().lower()
         if approval_mode not in {"all", "any", "quorum"}:
             raise HTTPException(422, f"Step {index + 1} approval_mode must be all, any or quorum")
-        quorum = step.get("quorum", 1)
-        if type(quorum) is not int or quorum < 1:
-            raise HTTPException(422, f"Step {index + 1} quorum must be a positive integer")
-        if approval_mode != "quorum" and "quorum" in step:
-            raise HTTPException(422, f"Step {index + 1} may set quorum only when approval_mode is quorum")
-        if approval_mode == "quorum" and users and quorum > len(users) and not role:
-            raise HTTPException(422, f"Step {index + 1} quorum cannot exceed the number of assignees")
+        supplied_quorum = step.get("quorum", step.get("required_approvals"))
+        if approval_mode == "any":
+            required_approvals = 1
+        elif approval_mode == "all":
+            if role or len(users) < 2:
+                raise HTTPException(422, f"Step {index + 1} all-approval mode requires at least two explicit user assignees and no role assignee")
+            required_approvals = len(users)
+        else:
+            if role or len(users) < 2:
+                raise HTTPException(422, f"Step {index + 1} quorum mode requires at least two explicit user assignees and no role assignee")
+            if type(supplied_quorum) is not int or not 2 <= supplied_quorum <= len(users):
+                raise HTTPException(422, f"Step {index + 1} quorum must be between 2 and the number of assignees")
+            required_approvals = supplied_quorum
+        quorum = required_approvals
         sla_hours = step.get("sla_hours", 72)
         if not isinstance(sla_hours, int) or not 1 <= sla_hours <= 8760:
             raise HTTPException(422, f"Step {index + 1} sla_hours must be between 1 and 8760")
@@ -74,7 +81,8 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         normalized.append({
             "key": step_key, "name": step_name, "assignee_user_ids": users,
             "assignee_role": role or None, "escalation_role": escalation_role,
-            "sla_hours": sla_hours, "approval_mode": approval_mode, "quorum": quorum,
+            "sla_hours": sla_hours, "approval_mode": approval_mode,
+            "quorum": quorum, "required_approvals": required_approvals,
         })
     modules = payload.get("module_keys", [])
     if not isinstance(modules, list) or any(not isinstance(x, str) or not x.strip() for x in modules):
@@ -85,6 +93,54 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         "maker_checker": bool(payload.get("maker_checker", True)),
         "steps": normalized, "version": 1, "versions": [], "status": "active",
     }
+
+
+def _apply_step_decision(data: dict[str, Any], step_index: int, user_id: int,
+                         decision: str, comment: str, now: datetime) -> bool:
+    """Record one approval and return whether the workflow advanced or terminated."""
+    steps = data.get("steps") or []
+    if not isinstance(step_index, int) or not 0 <= step_index < len(steps):
+        raise HTTPException(409, "Workflow has no active approval step")
+    step = steps[step_index]
+    history = data.setdefault("history", [])
+    entry = {"step": step_index, "step_name": step["name"], "decision": decision,
+             "actor_user_id": user_id, "comment": comment, "at": now.isoformat()}
+    if decision == "reject":
+        history.append(entry)
+        data["status"] = "rejected"
+        data["completed_at"] = now.isoformat()
+        return True
+    mode = step.get("approval_mode", "any")
+    if mode == "any":
+        history.append(entry)
+    else:
+        approval_map = data.setdefault("step_approvals", {})
+        approvals = list(approval_map.get(str(step_index), []))
+        if user_id in approvals:
+            raise HTTPException(409, "You have already approved this step")
+        approvals.append(user_id)
+        approval_map[str(step_index)] = approvals
+        threshold = int(step.get("required_approvals") or len(step.get("assignee_user_ids") or []))
+        entry["approval_count"] = len(approvals)
+        entry["required_approvals"] = threshold
+        history.append(entry)
+        if len(approvals) < threshold:
+            return False
+    if step_index + 1 == len(steps):
+        data["status"] = "approved"
+        data["completed_at"] = now.isoformat()
+    else:
+        next_index = step_index + 1
+        next_step = steps[next_index]
+        data.update({
+            "current_step": next_index, "assignee_user_ids": next_step["assignee_user_ids"],
+            "assignee_role": next_step["assignee_role"],
+            "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
+            "escalation_sent_at": None, "escalation_count": 0,
+            "escalation_notification_id": None,
+        })
+    return True
+
 
 
 def _audit(db: Session, user: User, org_id: int, action: str, resource_id: int, detail: str = ""):
@@ -201,8 +257,8 @@ def _resolve_step_assignees(db: Session, organization_id: int, branch_id: str | 
                 eligible_ids.add(member.user_id)
     if not eligible_ids:
         raise HTTPException(422, f"No active branch-authorized approvers are available for step {step.get('name', 'Approval')}")
-    mode = step.get("approval_mode", "all")
-    quorum = int(step.get("quorum", 1))
+    mode = step.get("approval_mode", "any")
+    quorum = int(step.get("required_approvals", step.get("quorum", 1)))
     if mode == "quorum" and quorum > len(eligible_ids):
         raise HTTPException(422, f"Step {step.get('name', 'Approval')} quorum exceeds its eligible approver count")
     return {
@@ -226,8 +282,8 @@ def _record_parallel_decision(step: dict[str, Any], user_id: int, decision: str)
     approved = sum(value == "approve" for value in decisions.values())
     rejected = sum(value == "reject" for value in decisions.values())
     total = len(eligible)
-    mode = step.get("approval_mode", "all")
-    required = total if mode == "all" else (1 if mode == "any" else int(step.get("quorum", 1)))
+    mode = step.get("approval_mode", "any")
+    required = total if mode == "all" else (1 if mode == "any" else int(step.get("required_approvals", step.get("quorum", 1))))
     if approved >= required:
         return "approved"
     remaining = total - approved - rejected

@@ -9,7 +9,7 @@ Pull request: #25
 | Area | Implementation | Evidence / verification |
 |---|---|---|
 | Hospital invoices | Posts receivables debit and clinical revenue credit to the shared general ledger | `post_healthcare_general_ledger`; automated accounting test |
-| Patient payments | Posts cash-clearing debit and receivables credit; supports hospital and pharmacy invoices | Healthcare invoice payment route and accounting service |
+| Patient payments | Posts cash-clearing debit and receivables credit for supported manually recorded tenders; M-Pesa is blocked unless linked to provider-confirmed settlement evidence | Healthcare invoice payment route, fail-closed M-Pesa guard and regression test |
 | Insurance settlements | Posts settlement cash clearing against receivables | Hospital claim settlement flow |
 | Pharmacy dispensing | Posts patient receivable, pharmacy revenue, COGS and inventory relief from the actual dispensed batch costs | Pharmacy dispense route and accounting service |
 | Laboratory billing | Only validated laboratory orders can be billed; catalogue prices are checked and revenue is posted | Pharmacy/lab billing route and lab reconciliation report |
@@ -28,6 +28,11 @@ Pull request: #25
 - Both healthcare accounting tables have forced tenant row-level security and grants limited to the runtime role.
 
 Verified in CI on `8d54b327191260348ef1ca4352201143b342acce`: all Alembic migration heads applied to a clean PostgreSQL database; restricted runtime role and isolated NOBYPASSRLS test role provisioned; backend API, migration and tenant-isolation tests passed; backup checksum/isolated restore rehearsal passed; frontend API client verification passed.
+
+## M-Pesa invoice settlement safety
+
+- The hospital invoice payment endpoint rejects `method=mpesa` when a user supplies only a receipt/reference string. That value is not proof of provider settlement.
+- The rejection occurs before invoice balances, payment resources or general-ledger journals are changed. A provider-confirmed hospital payment integration remains outstanding; no manual M-Pesa entry is represented as cash received.
 
 ## Outstanding acceptance gates
 
