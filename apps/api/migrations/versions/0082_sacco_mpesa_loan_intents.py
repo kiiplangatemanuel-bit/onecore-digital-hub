@@ -29,6 +29,17 @@ def upgrade():
         "mpesa_payment_intents", ["sacco_loan_application_id"],
     )
     op.create_index(
+        "ix_mpesa_payment_intents_sacco_loan_application_id",
+        "mpesa_payment_intents", ["sacco_loan_application_id"],
+    )
+    op.create_index(
+        "uq_mpesa_sacco_active_intent",
+        "mpesa_payment_intents", ["organization_id", "sacco_loan_application_id"],
+        unique=True,
+        postgresql_where=sa.text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
+        sqlite_where=sa.text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
+    )
+    op.create_index(
         "ix_mpesa_sacco_application_status",
         "mpesa_payment_intents", ["sacco_loan_application_id", "status"],
     )
@@ -43,6 +54,8 @@ def upgrade():
 def downgrade():
     op.drop_index("uq_mpesa_sacco_active_intent", table_name="mpesa_payment_intents")
     op.drop_index("ix_mpesa_sacco_application_status", table_name="mpesa_payment_intents")
+    op.drop_index("uq_mpesa_sacco_active_intent", table_name="mpesa_payment_intents")
+    op.drop_index("ix_mpesa_payment_intents_sacco_loan_application_id", table_name="mpesa_payment_intents")
     op.drop_index("ix_mpesa_payment_intents_sacco_loan_application_id", table_name="mpesa_payment_intents")
     with op.batch_alter_table("mpesa_payment_intents") as batch:
         batch.drop_constraint("ck_mpesa_payment_intent_one_source", type_="check")
