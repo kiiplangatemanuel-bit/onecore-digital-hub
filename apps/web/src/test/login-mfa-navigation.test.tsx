@@ -9,8 +9,8 @@ const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
 
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => options,
-  Link: ({ to, children, ...props }: { to: string; children: ReactNode; [key: string]: unknown }) =>
-    <a href={to} {...props}>{children}</a>,
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
+    <a href={to} className={className}>{children}</a>,
   useNavigate: () => navigateMock,
 }));
 
@@ -38,6 +38,7 @@ describe("MFA login navigation", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
     navigateMock.mockReset();
+    window.sessionStorage.clear();
     vi.spyOn(api, "login").mockResolvedValue({
       mfa_required: true,
       challenge_token: "test-challenge-token",
