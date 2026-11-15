@@ -123,6 +123,7 @@ def replace_organization_modules(payload: ModuleActivationIn, membership=Depends
     else:
         row.data = {"enabled_modules": sorted(requested), "updated_by_user_id": user.id,
                     "updated_at": datetime.now(timezone.utc).isoformat()}
+    db.flush()
     db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
                       action="workspace.organization_modules_updated", resource_type="module_activation",
                       resource_id=str(row.id or "new"), detail=f"enabled={','.join(sorted(requested))}"))
