@@ -84,4 +84,12 @@ Keep this work on the draft PR. Do not merge or deploy to production, run migrat
 
 PR #25 head 6b668a8b842d4f878a089e11ebc8bbd2375fc298 passed backend CI run 43686978338: 567 tests, clean PostgreSQL migration to all heads, branch/tenant RLS, disposable backup checksum verification and isolated restore, FastAPI readiness and two frontend-to-backend API integration tests. Frontend CI run 43686978397 also passed. These are CI-only results, not production restore or customer UAT evidence.
 
-The branch-scope policy is deliberately restrictive and applies to PUBLIC so it is also enforced by the NOBYPASSRLS CI runtime role; all existing tenant policies remain in force. The route audit covers mapped tenant business API routes. Token-bound provider callbacks and opt-out endpoints are explicit exceptions, while the public portal route family remains a separate authorization surface requiring further category-level review.
+The branch-scope policy is deliberately restrictive and targets only the least-privilege `onecore_api` runtime role; all existing tenant policies remain in force. The dashboard branch filter also handles organization-wide catalog models that do not define `branch_id`. The route audit covers mapped tenant business API routes. Token-bound provider callbacks and opt-out endpoints are explicit exceptions, while the public portal route family remains a separate authorization surface requiring further category-level review.
+
+## Latest implementation changes
+
+- `0076_branch_scope_rls` now targets `onecore_api` explicitly rather than PUBLIC, keeping the new restrictive policy scoped to the application runtime role while preserving all existing tenant policies.
+- Branch-scope validation rejects empty list elements, duplicates and malformed branch identifiers before writing transaction-local PostgreSQL context.
+- Dashboard branch filtering skips branch predicates only for models that genuinely have no `branch_id` (organization-wide catalog records); branch-owned data remains filtered by query predicates and PostgreSQL RLS.
+- Added regression coverage for the runtime-role policy target, branch context validation and dashboard handling of organization-wide models.
+- Latest head after these changes: `6a1dfe7ddd86893db74bbfa543c25a0b30e81e14`. Backend and frontend CI are running; results are pending.
