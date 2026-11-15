@@ -22,7 +22,7 @@ from app.core.models import (
     AuditEvent, Organization, MpesaPaymentIntent, MpesaRefundIntent, POSPayment,
     POSSale, POSRefund, POSReturn,
 )
-from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context
+from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 
@@ -249,6 +249,7 @@ def _stk_callback(db: Session, token: str, body: dict):
     if not intent:
         return False
     set_verified_organization_context(db, intent.organization_id)
+    set_verified_branch_scope(db, intent.branch_id)
     callback = (body.get("Body") or {}).get("stkCallback") or {}
     checkout_id = str(callback.get("CheckoutRequestID") or "")
     if not checkout_id:
@@ -495,6 +496,7 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
     if not intent:
         return False
     set_verified_organization_context(db, intent.organization_id)
+    set_verified_branch_scope(db, intent.branch_id)
     if intent.status == "success":
         return True
     result = body.get("Result") or body
