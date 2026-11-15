@@ -154,7 +154,8 @@ def queue_workflow_notifications(
         if membership is None:
             continue
         set_verified_user_context(db, recipient.id)
-        if recipient.email:
+        preferences = membership.notification_preferences or {}
+        if recipient.email and bool(preferences.get("email", True)):
             try:
                 with db.begin_nested():
                     queue_workflow_email(
@@ -180,7 +181,6 @@ def queue_workflow_notifications(
                     workflow_row.id, recipient.id, type(exc).__name__,
                 )
 
-        preferences = membership.notification_preferences or {}
         phone = str(recipient.phone or "").strip()
         for channel in ("sms", "whatsapp"):
             if not bool(preferences.get(channel, False)):
