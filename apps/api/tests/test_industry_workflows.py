@@ -507,7 +507,7 @@ def test_restaurant_pos_sale_link_is_immutable_after_checkout():
 
 def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
     from app.api.restaurant_pos import _validate_menu_sale_items
-    from app.core.models import InventoryProduct, POSSale, POSSaleLine
+    from app.core.models import Branch, InventoryProduct, POSShift, POSSale, POSSaleLine
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
@@ -518,6 +518,12 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         user = User(email="restaurant-pos-mapping@example.test", full_name="Cashier", password_hash="x")
         db.add_all([org, user])
         db.flush()
+        branch = Branch(id="restaurant-branch", organization_id=org.id, code="MAIN", name="Main")
+        db.add(branch)
+        db.flush()
+        shift = POSShift(organization_id=org.id, branch_id=branch.id, cashier_user_id=user.id)
+        db.add(shift)
+        db.flush()
         product = InventoryProduct(
             organization_id=org.id, sku="MEAL-001", name="Grilled chicken",
             sale_price=Decimal("850.00"), cost_price=Decimal("400.00"), created_by=user.id,
@@ -526,16 +532,17 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         db.flush()
         menu = Record(
             organization_id=org.id, module_key="industry_operations", record_type="restaurant.menu",
-            data={"status": "active", "pos_product_id": product.id}, branch_id=None, created_by=user.id,
+            data={"status": "active", "pos_product_id": product.id}, branch_id=branch.id, created_by=user.id,
         )
         order = Record(
             organization_id=org.id, module_key="industry_operations", record_type="restaurant.orders",
             data={"status": "served", "lines": [{"menu_item_id": 1, "quantity": "2"}]},
-            branch_id=None, created_by=user.id,
+            branch_id=branch.id, created_by=user.id,
         )
         sale = POSSale(
-            organization_id=org.id, branch_id=None, cashier_user_id=user.id,
-            request_hash="b" * 64, total_amount=Decimal("1700.00"), currency="KES", status="posted",
+            organization_id=org.id, branch_id=branch.id, shift_id=shift.id, cashier_user_id=user.id,
+            client_transaction_id="restaurant-pos-mapping-sale", request_hash="b" * 64,
+            total_amount=Decimal("1700.00"), currency="KES", status="posted",
         )
         db.add_all([menu, order, sale])
         db.flush()
