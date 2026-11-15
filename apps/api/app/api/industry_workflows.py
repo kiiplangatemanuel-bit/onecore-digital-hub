@@ -185,7 +185,10 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
 
 LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
-    ("hotel", "reservations"): {"room_id"},
+    ("hotel", "reservations"): {"room_id", "guest_id"},
+    ("hotel", "folios"): {"reservation_id", "guest_id", "room_id"},
+    ("hotel", "housekeeping"): {"room_id"},
+    ("hotel", "maintenance"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
 }
 
@@ -246,13 +249,15 @@ def _linked_record(db, membership, source, domain, resource_type, field):
 
 def _validate_initial_linked_relationship(db, membership, source, domain, kind):
     """Reject dangling or cross-branch links before an operational record is committed."""
-    relationship = {
-        ("property", "leases"): ("units", "unit_id"),
-        ("hotel", "reservations"): ("rooms", "room_id"),
-        ("restaurant", "reservations"): ("tables", "table_id"),
-    }.get((domain, kind))
-    if relationship:
-        resource_type, field = relationship
+    relationships = {
+        ("property", "leases"): (("units", "unit_id"),),
+        ("hotel", "reservations"): (("rooms", "room_id"), ("guests", "guest_id")),
+        ("hotel", "folios"): (("reservations", "reservation_id"), ("guests", "guest_id"), ("rooms", "room_id")),
+        ("hotel", "housekeeping"): (("rooms", "room_id"),),
+        ("hotel", "maintenance"): (("rooms", "room_id"),),
+        ("restaurant", "reservations"): (("tables", "table_id"),),
+    }.get((domain, kind), ())
+    for resource_type, field in relationships:
         _linked_record(db, membership, source, domain, resource_type, field)
 
 
@@ -303,6 +308,53 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
             if room_data.get("status") == "reserved" and room_data.get("reservation_id") == source.id:
                 room_data.update(status="available", last_reservation_id=source.id)
                 room_data.pop("reservation_id", None)
+        else:
+            return
+        room.data = room_data
+        room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "hotel" and kind == "housekeeping":
+        room = _linked_record(db, membership, source, domain, "rooms", "room_id")
+        if not room:
+            return
+        room_data = dict(room.data or {})
+        if target == "in_progress":
+            if room_data.get("status") != "dirty":
+                raise HTTPException(409, "Housekeeping can start only for a dirty room")
+            room_data.update(status="cleaning", housekeeping_task_id=source.id)
+        elif target == "completed":
+            if room_data.get("status") != "cleaning" or room_data.get("housekeeping_task_id") != source.id:
+                raise HTTPException(409, "This housekeeping task does not own the room cleaning state")
+            room_data.update(status="available", last_housekeeping_task_id=source.id)
+            room_data.pop("housekeeping_task_id", None)
+        elif target == "rework":
+            if room_data.get("housekeeping_task_id") != source.id:
+                raise HTTPException(409, "This housekeeping task does not own the room cleaning state")
+            room_data.update(status="dirty")
+            room_data.pop("housekeeping_task_id", None)
+        else:
+            return
+        room.data = room_data
+        room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "hotel" and kind == "maintenance":
+        room = _linked_record(db, membership, source, domain, "rooms", "room_id")
+        if not room:
+            return
+        room_data = dict(room.data or {})
+        if target == "in_progress":
+            if room_data.get("status") not in {"available", "dirty", "out_of_service"}:
+                raise HTTPException(409, "Room cannot enter maintenance from its current state")
+            room_data.update(status="out_of_service", maintenance_work_order_id=source.id)
+        elif target == "completed":
+            if room_data.get("maintenance_work_order_id") != source.id:
+                raise HTTPException(409, "This maintenance work order does not own the room")
+            room_data.update(status="dirty", last_maintenance_work_order_id=source.id)
+            room_data.pop("maintenance_work_order_id", None)
+        elif target == "cancelled":
+            if room_data.get("maintenance_work_order_id") == source.id:
+                room_data.update(status="dirty", last_maintenance_work_order_id=source.id)
+                room_data.pop("maintenance_work_order_id", None)
         else:
             return
         room.data = room_data
