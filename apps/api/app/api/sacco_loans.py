@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch
 from app.core.database import get_db
-from app.core.models import AccountingAccount, AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -935,6 +935,105 @@ def _repayment_journal_out(row: SaccoLoanRepaymentJournalLine) -> dict:
     }
 
 
+def _post_sacco_repayment_to_general_ledger(
+    db: Session, membership: Membership, user: User, application: SaccoLoanApplication,
+    repayment: SaccoLoanRepayment, principal_total: Decimal, interest_total: Decimal,
+) -> AccountingJournal:
+    """Post a verified SACCO receipt once into the tenant's shared general ledger."""
+    if repayment.general_ledger_journal_id:
+        journal = db.query(AccountingJournal).filter_by(
+            id=repayment.general_ledger_journal_id,
+            organization_id=membership.organization_id,
+        ).first()
+        if journal:
+            return journal
+        raise HTTPException(409, "SACCO repayment has a broken general-ledger journal link")
+
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not mapping:
+        raise HTTPException(409, "Configure SACCO cash, principal and interest ledger accounts before verifying repayments")
+    if mapping.currency != repayment.currency:
+        raise HTTPException(409, "SACCO repayment currency does not match its configured general-ledger mapping")
+
+    account_ids = [
+        mapping.cash_clearing_account_id,
+        mapping.loan_principal_receivable_account_id,
+        mapping.loan_interest_income_account_id,
+    ]
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_(account_ids),
+        AccountingAccount.is_active.is_(True),
+    ).all()
+    by_id = {account.id: account for account in accounts}
+    if len(by_id) != 3:
+        raise HTTPException(409, "A configured SACCO ledger account is missing, inactive or outside this organization")
+    expected = {
+        mapping.cash_clearing_account_id: "asset",
+        mapping.loan_principal_receivable_account_id: "asset",
+        mapping.loan_interest_income_account_id: "income",
+    }
+    if any(by_id[key].account_type != value for key, value in expected.items()):
+        raise HTTPException(409, "Configured SACCO ledger account types have changed; review the mapping")
+
+    period_start = datetime.combine(repayment.value_date, datetime.min.time(), tzinfo=timezone.utc)
+    period_end = datetime.combine(repayment.value_date, datetime.max.time(), tzinfo=timezone.utc)
+    closed_period = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == membership.organization_id,
+        AccountingFiscalPeriod.status == "closed",
+        AccountingFiscalPeriod.start_date <= period_end,
+        AccountingFiscalPeriod.end_date >= period_start,
+    ).first()
+    if closed_period:
+        raise HTTPException(409, "The SACCO repayment date falls inside a closed accounting period")
+
+    total = principal_total + interest_total
+    if total != repayment.amount:
+        raise HTTPException(409, "SACCO repayment allocations do not balance to the verified receipt")
+    journal = AccountingJournal(
+        organization_id=membership.organization_id,
+        branch_id=application.branch_id,
+        journal_number="JRN-" + __import__("uuid").uuid4().hex[:16].upper(),
+        reference=f"SACCO-LOAN-REPAYMENT-{repayment.id}",
+        memo=f"SACCO loan repayment {repayment.external_reference}",
+        status="posted",
+        entry_date=period_start,
+        created_by=user.id,
+        posted_by=user.id,
+        posted_at=datetime.now(timezone.utc),
+    )
+    db.add(journal)
+    db.flush()
+    lines = [
+        (mapping.cash_clearing_account_id, "SACCO repayment cash clearing", repayment.amount, Decimal("0.00")),
+    ]
+    if principal_total:
+        lines.append((
+            mapping.loan_principal_receivable_account_id,
+            "SACCO loan principal recovered", Decimal("0.00"), principal_total,
+        ))
+    if interest_total:
+        lines.append((
+            mapping.loan_interest_income_account_id,
+            "SACCO loan interest income", Decimal("0.00"), interest_total,
+        ))
+    for account_id, description, debit, credit in lines:
+        db.add(AccountingJournalLine(
+            organization_id=membership.organization_id,
+            journal_id=journal.id,
+            account_id=account_id,
+            branch_id=application.branch_id,
+            description=description,
+            debit=debit,
+            credit=credit,
+        ))
+    db.flush()
+    row.general_ledger_journal_id = journal.id
+    return journal
+
+
 @router.get("/loan-applications/{application_id}/balance")
 def get_loan_balance(
     application_id: int,
@@ -1196,6 +1295,9 @@ def verify_loan_repayment(
                 ))
             db.add_all(journal_lines)
             db.flush()
+            general_ledger_journal = _post_sacco_repayment_to_general_ledger(
+                db, membership, user, application, row, principal_total, interest_total,
+            )
             remaining_installments = db.query(SaccoLoanInstallment).filter(
                 SaccoLoanInstallment.organization_id == membership.organization_id,
                 SaccoLoanInstallment.application_id == application.id,
