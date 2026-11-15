@@ -939,7 +939,7 @@ def test_sacco_stk_callback_quarantines_receipt_already_used_by_another_intent()
     token, intent = _seed_sacco_mpesa_callback(db)
     other = MpesaPaymentIntent(
         id=305, organization_id=1, branch_id="branch-1",
-        payment_id=None, healthcare_invoice_id=None,
+        payment_id=999, healthcare_invoice_id=None,
         sacco_loan_application_id=None, requested_by=11,
         phone_number="254712345678", amount=Decimal("300.00"),
         callback_token_hash=hashlib.sha256(b"other-token").hexdigest(),
