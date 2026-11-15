@@ -20,6 +20,12 @@ def post_healthcare_general_ledger(
     revenue_kind=None, amount=None, dispense=None, payload_reader=None,
 ):
     """Post one healthcare source once; caller keeps this in the source transaction."""
+    locked_source = db.query(HealthcareResource).filter_by(
+        id=source.id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not locked_source:
+        raise HTTPException(404, "Healthcare billing source is not available in this organization")
+    source = locked_source
     existing = db.query(HealthcareAccountingPosting).filter_by(
         organization_id=membership.organization_id, source_resource_id=source.id,
     ).first()
@@ -36,6 +42,14 @@ def post_healthcare_general_ledger(
         raise HTTPException(409, "Configure healthcare ledger accounts before posting")
     if source.organization_id != membership.organization_id or source.currency != mapping.currency:
         raise HTTPException(409, "Healthcare source tenant or currency does not match its ledger mapping")
+    mapped_ids = [
+        mapping.receivables_account_id, mapping.cash_clearing_account_id,
+        mapping.clinical_revenue_account_id, mapping.pharmacy_revenue_account_id,
+        mapping.laboratory_revenue_account_id, mapping.pharmacy_inventory_account_id,
+        mapping.pharmacy_cogs_account_id,
+    ]
+    if len(set(mapped_ids)) != len(mapped_ids):
+        raise HTTPException(409, "Healthcare ledger mapping must use seven distinct accounts")
     amount = Decimal(str(amount if amount is not None else source.amount or "0")).quantize(Decimal("0.01"))
     if amount <= 0:
         raise HTTPException(422, "Healthcare posting amount must be positive")
