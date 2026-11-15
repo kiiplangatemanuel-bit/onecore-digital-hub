@@ -543,3 +543,55 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hotel_guest_partial_payment_reduces_folio_and_posts_balanced_journal_once():
+    from datetime import date
+    from decimal import Decimal
+    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry
+    from app.core.models import AccountingAccount, AccountingJournal, Organization, Record, User
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Guest Payment", slug="hotel-guest-payment", currency="KES")
+        user = User(email="hotel-guest-payment@example.test", full_name="Front Desk", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash", account_type="asset", created_by=user.id)
+        receivable = AccountingAccount(organization_id=org.id, code="1100", name="Guest receivable", account_type="asset", created_by=user.id)
+        db.add_all([cash, receivable])
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="hotel.folios",
+            data={"status": "open", "balance_due": "10000.00", "deposit_balance": "0.00", "entries": []},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        payment = FolioEntryIn(
+            entry_type="payment", amount=Decimal("3500.00"), description="Guest cash partial payment",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-001",
+            payment_account_id=cash.id, receivable_account_id=receivable.id,
+            payment_method="cash", provider_reference="FRONTDESK-001",
+        )
+        result = _post_folio_entry(db, membership, user, folio, payment)
+        assert result["balance_due"] == "6500.00"
+        assert folio.data["status"] == "part_paid"
+        replay = _post_folio_entry(db, membership, user, folio, payment)
+        assert replay["status"] == "already_applied"
+        assert db.query(AccountingJournal).count() == 1
+        excessive = FolioEntryIn(
+            entry_type="payment", amount=Decimal("7000.00"), description="Overpayment attempt",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-002",
+            payment_account_id=cash.id, receivable_account_id=receivable.id,
+        )
+        with pytest.raises(HTTPException) as overpayment:
+            _post_folio_entry(db, membership, user, folio, excessive)
+        assert overpayment.value.status_code == 422
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
