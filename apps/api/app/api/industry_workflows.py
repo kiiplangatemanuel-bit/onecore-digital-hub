@@ -182,7 +182,6 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
     return _view(row)
 
 
-@router.patch("/{domain}/{resource_type}/{record_id}")
 LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
     ("hotel", "reservations"): {"room_id"},
@@ -200,6 +199,7 @@ def _assert_linked_relationship_immutable(domain: str, kind: str, payload: dict[
         )
 
 
+@router.patch("/{domain}/{resource_type}/{record_id}")
 def update_industry_record(domain: str, resource_type: str, record_id: int,
                            payload: dict[str, Any] = Body(...),
                            membership=Depends(active_membership), user: User = Depends(current_user),
