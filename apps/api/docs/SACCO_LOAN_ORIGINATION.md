@@ -28,6 +28,7 @@ This increment adds a limited loan-origination workflow under master-specificati
 - POST /api/v1/sacco/loan-applications/{id}/disbursements — record full-principal settlement evidence for independent review.
 - GET /api/v1/sacco/loan-applications/{id}/disbursements — list tenant/branch-scoped disbursement evidence history.
 - POST /api/v1/sacco/loan-disbursements/{id}/verification — independent treasurer verification or rejection.
+- GET /api/v1/sacco/loan-disbursements/{id}/general-ledger-reconciliation — read-only comparison of verified principal disbursement evidence with the posted principal-receivable and cash-clearing journal, including tenant/branch, journal status, source reference and value date.
 
 ## Financial and security boundaries
 
