@@ -66,7 +66,11 @@ describe("MFA login navigation", () => {
   });
 
   it("does not send administrator MFA sessions to the customer workspace", async () => {
-    vi.spyOn(api, "me").mockResolvedValue({
+    const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
+      access_token: "verified-admin-access-token",
+      token_type: "bearer",
+    });
+    const currentUser = vi.spyOn(api, "me").mockResolvedValue({
       id: 1,
       email: "operator@example.test",
       full_name: "Platform Operator",
@@ -74,6 +78,8 @@ describe("MFA login navigation", () => {
     });
     await completeMfaLogin(true);
     await screen.findByRole("link", { name: /authorized platform workspace/i });
+    expect(completeChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
+    expect(currentUser).toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
   });
 });
