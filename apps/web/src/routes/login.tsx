@@ -21,13 +21,27 @@ function Login() {
   const [code, setCode] = useState("");
   const [challengeNotice, setChallengeNotice] = useState("");
   const [challengeExpired, setChallengeExpired] = useState(false);
-  async function redirectToDashboard() {\n    try {\n      const user = await api.me();\n      const role = user.platform_role.toLowerCase().replace(/[\\s-]+/g, "_");\n      window.location.assign(role.includes("superadmin") || role.includes("platform_admin") ? "/superadmin" : "/app");\n    } catch {\n      window.location.assign("/app");\n    }\n  }\n  const login = useMutation({\n    mutationFn: api.login,\n    onSuccess: (result) => {\n      if (result.access_token && !result.mfa_required && !result.mfa_enrollment_required) void redirectToDashboard();\n    },\n  });
+  async function redirectToDashboard() {
+    try {
+      const user = await api.me();
+      const role = user.platform_role.toLowerCase().replace(/[\s-]+/g, "_");
+      window.location.assign(role.includes("superadmin") || role.includes("platform_admin") ? "/superadmin" : "/app");
+    } catch {
+      window.location.assign("/app");
+    }
+  }
+  const login = useMutation({
+    mutationFn: api.login,
+    onSuccess: (result) => {
+      if (result.access_token && !result.mfa_required && !result.mfa_enrollment_required) void redirectToDashboard();
+    },
+  });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
       // The API client persists the access token before this callback.
-      // Leave the MFA screen immediately after the one-time challenge succeeds.
-      void navigate({ to: "/app" });
+      // Resolve the signed-in role before choosing its dashboard.
+      void redirectToDashboard();
     },
     onError: (error) => {
       const message = describeApiError(error);
