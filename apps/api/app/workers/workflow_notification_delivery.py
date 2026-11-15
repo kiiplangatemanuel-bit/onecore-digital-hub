@@ -55,22 +55,37 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
         and settings.sms_sender_id.strip()
     ):
         raise ProviderDeliveryError("SMS provider is not configured", retryable=False)
-    response = httpx.post(
-        settings.sms_base_url,
-        headers={
-            "Authorization": f"Bearer {settings.sms_api_key}",
-            "Content-Type": "application/json",
-            "X-OneCore-Delivery-ID": str(delivery_id),
-        },
-        json={
-            "to": payload["to"],
-            "from": settings.sms_sender_id,
-            "text": payload["body"],
-            "client_reference": str(delivery_id),
-            "status_callback_url": payload["callback_url"],
-        },
-        timeout=REQUEST_TIMEOUT_SECONDS,
-    )
+    if settings.sms_provider.strip().lower() == "twilio":
+        account_sid, auth_token = settings.sms_api_key.split(":", 1)
+        response = httpx.post(
+            settings.sms_base_url,
+            auth=(account_sid, auth_token),
+            data={
+                "To": payload["to"],
+                "From": settings.sms_sender_id,
+                "Body": payload["body"],
+                "StatusCallback": payload["callback_url"],
+            },
+            headers={"X-OneCore-Delivery-ID": str(delivery_id)},
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+    else:
+        response = httpx.post(
+            settings.sms_base_url,
+            headers={
+                "Authorization": f"Bearer {settings.sms_api_key}",
+                "Content-Type": "application/json",
+                "X-OneCore-Delivery-ID": str(delivery_id),
+            },
+            json={
+                "to": payload["to"],
+                "from": settings.sms_sender_id,
+                "text": payload["body"],
+                "client_reference": str(delivery_id),
+                "status_callback_url": payload["callback_url"],
+            },
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
     result = _check_provider_response(response)
     message_id = str(result.get("message_id") or result.get("id") or result.get("sid") or "")[:255]
     status = str(result.get("status") or "accepted").lower()[:40]
