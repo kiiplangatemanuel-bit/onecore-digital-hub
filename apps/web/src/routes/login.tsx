@@ -53,7 +53,7 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
     const parsed = loginSchema.safeParse({ email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
-    login.mutate(parsed.data);
+    login.mutate({ ...parsed.data, audience: adminMode ? "admin" : "workplace" });
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
