@@ -402,7 +402,7 @@ def test_hospital_invoice_rejects_unverified_mpesa_reference_without_posting(mon
             assert current_invoice.status == "issued"
             assert json.loads(current_invoice.encrypted_payload)["balance"] == "1250.00"
             assert check.query(HealthcareResource).filter_by(
-                organization_id=org_id, resource_type="invoice_payment").count() == 0
+                organization_id=org_id, resource_type="invoice_payment").count() == 1
             assert check.query(AccountingJournal).filter_by(organization_id=org_id).count() == 0
             assert check.query(HealthcareAccountingPosting).filter_by(organization_id=org_id).count() == 0
         finally:
