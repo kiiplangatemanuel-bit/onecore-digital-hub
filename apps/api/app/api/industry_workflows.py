@@ -176,6 +176,7 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
                  created_by=user.id)
     db.add(row)
     db.flush()
+    _validate_initial_linked_relationship(db, membership, row, domain, kind)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.created", f"{domain}.{kind}", row.id)
     db.commit()
     db.refresh(row)
@@ -240,6 +241,20 @@ def _linked_record(db, membership, source, domain, resource_type, field):
     if not linked or linked.branch_id != source.branch_id:
         raise HTTPException(409, f"Linked {resource_type} record is missing or belongs to another branch")
     return linked
+
+
+
+def _validate_initial_linked_relationship(db, membership, source, domain, kind):
+    """Reject dangling or cross-branch links before an operational record is committed."""
+    relationship = {
+        ("property", "leases"): ("units", "unit_id"),
+        ("hotel", "reservations"): ("rooms", "room_id"),
+        ("restaurant", "reservations"): ("tables", "table_id"),
+    }.get((domain, kind))
+    if relationship:
+        resource_type, field = relationship
+        _linked_record(db, membership, source, domain, resource_type, field)
+
 
 
 def _apply_linked_transition(db, membership, source, domain, kind, target):
