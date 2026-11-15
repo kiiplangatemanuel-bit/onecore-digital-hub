@@ -67,8 +67,6 @@ def convert_service_quotation_to_contract(
     require_permission(membership, "create")
     quotation = _record(db, membership, quotation_id, "quotations")
     data = quotation.data or {}
-    if data.get("status") != "accepted":
-        raise HTTPException(409, "Only an accepted service quotation can become a contract")
     existing = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="industry_operations",
         record_type="services.contracts", branch_id=quotation.branch_id,
@@ -76,6 +74,8 @@ def convert_service_quotation_to_contract(
     for contract in existing:
         if str((contract.data or {}).get("quotation_id")) == str(quotation.id):
             return {"contract_id": contract.id, "status": "already_converted"}
+    if data.get("status") != "accepted":
+        raise HTTPException(409, "Only an accepted service quotation can become a contract")
     try:
         contact_id = int(data.get("contact_id"))
     except (TypeError, ValueError):
@@ -109,6 +109,8 @@ def convert_service_quotation_to_contract(
     db.add(contract)
     db.flush()
     _validate_initial_linked_relationship(db, membership, contract, "services", "contracts")
+    quotation.data = {**data, "status": "converted", "contract_id": contract.id}
+    quotation.updated_at = datetime.now(timezone.utc)
     db.add(AuditEvent(
         organization_id=membership.organization_id, actor_user_id=user.id,
         action="services.quotation.converted_to_contract", resource_type="services.contracts",
