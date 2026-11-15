@@ -31,7 +31,7 @@ def upgrade():
         policy = "onecore_branch_scope_restrictive"
         op.execute(f"""
             CREATE POLICY {policy} ON public.{quoted}
-            AS RESTRICTIVE FOR ALL TO PUBLIC
+            AS RESTRICTIVE FOR ALL TO onecore_api
             USING (
                 branch_id IS NULL
                 OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
