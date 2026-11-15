@@ -13,7 +13,7 @@ This environment is intentionally isolated from the existing production service 
 - Production `render.yaml`, service, Supabase project and production secrets are not changed by this setup.
 - The API uses a restricted `onecore_login` login that assumes the `onecore_api` NOBYPASSRLS role. Alembic alone uses the database owner URL.
 
-The API plan is Starter and PostgreSQL plan is Basic 256 MB (1 GB disk). These are paid, persistent staging resources. Review the Render Blueprint plan and its displayed recurring cost before approving the first sync.
+The API plan is Starter, PostgreSQL plan is Basic 256 MB (1 GB disk), and the notification worker plan is Starter. These are paid, persistent staging resources. Review the exact Render Blueprint plan and combined recurring cost before approving the first sync. Review the Render Blueprint plan and its displayed recurring cost before approving the first sync.
 
 ## Required one-time secret and database bootstrap
 
