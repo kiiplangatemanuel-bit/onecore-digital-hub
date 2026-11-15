@@ -1,6 +1,6 @@
 """Service quotation conversion and recurring AR invoice generation."""
 import calendar
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AuditEvent,
-    CRMContact, Organization, Record, User,
+    AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
+    AccountingJournal, AuditEvent, CRMContact, Organization, Record, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -341,6 +341,10 @@ def generate_service_recurring_invoice(
                       "amount": str(total)})
     data["generated_invoices"] = generated
     data["next_invoice_date"] = _month_after(due_date, frequency).isoformat()
+    data["retry_attempts"] = 0
+    data["next_retry_at"] = None
+    data["last_error"] = ""
+    data["retry_exhausted"] = False
     billing.data = data
     billing.updated_at = datetime.now(timezone.utc)
     db.add(AuditEvent(
@@ -353,3 +357,232 @@ def generate_service_recurring_invoice(
     return {"status": "generated", "invoice_id": invoice.id, "invoice_number": invoice_number,
             "journal_id": journal.id, "amount": str(total),
             "next_invoice_date": data["next_invoice_date"]}
+
+
+
+@router.post("/recurring-billing/{billing_id}/retry")
+def retry_service_recurring_invoice(
+    billing_id: int, as_of: date | None = Query(default=None),
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    billing = _record(db, membership, billing_id, "recurring_billing")
+    data = dict(billing.data or {})
+    if data.get("status") != "active" or data.get("retry_exhausted"):
+        raise HTTPException(409, "Recurring billing schedule is not eligible for automatic retry")
+    now = datetime.now(timezone.utc)
+    retry_at = data.get("next_retry_at")
+    if retry_at:
+        try:
+            retry_at = datetime.fromisoformat(str(retry_at).replace("Z", "+00:00"))
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise HTTPException(409, "Recurring billing retry timestamp is invalid")
+        if retry_at > now:
+            raise HTTPException(409, "Recurring invoice retry is not due yet")
+    try:
+        result = generate_service_recurring_invoice(
+            billing_id, as_of=as_of, membership=membership, user=user, db=db,
+        )
+        if result.get("status") == "not_due":
+            return result
+        return result
+    except Exception as exc:
+        db.rollback()
+        billing = _record(db, membership, billing_id, "recurring_billing")
+        data = dict(billing.data or {})
+        attempts = int(data.get("retry_attempts", 0)) + 1
+        delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
+        retry_at = now + timedelta(seconds=delay_seconds)
+        exhausted = attempts >= 5
+        data.update(
+            retry_attempts=attempts,
+            next_retry_at=None if exhausted else retry_at.isoformat(),
+            last_error=(str(getattr(exc, "detail", "Recurring invoice generation failed"))[:300]),
+            retry_exhausted=exhausted,
+        )
+        billing.data = data
+        billing.updated_at = datetime.now(timezone.utc)
+        db.add(AuditEvent(
+            organization_id=membership.organization_id, actor_user_id=user.id,
+            action="services.recurring_billing.retry_failed",
+            resource_type="services.recurring_billing", resource_id=str(billing.id),
+            detail=f"attempt={attempts};retry_at={retry_at.isoformat() if not exhausted else 'exhausted'}",
+        ))
+        db.commit()
+        return {
+            "status": "retry_exhausted" if exhausted else "retry_scheduled",
+            "attempts": attempts,
+            "next_retry_at": None if exhausted else retry_at.isoformat(),
+            "error": data["last_error"],
+        }
+
+
+@router.get("/recurring-billing/{billing_id}/reconciliation")
+def reconcile_service_recurring_billing(
+    billing_id: int, membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    billing = _record(db, membership, billing_id, "recurring_billing")
+    data = billing.data or {}
+    invoice_ids = [int(item["invoice_id"]) for item in data.get("generated_invoices", []) if item.get("invoice_id")]
+    if not invoice_ids:
+        return {"billing_id": billing.id, "status": "no_invoices", "invoices": [], "outstanding": "0.00"}
+    invoices = db.query(AccountingInvoice).filter(
+        AccountingInvoice.organization_id == membership.organization_id,
+        AccountingInvoice.id.in_(invoice_ids),
+        AccountingInvoice.branch_id == billing.branch_id,
+    ).order_by(AccountingInvoice.id).all()
+    by_id = {invoice.id: invoice for invoice in invoices}
+    results = []
+    outstanding = Decimal("0.00")
+    reconciled = len(by_id) == len(set(invoice_ids))
+    for invoice_id in invoice_ids:
+        invoice = by_id.get(invoice_id)
+        if not invoice:
+            results.append({"invoice_id": invoice_id, "status": "missing"})
+            reconciled = False
+            continue
+        payments = db.query(AccountingInvoicePayment).filter_by(
+            organization_id=membership.organization_id, invoice_id=invoice.id,
+        ).all()
+        paid_from_allocations = sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0"))
+        paid_from_invoice = Decimal(str(invoice.amount_paid))
+        balance = Decimal(str(invoice.total)) - paid_from_invoice
+        outstanding += max(Decimal("0"), balance)
+        journal = db.query(AccountingJournal).filter_by(
+            id=invoice.journal_id, organization_id=membership.organization_id, status="posted",
+        ).first() if invoice.journal_id else None
+        matches = paid_from_allocations == paid_from_invoice and bool(journal)
+        reconciled = reconciled and matches
+        results.append({
+            "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+            "invoice_status": invoice.status, "total": str(invoice.total),
+            "amount_paid": str(paid_from_invoice), "allocated_payments": str(paid_from_allocations),
+            "outstanding": str(balance), "journal_id": invoice.journal_id,
+            "journal_posted": bool(journal), "reconciled": matches,
+        })
+    return {
+        "billing_id": billing.id, "status": "reconciled" if reconciled else "exception",
+        "currency": data.get("currency"), "outstanding": str(outstanding), "invoices": results,
+    }
+
+
+@router.post("/contracts/{contract_id}/amendments", status_code=201)
+def create_service_contract_amendment(
+    contract_id: int, payload: dict = Body(...),
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    contract = _record(db, membership, contract_id, "contracts")
+    current = dict(contract.data or {})
+    if current.get("status") != "active":
+        raise HTTPException(409, "Only an active service contract can be amended")
+    try:
+        proposed_amount = _money(payload["amount"]) if payload.get("amount") not in (None, "") else None
+        proposed_end = date.fromisoformat(str(payload["end_date"])) if payload.get("end_date") else None
+    except (TypeError, ValueError, ArithmeticError):
+        raise HTTPException(422, "Contract amendment amount or end date is invalid")
+    if proposed_amount is not None and proposed_amount <= 0:
+        raise HTTPException(422, "Amended contract amount must be positive")
+    if proposed_end and current.get("start_date"):
+        start = date.fromisoformat(str(current["start_date"]))
+        if proposed_end < start:
+            raise HTTPException(422, "Amended contract end date cannot precede its start date")
+    if proposed_amount is None and proposed_end is None and not payload.get("description"):
+        raise HTTPException(422, "Amendment must change the amount, end date or description")
+    amendment_data = {
+        "status": "draft", "contract_id": contract.id,
+        "proposed_amount": str(proposed_amount) if proposed_amount is not None else None,
+        "proposed_end_date": proposed_end.isoformat() if proposed_end else None,
+        "proposed_description": str(payload.get("description") or "")[:240] or None,
+        "reason": str(payload.get("reason") or "").strip()[:500],
+        "requested_by": user.id, "requested_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if len(amendment_data["reason"]) < 5:
+        raise HTTPException(422, "A reason of at least five characters is required")
+    amendment = Record(
+        organization_id=membership.organization_id, module_key="industry_operations",
+        record_type="services.contract_amendments", data=amendment_data,
+        branch_id=contract.branch_id, created_by=user.id,
+    )
+    db.add(amendment)
+    db.flush()
+    _validate_initial_linked_relationship(db, membership, amendment, "services", "contract_amendments")
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action="services.contract.amendment_requested", resource_type="services.contract_amendment",
+        resource_id=str(amendment.id), detail=f"contract_id={contract.id};reason={amendment_data['reason']}",
+    ))
+    db.commit()
+    return {"amendment_id": amendment.id, "contract_id": contract.id, "status": "draft"}
+
+
+@router.post("/contract-amendments/{amendment_id}/decision")
+def decide_service_contract_amendment(
+    amendment_id: int, payload: dict = Body(...),
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    amendment = _record(db, membership, amendment_id, "contract_amendments")
+    amendment_data = dict(amendment.data or {})
+    if amendment_data.get("status") != "draft":
+        raise HTTPException(409, "Only a pending contract amendment can be decided")
+    decision = str(payload.get("decision") or "").lower()
+    if decision not in {"approved", "rejected"}:
+        raise HTTPException(422, "Amendment decision must be approved or rejected")
+    contract = db.query(Record).filter_by(
+        id=amendment_data.get("contract_id"), organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.contracts",
+        branch_id=amendment.branch_id,
+    ).with_for_update().first()
+    if not contract or (contract.data or {}).get("status") != "active":
+        raise HTTPException(409, "Amendment's service contract is no longer active")
+    now = datetime.now(timezone.utc)
+    if decision == "approved":
+        contract_data = dict(contract.data or {})
+        if amendment_data.get("proposed_amount") is not None:
+            contract_data["amount"] = amendment_data["proposed_amount"]
+        if amendment_data.get("proposed_end_date") is not None:
+            contract_data["end_date"] = amendment_data["proposed_end_date"]
+        if amendment_data.get("proposed_description"):
+            contract_data["description"] = amendment_data["proposed_description"]
+        history = list(contract_data.get("amendment_history") or [])
+        history.append({
+            "amendment_id": amendment.id, "approved_by": user.id,
+            "approved_at": now.isoformat(), "reason": amendment_data["reason"],
+            "changes": {
+                "amount": amendment_data.get("proposed_amount"),
+                "end_date": amendment_data.get("proposed_end_date"),
+                "description": amendment_data.get("proposed_description"),
+            },
+        })
+        contract_data["amendment_history"] = history
+        contract.data = contract_data
+        contract.updated_at = now
+        schedules = db.query(Record).filter_by(
+            organization_id=membership.organization_id, module_key="industry_operations",
+            record_type="services.recurring_billing", branch_id=contract.branch_id,
+        ).with_for_update().all()
+        for schedule in schedules:
+            schedule_data = dict(schedule.data or {})
+            if str(schedule_data.get("contract_id")) == str(contract.id) and schedule_data.get("status") == "active":
+                if amendment_data.get("proposed_amount") is not None:
+                    schedule_data["amount"] = amendment_data["proposed_amount"]
+                schedule.data = schedule_data
+                schedule.updated_at = now
+    amendment_data.update(status=decision, decided_by=user.id, decided_at=now.isoformat(),
+                          decision_note=str(payload.get("note") or "").strip()[:500])
+    amendment.data = amendment_data
+    amendment.updated_at = now
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action=f"services.contract.amendment_{decision}", resource_type="services.contract_amendment",
+        resource_id=str(amendment.id), detail=f"contract_id={contract.id};decision={decision}",
+    ))
+    db.commit()
+    return {"amendment_id": amendment.id, "contract_id": contract.id, "status": decision}
