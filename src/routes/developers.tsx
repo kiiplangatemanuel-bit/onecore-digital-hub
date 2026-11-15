@@ -46,13 +46,14 @@ function Developers() {
       </Section>
       <Section eyebrow="Access" title="Getting credentials" className="pt-0">
         <ol className="max-w-2xl space-y-4">
-          {["Create an organisation account.", "Tell us which integrations you need (for example M-Pesa or KRA eTIMS).", "We issue credentials and share the API reference for your integration."].map((s, i) => (
+          {["Create a developer account for your organization.", "Verify your email and request the Developer API module.", "After approval, sign in to manage scoped API credentials and webhooks."].map((s, i) => (
             <li key={s} className="flex gap-4"><span className="font-mono text-primary">0{i + 1}</span><span>{s}</span></li>
           ))}
         </ol>
         <div className="mt-8 flex flex-wrap gap-3">
-          <Button asChild><Link to="/register">Create an account</Link></Button>
-          <Button variant="outline" asChild><Link to="/docs">Read the documentation</Link></Button>
+          <Button asChild><a href="/developers/register">Create developer account</a></Button>
+          <Button variant="outline" asChild><a href="/developers/login">Developer sign in</a></Button>
+          <Button variant="ghost" asChild><Link to="/docs">Read the documentation</Link></Button>
         </div>
       </Section>
     </SiteLayout>
