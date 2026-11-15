@@ -11,6 +11,7 @@ from app.core.models import AccountingAccount, AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
+from app.api.industry_workflows import _assert_industry_branch
 from app.api.industry_workflows import _validate_initial_linked_relationship
 from app.api.routes import _accounting_get_accounts, _accounting_make_journal
 
@@ -43,6 +44,7 @@ def _folio_record(db, membership, folio_id):
     ).with_for_update().first()
     if not folio or (folio.branch_id and not can_access_branch(membership, folio.branch_id)):
         raise HTTPException(404, "Hotel folio not found")
+    _assert_industry_branch(membership, folio.branch_id)
     _validate_initial_linked_relationship(db, membership, folio, "hotel", "folios")
     return folio
 
