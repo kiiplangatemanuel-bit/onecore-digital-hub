@@ -76,14 +76,14 @@ jobs:
           try:
               with engine.connect() as connection:
                   connection.execute(text("""
-                      DO $
+                      DO $onecore$
                       BEGIN
                         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN
                           CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB
                             NOCREATEROLE NOINHERIT NOBYPASSRLS;
                         END IF;
                       END
-                      $;
+                      $onecore$;
                   """))
           finally:
               engine.dispose()
@@ -100,10 +100,10 @@ jobs:
           try:
               with engine.connect() as connection:
                   connection.execute(text(
-                      "DO $ BEGIN IF NOT EXISTS "
+                      "DO $onecore$ BEGIN IF NOT EXISTS "
                       "(SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN "
                       "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB "
-                      "NOCREATEROLE NOINHERIT NOBYPASSRLS; END IF; END $"
+                      "NOCREATEROLE NOINHERIT NOBYPASSRLS; END IF; END $onecore$"
                   ))
                   connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
                   connection.execute(text(
