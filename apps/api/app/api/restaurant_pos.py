@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AccountingJournal, Organization, POSAccountingLink, POSPayment, POSSale, Record, User
+from app.core.models import AccountingJournal, Organization, POSAccountingLink, POSPayment, POSSale, POSSaleLine, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -36,6 +36,33 @@ def _validated_paid_pos_sale(db, membership, order, sale_id):
         raise HTTPException(422, "Restaurant order requires a valid total_amount before POS checkout")
     if order_total <= 0 or order_total != _money(sale.total_amount):
         raise HTTPException(409, "POS sale total does not match the restaurant order total")
+    expected_items = {}
+    for order_line in data.get("lines") or []:
+        try:
+            menu_id = int(order_line.get("menu_item_id"))
+            quantity = Decimal(str(order_line.get("quantity")))
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(422, "Restaurant order lines require menu_item_id and quantity for POS mapping")
+        if quantity <= 0:
+            raise HTTPException(422, "Restaurant order item quantities must be positive")
+        menu = db.query(Record).filter_by(
+            id=menu_id, organization_id=membership.organization_id,
+            module_key="industry_operations", record_type="restaurant.menu",
+            branch_id=order.branch_id,
+        ).first()
+        product_id = (menu.data or {}).get("pos_product_id") if menu else None
+        try:
+            product_id = int(product_id)
+        except (TypeError, ValueError):
+            raise HTTPException(409, f"Restaurant menu item {menu_id} has no valid POS product mapping")
+        expected_items[product_id] = expected_items.get(product_id, Decimal("0")) + quantity
+    sale_items = {}
+    for sale_line in db.query(POSSaleLine).filter_by(
+        organization_id=membership.organization_id, sale_id=sale.id,
+    ).all():
+        sale_items[sale_line.product_id] = sale_items.get(sale_line.product_id, Decimal("0")) + Decimal(str(sale_line.quantity))
+    if expected_items != sale_items:
+        raise HTTPException(409, "POS sale items or quantities do not match the restaurant menu order")
     payments = db.query(POSPayment).filter_by(
         organization_id=membership.organization_id, sale_id=sale.id,
     ).all()
