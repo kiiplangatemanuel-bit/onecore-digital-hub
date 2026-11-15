@@ -36,7 +36,8 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
     },
     onError: (error) => {
       mfaSubmitInFlight.current = false;
-      if (describeApiError(error).toLowerCase().includes("challenge has already been used")) {
+      const message = error instanceof Error ? error.message : describeApiError(error);
+      if (message.toLowerCase().includes("challenge has already been used")) {
         // The server has consumed this challenge (for example, a duplicate
         // request reached it). Discard it and require a fresh password login.
         setCode("");
