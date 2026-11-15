@@ -58,6 +58,10 @@ def upgrade():
         ["organization_id", "status"],
     )
     op.create_index(
+        "ix_workflow_notification_deliveries_organization_id",
+        "workflow_notification_deliveries", ["organization_id"],
+    )
+    op.create_index(
         "ix_workflow_notification_deliveries_branch_id",
         "workflow_notification_deliveries", ["branch_id"],
     )
