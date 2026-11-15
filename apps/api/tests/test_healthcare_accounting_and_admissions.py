@@ -317,3 +317,99 @@ def test_healthcare_gl_rejects_duplicate_account_roles():
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hospital_invoice_rejects_unverified_mpesa_reference_without_posting(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    db = Session()
+    org = Organization(name="Hospital M-Pesa Guard", slug="hospital-mpesa-guard", currency="KES")
+    user = User(email="hospital-mpesa-guard@example.test", full_name="Billing Officer", password_hash="x")
+    db.add_all([org, user])
+    db.flush()
+    branch = Branch(id="mpesa-guard-branch", organization_id=org.id, code="MAIN", name="Main", is_active=True)
+    db.add(branch)
+    db.flush()
+    patient = HealthcarePatient(organization_id=org.id, branch_id=branch.id,
+        medical_record_number="MRN-MPESA-001", encrypted_profile="opaque", status="active", created_by=user.id)
+    db.add(patient)
+    db.flush()
+    invoice = HealthcareResource(organization_id=org.id, branch_id=branch.id, patient_id=patient.id,
+        parent_id=None, resource_type="invoice", external_key="INV-MPESA-001", idempotency_key="invoice-mpesa-001",
+        status="issued", amount=Decimal("1250.00"), currency="KES",
+        encrypted_payload=json.dumps({"invoice_number":"INV-MPESA-001","paid_amount":"0.00","balance":"1250.00"}),
+        created_by=user.id, updated_by=user.id)
+    db.add(invoice)
+    db.commit()
+    org_id, user_id, patient_id, invoice_id = org.id, user.id, patient.id, invoice.id
+    db.close()
+
+    monkeypatch.setattr(hospital, "decrypt", lambda value: json.loads(value))
+    monkeypatch.setattr(hospital, "encrypt", lambda value: json.dumps(value))
+    monkeypatch.setattr(hospital, "_patient_access", lambda session, membership, actor, pid, *args, **kwargs:
+        (session.query(HealthcarePatient).filter_by(id=pid, organization_id=membership.organization_id).one(), False, {"healthcare_admin"}))
+    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: {"healthcare_admin"})
+
+    actor = SimpleNamespace(id=user_id, is_active=True, full_name="Billing Officer")
+    def override_db():
+        session = Session()
+        try:
+            yield session
+        finally:
+            session.close()
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[current_user] = lambda: actor
+    app.dependency_overrides[active_membership] = lambda: SimpleNamespace(
+        organization_id=org_id, role="org_admin", branch_scope="*")
+    try:
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/healthcare/invoices/{invoice_id}/payments", json={
+                "amount":"1250.00", "method":"mpesa", "reference":"STAFF-ENTERED-RECEIPT-001",
+                "idempotency_key":"manual-mpesa-invoice-001",
+            })
+            assert response.status_code == 409, response.text
+            assert "provider-confirmed" in response.json()["detail"]
+
+            # A legacy staff-entered M-Pesa payment may already exist with the
+            # same idempotency key. The method guard must still reject replay.
+            legacy = Session()
+            try:
+                legacy.add(HealthcareResource(
+                    organization_id=org_id, branch_id="mpesa-guard-branch",
+                    patient_id=patient_id, parent_id=invoice_id,
+                    resource_type="invoice_payment", external_key="LEGACY-MPESA-001",
+                    idempotency_key="legacy-manual-mpesa-001", status="posted",
+                    amount=Decimal("1250.00"), currency="KES",
+                    encrypted_payload=json.dumps({
+                        "invoice_id": invoice_id, "reference": "LEGACY-MPESA-001",
+                        "method": "mpesa", "recorded_by": user_id,
+                    }), created_by=user_id, updated_by=user_id,
+                ))
+                legacy.commit()
+            finally:
+                legacy.close()
+            replay = client.post(f"/api/v1/healthcare/invoices/{invoice_id}/payments", json={
+                "amount":"1250.00", "method":"mpesa", "reference":"LEGACY-MPESA-001",
+                "idempotency_key":"legacy-manual-mpesa-001",
+            })
+            assert replay.status_code == 409, replay.text
+        check = Session()
+        try:
+            current_invoice = check.query(HealthcareResource).filter_by(id=invoice_id).one()
+            assert current_invoice.status == "issued"
+            assert json.loads(current_invoice.encrypted_payload)["balance"] == "1250.00"
+            assert check.query(HealthcareResource).filter_by(
+                organization_id=org_id, resource_type="invoice_payment").count() == 1
+            assert check.query(AccountingJournal).filter_by(organization_id=org_id).count() == 0
+            assert check.query(HealthcareAccountingPosting).filter_by(organization_id=org_id).count() == 0
+        finally:
+            check.close()
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(current_user, None)
+        app.dependency_overrides.pop(active_membership, None)
+        Base.metadata.drop_all(engine)
+        engine.dispose()

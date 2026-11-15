@@ -9,8 +9,14 @@
 - Access-token lifetime is constrained to 5–60 minutes.
 - CORS uses explicit methods and headers and does not enable credentialed browser cookies.
 - Trusted-host validation is enabled when an explicit host allowlist is configured.
-- Login requests have a bounded per-process IP rate limiter and return HTTP 429 with
-  Retry-After; successful authentication clears that source's counter.
+- Login and public-write requests use a bounded IP rate limiter and return HTTP 429
+  with Retry-After. When REDIS_URL is configured, atomic Redis INCR/EXPIRE operations
+  share counters across API workers and instances; client identifiers are SHA-256
+  digests rather than raw IP addresses. Redis errors fail closed. Successful login
+  clears the shared login bucket.
+- Without REDIS_URL, the process-local limiter remains a development/test fallback;
+  production ingress/WAF throttling is still mandatory and must be independently
+  configured and monitored.
 - TOTP seeds are encrypted at rest, recovery codes are single-use digests, and
   privileged platform roles are required to complete MFA before receiving an
   ordinary API session. Password and Supabase Auth flows share the policy.
