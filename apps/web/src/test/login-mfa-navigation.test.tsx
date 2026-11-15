@@ -65,6 +65,36 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
+  it("submits a one-time MFA challenge only once while verification is pending", async () => {
+    let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
+    const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
+      () => new Promise((resolve) => { resolveChallenge = resolve; }),
+    );
+    renderLogin(true);
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "root@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await screen.findByText(/Enter the six-digit code/i);
+    fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
+    const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
+    if (!verifyForm) throw new Error("MFA verification form was not rendered");
+    fireEvent.submit(verifyForm);
+    fireEvent.submit(verifyForm);
+    expect(completeChallenge).toHaveBeenCalledTimes(1);
+    resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
+    await waitFor(() => expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-admin-access-token"));
+  });
+
+  it("discards an already-consumed challenge and returns to password sign-in", async () => {
+    vi.spyOn(api, "completeMfaChallenge").mockRejectedValue(
+      new Error("MFA challenge has already been used. Sign in again to request a new challenge."),
+    );
+    await completeMfaLogin(true);
+    await screen.findByLabelText("Work email");
+    expect(screen.queryByLabelText("Authenticator or recovery code")).not.toBeInTheDocument();
+    expect(window.sessionStorage.getItem("onecore_access_token")).toBeNull();
+  });
+
   it("does not send administrator MFA sessions to the customer workspace", async () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
