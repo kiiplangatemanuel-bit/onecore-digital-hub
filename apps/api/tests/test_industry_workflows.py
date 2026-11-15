@@ -311,3 +311,114 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_services_reject_overlapping_technician_assignments_and_inactive_technicians():
+    from app.api.industry_workflows import _assert_service_technician_capacity
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Capacity", slug="service-capacity", currency="KES")
+        user = User(email="service-capacity@example.test", full_name="Dispatcher", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        technician = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.technicians", data={"status": "active", "name": "Technician A"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(technician)
+        db.flush()
+        existing = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.appointments",
+            data={"status": "scheduled", "technician_id": technician.id,
+                  "scheduled_start": "2026-11-16T09:00:00Z",
+                  "scheduled_end": "2026-11-16T10:00:00Z"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        candidate = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.job_cards",
+            data={"status": "assigned", "technician_id": technician.id,
+                  "scheduled_start": "2026-11-16T09:30:00+00:00",
+                  "scheduled_end": "2026-11-16T11:00:00+00:00"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([existing, candidate])
+        db.flush()
+        with pytest.raises(HTTPException) as overlap:
+            _assert_service_technician_capacity(db, membership, candidate, "job_cards")
+        assert overlap.value.status_code == 409
+
+        candidate.data = {
+            "status": "assigned", "technician_id": technician.id,
+            "scheduled_start": "2026-11-16T10:00:00Z",
+            "scheduled_end": "2026-11-16T11:00:00Z",
+        }
+        _assert_service_technician_capacity(db, membership, candidate, "job_cards")
+
+        technician.data = {"status": "inactive"}
+        with pytest.raises(HTTPException) as inactive:
+            _assert_service_technician_capacity(db, membership, candidate, "job_cards")
+        assert inactive.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_services_relationships_reject_cross_branch_and_dangling_links():
+    from app.api.industry_workflows import _validate_initial_linked_relationship
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Links", slug="service-links", currency="KES")
+        user = User(email="service-links@example.test", full_name="Dispatcher", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        technician = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.technicians", data={"status": "active"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        booking = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.bookings", data={"status": "confirmed"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([technician, booking])
+        db.flush()
+        appointment = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.appointments",
+            data={"status": "draft", "booking_id": booking.id, "technician_id": technician.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(appointment)
+        db.flush()
+        _validate_initial_linked_relationship(db, membership, appointment, "services", "appointments")
+
+        foreign_technician = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.technicians", data={"status": "active"},
+            branch_id="branch-b", created_by=user.id,
+        )
+        db.add(foreign_technician)
+        db.flush()
+        appointment.data = {"booking_id": booking.id, "technician_id": foreign_technician.id}
+        with pytest.raises(HTTPException) as cross_branch:
+            _validate_initial_linked_relationship(db, membership, appointment, "services", "appointments")
+        assert cross_branch.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
