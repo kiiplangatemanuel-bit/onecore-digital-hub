@@ -464,3 +464,38 @@ def test_restaurant_recipe_depletion_is_atomic_when_ingredient_stock_is_insuffic
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_restaurant_order_cannot_settle_without_reconciled_pos_sale():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Restaurant POS Gate", slug="restaurant-pos-gate", currency="KES")
+        user = User(email="restaurant-pos-gate@example.test", full_name="Cashier", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        order = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.orders",
+            data={"status": "served", "total_amount": "2500.00"},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(order)
+        db.flush()
+        with pytest.raises(HTTPException) as not_paid:
+            _apply_linked_transition(db, membership, order, "restaurant", "orders", "settled")
+        assert not_paid.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_restaurant_pos_sale_link_is_immutable_after_checkout():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+    with pytest.raises(HTTPException) as changed_sale:
+        _assert_linked_relationship_immutable("restaurant", "orders", {"pos_sale_id": 999})
+    assert changed_sale.value.status_code == 422
