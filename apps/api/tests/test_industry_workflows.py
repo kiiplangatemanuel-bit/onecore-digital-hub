@@ -487,6 +487,12 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
             quotation.id, {}, membership=membership, user=user, db=db,
         )
         contract = db.query(Record).filter_by(id=converted["contract_id"]).one()
+        assert quotation.data["status"] == "converted"
+        replay_conversion = convert_service_quotation_to_contract(
+            quotation.id, {}, membership=membership, user=user, db=db,
+        )
+        assert replay_conversion["status"] == "already_converted"
+        assert replay_conversion["contract_id"] == contract.id
         assert contract.data["quotation_id"] == quotation.id
         assert contract.data["amount"] == "12000.00"
         contract.data["status"] = "active"
