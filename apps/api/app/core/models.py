@@ -1530,7 +1530,7 @@ class HealthcareAccountingMapping(Base):
     """Tenant-owned chart-of-accounts mapping for hospital, pharmacy and laboratory billing."""
     __tablename__ = "healthcare_accounting_mappings"
     id: Mapped[int] = mapped_column(primary_key=True)
-    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True, index=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
     currency: Mapped[str] = mapped_column(String(3))
     receivables_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
     cash_clearing_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
