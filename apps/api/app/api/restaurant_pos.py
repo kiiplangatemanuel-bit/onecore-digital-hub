@@ -9,6 +9,7 @@ from app.core.models import Organization, POSAccountingLink, POSPayment, POSSale
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
+from app.api.industry_workflows import _assert_industry_branch
 
 router = APIRouter(prefix="/api/v1/restaurant", tags=["restaurant POS integration"])
 
@@ -66,6 +67,7 @@ def link_restaurant_order_pos_checkout(order_id: int, payload: dict = Body(...),
     ).with_for_update().first()
     if not order or (order.branch_id and not can_access_branch(membership, order.branch_id)):
         raise HTTPException(404, "Restaurant order not found")
+    _assert_industry_branch(membership, order.branch_id)
     if (order.data or {}).get("status") != "served":
         raise HTTPException(409, "Only a served restaurant order can be checked out")
     existing = (order.data or {}).get("pos_sale_id")
