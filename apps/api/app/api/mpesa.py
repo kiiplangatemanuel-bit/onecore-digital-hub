@@ -10,6 +10,7 @@ import secrets
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from urllib.parse import urljoin, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -406,7 +407,7 @@ def initiate_sacco_loan_stk_push(
     ).first()
     if not disbursement:
         raise HTTPException(409, "Verified loan disbursement is required before repayment")
-    value_date = date.today()
+    value_date = datetime.now(ZoneInfo('Africa/Nairobi')).date()
     if value_date < disbursement.value_date:
         raise HTTPException(409, "Current date precedes the verified disbursement date")
     due_rows = db.query(SaccoLoanInstallment).filter(
