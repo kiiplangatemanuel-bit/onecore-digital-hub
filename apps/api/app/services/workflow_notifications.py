@@ -38,8 +38,11 @@ def _channel_ready(channel: str) -> bool:
     encryption_ready = bool(settings.identity_email_encryption_key.strip())
     if channel == "sms":
         return bool(
-            settings.integration_sms_enabled and settings.sms_base_url.strip().startswith("https://")
+            settings.integration_sms_enabled
+            and settings.sms_provider.strip().lower() in {"twilio", "generic_rest"}
+            and settings.sms_base_url.strip().startswith("https://")
             and settings.sms_api_key.strip() and settings.sms_sender_id.strip()
+            and (settings.sms_provider.strip().lower() != "twilio" or ":" in settings.sms_api_key)
             and callback_ready and encryption_ready
         )
     if channel == "whatsapp":
