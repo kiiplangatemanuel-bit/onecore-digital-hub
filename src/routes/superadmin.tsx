@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/superadmin")({
 function Superadmin() {
   const token = getAccessToken();
   const qc = useQueryClient();
-  const [tab,setTab]=useState<Tab>("overview");
+  const [tab,setTab]=useState<Tab>("overview");\n  useEffect(()=>{const requested=window.location.hash.slice(1) as Tab;if(tabs.some(item=>item.id===requested))setTab(requested);},[]);
   const [reason,setReason]=useState("Administrative action approved");
   const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
