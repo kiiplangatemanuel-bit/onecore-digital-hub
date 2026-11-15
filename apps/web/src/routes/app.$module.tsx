@@ -182,7 +182,9 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
       {label:"Send test event",path:"/developer/webhooks/{id}/test"}
-    ]}
+    ]},
+    resource("monitoring","Application Monitoring",org=>"/developer/overview?organization_id="+encodeURIComponent(org)),
+    resource("integration-docs","Integrations & Developer Documentation","/developer/documentation")
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations, audit history and organization configuration.", resources:[
     resource("members","Organization Members","/members","",{},[
