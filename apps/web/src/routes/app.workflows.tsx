@@ -72,6 +72,12 @@ function WorkflowWorkspace() {
   const [submissions, setSubmissions] = useState<Record<number, string>>({});
   const [reviews, setReviews] = useState<Record<number, string>>({});
 
+  const workspaceAccess = useQuery({
+    queryKey: ["workflow-workspace-access", organizationId],
+    queryFn: () => apiRequest<{ role: string }>("/workspace/access"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
   const definitions = useQuery({
     queryKey: ["workflow-definitions", organizationId],
     queryFn: () => apiRequest<WorkflowRow[]>("/workflows/definitions"),
@@ -246,15 +252,15 @@ function WorkflowWorkspace() {
         <section className="space-y-5 rounded-xl border bg-card p-5">
           <div><h2 className="text-lg font-semibold">Department operations</h2><p className="text-sm text-muted-foreground">Organization setup, manager task assignment, employee submissions and department reporting.</p></div>
           <div className="grid gap-5 xl:grid-cols-2">
-            <form onSubmit={event => { event.preventDefault(); createDepartment.mutate(); }} className="space-y-3 rounded-lg border p-4">
+            {["org_admin","hr_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartment.mutate(); }} className="space-y-3 rounded-lg border p-4">
               <h3 className="font-semibold">Organization administrator · Create department</h3>
               <label className="block text-sm">Department name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentName} onChange={event => setDepartmentName(event.target.value)} required minLength={2}/></label>
               <label className="block text-sm">Department code<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentCode} onChange={event => setDepartmentCode(event.target.value)} required/></label>
               <label className="block text-sm">Manager user IDs (comma separated)<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentManagers} onChange={event => setDepartmentManagers(event.target.value)} placeholder="e.g. 14, 22"/></label>
               <label className="block text-sm">Department branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)} placeholder="Required for branch-scoped organizations"/></label>
               <Button type="submit" disabled={createDepartment.isPending || !departmentName.trim() || !departmentCode.trim()}>Create department</Button>
-            </form>
-            <form onSubmit={event => { event.preventDefault(); createDepartmentTask.mutate(); }} className="space-y-3 rounded-lg border p-4">
+            </form>}
+            {["org_admin","hr_admin","hr_manager","manager","branch_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartmentTask.mutate(); }} className="space-y-3 rounded-lg border p-4">
               <h3 className="font-semibold">Department manager · Assign task</h3>
               <label className="block text-sm">Department<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskDepartmentId} onChange={event => { setTaskDepartmentId(event.target.value); setTaskAssigneeId(""); }} required><option value="">Select department</option>{(departments.data ?? []).map(item => <option key={item.id} value={item.id}>{item.name} ({item.code})</option>)}</select></label>
               <label className="block text-sm">Employee<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskAssigneeId} onChange={event => setTaskAssigneeId(event.target.value)} required><option value="">Select active member</option>{(departmentMembers.data ?? []).map(item => <option key={item.user_id} value={item.user_id}>{item.full_name} · {item.role}</option>)}</select></label>
@@ -263,7 +269,7 @@ function WorkflowWorkspace() {
               <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskPriority} onChange={event => setTaskPriority(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label className="block text-sm">Due date/time<input type="datetime-local" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskDueAt} onChange={event => setTaskDueAt(event.target.value)}/></label></div>
               <label className="block text-sm">Task branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskBranchId} onChange={event => setTaskBranchId(event.target.value)} placeholder="Required for branch-scoped tasks"/></label>
               <Button type="submit" disabled={createDepartmentTask.isPending || !taskDepartmentId || !taskAssigneeId || !taskTitle.trim()}>Assign task</Button>
-            </form>
+            </form>}
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{(departmentPerformance.data ?? []).map(item => <div key={item.department_id} className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">{item.department}</p><p className="mt-1 text-2xl font-semibold">{item.completion_rate}%</p><p className="text-xs text-muted-foreground">{item.approved_tasks}/{item.total_tasks} approved · {item.overdue_tasks} overdue</p></div>)}</div>
           {(departmentPerformance.data ?? []).map(item => <div key={item.department_id} className="overflow-x-auto rounded-lg border p-3"><h3 className="mb-3 font-semibold">{item.department} · Employee performance report</h3><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Employee</th><th className="p-2">Assigned</th><th className="p-2">Approved</th><th className="p-2">Submitted</th><th className="p-2">Overdue</th><th className="p-2">Completion</th></tr></thead><tbody>{item.employee_performance.map(employee => <tr key={employee.employee_user_id} className="border-b last:border-0"><td className="p-2">{employee.employee_name}</td><td className="p-2">{employee.assigned_tasks}</td><td className="p-2">{employee.approved_tasks}</td><td className="p-2">{employee.submitted_tasks}</td><td className="p-2">{employee.overdue_tasks}</td><td className="p-2">{employee.completion_rate}%</td></tr>)}</tbody></table></div>)}
