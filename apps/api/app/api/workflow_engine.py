@@ -357,10 +357,16 @@ def migrate_workflow_instance(
     new_index = next((i for i, step in enumerate(new_steps) if step.get("key") == target_key), None)
     if new_index is None:
         raise HTTPException(422, "The active source step must map to an existing target-version step key")
-    resolved_steps = [
-        _resolve_step_assignees(db, membership.organization_id, row.branch_id, step)
-        for step in new_steps
-    ]
+    resolved_steps = []
+    for index, step in enumerate(new_steps):
+        if index < new_index:
+            # Completed steps remain as historical definition structure; they
+            # do not need currently active assignees to migrate a pending task.
+            resolved_steps.append({**step, "eligible_user_ids": [], "decisions": {}})
+        else:
+            resolved_steps.append(
+                _resolve_step_assignees(db, membership.organization_id, row.branch_id, step)
+            )
     now = datetime.now(timezone.utc)
     active_step = resolved_steps[new_index]
     data.setdefault("history", []).append({
