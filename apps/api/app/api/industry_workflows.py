@@ -195,6 +195,98 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
     return _view(row)
 
 
+def _linked_record(db, membership, source, domain, resource_type, field):
+    data = source.data or {}
+    linked_id = data.get(field)
+    if linked_id in (None, ""):
+        return None
+    try:
+        linked_id = int(linked_id)
+    except (TypeError, ValueError):
+        raise HTTPException(422, f"{field} must be a valid resource ID")
+    linked = db.query(Record).filter_by(
+        id=linked_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type=f"{domain}.{resource_type}",
+    ).with_for_update().first()
+    if not linked or linked.branch_id != source.branch_id:
+        raise HTTPException(409, f"Linked {resource_type} record is missing or belongs to another branch")
+    return linked
+
+
+def _apply_linked_transition(db, membership, source, domain, kind, target):
+    """Keep key linked operational resources consistent in the same transaction."""
+    data = source.data or {}
+    if domain == "property" and kind == "leases":
+        unit = _linked_record(db, membership, source, domain, "units", "unit_id")
+        if not unit:
+            return
+        unit_data = dict(unit.data or {})
+        if target == "active":
+            if unit_data.get("status") != "available":
+                raise HTTPException(409, "The lease unit is not available")
+            unit_data.update(status="occupied", active_lease_id=source.id)
+        elif target in {"terminated", "expired"}:
+            if unit_data.get("active_lease_id") != source.id:
+                raise HTTPException(409, "The lease does not own the unit occupancy")
+            unit_data.update(status="available", last_lease_id=source.id)
+            unit_data.pop("active_lease_id", None)
+        else:
+            return
+        unit.data = unit_data
+        unit.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "hotel" and kind == "reservations":
+        room = _linked_record(db, membership, source, domain, "rooms", "room_id")
+        if not room:
+            return
+        room_data = dict(room.data or {})
+        if target == "confirmed":
+            if room_data.get("status") != "available":
+                raise HTTPException(409, "The hotel room is not available for reservation")
+            room_data.update(status="reserved", reservation_id=source.id)
+        elif target == "checked_in":
+            if room_data.get("status") not in {"available", "reserved"}:
+                raise HTTPException(409, "The reserved hotel room is not available for check-in")
+            if room_data.get("reservation_id") not in (None, source.id):
+                raise HTTPException(409, "The hotel room is reserved by another reservation")
+            room_data.update(status="occupied", reservation_id=source.id)
+        elif target == "checked_out":
+            if room_data.get("status") != "occupied" or room_data.get("reservation_id") != source.id:
+                raise HTTPException(409, "The reservation does not own the occupied hotel room")
+            room_data.update(status="dirty", last_reservation_id=source.id)
+            room_data.pop("reservation_id", None)
+        elif target in {"cancelled", "no_show"}:
+            if room_data.get("status") == "reserved" and room_data.get("reservation_id") == source.id:
+                room_data.update(status="available", last_reservation_id=source.id)
+                room_data.pop("reservation_id", None)
+        else:
+            return
+        room.data = room_data
+        room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "restaurant" and kind == "reservations":
+        table = _linked_record(db, membership, source, domain, "tables", "table_id")
+        if not table:
+            return
+        table_data = dict(table.data or {})
+        if target == "confirmed":
+            if table_data.get("status") != "available":
+                raise HTTPException(409, "The restaurant table is not available for reservation")
+            table_data.update(status="reserved", reservation_id=source.id)
+        elif target == "seated":
+            if table_data.get("status") != "reserved" or table_data.get("reservation_id") != source.id:
+                raise HTTPException(409, "The restaurant table is not reserved by this reservation")
+            table_data.update(status="seated")
+        elif target in {"completed", "cancelled"}:
+            if table_data.get("reservation_id") == source.id:
+                table_data.update(status="available", last_reservation_id=source.id)
+                table_data.pop("reservation_id", None)
+        else:
+            return
+        table.data = table_data
+        table.updated_at = datetime.now(timezone.utc)
+
+
 @router.post("/{domain}/{resource_type}/{record_id}/transition")
 def transition_industry_record(domain: str, resource_type: str, record_id: int,
                                payload: dict[str, str] = Body(...),
@@ -214,6 +306,7 @@ def transition_industry_record(domain: str, resource_type: str, record_id: int,
     allowed = allowed_transitions(domain, kind, current)
     if target not in allowed:
         raise HTTPException(409, f"Invalid {kind} transition: {current} -> {target}")
+    _apply_linked_transition(db, membership, row, domain, kind, target)
     row.data = {**(row.data or {}), "status": target,
                 "status_reason": reason, "status_changed_at": datetime.now(timezone.utc).isoformat(),
                 "status_changed_by": user.id}
