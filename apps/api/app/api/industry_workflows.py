@@ -97,7 +97,7 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
     kind = _kind(domain, resource_type)
-    require_permission(membership, "manage")
+    require_permission(membership, "create")
     if not isinstance(payload, dict) or not payload:
         raise HTTPException(422, "A non-empty operational record is required")
     data = dict(payload)
@@ -126,7 +126,7 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
     kind = _kind(domain, resource_type)
-    require_permission(membership, "manage")
+    require_permission(membership, "update")
     row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
         module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
     if not row:
