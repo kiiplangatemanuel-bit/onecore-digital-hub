@@ -687,7 +687,7 @@ def test_repayment_allocation_is_oldest_due_and_interest_first():
 def test_repayment_requires_independent_verification_and_posts_balanced_partial_allocations():
     from app.api.sacco_loans import (
         get_loan_balance, get_loan_schedule, list_loan_repayments,
-        request_loan_repayment, verify_loan_repayment,
+        reconcile_loan_repayment_general_ledger, request_loan_repayment, verify_loan_repayment,
     )
 
     engine, db = _database()
@@ -793,6 +793,11 @@ def test_repayment_requires_independent_verification_and_posts_balanced_partial_
         assert sum((line.debit for line in gl_lines), Decimal("0.00")) == Decimal("500.00")
         assert sum((line.credit for line in gl_lines), Decimal("0.00")) == Decimal("500.00")
         assert len(gl_lines) == 2
+        reconciliation = reconcile_loan_repayment_general_ledger(
+            pending["id"], reviewer_membership, db,
+        )
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["status"] == "matched"
 
         second = request_loan_repayment(
             application.id,
@@ -900,6 +905,8 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert "/api/v1/sacco/loan-applications/{application_id}/repayments" in paths
     assert "/api/v1/sacco/loan-applications/{application_id}/balance" in paths
     assert "/api/v1/sacco/loan-repayments/{repayment_id}/verification" in paths
+    assert "/api/v1/sacco/loan-repayments/{repayment_id}/reconciliation" in paths
+    assert "/api/v1/sacco/loan-accounting-mapping" in paths
     root = Path(__file__).resolve().parents[1]
     migration = (root / "migrations" / "versions" / "0068_sacco_loan_origination.py").read_text(encoding="utf-8")
     assert 'revision = "0068_sacco_loan_origination"' in migration
@@ -916,6 +923,11 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert 'down_revision = "0069_sacco_loan_disbursement"' in repayment_migration
     assert "FORCE ROW LEVEL SECURITY" in repayment_migration
     assert "onecore_assert_sacco_loan_repayment_journal_balanced" in repayment_migration
+    mapping_migration = (root / "migrations" / "versions" / "0077_sacco_loan_accounting_mapping.py").read_text(encoding="utf-8")
+    assert 'revision = "0077_sacco_loan_accounting_mapping"' in mapping_migration
+    assert "FORCE ROW LEVEL SECURITY" in mapping_migration
+    gl_link_migration = (root / "migrations" / "versions" / "0078_sacco_repayment_general_ledger_link.py").read_text(encoding="utf-8")
+    assert 'revision = "0078_sacco_repayment_general_ledger_link"' in gl_link_migration
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
