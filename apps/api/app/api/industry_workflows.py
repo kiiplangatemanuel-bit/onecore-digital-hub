@@ -24,6 +24,12 @@ RESOURCE_TYPES = {
     "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios"},
     "restaurant": {"menu", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
     "industry": {"work_orders", "assets", "maintenance", "quality_inspections", "field_activities", "sites"},
+    "services": {
+        "service_catalog", "bookings", "appointments", "job_cards", "work_orders",
+        "technicians", "projects", "tasks", "quotations", "contracts",
+        "recurring_billing", "support_cases", "equipment", "service_history",
+        "completion_reports", "feedback",
+    },
 }
 TRANSITIONS = {
     "properties": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
@@ -49,6 +55,22 @@ TRANSITIONS = {
     "quality_inspections": {"draft": {"in_review", "rejected"}, "in_review": {"approved", "rejected"}},
     "field_activities": {"draft": {"scheduled", "cancelled"}, "scheduled": {"in_progress", "cancelled"}, "in_progress": {"completed"}},
     "sites": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+    "service_catalog": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
+    "bookings": {"draft": {"confirmed", "cancelled"}, "confirmed": {"in_progress", "cancelled", "no_show"}, "in_progress": {"completed"}},
+    "appointments": {"draft": {"scheduled", "cancelled"}, "scheduled": {"checked_in", "cancelled", "no_show"}, "checked_in": {"completed"}},
+    "job_cards": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"awaiting_review", "on_hold"}, "awaiting_review": {"completed", "rework"}, "on_hold": {"in_progress", "cancelled"}},
+    "work_orders": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "on_hold"}, "on_hold": {"in_progress", "cancelled"}},
+    "technicians": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
+    "projects": {"draft": {"planned", "cancelled"}, "planned": {"in_progress", "cancelled"}, "in_progress": {"on_hold", "completed"}, "on_hold": {"in_progress", "cancelled"}},
+    "tasks": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "blocked"}, "blocked": {"assigned", "cancelled"}},
+    "quotations": {"draft": {"sent", "cancelled"}, "sent": {"accepted", "rejected", "expired"}, "accepted": {"converted"}},
+    "contracts": {"draft": {"pending_approval", "active", "cancelled"}, "pending_approval": {"active", "rejected"}, "active": {"expired", "terminated"}},
+    "recurring_billing": {"draft": {"active", "cancelled"}, "active": {"paused", "cancelled"}, "paused": {"active", "cancelled"}},
+    "support_cases": {"draft": {"open", "cancelled"}, "open": {"assigned", "resolved"}, "assigned": {"in_progress", "resolved"}, "in_progress": {"waiting_customer", "resolved"}, "waiting_customer": {"in_progress", "closed"}, "resolved": {"closed", "reopened"}, "reopened": {"assigned", "in_progress"}},
+    "equipment": {"draft": {"active", "retired"}, "active": {"maintenance", "retired"}, "maintenance": {"active", "retired"}},
+    "service_history": {"draft": {"recorded", "voided"}},
+    "completion_reports": {"draft": {"submitted"}, "submitted": {"approved", "rejected"}, "rejected": {"submitted"}},
+    "feedback": {"draft": {"submitted"}, "submitted": {"reviewed", "rejected"}},
 }
 
 
