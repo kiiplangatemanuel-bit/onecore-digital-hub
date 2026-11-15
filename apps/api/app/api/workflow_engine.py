@@ -683,7 +683,7 @@ def update_notification_preferences(
         raise HTTPException(422, "Notification preferences accept boolean email, sms and whatsapp fields only")
     for channel in ("sms", "whatsapp"):
         if payload.get(channel) is True:
-            if not re.fullmatch(r"^\\+[1-9][0-9]{7,14}$", str(user.phone or "").strip()):
+            if not re.fullmatch(r"^\+[1-9][0-9]{7,14}$", str(user.phone or "").strip()):
                 raise HTTPException(422, "Set your phone number in E.164 format before enabling SMS or WhatsApp")
             if not _channel_ready(channel):
                 raise HTTPException(409, f"{channel.upper()} delivery is not configured for this organization yet")
