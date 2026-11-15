@@ -1440,6 +1440,7 @@ def reconcile_loan_repayment_general_ledger(
 ):
     _require_permission(membership, "read")
     repayment = _repayment_for_membership(db, membership, repayment_id)
+    application = _application_for_membership(db, membership, repayment.application_id)
     if repayment.status != "verified":
         raise HTTPException(409, "Only verified SACCO repayments can be reconciled to the general ledger")
     if not repayment.general_ledger_journal_id:
@@ -1486,9 +1487,9 @@ def reconcile_loan_repayment_general_ledger(
     for line in gl_lines:
         debit, credit = actual.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
         actual[line.account_id] = (debit + line.debit, credit + line.credit)
-    matches = bool(mapping) and expected == actual
+    matches = bool(mapping) and bool(subledger) and bool(expected) and expected == actual
     matches = matches and journal.status == "posted"
-    matches = matches and journal.branch_id == repayment.application.branch_id if hasattr(repayment, "application") else matches
+    matches = matches and journal.branch_id == application.branch_id
     return {
         "repayment_id": repayment.id,
         "general_ledger_journal_id": journal.id,
