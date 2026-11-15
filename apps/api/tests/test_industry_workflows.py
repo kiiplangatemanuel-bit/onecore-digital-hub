@@ -315,6 +315,7 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
 
 def test_restaurant_order_depletes_recipe_stock_and_advances_kitchen_ticket():
     from decimal import Decimal
+    from sqlalchemy import func
     from app.core.models import InventoryProduct, InventoryStockMovement
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
