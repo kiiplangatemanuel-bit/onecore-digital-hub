@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import Organization, POSAccountingLink, POSPayment, POSSale, Record, User
+from app.core.models import AccountingJournal, Organization, POSAccountingLink, POSPayment, POSSale, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -49,6 +49,11 @@ def _validated_paid_pos_sale(db, membership, order, sale_id):
     ).with_for_update().first()
     if not link or link.status != "posted" or not link.journal_id:
         raise HTTPException(409, "POS sale has not been reconciled to the general ledger")
+    journal = db.query(AccountingJournal).filter_by(
+        id=link.journal_id, organization_id=membership.organization_id, status="posted",
+    ).first()
+    if not journal:
+        raise HTTPException(409, "POS accounting journal is missing or not posted")
     return sale, link
 
 
