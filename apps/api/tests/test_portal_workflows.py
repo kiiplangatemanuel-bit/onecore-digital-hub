@@ -360,3 +360,30 @@ def test_recruitment_admin_can_review_only_careers_applications():
             )
         assert denied.value.status_code == 404
     engine.dispose()
+
+
+def test_applicant_can_apply_to_public_vacancy_once_and_application_is_private():
+    engine = _db()
+    with Session(engine) as db:
+        recruiter = User(email="recruiter@example.com", full_name="Recruiter", password_hash="unused",
+                         platform_role="recruitment_admin")
+        applicant = User(email="candidate@example.com", full_name="Candidate", password_hash="unused")
+        another = User(email="other@example.com", full_name="Other", password_hash="unused")
+        db.add_all([recruiter, applicant, another])
+        db.flush()
+        vacancy = PortalWorkflowRecord(
+            portal_key="careers", record_type="vacancy", owner_user_id=recruiter.id,
+            organization_id=None, visibility="public", status="published",
+            payload={"title":"Backend Engineer","description":"Build APIs","location":"Kenya"},
+        )
+        db.add(vacancy)
+        db.commit()
+        payload = PortalRecordCreate(payload={"vacancy_id":vacancy.id,"cover_letter":"I have relevant experience building secure production APIs."})
+        application = create_portal_record("careers","application",payload,applicant,db)
+        assert application["status"] == "submitted"
+        assert list_portal_records("careers","application",None,50,applicant,db)[0]["id"] == application["id"]
+        assert list_portal_records("careers","application",None,50,another,db) == []
+        with pytest.raises(HTTPException) as duplicate:
+            create_portal_record("careers","application",payload,applicant,db)
+        assert duplicate.value.status_code == 409
+    engine.dispose()
