@@ -74,6 +74,19 @@ TRANSITIONS = {
 }
 
 
+def _assert_industry_branch(membership, branch_id, *, require_branch=False):
+    """Prevent branch-scoped members from creating or mutating org-wide records."""
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if branch_id is None:
+            raise HTTPException(422 if require_branch else 404,
+                "A branch-scoped member cannot create or modify an organization-wide industry record")
+        if str(branch_id) not in allowed:
+            raise HTTPException(404, "Resource not found")
+    elif branch_id is not None and not can_access_branch(membership, str(branch_id)):
+        raise HTTPException(404, "Branch not found")
+
+
 def _kind(domain: str, resource_type: str):
     if domain not in RESOURCE_TYPES or resource_type not in RESOURCE_TYPES[domain]:
         raise HTTPException(404, "Unknown industry resource")
@@ -152,8 +165,8 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
         raise HTTPException(422, "A non-empty operational record is required")
     data = dict(payload)
     branch_id = data.pop("branch_id", None)
-    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
-        raise HTTPException(404, "Branch not found")
+    branch_id = str(branch_id) if branch_id not in (None, "") else None
+    _assert_industry_branch(membership, branch_id, require_branch=True)
     initial_status = "queued" if kind == "kitchen_tickets" else "draft"
     supplied_status = data.get("status")
     if supplied_status not in (None, initial_status):
@@ -185,8 +198,7 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Use the lifecycle transition endpoint to change status")
     if "branch_id" in payload:
         raise HTTPException(422, "Branch ownership cannot be changed after record creation")
-    if row.branch_id and not can_access_branch(membership, row.branch_id):
-        raise HTTPException(404, "Resource not found")
+    _assert_industry_branch(membership, row.branch_id)
     row.data = {**(row.data or {}), **payload}
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.updated", f"{domain}.{kind}", row.id)
@@ -300,8 +312,9 @@ def transition_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Provide a valid target status and an audit reason of at least three characters")
     row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
         module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
-    if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
+    if not row:
         raise HTTPException(404, "Resource not found")
+    _assert_industry_branch(membership, row.branch_id)
     current = str((row.data or {}).get("status", "draft"))
     allowed = allowed_transitions(domain, kind, current)
     if target not in allowed:
