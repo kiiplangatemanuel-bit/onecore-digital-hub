@@ -607,7 +607,7 @@ def _stk_callback(db: Session, token: str, body: dict):
                 organization_id=intent.organization_id,
                 application_id=application.id, status="verified",
             ).first()
-            value_date = date.today()
+            value_date = datetime.now(ZoneInfo('Africa/Nairobi')).date()
             if not product or product.currency != "KES" or not disbursement or value_date < disbursement.value_date:
                 intent.status = "exception"
                 intent.result_description = "SACCO loan currency or verified disbursement requirements are not satisfied"
