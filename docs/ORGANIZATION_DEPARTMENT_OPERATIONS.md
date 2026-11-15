@@ -16,7 +16,8 @@ The existing organization APIs provide the setup sequence:
 4. Assign organization roles and branch scopes with
    `PATCH /api/v1/members/{membership_id}`.
 5. Configure the role permission matrix at
-   `GET/PUT /api/v1/workspace/permissions/roles` and individual overrides at
+   `GET/PUT /api/v1/workspace/permissions/roles`, inspect all individual overrides at
+   `GET /api/v1/workspace/permissions/overrides`, and manage a member's overrides at
    `/api/v1/workspace/permissions/memberships/{membership_id}/overrides`.
 6. Inspect effective workspace access at `GET /api/v1/workspace/access`.
 7. Configure enabled modules at `GET/PUT /api/v1/workspace/modules`.
