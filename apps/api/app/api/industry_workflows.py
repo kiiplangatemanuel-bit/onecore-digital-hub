@@ -183,6 +183,23 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
 
 
 @router.patch("/{domain}/{resource_type}/{record_id}")
+LINKED_RELATIONSHIP_FIELDS = {
+    ("property", "leases"): {"unit_id"},
+    ("hotel", "reservations"): {"room_id"},
+    ("restaurant", "reservations"): {"table_id"},
+}
+
+
+def _assert_linked_relationship_immutable(domain: str, kind: str, payload: dict[str, Any]):
+    changed = LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()).intersection(payload)
+    if changed:
+        field = sorted(changed)[0]
+        raise HTTPException(
+            422,
+            f"{field} cannot be changed after creation; cancel or close the existing record and create a new one",
+        )
+
+
 def update_industry_record(domain: str, resource_type: str, record_id: int,
                            payload: dict[str, Any] = Body(...),
                            membership=Depends(active_membership), user: User = Depends(current_user),
@@ -197,6 +214,7 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Use the lifecycle transition endpoint to change status")
     if "branch_id" in payload:
         raise HTTPException(422, "Branch ownership cannot be changed after record creation")
+    _assert_linked_relationship_immutable(domain, kind, payload)
     _assert_industry_branch(membership, row.branch_id)
     row.data = {**(row.data or {}), **payload}
     row.updated_at = datetime.now(timezone.utc)
