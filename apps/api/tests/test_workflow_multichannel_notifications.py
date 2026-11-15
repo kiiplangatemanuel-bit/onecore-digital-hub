@@ -428,3 +428,78 @@ def test_whatsapp_webhook_verification_handshake_checks_shared_token(monkeypatch
     with pytest.raises(HTTPException) as error:
         verify_whatsapp_webhook("subscribe", "wrong-token", "challenge-123")
     assert error.value.status_code == 403
+
+
+def test_twilio_sms_adapter_uses_basic_auth_and_status_callback(monkeypatch):
+    from app.workers.workflow_notification_delivery import _send_sms
+
+    monkeypatch.setattr(settings, "integration_sms_enabled", True)
+    monkeypatch.setattr(settings, "sms_provider", "twilio")
+    monkeypatch.setattr(settings, "sms_base_url", "https://api.twilio.com/2010-04-01/Accounts/AC123/Messages.json")
+    monkeypatch.setattr(settings, "sms_api_key", "AC123:twilio-auth-secret")
+    monkeypatch.setattr(settings, "sms_sender_id", "+15005550006")
+    captured = {}
+
+    class Response:
+        status_code = 201
+        def json(self):
+            return {"sid": "SM123", "status": "queued"}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    result = _send_sms({
+        "to": "+254712345678", "body": "Approval is waiting.",
+        "callback_token": "token",
+        "callback_url": "https://api.onecore.co.ke/api/v1/provider-callbacks/workflow-notifications/token",
+    }, 99)
+    assert captured["auth"] == ("AC123", "twilio-auth-secret")
+    assert captured["data"]["StatusCallback"].endswith("/token")
+    assert captured["data"]["To"] == "+254712345678"
+    assert result == ("SM123", "queued")
+
+
+def test_twilio_receipt_signature_matches_provider_algorithm():
+    from app.api.workflow_notification_receipts import _twilio_signature
+
+    url = "https://api.onecore.co.ke/api/v1/provider-callbacks/workflow-notifications/token"
+    body = b"MessageSid=SM123&MessageStatus=delivered&To=%2B254712345678"
+    signature = _twilio_signature(url, body, "twilio-auth-secret")
+    assert _twilio_signature(url, body, "twilio-auth-secret") == signature
+    assert _twilio_signature(url, body, "wrong-secret") != signature
+
+
+def test_twilio_form_receipt_rejects_invalid_signature_before_database_access(monkeypatch):
+    import asyncio
+    from starlette.requests import Request
+    from app.api.workflow_notification_receipts import _receive_provider_receipt
+
+    monkeypatch.setattr(settings, "sms_provider", "twilio")
+    monkeypatch.setattr(settings, "sms_api_key", "AC123:twilio-auth-secret")
+    token = "twilio-callback-token-012345678901234567"
+    raw = b"MessageSid=SM123&MessageStatus=delivered"
+    scope = {
+        "type": "http", "method": "POST",
+        "path": f"/api/v1/provider-callbacks/workflow-notifications/{token}",
+        "headers": [
+            (b"content-type", b"application/x-www-form-urlencoded"),
+            (b"x-twilio-signature", b"invalid"),
+        ],
+        "query_string": b"", "scheme": "https",
+        "server": ("api.onecore.co.ke", 443), "client": ("127.0.0.1", 12345),
+    }
+    sent = False
+    async def receive():
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    request = Request(scope, receive=receive)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(_receive_provider_receipt(request, token, None))
+    assert error.value.status_code == 403
