@@ -508,6 +508,30 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
         assert {line.account_id for line in disbursement_lines} == {
             cash_account.id, principal_account.id,
         }
+
+        from app.api.sacco_loans import reconcile_loan_disbursement_general_ledger
+        reconciliation = reconcile_loan_disbursement_general_ledger(
+            pending["id"], _membership(org.id, "sacco_auditor"), db,
+        )
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["status"] == "matched"
+        assert reconciliation["general_ledger_journal_id"] == disbursement_journal.id
+
+        # Reconciliation must detect a posted journal whose totals no longer
+        # match the verified disbursement source evidence.
+        cash_credit = next(
+            line for line in disbursement_lines if line.account_id == cash_account.id
+        )
+        cash_credit.credit = Decimal("9999.99")
+        db.flush()
+        mismatch = reconcile_loan_disbursement_general_ledger(
+            pending["id"], _membership(org.id, "sacco_auditor"), db,
+        )
+        assert mismatch["reconciled"] is False
+        assert mismatch["status"] == "mismatch"
+        cash_credit.credit = Decimal("10000.00")
+        db.flush()
+
         db.refresh(application)
         assert application.status == "active"
 
