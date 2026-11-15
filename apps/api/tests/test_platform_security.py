@@ -439,6 +439,28 @@ def test_render_staging_accepts_isolated_render_postgresql_and_requires_secure_v
     )
 
 
+def test_render_staging_rejects_untrusted_external_database_host(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="Render-managed PostgreSQL hostname"):
+        Settings(
+            _env_file=None,
+            app_env="staging",
+            debug=False,
+            secret_key="s" * 48,
+            database_url="postgresql+psycopg://onecore_login:secret@attacker.example:5432/onecore_staging",
+            alembic_database_url="postgresql+psycopg://owner:secret@attacker.example:5432/onecore_staging",
+            cors_origins="https://onecore-digital-hub.vercel.app",
+            portal_redirect_origins="https://onecore-digital-hub.vercel.app",
+            trusted_hosts="onecore-staging-api.onrender.com",
+            force_https=True,
+            mfa_encryption_key=Fernet.generate_key().decode(),
+        )
+
+
 def test_render_staging_rejects_database_url_pointing_at_a_different_database(monkeypatch):
     from pydantic import ValidationError
     from app.core.config import Settings
@@ -468,3 +490,61 @@ def test_render_hosted_app_env_accepts_staging_and_rejects_development(monkeypat
     monkeypatch.setenv("RENDER", "true")
     with pytest.raises(ValidationError, match="APP_ENV must be production or staging"):
         Settings(_env_file=None, app_env="development")
+
+
+class _FakeRedisRateLimitClient:
+    def __init__(self):
+        self.values = {}
+        self.deleted = []
+
+    def eval(self, script, numkeys, key, window_seconds):
+        assert numkeys == 1
+        assert "INCR" in script and "EXPIRE" in script
+        assert int(window_seconds) > 0
+        self.values[key] = self.values.get(key, 0) + 1
+        return self.values[key]
+
+    def delete(self, key):
+        self.deleted.append(key)
+        self.values.pop(key, None)
+
+
+def test_redis_login_limiter_shares_attempts_and_resets_client_bucket():
+    from app.core.platform_security import RedisLoginRateLimiter
+
+    client = _FakeRedisRateLimitClient()
+    limiter = RedisLoginRateLimiter(
+        "redis://unused", max_attempts=2, window_seconds=60,
+        key_prefix="onecore:test-login", client=client,
+    )
+    assert limiter.allow("198.51.100.8")
+    assert limiter.allow("198.51.100.8")
+    assert not limiter.allow("198.51.100.8")
+    assert limiter.allow("198.51.100.9")
+    limiter.reset("198.51.100.8")
+    assert limiter.allow("198.51.100.8")
+    assert all("198.51.100.8" not in key for key in client.values)
+
+
+def test_redis_login_limiter_fails_closed_when_store_is_unavailable():
+    from app.core.platform_security import RedisLoginRateLimiter
+
+    class UnavailableRedis:
+        def eval(self, *args, **kwargs):
+            raise OSError("redis unavailable")
+
+        def delete(self, *args, **kwargs):
+            raise OSError("redis unavailable")
+
+    limiter = RedisLoginRateLimiter(
+        "redis://unused", client=UnavailableRedis()
+    )
+    assert limiter.allow("client") is False
+    limiter.reset("client")  # Reset errors must not crash the request middleware.
+
+
+def test_redis_login_limiter_requires_store_configuration():
+    from app.core.platform_security import RedisLoginRateLimiter
+
+    with pytest.raises(ValueError, match="REDIS_URL"):
+        RedisLoginRateLimiter("")

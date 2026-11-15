@@ -1183,3 +1183,82 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
     assert 'id="loanRepayment"' in page and 'id="loanRepaymentVerify"' in page
     assert "Powered by OneCore Technologies Ltd" in page
+
+
+
+def test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_branch():
+    from app.api.sacco_loans import (
+        reconcile_loan_repayment_general_ledger, request_loan_repayment,
+        verify_loan_repayment,
+    )
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        requester_membership = _membership(org.id, "sacco_officer")
+        reviewer_membership = _membership(org.id, "sacco_treasurer")
+        pending = request_loan_repayment(
+            application.id,
+            _repayment_payload("500.00", "repayment-reconcile-hardening-001", "MPESA-RECON-001"),
+            requester, requester_membership, db,
+        )
+        verify_loan_repayment(
+            pending["id"],
+            SaccoLoanRepaymentVerificationIn(
+                decision="verify", note="Provider evidence independently checked"
+            ),
+            reviewer, reviewer_membership, db,
+        )
+        repayment = db.query(SaccoLoanRepayment).filter_by(
+            organization_id=org.id, id=pending["id"]
+        ).one()
+        journal = db.query(AccountingJournal).filter_by(
+            organization_id=org.id, id=repayment.general_ledger_journal_id
+        ).one()
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=journal.id
+        ).all()
+        assert reconcile_loan_repayment_general_ledger(
+            repayment.id, reviewer_membership, db
+        )["reconciled"] is True
+
+        expected_reference = journal.reference
+        journal.reference = "UNRELATED-JOURNAL"
+        db.commit()
+        assert reconcile_loan_repayment_general_ledger(
+            repayment.id, reviewer_membership, db
+        )["reconciled"] is False
+
+        journal.reference = expected_reference
+        expected_entry_date = journal.entry_date
+        journal.entry_date = expected_entry_date + timedelta(days=1)
+        db.commit()
+        assert reconcile_loan_repayment_general_ledger(
+            repayment.id, reviewer_membership, db
+        )["reconciled"] is False
+
+        journal.entry_date = expected_entry_date
+        expected_branch = lines[0].branch_id
+        lines[0].branch_id = "different-branch"
+        db.commit()
+        assert reconcile_loan_repayment_general_ledger(
+            repayment.id, reviewer_membership, db
+        )["reconciled"] is False
+
+        lines[0].branch_id = expected_branch
+        db.commit()
+        assert reconcile_loan_repayment_general_ledger(
+            repayment.id, reviewer_membership, db
+        )["reconciled"] is True
+
+        other_org = Organization(name="Other SACCO", slug="other-sacco-recon")
+        db.add(other_org)
+        db.commit()
+        with pytest.raises(HTTPException) as tenant_denied:
+            reconcile_loan_repayment_general_ledger(
+                repayment.id, _membership(other_org.id, "sacco_auditor"), db
+            )
+        assert tenant_denied.value.status_code == 404
+    finally:
+        db.close()
+        engine.dispose()

@@ -309,3 +309,11 @@ Migration 0047 adds a tenant-scoped reward policy and immutable sale/line snapsh
 - Loyalty points are earned from the final discounted sale amount. A checkout redemption is part of the canonical offline request hash; zero-point sales preserve the legacy hash so old offline queue items remain replay-compatible.
 - Point redemption is online-only because the authoritative customer balance must be checked at checkout; the API also rejects redemption requests with a missing or stale checkout timestamp. Normal zero-redemption sales continue to work offline. The legacy standalone points-deduction endpoint is disabled because it had no sale price, tender or accounting evidence.
 - Receipts retain redeemed points and discount allocations. Returns restore redeemed points and reverse earned points proportionally to cumulative returned value, with idempotent loyalty ledger entries.
+
+
+### M-Pesa provider statement reconciliation
+
+- `POST /api/v1/integrations/mpesa/settlements` imports a KES Daraja/provider statement using an organization-scoped idempotency key. Only receipts already confirmed by a successful STK/B2C callback (or a provider-confirmed supplier payout) can match; amount differences, duplicate receipts and unknown references remain exceptions.
+- `GET /api/v1/integrations/mpesa/settlements` lists batches and `GET /api/v1/integrations/mpesa/settlements/{batch_id}` returns their lines.
+- If a statement is imported before its asynchronous provider callback arrives, an authorized finance user can call `POST /api/v1/integrations/mpesa/settlements/{batch_id}/reconcile` after the callback. This retries only `unmatched` lines, recalculates batch totals and records an audit event. It does not initiate a payment, create a journal, or auto-clear duplicate/already-imported/amount-mismatch exceptions.
+- Statement matching is reconciliation evidence, not a bank transfer or journal posting. Accounting posting remains a separate controlled finance action; no settlement is inferred from a client-supplied reference.

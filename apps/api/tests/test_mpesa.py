@@ -462,6 +462,94 @@ def test_b2c_callback_can_complete_before_initiation_response_is_saved(monkeypat
     db.close()
 
 
+def test_stk_failed_callback_is_terminal_and_cannot_be_replayed_as_success():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    sale = POSSale(
+        id=801, organization_id=1, branch_id="branch-1", shift_id=2,
+        cashier_user_id=10, client_transaction_id="txn-00000801",
+        request_hash="8" * 64, total_amount=Decimal("100.00"),
+        currency="KES", status="posted",
+    )
+    payment = POSPayment(
+        id=802, organization_id=1, sale_id=801, method="mpesa",
+        amount=Decimal("100.00"), status="unsettled",
+    )
+    token = "terminal-stk-failure"
+    intent = MpesaPaymentIntent(
+        id=803, organization_id=1, branch_id="branch-1", payment_id=802,
+        phone_number="254712345678", amount=Decimal("100.00"),
+        checkout_request_id="ws_CO_TERMINAL",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        status="pending",
+    )
+    db.add_all([sale, payment, intent])
+    db.commit()
+    failed = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_CO_TERMINAL", "ResultCode": 1032,
+        "ResultDesc": "Request cancelled by user",
+    }}}
+    successful_replay = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_CO_TERMINAL", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 100},
+            {"Name": "MpesaReceiptNumber", "Value": "QABTERMINAL"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, failed) is True
+    assert _stk_callback(db, token, successful_replay) is True
+    db.refresh(intent)
+    db.refresh(payment)
+    assert intent.status == "failed"
+    assert payment.status == "unsettled"
+    assert payment.provider_reference in (None, "")
+    db.close()
+
+
+def test_b2c_failed_callback_is_terminal_and_cannot_be_replayed_as_success():
+    from app.api.mpesa import _b2c_callback
+    db = _mpesa_test_session()
+    returned = POSReturn(
+        id=811, organization_id=1, sale_id=7, branch_id="branch-1",
+        client_return_id="return-000811", request_hash="9" * 64,
+        reason="Customer return", refund_total=Decimal("50.00"), created_by=10,
+    )
+    refund = POSRefund(
+        id=812, organization_id=1, return_id=811, method="mpesa",
+        amount=Decimal("50.00"), status="pending",
+    )
+    token = "terminal-b2c-failure"
+    intent = MpesaRefundIntent(
+        id=813, organization_id=1, branch_id="branch-1", refund_id=812,
+        phone_number="254712345678", amount=Decimal("50.00"),
+        conversation_id="AG_TERMINAL",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        status="pending",
+    )
+    db.add_all([returned, refund, intent])
+    db.commit()
+    failed = {"Result": {
+        "ConversationID": "AG_TERMINAL", "ResultCode": 2001,
+        "ResultDesc": "Insufficient balance",
+    }}
+    successful_replay = {"Result": {
+        "ConversationID": "AG_TERMINAL", "ResultCode": 0, "ResultDesc": "Success",
+        "ResultParameters": {"ResultParameter": [
+            {"Key": "TransactionReceipt", "Value": "QABTERMINALB2C"},
+            {"Key": "TransactionAmount", "Value": 50},
+        ]},
+    }}
+    assert _b2c_callback(db, token, failed) is True
+    assert _b2c_callback(db, token, successful_replay) is True
+    db.refresh(intent)
+    db.refresh(refund)
+    assert intent.status == "failed"
+    assert refund.status == "pending"
+    assert refund.provider_reference in (None, "")
+    db.close()
+
+
 def test_healthcare_invoice_stk_callback_posts_partial_payment_once(monkeypatch):
     import app.api.healthcare_hospital as hospital
     import app.services.healthcare_accounting as healthcare_accounting
