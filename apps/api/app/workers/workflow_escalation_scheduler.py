@@ -15,19 +15,46 @@ logger = logging.getLogger("onecore.workflow_escalation_scheduler")
 LOCK_KEY = 0x4F4E45434F524553  # transaction-scoped scheduler singleton
 
 
-def _due(data: dict, now: datetime) -> bool:
-    if data.get("status") != "pending":
-        return False
+def _due_at(data: dict) -> datetime | None:
+    """Parse legacy ISO timestamps and normalize them for chronological comparisons."""
+    if not isinstance(data, dict):
+        return None
     value = data.get("due_at")
     if not isinstance(value, str):
-        return False
+        return None
     try:
         due_at = datetime.fromisoformat(value)
     except ValueError:
-        return False
+        return None
     if due_at.tzinfo is None:
         due_at = due_at.replace(tzinfo=timezone.utc)
-    return due_at <= now
+    return due_at.astimezone(timezone.utc)
+
+
+def _due(data: dict, now: datetime) -> bool:
+    if not isinstance(data, dict) or data.get("status") != "pending":
+        return False
+    due_at = _due_at(data)
+    if due_at is None:
+        return False
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return due_at <= now.astimezone(timezone.utc)
+
+
+def _due_workflows(rows, now: datetime, limit: int):
+    """Select the earliest overdue pending workflows without lexicographic date filtering."""
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    candidates = []
+    for row in rows:
+        data = row.data or {}
+        due_at = _due_at(data)
+        if data.get("status") == "pending" and due_at is not None and due_at <= now:
+            candidates.append((due_at, row.id, row))
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return [row for _, _, row in candidates[:max(1, min(int(limit), 2000))]]
 
 
 def run_workflow_escalation_scheduler(limit_per_organization: int = 500) -> int:
@@ -69,24 +96,20 @@ def run_workflow_escalation_scheduler(limit_per_organization: int = 500) -> int:
             now = datetime.now(timezone.utc)
             for organization_id in organization_ids:
                 set_verified_organization_context(db, organization_id)
-                rows = (
+                # Do not compare ISO timestamp strings in SQL: offsets such as
+                # +03:00 and +00:00 are not lexicographically chronological.
+                pending_rows = (
                     db.query(Record)
                     .filter_by(
                         organization_id=organization_id,
                         module_key="workflow_engine",
                         record_type="workflow.instance",
                     )
-                    .filter(
-                        Record.data["status"].as_string() == "pending",
-                        Record.data["due_at"].as_string() <= now.isoformat(),
-                    )
-                    .order_by(Record.data["due_at"].as_string(), Record.id.asc())
-                    .limit(max(1, min(int(limit_per_organization), 2000)))
+                    .filter(Record.data["status"].as_string() == "pending")
+                    .order_by(Record.id.asc())
                     .all()
                 )
-                for row in rows:
-                    if not _due(row.data or {}, now):
-                        continue
+                for row in _due_workflows(pending_rows, now, limit_per_organization):
                     queued += queue_workflow_notifications(
                         db,
                         organization_id=organization_id,
