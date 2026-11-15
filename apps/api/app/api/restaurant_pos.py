@@ -1,0 +1,81 @@
+"""Restaurant order settlement against fully paid, GL-posted POS sales."""
+from decimal import Decimal, ROUND_HALF_UP
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import Organization, POSAccountingLink, POSPayment, POSSale, Record, User
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.core.authorization import require_permission, can_access_branch
+
+router = APIRouter(prefix="/api/v1/restaurant", tags=["restaurant POS integration"])
+
+
+def _money(value):
+    return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _validated_paid_pos_sale(db, membership, order, sale_id):
+    sale = db.query(POSSale).filter_by(
+        id=sale_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not sale or sale.status != "posted" or sale.branch_id != order.branch_id:
+        raise HTTPException(409, "POS sale must be posted in the same organization and branch")
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id, is_active=True,
+    ).first()
+    if not organization or sale.currency != organization.currency:
+        raise HTTPException(409, "POS sale currency must match the organization accounting currency")
+    data = order.data or {}
+    try:
+        order_total = _money(data.get("total_amount"))
+    except Exception:
+        raise HTTPException(422, "Restaurant order requires a valid total_amount before POS checkout")
+    if order_total <= 0 or order_total != _money(sale.total_amount):
+        raise HTTPException(409, "POS sale total does not match the restaurant order total")
+    payments = db.query(POSPayment).filter_by(
+        organization_id=membership.organization_id, sale_id=sale.id,
+    ).all()
+    if not payments or any(payment.status == "unsettled" for payment in payments):
+        raise HTTPException(409, "POS sale has missing or unsettled payment tenders")
+    paid_total = _money(sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0")))
+    if paid_total != _money(sale.total_amount):
+        raise HTTPException(409, "POS payment tenders do not reconcile to the sale total")
+    link = db.query(POSAccountingLink).filter_by(
+        organization_id=membership.organization_id, source_type="sale", source_id=sale.id,
+    ).with_for_update().first()
+    if not link or link.status != "posted" or not link.journal_id:
+        raise HTTPException(409, "POS sale has not been reconciled to the general ledger")
+    return sale, link
+
+
+@router.post("/orders/{order_id}/pos-checkout")
+def link_restaurant_order_pos_checkout(order_id: int, payload: dict = Body(...),
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_permission(membership, "update")
+    try:
+        sale_id = int(payload.get("sale_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "A valid POS sale_id is required")
+    order = db.query(Record).filter_by(
+        id=order_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="restaurant.orders",
+    ).with_for_update().first()
+    if not order or (order.branch_id and not can_access_branch(membership, order.branch_id)):
+        raise HTTPException(404, "Restaurant order not found")
+    if (order.data or {}).get("status") != "served":
+        raise HTTPException(409, "Only a served restaurant order can be checked out")
+    existing = (order.data or {}).get("pos_sale_id")
+    if existing not in (None, "") and str(existing) != str(sale_id):
+        raise HTTPException(409, "A POS sale is already linked to this restaurant order")
+    sale, link = _validated_paid_pos_sale(db, membership, order, sale_id)
+    order.data = {**(order.data or {}), "pos_sale_id": sale.id,
+                  "pos_accounting_journal_id": link.journal_id}
+    from datetime import datetime, timezone
+    order.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"order_id": order.id, "pos_sale_id": sale.id,
+            "pos_accounting_journal_id": link.journal_id, "status": "reconciled"}
