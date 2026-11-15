@@ -311,7 +311,7 @@ def submit_department_task(task_id: int, payload: TaskSubmitIn, membership=Depen
     return _view(row)
 
 
-@router.post("/department-tasks/{task_id}/review")
+@router.patch("/department-tasks/{task_id}/review")
 def review_department_task(task_id: int, payload: TaskReviewIn, membership=Depends(active_membership),
                            user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = _record_query(db, membership, TASK).filter_by(id=task_id).with_for_update().first()
