@@ -246,20 +246,82 @@ def _linked_record(db, membership, source, domain, resource_type, field):
 
 def _validate_initial_linked_relationship(db, membership, source, domain, kind):
     """Reject dangling or cross-branch links before an operational record is committed."""
-    relationship = {
-        ("property", "leases"): ("units", "unit_id"),
-        ("hotel", "reservations"): ("rooms", "room_id"),
-        ("restaurant", "reservations"): ("tables", "table_id"),
-    }.get((domain, kind))
-    if relationship:
-        resource_type, field = relationship
+    relationships = {
+        ("property", "leases"): (("units", "unit_id"),),
+        ("hotel", "reservations"): (("rooms", "room_id"),),
+        ("restaurant", "reservations"): (("tables", "table_id"),),
+        ("services", "appointments"): (("bookings", "booking_id"), ("technicians", "technician_id")),
+        ("services", "job_cards"): (("bookings", "booking_id"), ("technicians", "technician_id")),
+        ("services", "work_orders"): (("equipment", "equipment_id"), ("technicians", "technician_id")),
+        ("services", "tasks"): (("projects", "project_id"), ("technicians", "technician_id")),
+        ("services", "recurring_billing"): (("contracts", "contract_id"),),
+        ("services", "contracts"): (("quotations", "quotation_id"),),
+    }.get((domain, kind), ())
+    for resource_type, field in relationships:
         _linked_record(db, membership, source, domain, resource_type, field)
 
+
+
+def _service_datetime(value, field_name):
+    if not value:
+        raise HTTPException(422, f"Service assignment requires {field_name}")
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(422, f"{field_name} must be an ISO-8601 datetime")
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def _assert_service_technician_capacity(db, membership, source, kind):
+    """Require an active same-branch technician and prevent overlapping assigned work."""
+    data = source.data or {}
+    technician_id = data.get("technician_id")
+    if technician_id in (None, ""):
+        raise HTTPException(422, "A technician must be assigned before work can start")
+    try:
+        technician_id = int(technician_id)
+    except (TypeError, ValueError):
+        raise HTTPException(422, "technician_id must be a valid resource ID")
+    technician = db.query(Record).filter_by(
+        id=technician_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.technicians",
+        branch_id=source.branch_id,
+    ).with_for_update().first()
+    if not technician or (technician.data or {}).get("status") != "active":
+        raise HTTPException(409, "Assigned technician is missing, inactive or belongs to another branch")
+    start = _service_datetime(data.get("scheduled_start") or data.get("start_at"), "scheduled_start")
+    end = _service_datetime(data.get("scheduled_end") or data.get("end_at"), "scheduled_end")
+    if end <= start:
+        raise HTTPException(422, "Service assignment end time must be after its start time")
+    active_states = {"scheduled", "checked_in", "assigned", "in_progress"}
+    candidates = db.query(Record).filter(
+        Record.organization_id == membership.organization_id,
+        Record.module_key == "industry_operations",
+        Record.record_type.in_({
+            "services.appointments", "services.job_cards", "services.work_orders",
+        }),
+        Record.branch_id == source.branch_id,
+        Record.id != source.id,
+    ).with_for_update().all()
+    for candidate in candidates:
+        other = candidate.data or {}
+        if str(other.get("technician_id")) != str(technician_id) or other.get("status") not in active_states:
+            continue
+        other_start_value = other.get("scheduled_start") or other.get("start_at")
+        other_end_value = other.get("scheduled_end") or other.get("end_at")
+        if not other_start_value or not other_end_value:
+            continue
+        other_start = _service_datetime(other_start_value, "scheduled_start")
+        other_end = _service_datetime(other_end_value, "scheduled_end")
+        if other_start < other_end and start < other_end and end > other_start:
+            raise HTTPException(409, "Technician already has overlapping scheduled work")
 
 
 def _apply_linked_transition(db, membership, source, domain, kind, target):
     """Keep key linked operational resources consistent in the same transaction."""
     data = source.data or {}
+    if domain == "services" and kind in {"appointments", "job_cards", "work_orders"} and target in {"checked_in", "in_progress"}:
+        _assert_service_technician_capacity(db, membership, source, kind)
     if domain == "property" and kind == "leases":
         unit = _linked_record(db, membership, source, domain, "units", "unit_id")
         if not unit:
