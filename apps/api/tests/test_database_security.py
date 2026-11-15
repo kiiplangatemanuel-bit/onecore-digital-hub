@@ -42,6 +42,8 @@ class _Connection:
             return _Result(scalar="onecore_api")
         if "FROM pg_roles" in sql:
             return _Result(row=self.role)
+        if "onecore_branch_scope_restrictive" in sql:
+            return _Result(rows=[])
         return _Result(rows=self.tables)
 
 
