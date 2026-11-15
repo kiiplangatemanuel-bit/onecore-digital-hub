@@ -37,6 +37,7 @@ def test_workflow_sms_adapter_uses_authenticated_contract(monkeypatch):
     from app.workers.workflow_notification_delivery import _send_sms
 
     monkeypatch.setattr(settings, "integration_sms_enabled", True)
+    monkeypatch.setattr(settings, "sms_provider", "generic_rest")
     monkeypatch.setattr(settings, "sms_base_url", "https://sms.example.test/v1/messages")
     monkeypatch.setattr(settings, "sms_api_key", "test-api-key")
     monkeypatch.setattr(settings, "sms_sender_id", "ONECORE")
@@ -109,6 +110,7 @@ def test_workflow_notification_channel_fanout_obeys_opt_in_and_encrypts_rows(mon
     monkeypatch.setattr(settings, "identity_email_encryption_key", key)
     monkeypatch.setattr(settings, "integration_email_enabled", False)
     monkeypatch.setattr(settings, "integration_sms_enabled", True)
+    monkeypatch.setattr(settings, "sms_provider", "generic_rest")
     monkeypatch.setattr(settings, "sms_base_url", "https://sms.example.test/send")
     monkeypatch.setattr(settings, "sms_api_key", "sms-key")
     monkeypatch.setattr(settings, "sms_sender_id", "ONECORE")
@@ -353,6 +355,7 @@ def test_notification_preferences_are_self_service_and_do_not_require_update_rol
     key = Fernet.generate_key().decode("ascii")
     monkeypatch.setattr(settings, "identity_email_encryption_key", key)
     monkeypatch.setattr(settings, "integration_sms_enabled", True)
+    monkeypatch.setattr(settings, "sms_provider", "generic_rest")
     monkeypatch.setattr(settings, "sms_base_url", "https://sms.example.test/send")
     monkeypatch.setattr(settings, "sms_api_key", "sms-key")
     monkeypatch.setattr(settings, "sms_sender_id", "ONECORE")
