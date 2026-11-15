@@ -225,13 +225,6 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
         raise HTTPException(502, intent.result_description)
     intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
     response_checkout_id = str(response["CheckoutRequestID"])
-    response_merchant_id = str(response.get("MerchantRequestID") or "")
-    if (intent.merchant_request_id and response_merchant_id
-            and intent.merchant_request_id != response_merchant_id):
-        intent.status = "exception"
-        intent.result_description = "Daraja initiation response does not match callback-bound merchant request"
-        db.commit()
-        raise HTTPException(502, intent.result_description)
     if intent.status == "success" and intent.checkout_request_id:
         return {"intent_id": intent.id, "status": "success",
                 "checkout_request_id": intent.checkout_request_id,
@@ -343,6 +336,13 @@ def initiate_healthcare_invoice_stk_push(
         db.commit()
         raise HTTPException(502, intent.result_description)
     response_checkout_id = str(response["CheckoutRequestID"])
+    response_merchant_id = str(response.get("MerchantRequestID") or "")
+    if (intent.merchant_request_id and response_merchant_id
+            and intent.merchant_request_id != response_merchant_id):
+        intent.status = "exception"
+        intent.result_description = "Daraja initiation response does not match callback-bound merchant request"
+        db.commit()
+        raise HTTPException(502, intent.result_description)
     if intent.checkout_request_id and intent.checkout_request_id != response_checkout_id:
         intent.status = "exception"
         intent.result_description = "Daraja initiation response does not match callback-bound checkout request"
