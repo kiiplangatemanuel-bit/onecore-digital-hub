@@ -345,11 +345,27 @@ def test_provider_callback_routes_are_public_token_bound_and_not_tenant_module_r
     assert module_for_request_path("/api/v1/provider-callbacks/workflow-notifications/{token}") is None
 
 
-def test_notification_preferences_are_self_service_and_do_not_require_update_role():
+def test_notification_preferences_are_self_service_and_do_not_require_update_role(monkeypatch):
     from app.api.workflow_engine import update_notification_preferences
     from app.core.authorization import request_module_action
 
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(settings, "identity_email_encryption_key", key)
+    monkeypatch.setattr(settings, "integration_sms_enabled", True)
+    monkeypatch.setattr(settings, "sms_base_url", "https://sms.example.test/send")
+    monkeypatch.setattr(settings, "sms_api_key", "sms-key")
+    monkeypatch.setattr(settings, "sms_sender_id", "ONECORE")
+    monkeypatch.setattr(settings, "integration_whatsapp_enabled", True)
+    monkeypatch.setattr(settings, "whatsapp_base_url", "https://graph.facebook.com/v22.0")
+    monkeypatch.setattr(settings, "whatsapp_token", "meta-token")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456")
+    monkeypatch.setattr(settings, "whatsapp_webhook_verify_token", "verify-token")
+    monkeypatch.setattr(settings, "whatsapp_app_secret", "app-secret")
+    monkeypatch.setattr(settings, "workflow_notification_callback_base_url",
+                        "https://api.onecore.co.ke/api/v1/provider-callbacks/workflow-notifications")
+
     membership = SimpleNamespace(notification_preferences={"email": True, "sms": False, "whatsapp": False})
+    user = SimpleNamespace(phone="+254712345678")
     class DB:
         def add(self, _row):
             pass
@@ -358,7 +374,7 @@ def test_notification_preferences_are_self_service_and_do_not_require_update_rol
         def refresh(self, _row):
             pass
 
-    result = update_notification_preferences({"sms": True, "whatsapp": True}, membership, DB())
+    result = update_notification_preferences({"sms": True, "whatsapp": True}, membership, user, DB())
     assert result == {"email": True, "sms": True, "whatsapp": True}
     assert request_module_action("/api/v1/workflows/notifications/preferences", "PUT") == ("workflows", "read")
 
