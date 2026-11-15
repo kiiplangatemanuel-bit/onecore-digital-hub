@@ -13,7 +13,7 @@ def upgrade():
         "hotel_mpesa_payment_intents",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("organization_id", sa.Integer(), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("branch_id", sa.String(), sa.ForeignKey("branches.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("branch_id", sa.String(36), sa.ForeignKey("branches.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("folio_id", sa.Integer(), sa.ForeignKey("records.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("payment_account_id", sa.Integer(), sa.ForeignKey("accounting_accounts.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("receivable_account_id", sa.Integer(), sa.ForeignKey("accounting_accounts.id", ondelete="RESTRICT"), nullable=False),
