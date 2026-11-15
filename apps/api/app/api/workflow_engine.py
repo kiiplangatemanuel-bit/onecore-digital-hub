@@ -379,7 +379,7 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
             recipient_role=next_step.get("assignee_role"), instance_id=row.id,
             module_key=data.get("module_key", "workflow_engine"),
         )
-    else:
+    elif data["status"] != "pending":
         _queue_notification(
             db, organization_id=membership.organization_id, branch_id=row.branch_id,
             created_by=user.id, notification_type=f"workflow_{decision}",
