@@ -225,7 +225,7 @@ def test_provider_receipt_updates_only_token_bound_delivery(tmp_path):
         db.commit()
         result = _apply_receipt(
             {"status": "delivered", "provider_message_id": "sms-provider-77"},
-            token, db,
+            token, db, "sms",
         )
         assert result["accepted"] is True
         assert result["status"] == "delivered"
@@ -256,7 +256,7 @@ def test_provider_receipt_rejects_wrong_provider_message_id(tmp_path):
         with pytest.raises(HTTPException) as error:
             _apply_receipt(
                 {"status": "delivered", "provider_message_id": "wamid.other"},
-                token, db,
+                token, db, "whatsapp",
             )
         assert error.value.status_code == 409
     engine.dispose()
@@ -417,7 +417,7 @@ def test_meta_whatsapp_webhook_requires_valid_raw_body_signature(monkeypatch):
 
     request = Request(scope, receive=receive)
     with pytest.raises(HTTPException) as error:
-        asyncio.run(_receive_provider_receipt(request, None, None))
+        asyncio.run(_receive_provider_receipt(request, None, None, "whatsapp"))
     assert error.value.status_code == 403
 
 
@@ -503,7 +503,7 @@ def test_twilio_form_receipt_rejects_invalid_signature_before_database_access(mo
 
     request = Request(scope, receive=receive)
     with pytest.raises(HTTPException) as error:
-        asyncio.run(_receive_provider_receipt(request, token, None))
+        asyncio.run(_receive_provider_receipt(request, token, None, "sms"))
     assert error.value.status_code == 403
 
 
