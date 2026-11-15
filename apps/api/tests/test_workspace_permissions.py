@@ -59,6 +59,7 @@ def test_http_method_maps_to_permission_action():
     assert request_module_action("/api/v1/crm/leads", "POST") == ("crm", "create")
     assert request_module_action("/api/v1/accounting/journals/4/post", "POST") == ("finance", "update")
     assert request_module_action("/api/v1/inventory/products/4", "DELETE") == ("inventory", "delete")
+    assert request_module_action("/api/v1/workflows/department-tasks", "POST") == ("workflows", "update")
 
 
 def test_workspace_permission_admin_routes_are_registered():
@@ -66,6 +67,7 @@ def test_workspace_permission_admin_routes_are_registered():
 
     paths = app.openapi()["paths"]
     assert "/api/v1/workspace/dashboard" in paths
+    assert "/api/v1/workspace/permissions/overrides" in paths
     assert "/api/v1/workspace/permissions/roles" in paths
     assert "/api/v1/workspace/permissions/roles/{role_code}" in paths
     assert "/api/v1/workspace/permissions/memberships/{membership_id}/overrides/{permission_key}" in paths

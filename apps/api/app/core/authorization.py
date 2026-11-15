@@ -157,7 +157,9 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
         action = "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-        if path.startswith("/api/v1/hr/"):
+        if path.rstrip("/") == "/api/v1/workflows/department-tasks":
+            action = "update"  # Task assignment is a manager operation, not an employee create grant.
+        elif path.startswith("/api/v1/hr/"):
             action = "update"  # HR route-level role guards authorize the specific operation.
         elif path.startswith("/api/v1/payroll/"):
             action = "read" if tail == "post-to-accounting" else "update"
