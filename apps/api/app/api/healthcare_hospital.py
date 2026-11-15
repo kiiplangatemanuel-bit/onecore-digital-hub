@@ -417,6 +417,8 @@ def transfer_patient(admission_id: int, payload: dict, m=Depends(active_membersh
     if len(beds_by_id) != 2 or any(not can_access_branch(m, bed.branch_id) for bed in locked_beds):
         raise HTTPException(404, "Admission bed or target bed not found")
     old, target = beds_by_id[old_id], beds_by_id[target_id]
+    if old.branch_id != patient.branch_id:
+        raise HTTPException(409, "Current admission bed is outside the patient's branch; resolve the inconsistent admission before transfer")
     if target.branch_id != patient.branch_id or target.status != "available":
         raise HTTPException(409, "Target bed is not available in the patient's branch")
     if old.status != "occupied": raise HTTPException(409, "Current bed occupancy is inconsistent")
