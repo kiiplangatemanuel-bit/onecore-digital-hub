@@ -30,7 +30,7 @@ export function WorkspaceSidebar() {
       {access.isPending ? <p className="px-3 py-2 text-xs text-muted-foreground">Loading permitted modules…</p> :
        access.isError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">{describeApiError(access.error)}</p> :
        modules.filter(([slug]) => access.data.modules.includes(slug)).map(([slug, label]) => (
-         <a key={slug} href={slug === "support" ? "/app/support" : `/app/${slug}`}
+         <a key={slug} href={slug === "support" ? "/support" : `/app/${slug}`}
            className="block rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
            {label}
          </a>
