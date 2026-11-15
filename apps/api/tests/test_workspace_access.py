@@ -74,7 +74,9 @@ def test_branch_scope_policy_targets_only_the_api_runtime_role():
 
     migration = Path(__file__).parents[1] / "migrations" / "versions" / "0076_branch_scope_rls.py"
     source = migration.read_text(encoding="utf-8")
-    assert "AS RESTRICTIVE FOR ALL TO onecore_api" in source
+    assert "'onecore_api'" in source
+    assert "'onecore_ci_runtime'" in source
+    assert "AS RESTRICTIVE FOR ALL TO {policy_roles}" in source
     assert "AS RESTRICTIVE FOR ALL TO PUBLIC" not in source
     assert "current_setting('app.branch_scope', true)" in source
 
