@@ -432,3 +432,102 @@ def test_hotel_folios_and_operational_tasks_reject_dangling_or_cross_branch_link
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_journals():
+    from datetime import date
+    from decimal import Decimal
+    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry
+    from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Folio Ledger", slug="hotel-folio-ledger", currency="KES")
+        user = User(email="hotel-folio-ledger@example.test", full_name="Hotel Accountant", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        receivable = AccountingAccount(organization_id=org.id, code="1100", name="Guest receivables",
+                                       account_type="asset", created_by=user.id)
+        cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash",
+                                 account_type="asset", created_by=user.id)
+        revenue = AccountingAccount(organization_id=org.id, code="4000", name="Room revenue",
+                                    account_type="revenue", created_by=user.id)
+        deposit_liability = AccountingAccount(organization_id=org.id, code="2200", name="Guest deposits",
+                                              account_type="liability", created_by=user.id)
+        db.add_all([receivable, cash, revenue, deposit_liability])
+        db.flush()
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="hotel.folios",
+            data={"status": "open", "balance_due": "0.00", "deposit_balance": "0.00", "entries": []},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+
+        charge = FolioEntryIn(
+            entry_type="charge", amount=Decimal("12000.00"), description="Two nights accommodation",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-charge-001",
+            receivable_account_id=receivable.id, revenue_account_id=revenue.id,
+        )
+        first = _post_folio_entry(db, membership, user, folio, charge)
+        assert first["status"] == "posted"
+        assert first["balance_due"] == "12000.00"
+
+        deposit = FolioEntryIn(
+            entry_type="deposit", amount=Decimal("5000.00"), description="Guest arrival deposit",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-deposit-001",
+            cash_account_id=cash.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        second = _post_folio_entry(db, membership, user, folio, deposit)
+        assert second["deposit_balance"] == "5000.00"
+
+        apply = FolioEntryIn(
+            entry_type="apply_deposit", amount=Decimal("4000.00"), description="Apply deposit at checkout",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-apply-001",
+            receivable_account_id=receivable.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        third = _post_folio_entry(db, membership, user, folio, apply)
+        assert third["balance_due"] == "8000.00"
+        assert third["deposit_balance"] == "1000.00"
+
+        replay = _post_folio_entry(db, membership, user, folio, apply)
+        assert replay["status"] == "already_applied"
+        assert db.query(AccountingJournal).count() == 3
+
+        conflicting = FolioEntryIn(
+            entry_type="apply_deposit", amount=Decimal("3000.00"), description="Different amount",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-apply-001",
+            receivable_account_id=receivable.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        with pytest.raises(HTTPException) as reused_key:
+            _post_folio_entry(db, membership, user, folio, conflicting)
+        assert reused_key.value.status_code == 409
+
+        excessive = FolioEntryIn(
+            entry_type="apply_deposit", amount=Decimal("2000.00"), description="Excess deposit",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-apply-002",
+            receivable_account_id=receivable.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        with pytest.raises(HTTPException) as overdrawn:
+            _post_folio_entry(db, membership, user, folio, excessive)
+        assert overdrawn.value.status_code == 422
+
+        journals = db.query(AccountingJournal).all()
+        assert len(journals) == 3
+        for journal in journals:
+            lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
+            assert sum((Decimal(str(line.debit)) for line in lines), Decimal("0")) == sum(
+                (Decimal(str(line.credit)) for line in lines), Decimal("0")
+            )
+        db.commit()
+        assert folio.data["balance_due"] == "8000.00"
+        assert folio.data["deposit_balance"] == "1000.00"
+        assert len(folio.data["entries"]) == 3
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
