@@ -76,6 +76,11 @@ def _apply_database_identity_context(session, transaction, connection):
                 text("SELECT set_config('app.organization_id', :organization_id, true)"),
                 {"organization_id": str(organization_id)},
             )
+        if branch_scope is not None:
+            connection.execute(
+                text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+                {"branch_scope": str(branch_scope)},
+            )
 
 
 def set_verified_user_context(db: Session, user_id: int) -> None:
@@ -110,10 +115,35 @@ def set_verified_organization_context(db: Session, organization_id: int) -> None
     if value <= 0:
         raise ValueError("A positive organization ID is required")
     db.info["onecore_organization_id"] = value
+    # Trusted internal tenant jobs may operate across all branches. Interactive
+    # requests narrow this default to the verified membership scope below.
+    db.info["onecore_branch_scope"] = "*"
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         db.execute(
             text("SELECT set_config('app.organization_id', :organization_id, true)"),
             {"organization_id": str(value)},
+        )
+        db.execute(
+            text("SELECT set_config('app.branch_scope', '*', true)")
+        )
+
+
+def set_verified_branch_scope(db: Session, branch_scope: str) -> None:
+    """Set transaction-local branch scope derived from a verified membership."""
+    normalized = str(branch_scope or "").strip()
+    if normalized != "*":
+        values = [part.strip() for part in normalized.split(",") if part.strip()]
+        if len(values) != len(set(values)) or any(
+            len(value) > 100 or not all(ch.isalnum() or ch in "_-" for ch in value)
+            for value in values
+        ):
+            raise ValueError("Invalid verified branch scope")
+        normalized = ",".join(values)
+    db.info["onecore_branch_scope"] = normalized
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+            {"branch_scope": normalized},
         )
 
 
