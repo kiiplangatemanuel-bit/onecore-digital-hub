@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { LoginForm } from "@/routes/login";
 
 const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
@@ -87,7 +87,7 @@ describe("MFA login navigation", () => {
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {
     vi.spyOn(api, "completeMfaChallenge").mockRejectedValue(
-      new Error("MFA challenge has already been used. Sign in again to request a new challenge."),
+      new ApiError("MFA challenge has already been used. Sign in again to request a new challenge.", 401),
     );
     await completeMfaLogin(true);
     await screen.findByLabelText("Work email");
