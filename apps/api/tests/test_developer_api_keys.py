@@ -6,7 +6,7 @@ import pytest
 
 from app.core.database import Base
 from app.core.models import (
-    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, User,
+    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, Record, User,
     OrganizationRolePermission, MembershipPermissionOverride,
 )
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
@@ -20,7 +20,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__,
+        AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
     ])
