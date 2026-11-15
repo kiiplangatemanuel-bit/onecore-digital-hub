@@ -530,10 +530,24 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         assert sum((Decimal(str(row.debit)) for row in journal_lines), Decimal("0")) == Decimal("1160.00")
         assert sum((Decimal(str(row.credit)) for row in journal_lines), Decimal("0")) == Decimal("1160.00")
         assert billing.data["generated_invoices"][0]["invoice_id"] == invoice.id
+        replay = generate_service_recurring_invoice(
+            billing.id, as_of=date(2026, 11, 15),
+            membership=membership, user=user, db=db,
+        )
+        assert replay["status"] == "not_due"
+        assert db.query(AccountingInvoice).filter_by(organization_id=org.id).count() == 1
     finally:
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_services_recurring_billing_schedule_and_history_are_immutable_via_generic_patch():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+    for protected in ("generated_invoices", "next_invoice_date", "amount", "control_account_id"):
+        with pytest.raises(HTTPException) as denied:
+            _assert_linked_relationship_immutable("services", "recurring_billing", {protected: "tampered"})
+        assert denied.value.status_code == 422
 
 
 def test_service_recurring_invoice_waits_until_schedule_is_due():
