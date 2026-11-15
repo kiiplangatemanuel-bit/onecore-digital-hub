@@ -192,7 +192,7 @@ function WorkflowWorkspace() {
   });
   const reviewDepartmentTask = useMutation({
     mutationFn: ({ id, decision }: { id: number; decision: "approved" | "rejected" }) =>
-      apiRequest<DepartmentTask>(`/workflows/department-tasks/${id}/review`, { method: "POST", body: { decision, comment: reviews[id] ?? "" } }),
+      apiRequest<DepartmentTask>(`/workflows/department-tasks/${id}/review`, { method: "PATCH", body: { decision, comment: reviews[id] ?? "" } }),
     onSuccess: (_result, variables) => { toast.success(`Task ${variables.decision}`); setReviews(current => ({ ...current, [variables.id]: "" })); refresh(); },
     onError: error => toast.error(describeApiError(error)),
   });
