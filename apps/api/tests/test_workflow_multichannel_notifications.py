@@ -393,6 +393,7 @@ def test_multichannel_migration_adds_forced_rls_and_worker_column_grants():
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "onecore_identity_email_worker" in source
     assert "onecore_ci_runtime" in source
+    assert "workflow_delivery_api_read" in source
     assert "provider_callback_token_hash" in source
     assert "onecore_branch_scope_restrictive" in source
 
@@ -515,3 +516,14 @@ def test_production_readiness_gate_requires_workflow_delivery_rls():
 
     main_source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
     assert '"workflow_notification_deliveries"' in main_source
+
+
+def test_delivery_receipt_monitor_is_registered_and_requires_manage_permission():
+    from pathlib import Path
+    from app.main import app
+    from app.core.authorization import request_module_action
+
+    assert "/api/v1/workflows/notifications/deliveries" in app.openapi()["paths"]
+    source = (Path(__file__).parents[1] / "app" / "api" / "workflow_engine.py").read_text(encoding="utf-8")
+    assert 'require_permission(membership, "manage")' in source
+    assert request_module_action("/api/v1/workflows/notifications/deliveries", "GET") == ("workflows", "read")
