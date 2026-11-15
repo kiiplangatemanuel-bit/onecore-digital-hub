@@ -89,7 +89,7 @@ def _validate_branch(db: Session, membership, branch_id: str | None) -> str | No
 
 def _record_query(db: Session, membership, kind: str):
     query = db.query(Record).filter_by(
-        organization_id=membership.organization_id, module_key="hr", record_type=kind
+        organization_id=membership.organization_id, module_key="workflows", record_type=kind
     )
     allowed = branch_scope_ids(membership)
     if allowed is not None:
