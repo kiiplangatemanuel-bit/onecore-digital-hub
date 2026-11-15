@@ -1238,6 +1238,33 @@ class MpesaPaymentIntent(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class HotelMpesaPaymentIntent(Base):
+    """One-time Daraja STK request bound to a single hotel folio settlement."""
+    __tablename__ = "hotel_mpesa_payment_intents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
+    folio_id: Mapped[int] = mapped_column(ForeignKey("records.id", ondelete="RESTRICT"), index=True)
+    payment_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    receivable_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    phone_number: Mapped[str] = mapped_column(String(16))
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    callback_token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    checkout_request_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
+    merchant_request_id: Mapped[str] = mapped_column(String(100), default="")
+    status: Mapped[str] = mapped_column(String(20), default="initiating")
+    result_code: Mapped[str] = mapped_column(String(40), default="")
+    result_description: Mapped[str] = mapped_column(String(500), default="")
+    mpesa_receipt_number: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        Index("ix_hotel_mpesa_folio_status", "organization_id", "folio_id", "status"),
+        Index("ix_hotel_mpesa_idempotency", "organization_id", "idempotency_key", unique=True),
+    )
+
+
 class MpesaRefundIntent(Base):
     __tablename__ = "mpesa_refund_intents"
     id: Mapped[int] = mapped_column(primary_key=True)
