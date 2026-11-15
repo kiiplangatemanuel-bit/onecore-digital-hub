@@ -499,3 +499,7 @@ def test_restaurant_pos_sale_link_is_immutable_after_checkout():
     with pytest.raises(HTTPException) as changed_sale:
         _assert_linked_relationship_immutable("restaurant", "orders", {"pos_sale_id": 999})
     assert changed_sale.value.status_code == 422
+    for protected in ("total_amount", "lines"):
+        with pytest.raises(HTTPException) as changed_order:
+            _assert_linked_relationship_immutable("restaurant", "orders", {protected: "tampered"})
+        assert changed_order.value.status_code == 422
