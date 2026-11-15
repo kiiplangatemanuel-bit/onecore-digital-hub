@@ -25,3 +25,12 @@ def test_crm_scheduler_processes_one_tenant_per_rls_context():
     assert "set_verified_organization_context(db, organization_id)" in source
     assert "run_due_schedules(" in source
     assert "organization_id=organization_id" in source
+
+
+
+def test_workflow_escalation_worker_sets_verified_tenant_and_branch_scope():
+    from pathlib import Path
+
+    worker = (Path(__file__).parents[1] / "app" / "workers" / "workflow_escalation_delivery.py").read_text()
+    assert "set_verified_organization_context(db, organization_id)" in worker
+    assert 'set_verified_branch_scope(db, "*")' in worker
