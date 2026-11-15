@@ -47,8 +47,6 @@ def upgrade():
         sa.UniqueConstraint("organization_id", name="uq_healthcare_accounting_mapping_organization"),
         sa.CheckConstraint("length(currency) = 3", name="ck_healthcare_accounting_mapping_currency"),
     )
-    op.create_index("ix_healthcare_accounting_mappings_organization_id",
-                    "healthcare_accounting_mappings", ["organization_id"])
     op.create_table(
         "healthcare_accounting_postings",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -74,5 +72,4 @@ def downgrade():
         op.execute("DROP POLICY IF EXISTS onecore_tenant_scope ON public.healthcare_accounting_mappings")
     op.drop_index("ix_healthcare_accounting_postings_organization_id", table_name="healthcare_accounting_postings")
     op.drop_table("healthcare_accounting_postings")
-    op.drop_index("ix_healthcare_accounting_mappings_organization_id", table_name="healthcare_accounting_mappings")
     op.drop_table("healthcare_accounting_mappings")
