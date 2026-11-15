@@ -22,6 +22,7 @@ ROLE_PERMISSIONS = {
     "payroll_approver": {"read", "update"},
     "payroll_payment": {"read", "update"},
     "payroll_accounting": {"read"},
+    "developer": {"read", "create", "update", "delete", "manage"},
 }
 
 def require_permission(membership, action: str) -> None:
@@ -75,6 +76,7 @@ ROLE_MODULES = {
     "payroll_approver": {"hr", "finance", "reports", "workflows"},
     "payroll_payment": {"hr", "finance", "reports"},
     "payroll_accounting": {"hr", "finance", "reports"},
+    "developer": {"developer", "documents", "workflows"},
 }
 
 # Ordered longest/specific prefixes first to avoid ambiguous route classification.
@@ -164,7 +166,7 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
                 "reverse-accounting-journal", "employment-status", "dispense", "refill",
                 "quarantine", "recall", "adjust", "return", "disposition", "convert",
                 "award", "receive", "inspect", "start-processing", "validate", "deliver",
-                "acknowledge", "rotate-key", "revoke", "calibration", "moderation",
+                "acknowledge", "rotate-key", "rotate-secret", "retry", "test", "activate", "deactivate", "revoke", "calibration", "moderation",
                 "promotions", "allocate", "cancel", "close", "reconcile", "void",
                 "refund", "reverse", "activate", "deactivate", "complete", "dispatch",
                 "settle", "publish",
