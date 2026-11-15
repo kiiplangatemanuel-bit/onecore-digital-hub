@@ -18,6 +18,11 @@ def _money(value):
     return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def _validate_menu_sale_items(db, membership, order, sale):
+    data = order.data or {}
+    _validate_menu_sale_items(db, membership, order, sale)
+
+
 def _validated_paid_pos_sale(db, membership, order, sale_id):
     sale = db.query(POSSale).filter_by(
         id=sale_id, organization_id=membership.organization_id,
