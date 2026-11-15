@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.models import (
     User, Membership, Branch, HealthcarePatient, HealthcareEncounter,
     HealthcareResource, HealthcareEvent, AuditEvent, InventoryProduct,
-    InventoryStockMovement, HealthcareAccountingPosting, AccountingJournal, AccountingJournalLine,
+    InventoryStockMovement, HealthcareAccountingPosting, AccountingAccount, AccountingJournal, AccountingJournalLine,
     ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine,
 )
@@ -137,6 +137,37 @@ def _patient_write(db, m, u, patient_id):
 def _patient_event(db, m, u, patient, action, detail, resource_id=None, key=None):
     _audit(db, m, u, patient, action, detail.get("reason", "") if isinstance(detail, dict) else str(detail))
     _event(db, m, u, patient.id, patient.branch_id, action, detail, resource_id, key)
+
+
+def _journal_reconciliation(db, membership, posting, branch_id, expected_total):
+    """Verify a healthcare posting against a tenant-owned, posted and balanced GL journal."""
+    journal = db.query(AccountingJournal).filter_by(
+        id=posting.journal_id, organization_id=membership.organization_id,
+    ).first()
+    if not journal:
+        return {"matched": False, "journal_id": None, "debit": Decimal("0.00"),
+            "credit": Decimal("0.00"), "status": "journal_missing"}
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all()
+    account_ids = {line.account_id for line in lines}
+    valid_accounts = {row.id for row in db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_(list(account_ids) or [-1]),
+    ).all()}
+    debit = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
+    credit = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+    matched = (
+        posting.posting_type == "invoice"
+        and journal.status == "posted"
+        and journal.branch_id == branch_id
+        and bool(lines)
+        and valid_accounts == account_ids
+        and debit == credit == Decimal(expected_total)
+    )
+    return {"matched": bool(matched), "journal_id": journal.id,
+        "debit": debit, "credit": credit,
+        "status": "matched" if matched else "mismatch"}
 
 
 def _movement(db, m, u, product_id, branch_id, delta, kind, reference, key):
@@ -1656,19 +1687,54 @@ def pharmacy_stock_reconciliation(branch_id: str, m=Depends(active_membership),
             "difference": format(batch_qty - ledger_qty, ".3f"),
             "matched": batch_qty == ledger_qty})
     pharmacy_invoices = _resource_list(db, m, "pharmacy_invoice", branch_id=branch_id, limit=5000)
-    pharmacy_invoice_ids = [x.id for x in pharmacy_invoices]
-    posted_sources = db.query(HealthcareAccountingPosting).filter(
+    invoice_ids = [x.id for x in pharmacy_invoices]
+    postings = db.query(HealthcareAccountingPosting).filter(
         HealthcareAccountingPosting.organization_id == m.organization_id,
-        HealthcareAccountingPosting.source_resource_id.in_(pharmacy_invoice_ids or [-1]),
+        HealthcareAccountingPosting.source_resource_id.in_(invoice_ids or [-1]),
     ).all()
-    posted_ids = {x.source_resource_id for x in posted_sources}
-    missing_gl = [x.id for x in pharmacy_invoices if x.id not in posted_ids]
+    posting_by_source = {x.source_resource_id: x for x in postings}
+    missing_gl, mismatched_gl = [], []
+    for invoice in pharmacy_invoices:
+        posting = posting_by_source.get(invoice.id)
+        if not posting:
+            missing_gl.append(invoice.id)
+            continue
+        expected_total = Decimal(invoice.amount or 0)
+        dispense = db.query(HealthcareResource).filter_by(
+            id=invoice.parent_id, organization_id=m.organization_id,
+            resource_type="pharmacy_dispense", branch_id=branch_id,
+        ).first() if invoice.parent_id else None
+        cost_valid = dispense is not None
+        if dispense:
+            dispense_data = _payload(dispense)
+            cost_total = Decimal("0.00")
+            for allocation in dispense_data.get("allocations", []):
+                batch = db.query(HealthcareResource).filter_by(
+                    id=int(allocation["batch_id"]), organization_id=m.organization_id,
+                    resource_type="pharmacy_batch", branch_id=branch_id,
+                ).first()
+                if not batch:
+                    cost_valid = False
+                    break
+                batch_data = _payload(batch)
+                cost_total += (Decimal(str(batch_data["unit_cost"])) *
+                    Decimal(str(allocation["quantity"]))).quantize(Decimal("0.01"))
+            if cost_valid:
+                expected_total += cost_total
+        if not cost_valid:
+            mismatched_gl.append(invoice.id)
+            continue
+        check = _journal_reconciliation(db, m, posting, branch_id, expected_total)
+        if not check["matched"]:
+            mismatched_gl.append(invoice.id)
     return {"branch_id": branch_id, "products": rows,
-        "matched": all(x["matched"] for x in rows) and not missing_gl,
+        "matched": all(x["matched"] for x in rows) and not missing_gl and not mismatched_gl,
         "discrepancy_count": sum(not x["matched"] for x in rows),
         "pharmacy_invoice_count": len(pharmacy_invoices),
         "missing_general_ledger_posting_count": len(missing_gl),
-        "missing_general_ledger_posting_ids": missing_gl}
+        "missing_general_ledger_posting_ids": missing_gl,
+        "mismatched_general_ledger_posting_count": len(mismatched_gl),
+        "mismatched_general_ledger_posting_ids": mismatched_gl}
 
 
 @router.get("/lab/reports/billing-reconciliation")
@@ -1688,17 +1754,11 @@ def laboratory_billing_reconciliation(branch_id: str, m=Depends(active_membershi
             HealthcareAccountingPosting.source_resource_id.in_([x.id for x in linked] or [-1]),
         ).all()
         posting_count = len(postings)
-        ledger_matched = posting_count == 1
-        for posting in postings:
-            journal = db.query(AccountingJournal).filter_by(
-                id=posting.journal_id, organization_id=m.organization_id).first()
-            journal_lines = db.query(AccountingJournalLine).filter_by(
-                organization_id=m.organization_id, journal_id=posting.journal_id).all()
-            debit = sum((Decimal(x.debit) for x in journal_lines), Decimal("0.00"))
-            credit = sum((Decimal(x.credit) for x in journal_lines), Decimal("0.00"))
-            ledger_matched = ledger_matched and bool(journal) and journal.status == "posted"
-            ledger_matched = ledger_matched and bool(journal_lines) and debit == credit
-            ledger_matched = ledger_matched and journal.branch_id == order.branch_id
+        ledger_check = {"matched": False, "journal_id": None,
+            "debit": Decimal("0.00"), "credit": Decimal("0.00"), "status": "not_posted"}
+        if posting_count == 1:
+            ledger_check = _journal_reconciliation(db, m, postings[0], order.branch_id, billed)
+        ledger_matched = posting_count == 1 and ledger_check["matched"]
         samples = _resource_list(db, m, "lab_sample", branch_id=branch_id,
             patient_id=order.patient_id, limit=1000)
         accepted_sample = any(x.parent_id == order.id and x.status == "accepted" for x in samples)
@@ -1708,7 +1768,11 @@ def laboratory_billing_reconciliation(branch_id: str, m=Depends(active_membershi
         out.append({"order_id": order.id, "status": order.status,
             "expected_amount": format(expected, ".2f"), "billed_amount": format(billed, ".2f"),
             "invoice_count": len(linked), "ledger_posting_count": posting_count,
-            "ledger_matched": bool(ledger_matched), "accepted_sample": accepted_sample,
+            "ledger_matched": bool(ledger_matched),
+            "ledger_debit_total": format(ledger_check["debit"], ".2f"),
+            "ledger_credit_total": format(ledger_check["credit"], ".2f"),
+            "ledger_journal_id": ledger_check["journal_id"],
+            "accepted_sample": accepted_sample,
             "clinical_complete": clinical_complete,
             "billing_matched": billed == expected and len(linked) == 1 and bool(ledger_matched)})
     return {"branch_id": branch_id, "orders": out,
