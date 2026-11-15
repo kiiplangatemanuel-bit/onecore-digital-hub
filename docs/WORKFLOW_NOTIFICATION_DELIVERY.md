@@ -31,18 +31,25 @@ The update accepts boolean `email`, `sms`, and `whatsapp` fields. SMS and WhatsA
 
 ## Provider contracts
 
-### SMS adapter
+### SMS adapters
 
-Set `INTEGRATION_SMS_ENABLED=true` and configure:
+Set `INTEGRATION_SMS_ENABLED=true`, choose `SMS_PROVIDER=twilio` or `SMS_PROVIDER=generic_rest`, and configure `SMS_BASE_URL`, `SMS_API_KEY`, `SMS_SENDER_ID`, and `WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL`.
 
+**Twilio (built-in):**
+- `SMS_BASE_URL`: the account's HTTPS Messages endpoint, such as `https://api.twilio.com/2010-04-01/Accounts/AC.../Messages.json`.
+- `SMS_API_KEY`: `ACCOUNT_SID:AUTH_TOKEN`; OneCore uses HTTP Basic authentication.
+- `SMS_SENDER_ID`: approved Twilio sender number or sender ID.
+
+OneCore submits `To`, `From`, `Body`, and a per-delivery `StatusCallback` URL as form data. Twilio receipt callbacks are verified with `X-Twilio-Signature` using the auth token before the delivery row can be updated. The callback token is embedded in the callback path and stored only as a SHA-256 digest.
+
+**Generic REST adapter:**
 - `SMS_BASE_URL`: exact HTTPS provider send endpoint.
 - `SMS_API_KEY`: bearer token.
 - `SMS_SENDER_ID`: approved sender ID or number.
-- `WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL`: public HTTPS URL for the OneCore callback root, ending in `/api/v1/provider-callbacks/workflow-notifications`.
 
-OneCore sends a JSON POST containing `to`, `from`, `text`, `client_reference`, and `status_callback_url`, plus `Authorization: Bearer <SMS_API_KEY>`. The compatible provider must call the supplied callback URL with a JSON body containing `status` and optionally `message_id`/ `provider_message_id`. The per-delivery token is in the callback URL path and is never stored in plaintext in the database.
+OneCore sends a JSON POST containing `to`, `from`, `text`, `client_reference`, and `status_callback_url`, plus `Authorization: Bearer <SMS_API_KEY>`. The compatible provider must call the supplied callback URL with a JSON body containing `status` and optionally `message_id`/`provider_message_id`. The per-delivery token is in the callback URL path and is never stored in plaintext in the database.
 
-This is an explicit REST adapter contract; a provider with a different API format requires a provider-specific adapter rather than assuming compatibility.
+A provider with a different API format requires a provider-specific adapter rather than assuming compatibility.
 
 ### WhatsApp Cloud API
 
