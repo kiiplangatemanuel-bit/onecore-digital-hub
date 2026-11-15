@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { api, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -36,6 +36,13 @@ export function SiteHeader() {
   }, []);
 
   const user = useQuery({queryKey:["current-user"],queryFn:api.me,enabled:ready && !!token,retry:false,staleTime:30_000});
+  useEffect(() => {
+    if (token && user.error instanceof ApiError && (user.error.status === 401 || user.error.status === 403)) {
+      api.logout();
+      setToken(null);
+      setOrganizationId(null);
+    }
+  },[token,user.error]);
   const organizations = useQuery({queryKey:["organizations"],queryFn:api.organizations,enabled:ready && !!token && user.isSuccess,retry:false,staleTime:30_000});
   useEffect(() => {
     if (!organizations.data?.length) return;
