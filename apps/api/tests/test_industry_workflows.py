@@ -37,6 +37,27 @@ def test_lifecycle_transitions_are_explicit_and_nonempty():
             assert current not in targets, f"{kind}:{current} cannot transition to itself"
 
 
+def test_shared_resource_names_use_industry_specific_lifecycles():
+    from app.api.industry_workflows import allowed_transitions
+
+    assert allowed_transitions("hotel", "reservations", "confirmed") == {
+        "checked_in", "cancelled", "no_show"
+    }
+    assert allowed_transitions("restaurant", "reservations", "confirmed") == {
+        "seated", "cancelled", "no_show"
+    }
+    assert allowed_transitions("hotel", "reservations", "checked_in") == {"checked_out"}
+    assert allowed_transitions("restaurant", "reservations", "seated") == {
+        "completed", "cancelled"
+    }
+
+
+def test_unknown_domain_lifecycle_does_not_inherit_another_domain_override():
+    from app.api.industry_workflows import allowed_transitions
+
+    assert allowed_transitions("property", "reservations", "confirmed") == set()
+
+
 
 def test_industry_create_update_and_transition_use_matching_permission_actions():
     creator = SimpleNamespace(_effective_permissions={"create"})
