@@ -151,7 +151,7 @@ def transition_industry_record(domain: str, resource_type: str, record_id: int,
                                membership=Depends(active_membership), user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
     kind = _kind(domain, resource_type)
-    require_permission(membership, "manage")
+    require_permission(membership, "update")
     target = str(payload.get("status", "")).strip()
     reason = str(payload.get("reason", "")).strip()
     if not target or len(target) > 40 or len(reason) < 3 or len(reason) > 1000:
