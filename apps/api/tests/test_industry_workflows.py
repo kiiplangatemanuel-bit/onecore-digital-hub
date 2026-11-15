@@ -15,7 +15,7 @@ from app.core.models import Organization, User, Record
 def test_industry_domains_have_registered_operational_resources():
     assert {"properties", "leases", "rent_invoices", "maintenance"} <= RESOURCE_TYPES["property"]
     assert {"rooms", "reservations", "housekeeping", "folios"} <= RESOURCE_TYPES["hotel"]
-    assert {"menu", "tables", "orders", "kitchen_tickets", "shifts", "waste"} <= RESOURCE_TYPES["restaurant"]
+    assert {"menu", "recipes", "tables", "orders", "kitchen_tickets", "shifts", "waste"} <= RESOURCE_TYPES["restaurant"]
     assert {"work_orders", "assets", "quality_inspections", "field_activities"} <= RESOURCE_TYPES["industry"]
     assert {"service_catalog", "bookings", "appointments", "job_cards", "technicians", "projects", "tasks", "quotations", "contracts", "recurring_billing", "support_cases", "equipment", "service_history", "completion_reports", "feedback"} <= RESOURCE_TYPES["services"]
 
