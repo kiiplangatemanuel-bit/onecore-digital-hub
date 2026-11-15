@@ -431,7 +431,7 @@ def test_services_relationships_reject_cross_branch_and_dangling_links():
 
 
 def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_gl():
-    from datetime import date
+    from datetime import date, datetime, timezone
     from decimal import Decimal
     from app.api.services_billing import (
         convert_service_quotation_to_contract, create_service_recurring_billing,
