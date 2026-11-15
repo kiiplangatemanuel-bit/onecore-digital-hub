@@ -316,11 +316,6 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
     engine.dispose()
 
 
-@pytest.mark.parametrize("platform_role", [
-    "root_superadmin", "platform_admin", "security_admin", "cms_admin",
-    "support_admin", "developer_api_admin", "maintenance_admin",
-    "incident_commander", "release_manager", "analytics_admin", "recruitment_admin",
-])
 def test_login_audience_separates_customer_and_platform_administrator_sign_in():
     engine = _engine()
     with Session(engine) as db:
@@ -359,6 +354,11 @@ def test_customer_account_cannot_use_administrator_login_audience():
     engine.dispose()
 
 
+@pytest.mark.parametrize("platform_role", [
+    "root_superadmin", "platform_admin", "security_admin", "cms_admin",
+    "support_admin", "developer_api_admin", "maintenance_admin",
+    "incident_commander", "release_manager", "analytics_admin", "recruitment_admin",
+])
 def test_privileged_role_rejects_legacy_access_token_without_mfa(platform_role):
     engine = _engine()
     with Session(engine) as db:
