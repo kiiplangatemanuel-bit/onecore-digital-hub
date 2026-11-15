@@ -207,3 +207,32 @@ def test_parallel_step_rejection_terminates_without_waiting_for_quorum():
     assert data["status"] == "rejected"
     assert data["completed_at"] == now.isoformat()
     assert len(data["history"]) == 1
+
+
+
+def test_escalation_worker_requires_restricted_database_role():
+    from app.workers.workflow_escalation_delivery import _verify_escalation_runtime_role
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+
+    class DB:
+        def __init__(self, role, superuser=False, bypasses_rls=False):
+            self.calls = 0
+            self.role = role
+            self.flags = {"is_superuser": superuser, "bypasses_rls": bypasses_rls}
+        def execute(self, _statement):
+            self.calls += 1
+            return Result(self.role if self.calls == 1 else self.flags)
+
+    _verify_escalation_runtime_role(DB("onecore_api"))
+    for db in (DB("postgres"), DB("onecore_api", superuser=True), DB("onecore_api", bypasses_rls=True)):
+        with pytest.raises(RuntimeError, match="onecore_api NOBYPASSRLS"):
+            _verify_escalation_runtime_role(db)
