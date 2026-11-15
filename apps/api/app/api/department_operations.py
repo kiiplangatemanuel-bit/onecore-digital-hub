@@ -125,9 +125,11 @@ def _validate_members(db: Session, organization_id: int, user_ids: list[int]):
         raise HTTPException(422, "Duplicate employee assignments are not allowed")
     if not ids:
         return
-    active = {row[0] for row in db.query(Membership.user_id).filter(
+    active = {row[0] for row in db.query(Membership.user_id).join(
+        User, User.id == Membership.user_id
+    ).filter(
         Membership.organization_id == organization_id,
-        Membership.is_active.is_(True), Membership.user_id.in_(ids),
+        Membership.is_active.is_(True), User.is_active.is_(True), Membership.user_id.in_(ids),
     ).all()}
     if active != set(ids):
         raise HTTPException(422, "Every department manager and assignee must be an active organization member")
@@ -137,9 +139,11 @@ def _validate_department_managers(db: Session, organization_id: int, user_ids: l
     _validate_members(db, organization_id, user_ids)
     if not user_ids:
         return
-    rows = db.query(Membership.user_id, Membership.role).filter(
+    rows = db.query(Membership.user_id, Membership.role).join(
+        User, User.id == Membership.user_id
+    ).filter(
         Membership.organization_id == organization_id,
-        Membership.is_active.is_(True), Membership.user_id.in_(user_ids),
+        Membership.is_active.is_(True), User.is_active.is_(True), Membership.user_id.in_(user_ids),
     ).all()
     invalid = [user_id for user_id, role in rows if (role or "").lower() not in MANAGER_ROLES | OVERSIGHT_ROLES]
     if invalid:
