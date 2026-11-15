@@ -501,7 +501,7 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         assert replay_conversion["contract_id"] == contract.id
         assert contract.data["quotation_id"] == quotation.id
         assert contract.data["amount"] == "12000.00"
-        contract.data["status"] = "active"
+        contract.data = {**contract.data, "status": "active"}
         db.flush()
 
         schedule = create_service_recurring_billing(
