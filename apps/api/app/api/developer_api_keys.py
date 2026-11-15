@@ -196,6 +196,13 @@ def current_developer_api_key(
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at <= now:
             raise HTTPException(401, "Developer API key has expired")
+    from app.core.security import set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+    # The valid secret hash has resolved the key, so its stored owner and tenant
+    # are now the trusted identity used for subsequent RLS-protected lookups.
+    set_verified_user_context(db, key.created_by_user_id)
+    set_verified_organization_context(db, key.organization_id)
     organization = db.query(Organization).filter_by(id=key.organization_id, is_active=True).first()
     owner = db.get(User, key.created_by_user_id)
     membership = db.query(Membership).filter_by(
@@ -203,11 +210,6 @@ def current_developer_api_key(
     ).first()
     if not organization or not owner or not owner.is_active or not membership or membership.role not in {"org_admin", "developer"}:
         raise HTTPException(401, "Developer API key owner no longer has active organization access")
-    from app.core.security import set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
-    from app.core.tenancy import _has_active_module_entitlement
-    from app.core.authorization import has_effective_permission
-    set_verified_user_context(db, key.created_by_user_id)
-    set_verified_organization_context(db, key.organization_id)
     set_verified_branch_scope(db, membership.branch_scope or "")
     if not _has_active_module_entitlement(db, key.organization_id, "developer"):
         raise HTTPException(403, "Developer module is not included in the organization's active subscription")
