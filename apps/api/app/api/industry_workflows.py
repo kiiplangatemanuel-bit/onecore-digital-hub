@@ -194,7 +194,10 @@ LINKED_RELATIONSHIP_FIELDS = {
 
 
 def _assert_linked_relationship_immutable(domain: str, kind: str, payload: dict[str, Any]):
-    changed = LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()).intersection(payload)
+    protected = set(LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()))
+    if (domain, kind) == ("hotel", "folios"):
+        protected.update({"entries", "balance_due", "deposit_balance"})
+    changed = protected.intersection(payload)
     if changed:
         field = sorted(changed)[0]
         raise HTTPException(
