@@ -192,7 +192,11 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("services", "work_orders"): {"equipment_id"},
     ("services", "tasks"): {"project_id"},
     ("services", "contracts"): {"quotation_id"},
-    ("services", "recurring_billing"): {"contract_id"},
+    ("services", "recurring_billing"): {
+        "contract_id", "generated_invoices", "next_invoice_date", "amount", "currency",
+        "frequency_months", "due_days", "control_account_id", "revenue_account_id",
+        "tax_rate", "tax_account_id",
+    },
 }
 
 
