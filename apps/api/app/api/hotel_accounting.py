@@ -1,0 +1,177 @@
+"""Hotel folio subledger entries with balanced, idempotent GL journals."""
+from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import AccountingAccount, AuditEvent, Record, User
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.core.authorization import require_permission, can_access_branch
+from app.api.industry_workflows import _validate_initial_linked_relationship
+from app.api.routes import _accounting_get_accounts, _accounting_make_journal
+
+router = APIRouter(prefix="/api/v1/hotel", tags=["hotel folio accounting"])
+CENT = Decimal("0.01")
+
+
+def _money(value):
+    return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+class FolioEntryIn(BaseModel):
+    entry_type: str = Field(pattern=r"^(charge|deposit|apply_deposit)$")
+    amount: Decimal = Field(gt=0, le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
+    description: str = Field(min_length=2, max_length=240)
+    effective_date: date
+    idempotency_key: str = Field(min_length=8, max_length=100)
+    # charge: receivable + revenue; deposit: cash + guest-deposit liability;
+    # apply_deposit: guest-deposit liability + receivable control.
+    receivable_account_id: int | None = Field(default=None, gt=0)
+    revenue_account_id: int | None = Field(default=None, gt=0)
+    cash_account_id: int | None = Field(default=None, gt=0)
+    guest_deposit_liability_account_id: int | None = Field(default=None, gt=0)
+
+
+def _folio_record(db, membership, folio_id):
+    folio = db.query(Record).filter_by(
+        id=folio_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="hotel.folios",
+    ).with_for_update().first()
+    if not folio or (folio.branch_id and not can_access_branch(membership, folio.branch_id)):
+        raise HTTPException(404, "Hotel folio not found")
+    _validate_initial_linked_relationship(db, membership, folio, "hotel", "folios")
+    return folio
+
+
+def _post_folio_entry(db, membership, user, folio, payload):
+    """Append a single immutable folio event and its balanced GL journal atomically."""
+    data = dict(folio.data or {})
+    entries = list(data.get("entries") or [])
+    prior = next((item for item in entries if item.get("idempotency_key") == payload.idempotency_key), None)
+    if prior:
+        comparable = (prior.get("entry_type") == payload.entry_type
+                      and _money(prior.get("amount")) == _money(payload.amount)
+                      and prior.get("description") == payload.description.strip())
+        if not comparable:
+            raise HTTPException(409, "Folio idempotency key was already used for a different entry")
+        return {"status": "already_applied", **prior}
+
+    amount = _money(payload.amount)
+    balance_due = _money(data.get("balance_due", "0"))
+    deposit_balance = _money(data.get("deposit_balance", "0"))
+    account_ids = set()
+    if payload.entry_type == "charge":
+        if not payload.receivable_account_id or not payload.revenue_account_id:
+            raise HTTPException(422, "A charge requires receivable and revenue accounts")
+        account_ids.update((payload.receivable_account_id, payload.revenue_account_id))
+        lines = None
+    elif payload.entry_type == "deposit":
+        if not payload.cash_account_id or not payload.guest_deposit_liability_account_id:
+            raise HTTPException(422, "A deposit requires cash and guest-deposit liability accounts")
+        account_ids.update((payload.cash_account_id, payload.guest_deposit_liability_account_id))
+        lines = None
+    else:
+        if not payload.receivable_account_id or not payload.guest_deposit_liability_account_id:
+            raise HTTPException(422, "Deposit application requires receivable and guest-deposit liability accounts")
+        if amount > deposit_balance:
+            raise HTTPException(422, "Deposit application exceeds the unapplied guest deposit balance")
+        if amount > balance_due:
+            raise HTTPException(422, "Deposit application exceeds the outstanding folio balance")
+        account_ids.update((payload.receivable_account_id, payload.guest_deposit_liability_account_id))
+        lines = None
+
+    accounts = _accounting_get_accounts(db, membership.organization_id, account_ids)
+    expected = {
+        "charge": {payload.receivable_account_id: "asset", payload.revenue_account_id: "revenue"},
+        "deposit": {payload.cash_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
+        "apply_deposit": {payload.receivable_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
+    }[payload.entry_type]
+    for account_id, account_type in expected.items():
+        if accounts[account_id].account_type != account_type:
+            raise HTTPException(422, f"Account {account_id} must be an active {account_type} account")
+    if len(account_ids) != 2:
+        raise HTTPException(422, "Folio journal accounts must be distinct")
+
+    if payload.entry_type == "charge":
+        lines = [
+            {"account_id": payload.receivable_account_id, "description": "Hotel folio receivable: " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
+            {"account_id": payload.revenue_account_id, "description": "Hotel folio charge: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
+        ]
+        balance_due += amount
+    elif payload.entry_type == "deposit":
+        lines = [
+            {"account_id": payload.cash_account_id, "description": "Guest deposit received: " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
+            {"account_id": payload.guest_deposit_liability_account_id, "description": "Guest deposit liability: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
+        ]
+        deposit_balance += amount
+    else:
+        lines = [
+            {"account_id": payload.guest_deposit_liability_account_id, "description": "Apply guest deposit: " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
+            {"account_id": payload.receivable_account_id, "description": "Settle hotel folio receivable: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
+        ]
+        deposit_balance -= amount
+        balance_due -= amount
+
+    journal = _accounting_make_journal(
+        db, membership, user, payload.effective_date,
+        f"HOTEL-FOLIO:{folio.id}:{payload.idempotency_key}",
+        f"Hotel folio {folio.id}: {payload.entry_type}",
+        lines, folio.branch_id,
+    )
+    event = {
+        "entry_type": payload.entry_type,
+        "amount": str(amount),
+        "description": payload.description.strip(),
+        "effective_date": payload.effective_date.isoformat(),
+        "idempotency_key": payload.idempotency_key,
+        "journal_id": journal.id,
+        "recorded_at": datetime.now(timezone.utc).isoformat(),
+    }
+    entries.append(event)
+    data.update(entries=entries, balance_due=str(balance_due), deposit_balance=str(deposit_balance))
+    folio.data = data
+    folio.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action=f"hotel.folio.{payload.entry_type}", resource_type="hotel.folio",
+        resource_id=str(folio.id),
+        detail=f"amount={amount};journal_id={journal.id};idempotency_key={payload.idempotency_key}",
+    ))
+    return {"status": "posted", **event, "balance_due": str(balance_due), "deposit_balance": str(deposit_balance)}
+
+
+@router.get("/folios/{folio_id}/statement")
+def get_hotel_folio_statement(folio_id: int, membership=Depends(active_membership),
+                              db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    folio = _folio_record(db, membership, folio_id)
+    data = folio.data or {}
+    return {
+        "folio_id": folio.id,
+        "branch_id": folio.branch_id,
+        "guest_id": data.get("guest_id"),
+        "reservation_id": data.get("reservation_id"),
+        "room_id": data.get("room_id"),
+        "entries": data.get("entries", []),
+        "balance_due": str(_money(data.get("balance_due", "0"))),
+        "deposit_balance": str(_money(data.get("deposit_balance", "0"))),
+    }
+
+
+@router.post("/folios/{folio_id}/entries", status_code=201)
+def post_hotel_folio_entry(folio_id: int, payload: FolioEntryIn,
+                           membership=Depends(active_membership), user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    folio = _folio_record(db, membership, folio_id)
+    try:
+        result = _post_folio_entry(db, membership, user, folio, payload)
+        db.commit()
+        return {"folio_id": folio.id, **result}
+    except Exception:
+        db.rollback()
+        raise
