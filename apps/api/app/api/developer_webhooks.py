@@ -23,8 +23,9 @@ from app.core.models import (
     Membership, Organization, PortalWorkflowRecord, User,
 )
 from app.core.security import current_user
+from app.core.tenancy import active_membership
 
-router = APIRouter(prefix="/api/v1/developer", tags=["developer webhooks"])
+router = APIRouter(prefix="/api/v1/developer", tags=["developer webhooks"], dependencies=[Depends(active_membership)])
 MAX_ATTEMPTS = 8
 MAX_BODY_BYTES = 256_000
 ALLOWED_EVENTS = {
