@@ -5,13 +5,16 @@ Lifecycle changes are explicit, validated and audited; this is not a substitute 
 specialist accounting, food-safety, lodging-tax or statutory integrations.
 """
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User
+from app.core.models import AuditEvent, Record, User, InventoryProduct, InventoryStockMovement
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
@@ -21,7 +24,7 @@ router = APIRouter(prefix="/api/v1/industry", tags=["industry operations"])
 RESOURCE_TYPES = {
     "property": {"properties", "units", "tenants", "leases", "rent_invoices", "maintenance", "inspections"},
     "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios"},
-    "restaurant": {"menu", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
+    "restaurant": {"menu", "recipes", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
     "industry": {"work_orders", "assets", "maintenance", "quality_inspections", "field_activities", "sites"},
     "services": {
         "service_catalog", "bookings", "appointments", "job_cards", "work_orders",
@@ -44,6 +47,7 @@ TRANSITIONS = {
     "housekeeping": {"draft": {"assigned"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "inspection_required"}, "inspection_required": {"completed", "rework"}},
     "folios": {"draft": {"open"}, "open": {"part_paid", "settled"}, "part_paid": {"settled"}},
     "menu": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+    "recipes": {"draft": {"active", "inactive"}, "active": {"inactive"}},
     "tables": {"draft": {"available"}, "available": {"seated", "reserved", "inactive"}, "reserved": {"seated", "available"}, "seated": {"available"}},
     "orders": {"draft": {"submitted", "cancelled"}, "submitted": {"in_kitchen", "cancelled"}, "in_kitchen": {"ready", "cancelled"}, "ready": {"served"}, "served": {"settled"}},
     "kitchen_tickets": {"queued": {"preparing", "cancelled"}, "preparing": {"ready", "cancelled"}, "ready": {"collected"}},
@@ -187,6 +191,8 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
     ("hotel", "reservations"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
+    ("restaurant", "menu"): {"recipe_id"},
+    ("restaurant", "kitchen_tickets"): {"order_id"},
 }
 
 
@@ -307,6 +313,103 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
             return
         room.data = room_data
         room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "restaurant" and kind == "orders":
+        order_data = dict(source.data or {})
+        tickets = db.query(Record).filter_by(
+            organization_id=membership.organization_id,
+            module_key="industry_operations",
+            record_type="restaurant.kitchen_tickets",
+        ).filter(Record.data["order_id"].as_string() == str(source.id)).with_for_update().all()
+        if target == "submitted":
+            if tickets:
+                raise HTTPException(409, "A kitchen ticket already exists for this order")
+            lines = order_data.get("lines") or []
+            if not isinstance(lines, list) or not lines:
+                raise HTTPException(422, "Restaurant orders require at least one menu item")
+            required_by_product = {}
+            for line in lines:
+                if not isinstance(line, dict):
+                    raise HTTPException(422, "Each restaurant order line must be an object")
+                try:
+                    menu_id = int(line.get("menu_item_id"))
+                    quantity = Decimal(str(line.get("quantity")))
+                except (TypeError, ValueError, InvalidOperation):
+                    raise HTTPException(422, "Restaurant order lines require valid menu_item_id and quantity")
+                if quantity <= 0:
+                    raise HTTPException(422, "Restaurant order quantities must be greater than zero")
+                menu_item = db.query(Record).filter_by(
+                    organization_id=membership.organization_id,
+                    module_key="industry_operations", record_type="restaurant.menu", id=menu_id,
+                    branch_id=source.branch_id,
+                ).with_for_update().first()
+                if not menu_item or (menu_item.data or {}).get("status") != "active":
+                    raise HTTPException(409, "Order menu item is missing, inactive or belongs to another branch")
+                recipe_id = (menu_item.data or {}).get("recipe_id")
+                recipe = db.query(Record).filter_by(
+                    organization_id=membership.organization_id,
+                    module_key="industry_operations", record_type="restaurant.recipes",
+                    id=recipe_id, branch_id=source.branch_id,
+                ).with_for_update().first()
+                if not recipe or (recipe.data or {}).get("status") != "active":
+                    raise HTTPException(409, "Menu item has no active recipe in this branch")
+                ingredients = (recipe.data or {}).get("ingredients") or []
+                if not isinstance(ingredients, list) or not ingredients:
+                    raise HTTPException(409, "Active restaurant recipes must contain ingredients")
+                for ingredient in ingredients:
+                    try:
+                        product_id = int(ingredient.get("product_id"))
+                        per_item = Decimal(str(ingredient.get("quantity")))
+                    except (AttributeError, TypeError, ValueError, InvalidOperation):
+                        raise HTTPException(422, "Recipe ingredients require product_id and quantity")
+                    if per_item <= 0:
+                        raise HTTPException(422, "Recipe ingredient quantities must be positive")
+                    product = db.query(InventoryProduct).filter_by(
+                        id=product_id, organization_id=membership.organization_id, is_active=True,
+                    ).with_for_update().first()
+                    if not product:
+                        raise HTTPException(409, "Recipe ingredient is missing or inactive")
+                    required_by_product[product_id] = required_by_product.get(product_id, Decimal("0")) + (per_item * quantity)
+            issue_lines = []
+            for product_id, required in sorted(required_by_product.items()):
+                on_hand = Decimal(str(db.query(func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0)).filter(
+                    InventoryStockMovement.organization_id == membership.organization_id,
+                    InventoryStockMovement.product_id == product_id,
+                    InventoryStockMovement.branch_id == source.branch_id,
+                    InventoryStockMovement.warehouse_id.is_(None),
+                ).scalar() or 0))
+                if on_hand < required:
+                    raise HTTPException(409, f"Insufficient ingredient stock for product {product_id}: need {required}, available {on_hand}")
+                issue_lines.append((product_id, required))
+            for product_id, required in issue_lines:
+                key = f"restaurant-order:{source.id}:product:{product_id}"
+                if db.query(InventoryStockMovement.id).filter_by(
+                    organization_id=membership.organization_id, idempotency_key=key,
+                ).first():
+                    raise HTTPException(409, "Restaurant recipe stock was already issued for this order")
+                db.add(InventoryStockMovement(
+                    organization_id=membership.organization_id, product_id=product_id,
+                    branch_id=source.branch_id, warehouse_id=None, quantity_delta=-required,
+                    movement_type="issue", reference=f"restaurant-order:{source.id}",
+                    idempotency_key=key, created_by=source.created_by,
+                ))
+            db.add(Record(
+                organization_id=membership.organization_id, module_key="industry_operations",
+                record_type="restaurant.kitchen_tickets",
+                data={"status": "queued", "order_id": source.id, "lines": lines},
+                branch_id=source.branch_id, created_by=source.created_by,
+            ))
+        elif target in {"in_kitchen", "ready", "served"}:
+            expected, next_state = {
+                "in_kitchen": ("queued", "preparing"),
+                "ready": ("preparing", "ready"),
+                "served": ("ready", "collected"),
+            }[target]
+            if len(tickets) != 1 or (tickets[0].data or {}).get("status") != expected:
+                raise HTTPException(409, "Restaurant kitchen ticket is missing or not in the expected state")
+            ticket = tickets[0]
+            ticket.data = {**(ticket.data or {}), "status": next_state}
+            ticket.updated_at = datetime.now(timezone.utc)
 
     elif domain == "restaurant" and kind == "reservations":
         table = _linked_record(db, membership, source, domain, "tables", "table_id")
