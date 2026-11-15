@@ -63,7 +63,10 @@ def upgrade():
     op.create_index("uq_mpesa_accounting_posting_journal", "mpesa_accounting_postings", ["journal_id"], unique=True)
     op.create_index("uq_mpesa_accounting_reversal_journal", "mpesa_accounting_postings", ["reversal_journal_id"], unique=True)
     _tenant_table("mpesa_accounting_mappings", "SELECT, INSERT, UPDATE, DELETE")
-    _tenant_table("mpesa_accounting_postings", "SELECT, INSERT, UPDATE")
+    _tenant_table("mpesa_accounting_postings", "SELECT, INSERT")
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("GRANT UPDATE (journal_id, reversal_journal_id, status, approved_by, approved_at, reversed_by, reversal_reason, reversed_at) ON TABLE public.mpesa_accounting_postings TO onecore_api")
 
 
 def downgrade():
@@ -71,6 +74,7 @@ def downgrade():
     if bind.dialect.name == "postgresql":
         op.execute("DROP POLICY IF EXISTS onecore_tenant_scope ON public.mpesa_accounting_postings")
         op.execute("DROP POLICY IF EXISTS onecore_tenant_scope ON public.mpesa_accounting_mappings")
+        op.execute("REVOKE UPDATE (journal_id, reversal_journal_id, status, approved_by, approved_at, reversed_by, reversal_reason, reversed_at) ON TABLE public.mpesa_accounting_postings FROM onecore_api")
     op.drop_index("uq_mpesa_accounting_reversal_journal", table_name="mpesa_accounting_postings")
     op.drop_index("uq_mpesa_accounting_posting_journal", table_name="mpesa_accounting_postings")
     op.drop_index("ix_mpesa_accounting_postings_organization_id", table_name="mpesa_accounting_postings")
