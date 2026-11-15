@@ -21,6 +21,10 @@ def upgrade():
         "mpesa_payment_intents",
         sa.Column("requested_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
     )
+    op.create_check_constraint(
+        "ck_mpesa_payment_intent_one_source", "mpesa_payment_intents",
+        "(payment_id IS NOT NULL) <> (healthcare_invoice_id IS NOT NULL)",
+    )
     op.create_index(
         "ix_mpesa_payment_intents_healthcare_invoice_id",
         "mpesa_payment_intents", ["healthcare_invoice_id"],
@@ -39,6 +43,7 @@ def upgrade():
 
 def downgrade():
     op.drop_index("uq_mpesa_payment_receipt_nonempty", table_name="mpesa_payment_intents")
+    op.drop_constraint("ck_mpesa_payment_intent_one_source", "mpesa_payment_intents", type_="check")
     op.drop_index("ix_mpesa_healthcare_invoice_status", table_name="mpesa_payment_intents")
     op.drop_index("ix_mpesa_payment_intents_healthcare_invoice_id", table_name="mpesa_payment_intents")
     op.drop_column("mpesa_payment_intents", "requested_by")
