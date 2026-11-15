@@ -7,7 +7,9 @@ import pytest
 from app.core.database import Base
 from app.core.models import (
     AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, User,
+    OrganizationRolePermission, MembershipPermissionOverride,
 )
+from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
 from app.api.developer_api_keys import (
     DeveloperApiKeyCreate, create_developer_api_key, list_developer_api_keys,
     revoke_developer_api_key, current_developer_api_key, developer_api_organization,
@@ -19,6 +21,8 @@ def _db():
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
         AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__,
+        SubscriptionPlan.__table__, OrganizationSubscription.__table__,
+        OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
     ])
     return engine
 
@@ -30,6 +34,18 @@ def _user(db, organization, email, role="developer"):
     db.add(Membership(
         user_id=user.id, organization_id=organization.id,
         role=role, is_active=True,
+    ))
+    db.flush()
+    plan = SubscriptionPlan(
+        code=f"developer-test-{organization.id}-{user.id}",
+        name="Developer test plan", amount=0, currency="KES",
+        entitlements={"modules": ["developer"]}, is_active=True,
+    )
+    db.add(plan)
+    db.flush()
+    db.add(OrganizationSubscription(
+        organization_id=organization.id, plan_id=plan.id, status="active",
+        created_by=user.id,
     ))
     db.flush()
     return user
