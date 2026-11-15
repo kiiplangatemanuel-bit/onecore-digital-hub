@@ -1,6 +1,6 @@
 # Healthcare Accounting and Inpatient Lifecycle Acceptance Evidence
 
-Status: implementation committed; CI evidence pending for this increment.
+Status: automated CI passed on feature commit `8d54b327191260348ef1ca4352201143b342acce`; customer UAT and production-like acceptance remain outstanding.
 Branch: `feat/onecore-workflow-security-delivery`
 Pull request: #25
 
@@ -27,15 +27,15 @@ Pull request: #25
 - `0079_healthcare_accounting_bridge` follows `0078_sacco_repayment_general_ledger_link`.
 - Both healthcare accounting tables have forced tenant row-level security and grants limited to the runtime role.
 
-The CI PostgreSQL migration job must apply all Alembic heads to a clean database before this increment is marked accepted.
+Verified in CI on `8d54b327191260348ef1ca4352201143b342acce`: all Alembic migration heads applied to a clean PostgreSQL database; restricted runtime role and isolated NOBYPASSRLS test role provisioned; backend API, migration and tenant-isolation tests passed; backup checksum/isolated restore rehearsal passed; frontend API client verification passed.
 
 ## Outstanding acceptance gates
 
-- CI backend, migration, tenant-isolation and frontend checks for the latest commit.
+- Customer UAT for hospital invoice, payment, insurer settlement, pharmacy dispense and laboratory billing.
 - Production-like integration verification with a least-privilege runtime role.
 - Customer UAT for hospital invoice, payment, insurer settlement, pharmacy dispense and laboratory billing.
 - Independent review of chart-of-account mapping by each customer; account IDs are never guessed or auto-created.
-- Backup restoration and operational monitoring evidence for the target environment.
+- Production-like integration verification and operational monitoring evidence for the target environment.
 - External insurer, payment and analyzer provider integrations remain subject to real credentials, contracts and provider-side test evidence.
 
 ## Scope limitation
