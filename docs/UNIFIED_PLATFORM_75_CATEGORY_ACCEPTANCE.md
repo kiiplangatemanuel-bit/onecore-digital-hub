@@ -38,10 +38,10 @@ For each category, record evidence for:
 | 9 | Pharmacy and Laboratory Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 10 | Finance, SACCO, Microfinance and Chama | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 11 | HR and Payroll | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 12 | Property Management | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 13 | Hotel Management | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 14 | Restaurant Management | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 15 | Services Management | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
+| 12 | Property Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
+| 13 | Hotel Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
+| 14 | Restaurant Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
+| 15 | Services Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 16 | OneCore AI | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 17 | OneCore Cloud | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 18 | OneCore Connect | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
@@ -133,3 +133,23 @@ As of the current feature-branch increment, categories 9 and 10 are **In progres
 
 Automated backend and frontend CI passed on feature commit `8d54b327191260348ef1ca4352201143b342acce`, including clean PostgreSQL migration application, NOBYPASSRLS tenant-isolation tests, PostgreSQL backup/checksum/isolated-restore rehearsal and frontend API-client verification. Customer UAT, production-like staging evidence, target-customer backup restoration and customer sign-off remain explicit acceptance gates. The remaining 73 categories retain their previous statuses; no category is marked Accepted on the basis of code presence or unit tests alone.
 
+
+
+## Current implementation evidence — feature branch only
+
+The following evidence is available on `feat/onecore-workflow-security-delivery`. It is implementation and automated-test evidence, not production acceptance:
+
+| Area | Evidence | Remaining acceptance gates |
+|---|---|---|
+| Pharmacy and laboratory accounting | `apps/api/app/services/healthcare_accounting.py`; `apps/api/app/api/pharmacy_lab.py`; `apps/api/tests/test_healthcare_accounting_and_admissions.py` | PostgreSQL/RLS integration tests, provider/payment reconciliation, live monitoring, frontend UAT and customer sign-off |
+| Hospital billing and shared GL | Healthcare accounting mapping/posting migrations and invoice/payment posting tests in `test_healthcare_accounting_and_admissions.py` | Production-like PostgreSQL migration/restore test, payment-provider settlement evidence, billing role/branch UAT |
+| Hospital admissions | Admission, bed occupancy, cross-branch transfer rejection, transfer and discharge API journey in `test_healthcare_accounting_and_admissions.py` | Concurrent transfer/load test, clinical and billing UAT, audit review |
+| SACCO repayment accounting | SACCO repayment-to-GL link migration and reconciliation tests in `apps/api/tests/test_sacco_loans.py` | Disbursement accounting, live bank/M-Pesa settlement, PostgreSQL migration/restore, finance UAT |
+| Property, hotel and restaurant | Domain resource/lifecycle and linked room/unit/table transitions in `apps/api/tests/test_industry_workflows.py` | Full payment, inventory/procurement, tax, reporting and frontend journeys; tenant/branch PostgreSQL tests and UAT |
+| Services | Service catalogue, bookings, appointments, job cards, projects, tasks, quotations, contracts, recurring billing, support and equipment resources/lifecycles | End-to-end scheduling, technician assignment, contract billing, service history, customer portal and UAT |
+
+### CI evidence
+
+- Backend and frontend CI passed on commit `e7d53f29be7dc909e9d1d5f8ae40bf9100da1c69` (workflow runs `43701297741` and `43701297732`).
+- Additional branch-scope and journal-integrity regression tests were then committed as `538caa77be99364f82466205046108cbb0d47ee9`; CI for this newer commit must pass before it is treated as the current verified head.
+- No production deployment, backup restoration, external-provider settlement, or customer UAT is claimed by this register update.
