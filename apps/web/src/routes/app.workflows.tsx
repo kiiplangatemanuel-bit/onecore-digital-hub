@@ -33,6 +33,10 @@ type WorkflowRow = {
   branch_id?: string | null;
 };
 
+type DepartmentRow = { id: number; name: string; code: string; description?: string; manager_user_ids?: number[]; branch_id?: string | null };
+type DepartmentMember = { user_id: number; full_name: string; email: string; role: string };
+type DepartmentTask = { id: number; department_id: number; title: string; description?: string; assignee_user_id: number; status: string; priority: string; due_at?: string | null; submissions?: Array<{ submission: string; submitted_at: string; evidence_urls?: string[] }>; review_history?: Array<{ decision: string; comment?: string; reviewed_at: string }> };
+
 export const Route = createFileRoute("/app/workflows")({
   head: () => pageHead({ title: "Approval workflows", description: "Manage approval tasks and workflow definitions in your OneCore workspace.", path: "/app/workflows", noindex: true }),
   component: WorkflowWorkspace,
@@ -53,6 +57,18 @@ function WorkflowWorkspace() {
   const [definitionModules, setDefinitionModules] = useState("finance,accounting,procurement,hr");
   const [slaHours, setSlaHours] = useState("24");
   const [makerChecker, setMakerChecker] = useState(true);
+  const [departmentName, setDepartmentName] = useState("");
+  const [departmentCode, setDepartmentCode] = useState("");
+  const [departmentManagers, setDepartmentManagers] = useState("");
+  const [taskDepartmentId, setTaskDepartmentId] = useState("");
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDescription, setTaskDescription] = useState("");
+  const [taskAssigneeId, setTaskAssigneeId] = useState("");
+  const [taskBranchId, setTaskBranchId] = useState("");
+  const [taskPriority, setTaskPriority] = useState("normal");
+  const [taskDueAt, setTaskDueAt] = useState("");
+  const [submissions, setSubmissions] = useState<Record<number, string>>({});
+  const [reviews, setReviews] = useState<Record<number, string>>({});
 
   const definitions = useQuery({
     queryKey: ["workflow-definitions", organizationId],
@@ -79,11 +95,40 @@ function WorkflowWorkspace() {
     retry: false,
   });
 
+  const departments = useQuery({
+    queryKey: ["departments", organizationId],
+    queryFn: () => apiRequest<DepartmentRow[]>("/workflows/departments"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const departmentTasks = useQuery({
+    queryKey: ["department-tasks", organizationId],
+    queryFn: () => apiRequest<DepartmentTask[]>("/workflows/department-tasks"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const departmentPerformance = useQuery({
+    queryKey: ["department-performance", organizationId],
+    queryFn: () => apiRequest<Array<{ department_id: number; department: string; total_tasks: number; approved_tasks: number; submitted_tasks: number; overdue_tasks: number; completion_rate: number }>>("/workflows/department-performance"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const departmentMembers = useQuery({
+    queryKey: ["department-members", organizationId, taskDepartmentId],
+    queryFn: () => apiRequest<DepartmentMember[]>(`/workflows/departments/${taskDepartmentId}/members`),
+    enabled: !!token && !!organizationId && !!taskDepartmentId,
+    retry: false,
+  });
+
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["workflow-definitions", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["workflow-tasks", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["workflow-escalations", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["workflow-notifications", organizationId] });
+    void queryClient.invalidateQueries({ queryKey: ["departments", organizationId] });
+    void queryClient.invalidateQueries({ queryKey: ["department-tasks", organizationId] });
+    void queryClient.invalidateQueries({ queryKey: ["department-performance", organizationId] });
+    void queryClient.invalidateQueries({ queryKey: ["department-members", organizationId] });
   };
   const createDefinition = useMutation({
     mutationFn: () => apiRequest<WorkflowRow>("/workflows/definitions", {
@@ -118,6 +163,37 @@ function WorkflowWorkspace() {
         method: "POST", body: { decision, comment: comment[id] ?? "" },
       }),
     onSuccess: (_result, variables) => { toast.success(variables.decision === "approve" ? "Approval recorded" : "Request rejected"); setComment(current => ({ ...current, [variables.id]: "" })); refresh(); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+
+  const createDepartment = useMutation({
+    mutationFn: () => apiRequest<DepartmentRow>("/workflows/departments", { method: "POST", body: {
+      name: departmentName.trim(), code: departmentCode.trim(),
+      manager_user_ids: departmentManagers.split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value) && value > 0),
+      branch_id: branchId.trim() || null,
+    }}),
+    onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagers(""); refresh(); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const createDepartmentTask = useMutation({
+    mutationFn: () => apiRequest<DepartmentTask>("/workflows/department-tasks", { method: "POST", body: {
+      department_id: Number(taskDepartmentId), title: taskTitle.trim(), description: taskDescription.trim(),
+      assignee_user_id: Number(taskAssigneeId), priority: taskPriority,
+      due_at: taskDueAt ? new Date(taskDueAt).toISOString() : null, branch_id: taskBranchId.trim() || null,
+    }}),
+    onSuccess: () => { toast.success("Task assigned"); setTaskTitle(""); setTaskDescription(""); setTaskAssigneeId(""); setTaskDueAt(""); refresh(); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const submitDepartmentTask = useMutation({
+    mutationFn: ({ id, submission }: { id: number; submission: string }) =>
+      apiRequest<DepartmentTask>(`/workflows/department-tasks/${id}/submission`, { method: "POST", body: { submission, evidence_urls: [] } }),
+    onSuccess: (_result, variables) => { toast.success("Work submitted for review"); setSubmissions(current => ({ ...current, [variables.id]: "" })); refresh(); },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const reviewDepartmentTask = useMutation({
+    mutationFn: ({ id, decision }: { id: number; decision: "approved" | "rejected" }) =>
+      apiRequest<DepartmentTask>(`/workflows/department-tasks/${id}/review`, { method: "POST", body: { decision, comment: reviews[id] ?? "" } }),
+    onSuccess: (_result, variables) => { toast.success(`Task ${variables.decision}`); setReviews(current => ({ ...current, [variables.id]: "" })); refresh(); },
     onError: error => toast.error(describeApiError(error)),
   });
 
