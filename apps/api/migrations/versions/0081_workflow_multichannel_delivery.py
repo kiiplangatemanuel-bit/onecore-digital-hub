@@ -139,6 +139,23 @@ def upgrade():
                 )
             )
         """)
+        op.execute(f"""
+            CREATE POLICY workflow_delivery_ci_callback_read ON public.{table}
+            FOR SELECT TO onecore_ci_runtime
+            USING (
+                callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+            )
+        """)
+        op.execute(f"""
+            CREATE POLICY workflow_delivery_ci_callback_update ON public.{table}
+            FOR UPDATE TO onecore_ci_runtime
+            USING (
+                callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+            )
+            WITH CHECK (
+                callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+            )
+        """)
         op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.{table} TO onecore_ci_runtime")
         op.execute(
             "GRANT USAGE, SELECT ON SEQUENCE public.workflow_notification_deliveries_id_seq "
@@ -199,6 +216,8 @@ def downgrade():
             "workflow_delivery_worker_access",
             "workflow_delivery_callback_update",
             "workflow_delivery_callback_read",
+            "workflow_delivery_ci_callback_update",
+            "workflow_delivery_ci_callback_read",
             "workflow_delivery_ci_access",
             "workflow_delivery_api_insert",
         ):
