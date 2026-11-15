@@ -4,6 +4,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -287,7 +288,7 @@ def test_healthcare_gl_rejects_duplicate_account_roles():
         )
         db.add(invoice)
         db.flush()
-        with pytest.raises(Exception) as failure:
+        with pytest.raises(HTTPException) as failure:
             post_healthcare_general_ledger(
                 db, SimpleNamespace(organization_id=org.id), user, invoice,
                 "invoice", revenue_kind="clinical",
