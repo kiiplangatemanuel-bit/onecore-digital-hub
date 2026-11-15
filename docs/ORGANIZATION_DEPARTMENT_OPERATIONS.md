@@ -63,17 +63,24 @@ assignment, employee submission, manager review and department performance views
 
 ## Developer workspace
 
-The existing developer APIs remain the source of truth:
+The developer workspace now exposes:
 
 - API key lifecycle: `/api/v1/developer/api-keys`
-- Usage reporting: `/api/v1/developer/api-keys/{key_id}/usage`
+- Per-key usage history: `/api/v1/developer/api-keys/{key_id}/usage`
+- Application monitoring: `GET /api/v1/developer/overview` (active keys, 24-hour
+  request/error counts and webhook delivery counts)
+- Integration/API documentation metadata: `GET /api/v1/developer/documentation`
+- Interactive OpenAPI documentation: `/docs` and `/openapi.json`
 - Signed webhook lifecycle, delivery history and retry:
   `/api/v1/developer/webhooks`
 
 API key secrets are returned only once and stored as hashes. Webhook signing
 secrets are encrypted at rest; destinations must use HTTPS and delivery retries
-are bounded. Developer production credentials must be managed as secrets and
-never copied into frontend code.
+are bounded. The currently supported developer API key scope is
+`organization:read`; the documentation explicitly identifies the module API
+families and this scope boundary. Do not assume a developer key can call payment
+or other module APIs. Developer production credentials must be managed as
+secrets and never copied into frontend code.
 
 ## Real-money and production safeguards
 
