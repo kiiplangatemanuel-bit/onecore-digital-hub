@@ -25,7 +25,7 @@ function Login() {
     try {
       const user = await api.me();
       const role = user.platform_role.toLowerCase().replace(/[\s-]+/g, "_");
-      window.location.assign(role.includes("superadmin") || role.includes("platform_admin") ? "/superadmin" : "/app");
+      window.location.assign(role.includes("super") || role.includes("platform_admin") ? "/superadmin" : "/app");
     } catch {
       window.location.assign("/app");
     }
