@@ -24,7 +24,7 @@ def _money(value):
 
 
 class FolioEntryIn(BaseModel):
-    entry_type: str = Field(pattern=r"^(charge|deposit|apply_deposit)$")
+    entry_type: str = Field(pattern=r"^(charge|deposit|apply_deposit|refund_deposit)$")
     amount: Decimal = Field(gt=0, le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
     description: str = Field(min_length=2, max_length=240)
     effective_date: date
@@ -52,8 +52,10 @@ def _folio_record(db, membership, folio_id):
 def _post_folio_entry(db, membership, user, folio, payload):
     """Append a single immutable folio event and its balanced GL journal atomically."""
     data = dict(folio.data or {})
-    if data.get("status") not in {"open", "part_paid"}:
-        raise HTTPException(409, "Only an open hotel folio can accept charges or deposits")
+    if data.get("status") not in {"open", "part_paid"} and not (
+        data.get("status") == "settled" and payload.entry_type == "refund_deposit"
+    ):
+        raise HTTPException(409, "This hotel folio cannot accept the requested accounting entry")
     entries = list(data.get("entries") or [])
     prior = next((item for item in entries if item.get("idempotency_key") == payload.idempotency_key), None)
     if prior:
@@ -78,7 +80,7 @@ def _post_folio_entry(db, membership, user, folio, payload):
             raise HTTPException(422, "A deposit requires cash and guest-deposit liability accounts")
         account_ids.update((payload.cash_account_id, payload.guest_deposit_liability_account_id))
         lines = None
-    else:
+    elif payload.entry_type == "apply_deposit":
         if not payload.receivable_account_id or not payload.guest_deposit_liability_account_id:
             raise HTTPException(422, "Deposit application requires receivable and guest-deposit liability accounts")
         if amount > deposit_balance:
@@ -87,12 +89,20 @@ def _post_folio_entry(db, membership, user, folio, payload):
             raise HTTPException(422, "Deposit application exceeds the outstanding folio balance")
         account_ids.update((payload.receivable_account_id, payload.guest_deposit_liability_account_id))
         lines = None
+    else:
+        if not payload.cash_account_id or not payload.guest_deposit_liability_account_id:
+            raise HTTPException(422, "Deposit refund requires cash and guest-deposit liability accounts")
+        if amount > deposit_balance:
+            raise HTTPException(422, "Deposit refund exceeds the unapplied guest deposit balance")
+        account_ids.update((payload.cash_account_id, payload.guest_deposit_liability_account_id))
+        lines = None
 
     accounts = _accounting_get_accounts(db, membership.organization_id, account_ids)
     expected = {
         "charge": {payload.receivable_account_id: "asset", payload.revenue_account_id: "revenue"},
         "deposit": {payload.cash_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
         "apply_deposit": {payload.receivable_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
+        "refund_deposit": {payload.cash_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
     }[payload.entry_type]
     for account_id, account_type in expected.items():
         if accounts[account_id].account_type != account_type:
@@ -112,13 +122,19 @@ def _post_folio_entry(db, membership, user, folio, payload):
             {"account_id": payload.guest_deposit_liability_account_id, "description": "Guest deposit liability: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
         ]
         deposit_balance += amount
-    else:
+    elif payload.entry_type == "apply_deposit":
         lines = [
             {"account_id": payload.guest_deposit_liability_account_id, "description": "Apply guest deposit: " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
             {"account_id": payload.receivable_account_id, "description": "Settle hotel folio receivable: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
         ]
         deposit_balance -= amount
         balance_due -= amount
+    else:
+        lines = [
+            {"account_id": payload.guest_deposit_liability_account_id, "description": "Refund guest deposit: " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
+            {"account_id": payload.cash_account_id, "description": "Guest deposit refund paid: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
+        ]
+        deposit_balance -= amount
 
     journal = _accounting_make_journal(
         db, membership, user, payload.effective_date,
