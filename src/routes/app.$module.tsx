@@ -192,6 +192,9 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Revoke invitation",method:"DELETE",path:"/invitations/{id}"}
     ]),
     resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""}),
+    resource("module-activation","Module Activation","/workspace/modules","",{},[
+      {label:"Save enabled modules",method:"PUT",path:"/workspace/modules",body:json({modules:["crm","finance","hr","workflows"]})}
+    ]),
     resource("domains","Organization Domains","/domains","/domains",{hostname:"portal.example.com"},[
       {label:"Verify DNS",path:"/domains/{id}/verify"},{label:"Set as primary",path:"/domains/{id}/primary"}
     ]),
