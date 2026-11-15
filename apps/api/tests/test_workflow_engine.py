@@ -260,6 +260,8 @@ def test_parallel_role_assignees_are_frozen_to_active_branch_memberships():
         def __init__(self, values, filters=()):
             self.values = values
             self.filters = filters
+        def join(self, *_args):
+            return self
         def filter(self, *filters):
             return Query(self.values, self.filters + filters)
         def all(self):
@@ -293,6 +295,8 @@ def test_parallel_quorum_rejects_when_branch_has_too_few_eligible_approvers():
     from app.core.models import Membership
 
     class Query:
+        def join(self, *_args):
+            return self
         def filter(self, *_filters):
             return self
         def all(self):
