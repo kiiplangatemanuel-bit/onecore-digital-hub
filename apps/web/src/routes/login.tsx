@@ -60,7 +60,7 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
           <AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(login.error ?? challenge.error)}
         </div>
       )}
-      {login.data?.mfa_required && typeof login.data.challenge_token === "string" ? (
+      {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
         <form onSubmit={onMfaSubmit} className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
           <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
