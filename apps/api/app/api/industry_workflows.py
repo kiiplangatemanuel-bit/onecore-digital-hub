@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/v1/industry", tags=["industry operations"])
 
 RESOURCE_TYPES = {
     "property": {"properties", "units", "tenants", "leases", "rent_invoices", "maintenance", "inspections"},
-    "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios"},
+    "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios", "maintenance"},
     "restaurant": {"menu", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
     "industry": {"work_orders", "assets", "maintenance", "quality_inspections", "field_activities", "sites"},
     "services": {
