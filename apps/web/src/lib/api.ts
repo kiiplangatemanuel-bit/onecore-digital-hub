@@ -23,6 +23,7 @@ export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
+  window.dispatchEvent(new Event("onecore:organization-change"));
 }
 export function clearAccessToken() {
   if (typeof window !== "undefined") window.sessionStorage.removeItem("onecore_access_token");
