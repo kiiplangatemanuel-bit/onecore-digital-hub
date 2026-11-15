@@ -347,6 +347,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "users", "organizations", "notice_dismissals", "email_verifications",
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
+        "workflow_notification_deliveries",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
