@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AccountingAccount, AuditEvent, Record, User
+from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -187,6 +187,14 @@ def _post_folio_entry(db, membership, user, folio, payload):
         "idempotency_key": payload.idempotency_key,
         "journal_id": journal.id,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
+        **({"receivable_account_id": payload.receivable_account_id}
+           if payload.entry_type in {"charge", "apply_deposit", "payment"} else {}),
+        **({"payment_account_id": payload.payment_account_id}
+           if payload.entry_type == "payment" else {}),
+        **({"guest_deposit_liability_account_id": payload.guest_deposit_liability_account_id}
+           if payload.entry_type in {"deposit", "apply_deposit", "refund_deposit"} else {}),
+        **({"cash_account_id": payload.cash_account_id}
+           if payload.entry_type in {"deposit", "refund_deposit"} else {}),
         **({"payment_method": payload.payment_method, "provider_reference": payload.provider_reference.strip()}
            if payload.entry_type == "payment" else {}),
     }
@@ -236,3 +244,73 @@ def post_hotel_folio_entry(folio_id: int, payload: FolioEntryIn,
     except Exception:
         db.rollback()
         raise
+
+
+@router.get("/folios/{folio_id}/reconciliation")
+def reconcile_hotel_folio(folio_id: int, membership=Depends(active_membership),
+                          db: Session = Depends(get_db)):
+    """Compare folio balances and every recorded journal against the shared GL."""
+    require_permission(membership, "read")
+    folio = _folio_record(db, membership, folio_id)
+    data = folio.data or {}
+    entries = list(data.get("entries") or [])
+    missing_mapping = []
+    journal_errors = []
+    receivable_net = Decimal("0.00")
+    deposit_net = Decimal("0.00")
+    checked_journals = 0
+    for event in entries:
+        journal_id = event.get("journal_id")
+        if not journal_id:
+            journal_errors.append({"entry_key": event.get("idempotency_key"), "reason": "missing_journal"})
+            continue
+        journal = db.query(AccountingJournal).filter_by(
+            id=journal_id, organization_id=membership.organization_id,
+            branch_id=folio.branch_id, status="posted",
+        ).first()
+        if not journal:
+            journal_errors.append({"journal_id": journal_id, "reason": "missing_unposted_or_wrong_branch"})
+            continue
+        lines = db.query(AccountingJournalLine).filter_by(
+            journal_id=journal.id, organization_id=membership.organization_id,
+            branch_id=folio.branch_id,
+        ).all()
+        debit = sum((Decimal(str(line.debit or 0)) for line in lines), Decimal("0.00"))
+        credit = sum((Decimal(str(line.credit or 0)) for line in lines), Decimal("0.00"))
+        if debit != credit:
+            journal_errors.append({"journal_id": journal.id, "reason": "unbalanced", "debit": str(debit), "credit": str(credit)})
+        checked_journals += 1
+        entry_type = event.get("entry_type")
+        receivable_id = event.get("receivable_account_id")
+        liability_id = event.get("guest_deposit_liability_account_id")
+        if entry_type in {"charge", "payment", "apply_deposit"}:
+            if not receivable_id:
+                missing_mapping.append({"entry_key": event.get("idempotency_key"), "account": "receivable"})
+            else:
+                receivable_net += sum(
+                    (Decimal(str(line.debit or 0)) - Decimal(str(line.credit or 0))
+                     for line in lines if line.account_id == int(receivable_id)),
+                    Decimal("0.00"),
+                )
+        if entry_type in {"deposit", "apply_deposit", "refund_deposit"}:
+            if not liability_id:
+                missing_mapping.append({"entry_key": event.get("idempotency_key"), "account": "guest_deposit_liability"})
+            else:
+                deposit_net += sum(
+                    (Decimal(str(line.credit or 0)) - Decimal(str(line.debit or 0))
+                     for line in lines if line.account_id == int(liability_id)),
+                    Decimal("0.00"),
+                )
+    expected_due = _money(data.get("balance_due", "0"))
+    expected_deposit = _money(data.get("deposit_balance", "0"))
+    due_matches = not any(x["account"] == "receivable" for x in missing_mapping) and receivable_net == expected_due
+    deposit_matches = not any(x["account"] == "guest_deposit_liability" for x in missing_mapping) and deposit_net == expected_deposit
+    status = "reconciled" if not journal_errors and not missing_mapping and due_matches and deposit_matches else "exception"
+    return {
+        "folio_id": folio.id, "branch_id": folio.branch_id, "status": status,
+        "folio_balance_due": str(expected_due), "gl_receivable_balance": str(receivable_net),
+        "receivable_matches": due_matches, "folio_deposit_balance": str(expected_deposit),
+        "gl_guest_deposit_liability": str(deposit_net), "deposit_matches": deposit_matches,
+        "journal_count": checked_journals, "journal_errors": journal_errors,
+        "missing_historical_account_mappings": missing_mapping,
+    }
