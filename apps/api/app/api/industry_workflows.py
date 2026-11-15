@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User, InventoryProduct, InventoryStockMovement
+from app.core.models import AuditEvent, Record, User, Organization, InventoryProduct, InventoryStockMovement, POSSale, POSPayment, POSAccountingLink, AccountingJournal
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -175,6 +175,8 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
     if supplied_status not in (None, initial_status):
         raise HTTPException(422, "New operational records must begin in their initial lifecycle state")
     data["status"] = initial_status
+    if domain == "restaurant" and kind == "orders" and {"pos_sale_id", "pos_accounting_journal_id"}.intersection(data):
+        raise HTTPException(422, "POS checkout links can be assigned only through the restaurant POS reconciliation API")
     row = Record(organization_id=membership.organization_id, module_key="industry_operations",
                  record_type=f"{domain}.{kind}", data=data, branch_id=str(branch_id) if branch_id else None,
                  created_by=user.id)
@@ -191,8 +193,11 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
     ("hotel", "reservations"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
-    ("restaurant", "menu"): {"recipe_id"},
+    ("restaurant", "menu"): {"recipe_id", "pos_product_id"},
     ("restaurant", "kitchen_tickets"): {"order_id"},
+    ("restaurant", "orders"): {
+        "pos_sale_id", "pos_accounting_journal_id", "total_amount", "lines",
+    },
 }
 
 
@@ -260,6 +265,18 @@ def _validate_initial_linked_relationship(db, membership, source, domain, kind):
     if relationship:
         resource_type, field = relationship
         _linked_record(db, membership, source, domain, resource_type, field)
+    if domain == "restaurant" and kind == "menu":
+        product_id = (source.data or {}).get("pos_product_id")
+        if product_id not in (None, ""):
+            try:
+                product_id = int(product_id)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "Menu POS product mapping must be a valid inventory product ID")
+            product = db.query(InventoryProduct).filter_by(
+                id=product_id, organization_id=membership.organization_id, is_active=True,
+            ).first()
+            if not product:
+                raise HTTPException(409, "Menu POS product mapping is missing, inactive or belongs to another organization")
 
 
 
@@ -441,6 +458,39 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
                 data={"status": "queued", "order_id": source.id, "lines": lines},
                 branch_id=source.branch_id, created_by=source.created_by,
             ))
+        elif target == "settled":
+            sale_id = order_data.get("pos_sale_id")
+            try:
+                sale_id = int(sale_id)
+            except (TypeError, ValueError):
+                raise HTTPException(409, "Restaurant order cannot settle before POS checkout is reconciled")
+            sale = db.query(POSSale).filter_by(
+                id=sale_id, organization_id=membership.organization_id,
+                branch_id=source.branch_id, status="posted",
+            ).with_for_update().first()
+            accounting_link = db.query(POSAccountingLink).filter_by(
+                organization_id=membership.organization_id, branch_id=source.branch_id,
+                source_type="sale", source_id=sale_id, status="posted",
+            ).with_for_update().first()
+            payments = db.query(POSPayment).filter_by(
+                organization_id=membership.organization_id, sale_id=sale_id,
+            ).all()
+            paid_total = sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0"))
+            organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
+            try:
+                order_total = Decimal(str(order_data.get("total_amount", "0")))
+            except Exception:
+                raise HTTPException(422, "Restaurant order total_amount is invalid")
+            journal = db.query(AccountingJournal).filter_by(
+                id=accounting_link.journal_id if accounting_link else None,
+                organization_id=membership.organization_id, status="posted",
+            ).first()
+            if (not sale or not organization or sale.currency != organization.currency
+                    or not accounting_link or not accounting_link.journal_id or not journal or not payments
+                    or any(payment.status == "unsettled" for payment in payments)
+                    or paid_total != Decimal(str(sale.total_amount))
+                    or order_total != Decimal(str(sale.total_amount))):
+                raise HTTPException(409, "Restaurant POS tender and general-ledger reconciliation is incomplete")
         elif target in {"in_kitchen", "ready", "served"}:
             expected, next_state = {
                 "in_kitchen": ("queued", "preparing"),

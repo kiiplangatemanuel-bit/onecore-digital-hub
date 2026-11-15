@@ -464,3 +464,104 @@ def test_restaurant_recipe_depletion_is_atomic_when_ingredient_stock_is_insuffic
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_restaurant_order_cannot_settle_without_reconciled_pos_sale():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Restaurant POS Gate", slug="restaurant-pos-gate", currency="KES")
+        user = User(email="restaurant-pos-gate@example.test", full_name="Cashier", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        order = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.orders",
+            data={"status": "served", "total_amount": "2500.00"},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(order)
+        db.flush()
+        with pytest.raises(HTTPException) as not_paid:
+            _apply_linked_transition(db, membership, order, "restaurant", "orders", "settled")
+        assert not_paid.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_restaurant_pos_sale_link_is_immutable_after_checkout():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+    with pytest.raises(HTTPException) as changed_sale:
+        _assert_linked_relationship_immutable("restaurant", "orders", {"pos_sale_id": 999})
+    assert changed_sale.value.status_code == 422
+    for protected in ("total_amount", "lines"):
+        with pytest.raises(HTTPException) as changed_order:
+            _assert_linked_relationship_immutable("restaurant", "orders", {protected: "tampered"})
+        assert changed_order.value.status_code == 422
+
+
+def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
+    from app.api.restaurant_pos import _validate_menu_sale_items
+    from app.core.models import Branch, InventoryProduct, POSShift, POSSale, POSSaleLine
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Restaurant POS Mapping", slug="restaurant-pos-mapping", currency="KES")
+        user = User(email="restaurant-pos-mapping@example.test", full_name="Cashier", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        branch = Branch(id="restaurant-branch", organization_id=org.id, code="MAIN", name="Main")
+        db.add(branch)
+        db.flush()
+        shift = POSShift(organization_id=org.id, branch_id=branch.id, cashier_user_id=user.id)
+        db.add(shift)
+        db.flush()
+        product = InventoryProduct(
+            organization_id=org.id, sku="MEAL-001", name="Grilled chicken",
+            sale_price=Decimal("850.00"), cost_price=Decimal("400.00"), created_by=user.id,
+        )
+        db.add(product)
+        db.flush()
+        menu = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="restaurant.menu",
+            data={"status": "active", "pos_product_id": product.id}, branch_id=branch.id, created_by=user.id,
+        )
+        order = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="restaurant.orders",
+            data={"status": "served", "lines": [{"menu_item_id": 1, "quantity": "2"}]},
+            branch_id=branch.id, created_by=user.id,
+        )
+        sale = POSSale(
+            organization_id=org.id, branch_id=branch.id, shift_id=shift.id, cashier_user_id=user.id,
+            client_transaction_id="restaurant-pos-mapping-sale", request_hash="b" * 64,
+            total_amount=Decimal("1700.00"), currency="KES", status="posted",
+        )
+        db.add_all([menu, order, sale])
+        db.flush()
+        order.data = {"status": "served", "lines": [{"menu_item_id": menu.id, "quantity": "2"}]}
+        db.add(POSSaleLine(
+            organization_id=org.id, sale_id=sale.id, product_id=product.id,
+            quantity=Decimal("2"), unit_price=Decimal("850.00"),
+            discount_percent=Decimal("0"), discount_amount=Decimal("0"),
+            loyalty_discount_amount=Decimal("0"), tax_rate=Decimal("0"),
+            tax_amount=Decimal("0"), line_total=Decimal("1700.00"),
+        ))
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        _validate_menu_sale_items(db, membership, order, sale)
+        order.data = {"status": "served", "lines": [{"menu_item_id": menu.id, "quantity": "3"}]}
+        with pytest.raises(HTTPException) as mismatch:
+            _validate_menu_sale_items(db, membership, order, sale)
+        assert mismatch.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
