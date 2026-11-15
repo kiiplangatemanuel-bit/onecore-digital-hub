@@ -124,14 +124,35 @@ def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
         "/api/v1/crm/unsubscribe/",
     )
     api_key_only = {"/api/v1/developer/v1/organization"}
+    business_prefixes = (
+        "/api/v1/accounting", "/api/v1/billing", "/api/v1/inventory",
+        "/api/v1/procurement", "/api/v1/pos", "/api/v1/crm",
+        "/api/v1/school", "/api/v1/hospital", "/api/v1/healthcare",
+        "/api/v1/pharmacy", "/api/v1/pharmacy-lab", "/api/v1/lab",
+        "/api/v1/laboratory", "/api/v1/sacco", "/api/v1/property",
+        "/api/v1/hotel", "/api/v1/restaurant", "/api/v1/industry",
+        "/api/v1/hr", "/api/v1/payroll", "/api/v1/workflows",
+        "/api/v1/ai", "/api/v1/developer", "/api/v1/documents",
+        "/api/v1/files", "/api/v1/reports", "/api/v1/operations/audit",
+        "/api/v1/integrations", "/api/v1/subscriptions",
+        "/api/v1/branches", "/api/v1/members", "/api/v1/invitations",
+        "/api/v1/domains", "/api/v1/branding", "/api/v1/platform/programme",
+        "/api/v1/records/",
+    )
+    unclassified = []
     unguarded = []
     for route in app.routes:
         if not isinstance(route, APIRoute) or not route.path.startswith("/api/v1/"):
             continue
+        if any(route.path == prefix or route.path.startswith(prefix + "/") for prefix in business_prefixes):
+            if not module_for_request_path(route.path):
+                unclassified.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+                continue
         if not module_for_request_path(route.path):
             continue
         if route.path in api_key_only or any(route.path.startswith(p) for p in token_authenticated_exceptions):
             continue
         if "active_membership" not in _dependency_names(route.dependant):
             unguarded.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+    assert not unclassified, "Business routes missing module entitlement classification: " + ", ".join(unclassified)
     assert not unguarded, "Business routes missing server-side entitlement dependency: " + ", ".join(unguarded)
