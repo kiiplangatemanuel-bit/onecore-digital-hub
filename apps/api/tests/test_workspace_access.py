@@ -46,6 +46,27 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert module_for_request_path("/api/v1/auth/me") is None
 
 
+def test_verified_branch_scope_is_transaction_local_and_validated():
+    from types import SimpleNamespace
+    import pytest
+    from app.core.security import set_verified_branch_scope
+
+    executed = []
+    db = SimpleNamespace(
+        info={},
+        bind=SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
+        execute=lambda statement, params=None: executed.append((str(statement), params)),
+    )
+    set_verified_branch_scope(db, "branch-a,branch-b")
+    assert db.info["onecore_branch_scope"] == "branch-a,branch-b"
+    assert executed[-1][1] == {"branch_scope": "branch-a,branch-b"}
+
+    with pytest.raises(ValueError):
+        set_verified_branch_scope(db, "branch-a,,branch-b")
+    with pytest.raises(ValueError):
+        set_verified_branch_scope(db, "branch-a;DROP")
+
+
 def test_branch_scope_policy_targets_only_the_api_runtime_role():
     from pathlib import Path
 
