@@ -298,7 +298,7 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
         user = _user(db)
         user.platform_role = "root_superadmin"
         db.commit()
-        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="")
+        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
         result = login(form, db)
         assert result["mfa_enrollment_required"] is True
         assert result["token_type"] == "bearer"
@@ -313,6 +313,35 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
         assert expired_setup.value.status_code == 401
         fresh_token = create_access_token(user.id, user.auth_version, mfa_verified=True)
         assert current_user(token=fresh_token, db=db).id == user.id
+    engine.dispose()
+
+
+def test_login_audience_separates_customer_and_platform_administrator_sign_in():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        user.platform_role = "root_superadmin"
+        db.commit()
+        customer_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="customer")
+        with pytest.raises(HTTPException) as customer_blocked:
+            login(customer_form, db)
+        assert customer_blocked.value.status_code == 403
+        assert "administrator sign-in" in customer_blocked.value.detail.lower()
+        admin_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
+        admin_result = login(admin_form, db)
+        assert admin_result["mfa_enrollment_required"] is True
+    engine.dispose()
+
+
+def test_customer_account_cannot_use_administrator_login_audience():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        admin_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
+        with pytest.raises(HTTPException) as blocked:
+            login(admin_form, db)
+        assert blocked.value.status_code == 403
+        assert "not assigned" in blocked.value.detail.lower()
     engine.dispose()
 
 
