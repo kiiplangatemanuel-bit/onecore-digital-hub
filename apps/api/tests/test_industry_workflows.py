@@ -225,6 +225,12 @@ def test_industry_linked_relationship_ids_cannot_be_reassigned_after_creation():
         ("property", "leases", "unit_id"),
         ("hotel", "reservations", "room_id"),
         ("restaurant", "reservations", "table_id"),
+        ("services", "appointments", "booking_id"),
+        ("services", "job_cards", "booking_id"),
+        ("services", "work_orders", "equipment_id"),
+        ("services", "tasks", "project_id"),
+        ("services", "contracts", "quotation_id"),
+        ("services", "recurring_billing", "contract_id"),
     ):
         with pytest.raises(HTTPException) as denied:
             _assert_linked_relationship_immutable(domain, kind, {field: 999})
