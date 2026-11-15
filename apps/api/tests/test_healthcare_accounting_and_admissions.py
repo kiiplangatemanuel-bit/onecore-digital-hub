@@ -133,6 +133,15 @@ def test_healthcare_invoice_and_payment_post_once_to_balanced_shared_gl():
         assert matched["debit"] == matched["credit"] == Decimal("300.00")
         wrong_amount = _journal_reconciliation(db, membership, posting, None, Decimal("250.00"))
         assert wrong_amount["matched"] is False
+        wrong_branch = _journal_reconciliation(db, membership, posting, "different-branch", Decimal("300.00"))
+        assert wrong_branch["matched"] is False
+        wrong_posting_type = SimpleNamespace(
+            journal_id=posting.journal_id, posting_type="payment",
+        )
+        assert _journal_reconciliation(
+            db, membership, wrong_posting_type, None, Decimal("300.00")
+        )["matched"] is False
+
 
     finally:
         db.close()
