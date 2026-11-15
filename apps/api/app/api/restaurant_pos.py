@@ -45,7 +45,8 @@ def _validated_paid_pos_sale(db, membership, order, sale_id):
     if paid_total != _money(sale.total_amount):
         raise HTTPException(409, "POS payment tenders do not reconcile to the sale total")
     link = db.query(POSAccountingLink).filter_by(
-        organization_id=membership.organization_id, source_type="sale", source_id=sale.id,
+        organization_id=membership.organization_id, branch_id=order.branch_id,
+        source_type="sale", source_id=sale.id,
     ).with_for_update().first()
     if not link or link.status != "posted" or not link.journal_id:
         raise HTTPException(409, "POS sale has not been reconciled to the general ledger")
