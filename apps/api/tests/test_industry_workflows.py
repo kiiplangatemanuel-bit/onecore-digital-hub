@@ -642,10 +642,21 @@ def test_service_recurring_invoice_retry_uses_backoff_and_stops_after_five_failu
 
 def test_services_recurring_billing_schedule_and_history_are_immutable_via_generic_patch():
     from app.api.industry_workflows import _assert_linked_relationship_immutable
-    for protected in ("generated_invoices", "next_invoice_date", "amount", "control_account_id"):
+    for protected in ("generated_invoices", "next_invoice_date", "amount", "control_account_id", "retry_attempts", "next_retry_at", "last_error", "retry_exhausted"):
         with pytest.raises(HTTPException) as denied:
             _assert_linked_relationship_immutable("services", "recurring_billing", {protected: "tampered"})
         assert denied.value.status_code == 422
+
+
+def test_service_contract_amendment_history_and_decision_fields_are_immutable_via_generic_patch():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+    for protected in ("contract_id", "status", "decided_by", "decided_at"):
+        with pytest.raises(HTTPException) as denied:
+            _assert_linked_relationship_immutable("services", "contract_amendments", {protected: "tampered"})
+        assert denied.value.status_code == 422
+    with pytest.raises(HTTPException) as history:
+        _assert_linked_relationship_immutable("services", "contracts", {"amendment_history": []})
+    assert history.value.status_code == 422
 
 
 def test_service_recurring_invoice_waits_until_schedule_is_due():
