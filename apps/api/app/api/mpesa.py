@@ -308,11 +308,12 @@ def initiate_healthcare_invoice_stk_push(
     db.commit()
 
     shortcode = settings.mpesa_shortcode
+    timestamp = _timestamp()
     try:
         response = _post("mpesa/stkpush/v1/processrequest", {
             "BusinessShortCode": shortcode,
-            "Password": stk_password(shortcode, settings.mpesa_passkey, _timestamp()),
-            "Timestamp": _timestamp(), "TransactionType": settings.mpesa_transaction_type,
+            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
+            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
             "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
             "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
             "AccountReference": f"OC-H{invoice.id}"[:12],
