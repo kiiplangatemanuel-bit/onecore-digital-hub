@@ -230,6 +230,13 @@ def generate_service_recurring_invoice(
         tax_account_id = int(data["tax_account_id"]) if data.get("tax_account_id") else None
     except (TypeError, ValueError, ArithmeticError):
         raise HTTPException(409, "Recurring billing schedule is incomplete or invalid")
+    if (not 1 <= frequency <= 12 or not 0 <= due_days <= 90 or amount <= 0
+            or not Decimal("0") <= tax_rate <= Decimal("100")):
+        raise HTTPException(409, "Recurring billing schedule values are invalid")
+    if tax_rate > 0 and not tax_account_id:
+        raise HTTPException(409, "Recurring billing tax account is missing")
+    if len({control_id, revenue_id, *([tax_account_id] if tax_account_id else [])}) != (3 if tax_account_id else 2):
+        raise HTTPException(409, "Recurring billing ledger accounts must be distinct")
     cutoff = as_of or datetime.now(timezone.utc).date()
     if due_date > cutoff:
         return {"status": "not_due", "next_invoice_date": due_date.isoformat()}
