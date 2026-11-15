@@ -536,3 +536,83 @@ def test_healthcare_invoice_stk_callback_rejects_mismatched_amount_or_payer(monk
         organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
     ).count() == 0
     db.close()
+
+
+def test_healthcare_invoice_callback_cannot_cross_branch_boundary(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    invoice = HealthcareResource(
+        id=220, organization_id=1, branch_id="branch-2", patient_id=46,
+        resource_type="invoice", amount=Decimal("500.00"), currency="KES",
+        encrypted_payload="encrypted", created_by=10, updated_by=10,
+    )
+    token = "hospital-cross-branch-token"
+    intent = MpesaPaymentIntent(
+        id=221, organization_id=1, branch_id="branch-1", payment_id=None,
+        healthcare_invoice_id=220, phone_number="254712345678",
+        amount=Decimal("100.00"), checkout_request_id="ws_HOSP_220",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(), status="pending",
+    )
+    db.add_all([invoice, intent])
+    db.commit()
+    monkeypatch.setattr(hospital, "_payload", lambda row: {"paid_amount": "0.00", "balance": "500.00"})
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_HOSP_220", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 100},
+            {"Name": "MpesaReceiptNumber", "Value": "HOSPBRANCH"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert "tenant/branch" in intent.result_description
+    assert db.query(HealthcareResource).filter_by(
+        organization_id=1, resource_type="invoice_payment"
+    ).count() == 0
+    db.close()
+
+
+def test_healthcare_invoice_callback_rejects_receipt_replay(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    invoice = HealthcareResource(
+        id=230, organization_id=1, branch_id="branch-1", patient_id=47,
+        resource_type="invoice", amount=Decimal("500.00"), currency="KES",
+        encrypted_payload="encrypted", created_by=10, updated_by=10,
+    )
+    prior = MpesaPaymentIntent(
+        id=231, organization_id=1, branch_id="branch-1", payment_id=None,
+        phone_number="254712345678", amount=Decimal("100.00"),
+        callback_token_hash=hashlib.sha256(b"prior-receipt-token").hexdigest(),
+        status="success", mpesa_receipt_number="REPLAY123",
+    )
+    token = "hospital-replay-token"
+    intent = MpesaPaymentIntent(
+        id=232, organization_id=1, branch_id="branch-1", payment_id=None,
+        healthcare_invoice_id=230, phone_number="254712345678",
+        amount=Decimal("100.00"), checkout_request_id="ws_HOSP_230",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(), status="pending",
+    )
+    db.add_all([invoice, prior, intent])
+    db.commit()
+    monkeypatch.setattr(hospital, "_payload", lambda row: {"paid_amount": "0.00", "balance": "500.00"})
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_HOSP_230", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 100},
+            {"Name": "MpesaReceiptNumber", "Value": "REPLAY123"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert "already been applied" in intent.result_description
+    assert db.query(HealthcareResource).filter_by(
+        organization_id=1, resource_type="invoice_payment"
+    ).count() == 0
+    db.close()
