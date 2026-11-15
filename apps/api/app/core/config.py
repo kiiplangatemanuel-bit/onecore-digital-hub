@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     whatsapp_base_url: str = ""
     whatsapp_token: str = ""
     whatsapp_phone_number_id: str = ""
+    whatsapp_webhook_verify_token: str = ""
     workflow_notification_callback_base_url: str = ""
 
     crm_public_base_url: str = ""
@@ -187,6 +188,7 @@ class Settings(BaseSettings):
             if self.integration_whatsapp_enabled:
                 if not (self.whatsapp_base_url.startswith("https://") and self.whatsapp_token.strip()
                         and self.whatsapp_phone_number_id.strip()
+                        and self.whatsapp_webhook_verify_token.strip()
                         and self.workflow_notification_callback_base_url.startswith("https://")
                         and self.identity_email_encryption_key.strip()):
                     raise ValueError("Enabled WhatsApp delivery requires HTTPS Graph API base, token, phone number ID, callback URL and outbox encryption key")
