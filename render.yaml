@@ -33,6 +33,46 @@ services:
         value: "*.onrender.com"
       - key: FORCE_HTTPS
         value: "true"
+      - key: INTEGRATION_EMAIL_ENABLED
+        value: "true"
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USERNAME
+        sync: false
+      - key: EMAIL_PASSWORD
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_USE_STARTTLS
+        value: "true"
+      - key: PUBLIC_SITE_URL
+        value: https://onecore.co.ke
+      - key: IDENTITY_EMAIL_ENCRYPTION_KEY
+        sync: false
+      - key: INTEGRATION_SMS_ENABLED
+        value: "false"
+      - key: SMS_BASE_URL
+        sync: false
+      - key: SMS_API_KEY
+        sync: false
+      - key: SMS_SENDER_ID
+        sync: false
+      - key: INTEGRATION_WHATSAPP_ENABLED
+        value: "false"
+      - key: WHATSAPP_BASE_URL
+        sync: false
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
+        sync: false
 
   - type: worker
     name: onecore-email-worker
@@ -71,6 +111,28 @@ services:
       - key: ONECORE_DATABASE_RUNTIME_ROLE
         value: onecore_identity_email_worker
       - key: IDENTITY_EMAIL_ENCRYPTION_KEY
+        sync: false
+      - key: INTEGRATION_SMS_ENABLED
+        value: "false"
+      - key: SMS_BASE_URL
+        sync: false
+      - key: SMS_API_KEY
+        sync: false
+      - key: SMS_SENDER_ID
+        sync: false
+      - key: INTEGRATION_WHATSAPP_ENABLED
+        value: "false"
+      - key: WHATSAPP_BASE_URL
+        sync: false
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
         sync: false
       - key: INTEGRATION_EMAIL_ENABLED
         value: "true"
