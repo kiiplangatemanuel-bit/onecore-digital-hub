@@ -55,3 +55,37 @@ def test_selected_branch_overrides_membership_branch_scope():
     assert can_access_branch(membership, "branch-2")
     assert can_access_branch(membership, None)  # organization-wide records remain visible
     assert not can_access_branch(membership, "branch-1")
+
+
+def _dependency_names(dependant):
+    names = set()
+    call = getattr(dependant, "call", None)
+    if call is not None:
+        names.add(getattr(call, "__name__", call.__class__.__name__))
+    for child in getattr(dependant, "dependencies", []):
+        names.update(_dependency_names(child))
+    return names
+
+
+def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
+    from fastapi.routing import APIRoute
+    from app.main import app
+    from app.core.authorization import module_for_request_path
+
+    token_authenticated_exceptions = (
+        "/api/v1/integrations/mpesa/callbacks/",
+        "/api/v1/procurement/supplier-settlements/callbacks/",
+        "/api/v1/crm/unsubscribe/",
+    )
+    api_key_only = {"/api/v1/developer/v1/organization"}
+    unguarded = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith("/api/v1/"):
+            continue
+        if not module_for_request_path(route.path):
+            continue
+        if route.path in api_key_only or any(route.path.startswith(p) for p in token_authenticated_exceptions):
+            continue
+        if "active_membership" not in _dependency_names(route.dependant):
+            unguarded.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+    assert not unguarded, "Business routes missing server-side entitlement dependency: " + ", ".join(unguarded)
