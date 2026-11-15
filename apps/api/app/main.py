@@ -16,7 +16,7 @@ class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
             return
         await super().__call__(scope, receive, send)
 from sqlalchemy import text
-from app.core.platform_security import LoginRateLimiter
+from app.core.platform_security import LoginRateLimiter, RedisLoginRateLimiter
 from fastapi.responses import HTMLResponse
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -120,11 +120,25 @@ app.add_middleware(CORSMiddleware,
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
-app.state.login_rate_limiter = LoginRateLimiter(
-    max_attempts=settings.login_rate_limit_attempts,
-    window_seconds=settings.login_rate_limit_window_seconds,
+def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
+    if settings.redis_url.strip():
+        return RedisLoginRateLimiter(
+            settings.redis_url.strip(),
+            max_attempts=max_attempts,
+            window_seconds=window_seconds,
+            key_prefix=key_prefix,
+        )
+    return LoginRateLimiter(max_attempts=max_attempts, window_seconds=window_seconds)
+
+
+app.state.login_rate_limiter = _build_rate_limiter(
+    settings.login_rate_limit_attempts,
+    settings.login_rate_limit_window_seconds,
+    "onecore:login",
 )
-app.state.public_write_rate_limiter = LoginRateLimiter(max_attempts=5, window_seconds=300)
+app.state.public_write_rate_limiter = _build_rate_limiter(
+    5, 300, "onecore:public-write"
+)
 
 app.include_router(router)
 app.include_router(inventory_completion_router)

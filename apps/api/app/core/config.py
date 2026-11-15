@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     force_https: bool = False
     login_rate_limit_attempts: int = Field(default=5, ge=1, le=30)
     login_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
+    redis_url: str = ""  # Optional shared rate-limit store; ingress/WAF remains required in production.
     database_url: str = "sqlite:///./onecore.db"
     alembic_database_url: str = ""
     webhook_worker_database_url: str = ""
