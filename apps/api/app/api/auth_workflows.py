@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, EmailVerification, Membership, Organization, PasswordResetToken, PortalAuthorizationCode, User
 from app.core.identity_models import IdentityEmailDelivery, UserSession
-from app.core.schemas import EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
+from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
 from app.services.identity_email import queue_password_reset_email, queue_verification_email
 
@@ -22,6 +22,49 @@ logger = logging.getLogger(__name__)
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+@router.post("/register-applicant", status_code=202)
+def register_applicant(payload: ApplicantRegistrationIn, db: Session = Depends(get_db)):
+    """Create a standalone job-seeker identity without creating a customer organization."""
+    email = str(payload.email).strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")
+    token = secrets.token_urlsafe(36)
+    user = User(
+        email=email, full_name=payload.full_name.strip(), phone="",
+        password_hash=hash_password(payload.password), is_active=False,
+        platform_role="customer",
+    )
+    try:
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        token_hash = _token_hash(token)
+        db.add(EmailVerification(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+        queue_verification_email(
+            db, user_id=user.id, email=email, full_name=user.full_name,
+            token=token, token_hash=token_hash, expires_at=expires_at,
+        )
+        db.add(AuditEvent(
+            actor_user_id=user.id, action="careers.applicant_registration.requested",
+            resource_type="user", resource_id=str(user.id),
+        ))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists.")
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
+    return {
+        "status": "verification_required",
+        "message": "Check your email to verify your applicant account before signing in.",
+    }
 
 
 @router.post("/register-organization", status_code=202)
