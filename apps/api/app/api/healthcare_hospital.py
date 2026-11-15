@@ -653,10 +653,35 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
         AccountingAccount.id.in_([line.account_id for line in lines] or [-1])).all()}
     debit = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
     credit = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+    expected_total = Decimal(source.amount or 0)
+    expected_posting_type = "payment" if source.resource_type in {"invoice_payment", "settlement"} else "invoice"
+    if source.resource_type == "pharmacy_invoice" and source.parent_id:
+        dispense = db.query(HealthcareResource).filter_by(
+            id=source.parent_id, organization_id=m.organization_id,
+            resource_type="pharmacy_dispense", branch_id=source.branch_id).first()
+        if not dispense:
+            expected_total = Decimal("-1")
+        else:
+            dispense_data = _payload(dispense)
+            cost_total = Decimal("0.00")
+            for allocation in dispense_data.get("allocations", []):
+                batch = db.query(HealthcareResource).filter_by(
+                    id=int(allocation["batch_id"]), organization_id=m.organization_id,
+                    resource_type="pharmacy_batch", branch_id=source.branch_id).first()
+                if not batch:
+                    cost_total = Decimal("-1")
+                    break
+                batch_data = _payload(batch)
+                cost_total += (Decimal(str(batch_data["unit_cost"])) *
+                    Decimal(str(allocation["quantity"]))).quantize(Decimal("0.01"))
+            expected_total += cost_total
     matched = bool(lines) and account_ids == {line.account_id for line in lines}
-    matched = matched and debit == credit and journal.status == "posted" and journal.branch_id == source.branch_id
+    matched = matched and debit == credit == expected_total and expected_total >= 0
+    matched = matched and posting.posting_type == expected_posting_type
+    matched = matched and journal.status == "posted" and journal.branch_id == source.branch_id
     return {"source_resource_id": source.id, "journal_id": journal.id,
         "journal_number": journal.journal_number, "posting_type": posting.posting_type,
+        "expected_total": format(expected_total, ".2f"),
         "debit_total": format(debit, ".2f"), "credit_total": format(credit, ".2f"),
         "reconciled": bool(matched), "status": "matched" if matched else "mismatch"}
 
