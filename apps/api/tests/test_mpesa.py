@@ -619,3 +619,47 @@ def test_healthcare_invoice_callback_rejects_receipt_replay(monkeypatch):
         organization_id=1, resource_type="invoice_payment"
     ).count() == 0
     db.close()
+
+
+
+def test_healthcare_invoice_terminal_callback_cannot_be_replayed_as_success(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    invoice = HealthcareResource(
+        id=240, organization_id=1, branch_id="branch-1", patient_id=48,
+        resource_type="invoice", amount=Decimal("500.00"), currency="KES",
+        encrypted_payload="encrypted", created_by=10, updated_by=10,
+    )
+    token = "hospital-terminal-callback"
+    intent = MpesaPaymentIntent(
+        id=241, organization_id=1, branch_id="branch-1", payment_id=None,
+        healthcare_invoice_id=240, phone_number="254712345678",
+        amount=Decimal("100.00"), checkout_request_id="ws_HOSP_240",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        status="exception", result_description="Prior callback quarantined",
+    )
+    db.add_all([invoice, intent])
+    db.commit()
+    monkeypatch.setattr(hospital, "_payload", lambda row: {
+        "paid_amount": "0.00", "balance": "500.00"
+    })
+    monkeypatch.setattr(hospital, "encrypt", lambda value: "must-not-be-written")
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_HOSP_240", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 100},
+            {"Name": "MpesaReceiptNumber", "Value": "HOSP-TERMINAL-REPLAY"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    db.refresh(invoice)
+    assert intent.status == "exception"
+    assert intent.result_description == "Prior callback quarantined"
+    assert invoice.status == "issued"
+    assert db.query(HealthcareResource).filter_by(
+        organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
+    ).count() == 0
+    db.close()
