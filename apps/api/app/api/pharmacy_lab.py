@@ -655,6 +655,10 @@ def dispense_pharmacy_prescription(prescription_id:int,payload:dict,m=Depends(ac
         "source_type":"pharmacy_dispense","source_id":disp.id,"amount":str(amount),
         "currency":"KES","status":"unpaid"},rx.branch_id,rx.patient_id,parent_id=disp.id,
         status="unpaid",amount=amount,currency="KES")
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    from app.api.healthcare_hospital import _payload as _hospital_payload
+    post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="pharmacy",
+        dispense=disp, payload_reader=_hospital_payload)
     _patient_event(db,m,u,patient,"pharmacy.dispense.completed",
         {"prescription_id":rx.id,"dispense_id":disp.id,"quantity":str(qty),"invoice_id":invoice.id},
         disp.id,key)
@@ -1561,6 +1565,17 @@ def create_pharmacy_lab_invoice(payload:dict,m=Depends(active_membership),
     invoice=_create(db,m,u,"invoice",data,patient.branch_id,patient.id,parent_id=source.id,
         status="unpaid",amount=amount,currency=data["currency"],
         idempotency_key=f"clinical-invoice:{source_type}:{source_id}")
+    if source_type == "laboratory_order":
+        from app.services.healthcare_accounting import post_healthcare_general_ledger
+        post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="laboratory")
+    else:
+        existing_pharmacy_invoice = _resource_list(db,m,"pharmacy_invoice",branch_id=patient.branch_id,
+            patient_id=patient.id,limit=1000)
+        existing_pharmacy_invoice = next((x for x in existing_pharmacy_invoice if x.parent_id == source.id), None)
+        if existing_pharmacy_invoice:
+            db.rollback()
+            return {"invoice_id": existing_pharmacy_invoice.id, "status": existing_pharmacy_invoice.status,
+                "claim_id": None, "already_billed": True}
     claim_id=None
     if str(payload.get("insurer_name","")).strip():
         _need(db,m,u,"insurance.manage",patient.branch_id)
