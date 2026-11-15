@@ -46,6 +46,31 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert module_for_request_path("/api/v1/auth/me") is None
 
 
+def test_branch_scope_policy_targets_only_the_api_runtime_role():
+    from pathlib import Path
+
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0076_branch_scope_rls.py"
+    source = migration.read_text(encoding="utf-8")
+    assert "AS RESTRICTIVE FOR ALL TO onecore_api" in source
+    assert "AS RESTRICTIVE FOR ALL TO PUBLIC" not in source
+    assert "current_setting('app.branch_scope', true)" in source
+
+
+def test_dashboard_branch_filter_supports_organization_wide_catalog_models():
+    from types import SimpleNamespace
+    from app.api.workspace_dashboard import _branch_filter
+
+    class Query:
+        def filter(self, expression):
+            self.filtered = True
+            return self
+
+    query = Query()
+    model_without_branch = SimpleNamespace(id=1)
+    assert _branch_filter(query, model_without_branch, ["branch-a"]) is query
+    assert not hasattr(query, "filtered")
+
+
 def test_selected_branch_overrides_membership_branch_scope():
     from types import SimpleNamespace
     from app.core.authorization import branch_scope_ids, can_access_branch
