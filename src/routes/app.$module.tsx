@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -477,6 +478,9 @@ function ModulePage() {
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
     <Section>
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <WorkspaceSidebar />
+        <div>
       {!token ? <EmptyNotice title="Sign in required" body="This module requires an authenticated OneCore account." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /> :
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
       access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
@@ -531,6 +535,8 @@ function ModulePage() {
           </div>
         </div>
       </div>}
+        </div>
+      </div>
     </Section>
   </SiteLayout>;
 }
