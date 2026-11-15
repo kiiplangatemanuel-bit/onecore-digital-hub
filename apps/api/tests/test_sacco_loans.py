@@ -10,12 +10,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AuditEvent, Branch, Membership, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
     SaccoLoanGuarantor, SaccoLoanInstallment, SaccoLoanProduct,
     SaccoLoanRepayment, SaccoLoanRepaymentAllocation, SaccoLoanRepaymentJournalLine,
+    SaccoLoanAccountingMapping,
 )
 from app.core.sacco_loan_schemas import (
     SaccoLoanApplicationCreateIn, SaccoLoanAssessmentIn, SaccoLoanCollateralCreateIn,
@@ -593,6 +594,27 @@ def _active_loan_for_repayment(db: Session):
     )
     db.add_all([requester, reviewer])
     db.flush()
+    cash_account = AccountingAccount(
+        organization_id=org.id, code="SACCO-CASH", name="SACCO Cash Clearing",
+        account_type="asset", is_active=True, created_by=requester.id,
+    )
+    principal_account = AccountingAccount(
+        organization_id=org.id, code="SACCO-LOAN-AR", name="SACCO Loan Principal Receivable",
+        account_type="asset", is_active=True, created_by=requester.id,
+    )
+    interest_account = AccountingAccount(
+        organization_id=org.id, code="SACCO-INTEREST", name="SACCO Loan Interest Income",
+        account_type="income", is_active=True, created_by=requester.id,
+    )
+    db.add_all([cash_account, principal_account, interest_account])
+    db.flush()
+    db.add(SaccoLoanAccountingMapping(
+        organization_id=org.id, currency=org.currency,
+        cash_clearing_account_id=cash_account.id,
+        loan_principal_receivable_account_id=principal_account.id,
+        loan_interest_income_account_id=interest_account.id,
+        updated_by=requester.id,
+    ))
     db.add(SaccoLoanDisbursement(
         organization_id=org.id, application_id=application.id,
         amount=Decimal("10000.00"), currency="KES", channel="bank_transfer",
