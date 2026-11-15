@@ -299,7 +299,7 @@ def initiate_healthcare_invoice_stk_push(
     intent = MpesaPaymentIntent(
         organization_id=membership.organization_id, branch_id=invoice.branch_id,
         healthcare_invoice_id=invoice.id, payment_id=None,
-        phone_number=phone, amount=amount,
+        requested_by=user.id, phone_number=phone, amount=amount,
         callback_token_hash=hashlib.sha256(callback_token.encode()).hexdigest(),
         status="initiating",
     )
@@ -458,6 +458,7 @@ def _stk_callback(db: Session, token: str, body: dict):
                 "recorded_by": invoice.created_by, "provider": "safaricom_daraja",
                 "provider_checkout_request_id": checkout_id,
             }
+            actor_id = intent.requested_by or invoice.created_by
             payment = HealthcareResource(
                 organization_id=intent.organization_id, branch_id=intent.branch_id,
                 patient_id=patient_id, parent_id=invoice.id,
@@ -465,7 +466,7 @@ def _stk_callback(db: Session, token: str, body: dict):
                 idempotency_key=f"mpesa-intent-{intent.id}", status="posted",
                 amount=paid, currency=invoice.currency,
                 encrypted_payload=encrypt(payment_data),
-                created_by=invoice.created_by, updated_by=invoice.created_by,
+                created_by=actor_id, updated_by=actor_id,
             )
             db.add(payment)
             db.flush()
@@ -475,17 +476,17 @@ def _stk_callback(db: Session, token: str, body: dict):
             invoice_data.update({"paid_amount": str(new_paid), "balance": str(new_balance)})
             invoice.encrypted_payload = encrypt(invoice_data)
             invoice.status = "paid" if new_balance == 0 else "partially_paid"
-            invoice.updated_by = invoice.created_by
+            invoice.updated_by = actor_id
             invoice.updated_at = datetime.now(timezone.utc)
             from app.services.healthcare_accounting import post_healthcare_general_ledger
             post_healthcare_general_ledger(
                 db, SimpleNamespace(organization_id=intent.organization_id),
-                SimpleNamespace(id=invoice.created_by), payment, "payment", amount=paid,
+                SimpleNamespace(id=actor_id), payment, "payment", amount=paid,
             )
             intent.mpesa_receipt_number = receipt[:40]
             intent.status = "success"
             intent.completed_at = datetime.now(timezone.utc)
-            _audit(db, intent.organization_id, invoice.created_by,
+            _audit(db, intent.organization_id, actor_id,
                    "mpesa.healthcare.stk.succeeded", "invoice_payment", payment.id,
                    f"invoice:{invoice.id};receipt:{receipt};amount:{paid};balance:{new_balance}")
             db.commit()
