@@ -19,7 +19,8 @@ const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
-  const token = getAccessToken();
+  const [sessionToken, setSessionToken] = useState(getAccessToken());
+  const token = sessionToken;
   const account = useQuery({
     queryKey: ["site-auth-user"],
     queryFn: api.me,
@@ -30,7 +31,7 @@ export function SiteHeader() {
   const authenticated = Boolean(token) && account.isSuccess;
 
   useEffect(() => {
-    if (token && account.isError) api.logout();
+    if (token && account.isError) { api.logout(); setSessionToken(null); }
   }, [token, account.isError]);
 
   const dashboardPath = account.data?.platform_role?.toLowerCase().replace(/[\s-]+/g, "_").includes("superadmin")
@@ -40,6 +41,7 @@ export function SiteHeader() {
 
   function signOut() {
     api.logout();
+    setSessionToken(null);
     setOpen(false);
     window.location.assign("/");
   }
