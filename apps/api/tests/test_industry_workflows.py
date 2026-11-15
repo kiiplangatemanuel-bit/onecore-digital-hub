@@ -178,3 +178,45 @@ def test_branch_scoped_industry_records_cannot_be_created_or_mutated_unscoped():
     assert foreign.value.status_code == 404
     unrestricted = SimpleNamespace(branch_scope="*")
     _assert_industry_branch(unrestricted, None, require_branch=True)
+
+
+def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch_on_create():
+    from app.api.industry_workflows import list_industry_records, create_industry_record
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Industry Branch Scope", slug="industry-branch-scope", currency="KES")
+        user = User(email="industry-branch@example.test", full_name="Branch Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        db.add_all([
+            Record(organization_id=org.id, module_key="industry_operations",
+                record_type="property.properties", data={"name": "Branch A"},
+                branch_id="branch-a", created_by=user.id),
+            Record(organization_id=org.id, module_key="industry_operations",
+                record_type="property.properties", data={"name": "Branch B"},
+                branch_id="branch-b", created_by=user.id),
+            Record(organization_id=org.id, module_key="industry_operations",
+                record_type="property.properties", data={"name": "Organization wide"},
+                branch_id=None, created_by=user.id),
+        ])
+        db.commit()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="branch-a",
+            _effective_permissions={"read", "create"},
+        )
+        visible = list_industry_records("property", "properties", membership=membership, db=db)
+        assert [row["name"] for row in visible] == ["Branch A"]
+        with pytest.raises(HTTPException) as missing_branch:
+            create_industry_record(
+                "property", "properties", {"name": "Must be scoped"},
+                membership=membership, user=user, db=db,
+            )
+        assert missing_branch.value.status_code == 422
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
