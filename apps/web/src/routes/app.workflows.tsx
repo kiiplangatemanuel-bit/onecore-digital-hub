@@ -36,6 +36,7 @@ type WorkflowRow = {
 type DepartmentRow = { id: number; name: string; code: string; description?: string; manager_user_ids?: number[]; branch_id?: string | null };
 type DepartmentMember = { user_id: number; full_name: string; email: string; role: string };
 type DepartmentTask = { id: number; department_id: number; title: string; description?: string; assignee_user_id: number; status: string; priority: string; due_at?: string | null; submissions?: Array<{ submission: string; submitted_at: string; evidence_urls?: string[] }>; review_history?: Array<{ decision: string; comment?: string; reviewed_at: string }> };
+type EmployeeDashboard = { summary: { assigned_tasks: number; awaiting_submission: number; awaiting_review: number; approved_tasks: number; overdue_tasks: number; completion_rate: number; on_time_approved_tasks: number; unread_notifications: number }; recent_tasks: DepartmentTask[] };
 
 export const Route = createFileRoute("/app/workflows")({
   head: () => pageHead({ title: "Approval workflows", description: "Manage approval tasks and workflow definitions in your OneCore workspace.", path: "/app/workflows", noindex: true }),
@@ -60,6 +61,7 @@ function WorkflowWorkspace() {
   const [departmentName, setDepartmentName] = useState("");
   const [departmentCode, setDepartmentCode] = useState("");
   const [departmentManagers, setDepartmentManagers] = useState("");
+  const [departmentBranchId, setDepartmentBranchId] = useState("");
   const [taskDepartmentId, setTaskDepartmentId] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
@@ -70,6 +72,12 @@ function WorkflowWorkspace() {
   const [submissions, setSubmissions] = useState<Record<number, string>>({});
   const [reviews, setReviews] = useState<Record<number, string>>({});
 
+  const workspaceAccess = useQuery({
+    queryKey: ["workflow-workspace-access", organizationId],
+    queryFn: () => apiRequest<{ role: string }>("/workspace/access"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
   const definitions = useQuery({
     queryKey: ["workflow-definitions", organizationId],
     queryFn: () => apiRequest<WorkflowRow[]>("/workflows/definitions"),
@@ -109,7 +117,13 @@ function WorkflowWorkspace() {
   });
   const departmentPerformance = useQuery({
     queryKey: ["department-performance", organizationId],
-    queryFn: () => apiRequest<Array<{ department_id: number; department: string; total_tasks: number; approved_tasks: number; submitted_tasks: number; overdue_tasks: number; completion_rate: number }>>("/workflows/department-performance"),
+    queryFn: () => apiRequest<Array<{ department_id: number; department: string; total_tasks: number; approved_tasks: number; submitted_tasks: number; overdue_tasks: number; completion_rate: number; employee_performance: Array<{ employee_user_id: number; employee_name: string; assigned_tasks: number; approved_tasks: number; submitted_tasks: number; overdue_tasks: number; completion_rate: number }> }>>("/workflows/department-performance"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const employeeDashboard = useQuery({
+    queryKey: ["employee-dashboard", organizationId],
+    queryFn: () => apiRequest<EmployeeDashboard>("/workflows/my-dashboard"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -129,6 +143,7 @@ function WorkflowWorkspace() {
     void queryClient.invalidateQueries({ queryKey: ["department-tasks", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["department-performance", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["department-members", organizationId] });
+    void queryClient.invalidateQueries({ queryKey: ["employee-dashboard", organizationId] });
   };
   const createDefinition = useMutation({
     mutationFn: () => apiRequest<WorkflowRow>("/workflows/definitions", {
@@ -170,7 +185,7 @@ function WorkflowWorkspace() {
     mutationFn: () => apiRequest<DepartmentRow>("/workflows/departments", { method: "POST", body: {
       name: departmentName.trim(), code: departmentCode.trim(),
       manager_user_ids: departmentManagers.split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value) && value > 0),
-      branch_id: branchId.trim() || null,
+      branch_id: departmentBranchId.trim() || null,
     }}),
     onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagers(""); refresh(); },
     onError: error => toast.error(describeApiError(error)),
@@ -218,6 +233,48 @@ function WorkflowWorkspace() {
           <Button variant="outline" onClick={refresh} disabled={definitions.isFetching || tasks.isFetching || escalations.isFetching}><RefreshCw className="mr-2 size-4"/>Refresh queue</Button>
         </div>
         {(definitions.isError || tasks.isError) && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{describeApiError(definitions.error ?? tasks.error)}</div>}
+
+        <section className="space-y-4 rounded-xl border bg-card p-5">
+          <div><h2 className="text-lg font-semibold">My employee dashboard</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
+          {employeeDashboard.isError ? <p className="text-sm text-muted-foreground">{describeApiError(employeeDashboard.error)}</p> : employeeDashboard.isPending ? <p className="text-sm text-muted-foreground">Loading dashboard…</p> :
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Assigned</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.assigned_tasks}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">To submit</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.awaiting_submission}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Awaiting review</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.awaiting_review}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.approved_tasks}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Overdue</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.overdue_tasks}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Unread alerts</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.unread_notifications}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Completion</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.completion_rate}%</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved on time</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.on_time_approved_tasks}</p></div>
+            </div>}
+        </section>
+        <section className="space-y-5 rounded-xl border bg-card p-5">
+          <div><h2 className="text-lg font-semibold">Department operations</h2><p className="text-sm text-muted-foreground">Organization setup, manager task assignment, employee submissions and department reporting.</p></div>
+          <div className="grid gap-5 xl:grid-cols-2">
+            {["org_admin","hr_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartment.mutate(); }} className="space-y-3 rounded-lg border p-4">
+              <h3 className="font-semibold">Organization administrator · Create department</h3>
+              <label className="block text-sm">Department name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentName} onChange={event => setDepartmentName(event.target.value)} required minLength={2}/></label>
+              <label className="block text-sm">Department code<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentCode} onChange={event => setDepartmentCode(event.target.value)} required/></label>
+              <label className="block text-sm">Manager user IDs (comma separated)<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentManagers} onChange={event => setDepartmentManagers(event.target.value)} placeholder="e.g. 14, 22"/></label>
+              <label className="block text-sm">Department branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)} placeholder="Required for branch-scoped organizations"/></label>
+              <Button type="submit" disabled={createDepartment.isPending || !departmentName.trim() || !departmentCode.trim()}>Create department</Button>
+            </form>}
+            {["org_admin","hr_admin","hr_manager","manager","branch_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartmentTask.mutate(); }} className="space-y-3 rounded-lg border p-4">
+              <h3 className="font-semibold">Department manager · Assign task</h3>
+              <label className="block text-sm">Department<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskDepartmentId} onChange={event => { setTaskDepartmentId(event.target.value); setTaskAssigneeId(""); }} required><option value="">Select department</option>{(departments.data ?? []).map(item => <option key={item.id} value={item.id}>{item.name} ({item.code})</option>)}</select></label>
+              <label className="block text-sm">Employee<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskAssigneeId} onChange={event => setTaskAssigneeId(event.target.value)} required><option value="">Select active member</option>{(departmentMembers.data ?? []).map(item => <option key={item.user_id} value={item.user_id}>{item.full_name} · {item.role}</option>)}</select></label>
+              <label className="block text-sm">Task title<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskTitle} onChange={event => setTaskTitle(event.target.value)} required minLength={3}/></label>
+              <label className="block text-sm">Instructions<textarea className="mt-1 min-h-20 w-full rounded-md border bg-background p-3" value={taskDescription} onChange={event => setTaskDescription(event.target.value)}/></label>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Priority<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskPriority} onChange={event => setTaskPriority(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label className="block text-sm">Due date/time<input type="datetime-local" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskDueAt} onChange={event => setTaskDueAt(event.target.value)}/></label></div>
+              <label className="block text-sm">Task branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={taskBranchId} onChange={event => setTaskBranchId(event.target.value)} placeholder="Required for branch-scoped tasks"/></label>
+              <Button type="submit" disabled={createDepartmentTask.isPending || !taskDepartmentId || !taskAssigneeId || !taskTitle.trim()}>Assign task</Button>
+            </form>}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{(departmentPerformance.data ?? []).map(item => <div key={item.department_id} className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">{item.department}</p><p className="mt-1 text-2xl font-semibold">{item.completion_rate}%</p><p className="text-xs text-muted-foreground">{item.approved_tasks}/{item.total_tasks} approved · {item.overdue_tasks} overdue</p></div>)}</div>
+          {(departmentPerformance.data ?? []).map(item => <div key={item.department_id} className="overflow-x-auto rounded-lg border p-3"><h3 className="mb-3 font-semibold">{item.department} · Employee performance report</h3><table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Employee</th><th className="p-2">Assigned</th><th className="p-2">Approved</th><th className="p-2">Submitted</th><th className="p-2">Overdue</th><th className="p-2">Completion</th></tr></thead><tbody>{item.employee_performance.map(employee => <tr key={employee.employee_user_id} className="border-b last:border-0"><td className="p-2">{employee.employee_name}</td><td className="p-2">{employee.assigned_tasks}</td><td className="p-2">{employee.approved_tasks}</td><td className="p-2">{employee.submitted_tasks}</td><td className="p-2">{employee.overdue_tasks}</td><td className="p-2">{employee.completion_rate}%</td></tr>)}</tbody></table></div>)}
+          <div className="space-y-3"><h3 className="font-semibold">Department tasks and submissions</h3>{departmentTasks.isPending ? <p className="text-sm text-muted-foreground">Loading department tasks…</p> : departmentTasks.isError ? <p className="text-sm text-muted-foreground">{describeApiError(departmentTasks.error)}</p> : (departmentTasks.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No department tasks are assigned or available yet.</p> : <div className="space-y-3">{departmentTasks.data?.map(task => <article key={task.id} className="rounded-lg border p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="font-medium">{task.title}</h4><p className="text-xs text-muted-foreground">Department #{task.department_id} · Employee #{task.assignee_user_id} · {task.priority}</p></div><span className="rounded-full bg-muted px-2 py-1 text-xs">{task.status}</span></div>{task.description && <p className="mt-2 text-sm text-muted-foreground">{task.description}</p>}{task.status === "assigned" || task.status === "rejected" ? <div className="mt-3 space-y-2"><textarea className="min-h-20 w-full rounded-md border bg-background p-3 text-sm" value={submissions[task.id] ?? ""} onChange={event => setSubmissions(current => ({ ...current, [task.id]: event.target.value }))} placeholder="Describe completed work…"/><Button size="sm" disabled={submitDepartmentTask.isPending || !(submissions[task.id] ?? "").trim()} onClick={() => submitDepartmentTask.mutate({id:task.id,submission:submissions[task.id] ?? ""})}>Submit work</Button></div> : null}{task.status === "submitted" ? <div className="mt-3 space-y-2"><div className="rounded-md bg-muted p-3 text-sm">{task.submissions?.[Math.max(0, (task.submissions?.length ?? 1) - 1)]?.submission ?? "Submission received"}</div><textarea className="min-h-16 w-full rounded-md border bg-background p-3 text-sm" value={reviews[task.id] ?? ""} onChange={event => setReviews(current => ({ ...current, [task.id]: event.target.value }))} placeholder="Review note"/><div className="flex flex-wrap gap-2"><Button size="sm" disabled={reviewDepartmentTask.isPending} onClick={() => reviewDepartmentTask.mutate({id:task.id,decision:"approved"})}>Approve submission</Button><Button size="sm" variant="destructive" disabled={reviewDepartmentTask.isPending} onClick={() => reviewDepartmentTask.mutate({id:task.id,decision:"rejected"})}>Return for correction</Button></div></div> : null}</article>)}</div>}</div>
+        </section>
+
         <div className="grid gap-6 lg:grid-cols-2">
           <form onSubmit={submitRequest} className="space-y-3 rounded-xl border bg-card p-5">
             <div className="flex items-center gap-2"><Workflow className="size-5 text-primary"/><h2 className="font-semibold">Submit an approval request</h2></div>
