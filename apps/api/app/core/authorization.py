@@ -131,6 +131,12 @@ def module_for_request_path(path: str) -> str | None:
     if path.startswith("/api/v1/records/"):
         parts = path.split("/")
         return parts[4] if len(parts) > 4 else None
+    # Canonical module-key routes are automatically covered, so introducing a
+    # new router under /api/v1/<module>/ cannot silently bypass entitlement
+    # classification merely because its prefix was not added to the legacy map.
+    parts = path.split("/")
+    if len(parts) > 3 and parts[3] in ALL_TENANT_MODULES:
+        return parts[3]
     for prefix, module in MODULE_PATH_PREFIXES:
         if path == prefix or path.startswith(prefix + "/"):
             return module
