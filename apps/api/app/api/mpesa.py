@@ -529,8 +529,9 @@ def _stk_callback(db: Session, token: str, body: dict):
             payment = db.query(POSPayment).filter_by(id=intent.payment_id).first()
             if payment:
                 payment.status = "unsettled"
-        _audit(db, intent.organization_id, None, "mpesa.stk.failed",
-               "pos_payment", intent.payment_id, f"result_code:{intent.result_code};{intent.result_description}")
+            _audit(db, intent.organization_id, None, "mpesa.stk.failed",
+                   "pos_payment", intent.payment_id,
+                   f"result_code:{intent.result_code};{intent.result_description}")
     db.commit()
     return True
 
