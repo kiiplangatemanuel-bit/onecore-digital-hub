@@ -29,6 +29,7 @@ export function SiteHeader(){
   const [token,setToken]=useState<string|null>(null);
   const [org,setOrg]=useState<string|null>(null);
   useEffect(()=>{setToken(getAccessToken());setOrg(getActiveOrganizationId());setReady(true);},[]);
+  useEffect(()=>{const syncOrg=()=>setOrg(getActiveOrganizationId());window.addEventListener("onecore:organization-change",syncOrg);return()=>window.removeEventListener("onecore:organization-change",syncOrg);},[]);
   const account=useQuery({queryKey:["site-auth-user"],queryFn:api.me,enabled:ready&&!!token,retry:false,staleTime:20_000});
   const organizations=useQuery({queryKey:["site-auth-organizations"],queryFn:api.organizations,enabled:ready&&!!token&&!org,retry:false});
   useEffect(()=>{if(!org&&organizations.data?.length){const first=String(organizations.data[0].id);setActiveOrganizationId(first);setOrg(first);}},[org,organizations.data]);
