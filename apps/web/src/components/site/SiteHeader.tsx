@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { api, getAccessToken } from "@/lib/api";
+import { ApiError, api, getAccessToken } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -31,8 +31,8 @@ export function SiteHeader() {
   const authenticated = Boolean(token) && account.isSuccess;
 
   useEffect(() => {
-    if (token && account.isError) { api.logout(); setSessionToken(null); }
-  }, [token, account.isError]);
+    if (token && account.error instanceof ApiError && (account.error.status === 401 || account.error.status === 403)) { api.logout(); setSessionToken(null); }
+  }, [token, account.error]);
 
   const dashboardPath = account.data?.platform_role?.toLowerCase().replace(/[\s-]+/g, "_").includes("super")
     || account.data?.platform_role?.toLowerCase().replace(/[\s-]+/g, "_").includes("platform_admin")
