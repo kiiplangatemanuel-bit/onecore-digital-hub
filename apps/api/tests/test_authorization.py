@@ -131,3 +131,34 @@ def test_selected_branch_keeps_organization_wide_rows_but_denies_other_branches(
     assert can_access_branch(m, "branch-a")
     assert not can_access_branch(m, "branch-b")
     assert branch_scope_ids(m) == ["branch-a"]
+
+
+def _dependency_calls(dependant):
+    calls = {dependant.call}
+    for child in dependant.dependencies:
+        calls.update(_dependency_calls(child))
+    return calls
+
+
+def test_all_mapped_tenant_api_routes_require_verified_membership_context():
+    from fastapi.routing import APIRoute
+    from app.main import app
+    from app.core.tenancy import active_membership
+
+    uncovered = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith("/api/v1/"):
+            continue
+        if module_for_request_path(route.path) is None:
+            continue
+        calls = _dependency_calls(route.dependant)
+        if active_membership not in calls:
+            uncovered.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+
+    assert not uncovered, (
+        "Tenant module routes must pass through active_membership for server-side "
+        "entitlement, effective permission, tenant and branch context checks. "
+        "Move public callbacks/platform-only routes outside tenant module prefixes "
+        "or add an explicit, separately tested authentication boundary: "
+        + "; ".join(sorted(uncovered))
+    )
