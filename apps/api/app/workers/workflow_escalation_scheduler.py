@@ -57,6 +57,23 @@ def _due_workflows(rows, now: datetime, limit: int):
     return [row for _, _, row in candidates[:max(1, min(int(limit), 2000))]]
 
 
+def verify_scheduler_runtime_role(db) -> None:
+    """Require the restricted API database role in every hosted production-like environment."""
+    environment = settings.app_env.strip().lower()
+    if environment not in {"production", "prod", "staging"}:
+        return
+    role = db.execute(text("SELECT current_user")).scalar_one()
+    flags = db.execute(text("""
+        SELECT rolsuper AS is_superuser, rolbypassrls AS bypasses_rls
+        FROM pg_roles WHERE rolname = current_user
+    """)).mappings().one_or_none()
+    if role != "onecore_api" or not flags or flags["is_superuser"] or flags["bypasses_rls"]:
+        raise RuntimeError(
+            "Workflow scheduler must use the onecore_api NOBYPASSRLS role "
+            "in production and staging"
+        )
+
+
 def run_workflow_escalation_scheduler(limit_per_organization: int = 500) -> int:
     """Queue overdue reminders for assigned approvers and org admins, once per step."""
     engine = create_worker_engine(
@@ -81,14 +98,7 @@ def run_workflow_escalation_scheduler(limit_per_organization: int = 500) -> int:
                     logger.info("Workflow escalation scan skipped; another worker owns the lock")
                     return 0
 
-            if settings.app_env.strip().lower() in {"production", "prod"}:
-                role = db.execute(text("SELECT current_user")).scalar_one()
-                flags = db.execute(text("""
-                    SELECT rolsuper AS is_superuser, rolbypassrls AS bypasses_rls
-                    FROM pg_roles WHERE rolname = current_user
-                """)).mappings().one_or_none()
-                if role != "onecore_api" or not flags or flags["is_superuser"] or flags["bypasses_rls"]:
-                    raise RuntimeError("Workflow scheduler must use the onecore_api NOBYPASSRLS role")
+            verify_scheduler_runtime_role(db)
 
             organization_ids = [
                 row[0] for row in db.query(Organization.id).order_by(Organization.id).all()
