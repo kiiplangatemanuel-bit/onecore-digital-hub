@@ -59,7 +59,7 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         if approval_mode not in {"all", "any", "quorum"}:
             raise HTTPException(422, f"Step {index + 1} approval_mode must be all, any or quorum")
         quorum = step.get("quorum", 1)
-        if not isinstance(quorum, int) or quorum < 1:
+        if type(quorum) is not int or quorum < 1:
             raise HTTPException(422, f"Step {index + 1} quorum must be a positive integer")
         if approval_mode != "quorum" and "quorum" in step:
             raise HTTPException(422, f"Step {index + 1} may set quorum only when approval_mode is quorum")
@@ -335,9 +335,11 @@ def migrate_workflow_instance(
     definition = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).filter_by(
         id=data.get("definition_id")
     ).first()
-    if not definition:
+    if not definition or (definition.branch_id is not None and definition.branch_id != row.branch_id):
         raise HTTPException(404, "Workflow definition not found")
     target = dict(definition.data or {})
+    if target.get("module_keys") and data.get("module_key") not in target["module_keys"]:
+        raise HTTPException(409, "The target workflow version is not enabled for this module")
     target_version = payload.get("target_version", target.get("version"))
     if target_version != target.get("version"):
         raise HTTPException(422, "Only the current published workflow definition version can be a migration target")
@@ -417,6 +419,8 @@ def start_workflow(payload: dict[str, Any] = Body(...),
     if definition.data.get("module_keys") and module_key not in definition.data["module_keys"]:
         raise HTTPException(403, "Workflow is not enabled for this module")
     branch_id = _validated_branch_id(db, membership, payload.get("branch_id"))
+    if definition.branch_id is not None and definition.branch_id != branch_id:
+        raise HTTPException(404, "Workflow definition not found for this branch")
     title = str(payload.get("title", "")).strip()
     if not title or len(title) > 180:
         raise HTTPException(422, "A title (1-180 characters) is required")
