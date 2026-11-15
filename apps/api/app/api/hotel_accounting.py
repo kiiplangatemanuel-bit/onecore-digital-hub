@@ -50,6 +50,8 @@ def _folio_record(db, membership, folio_id):
 def _post_folio_entry(db, membership, user, folio, payload):
     """Append a single immutable folio event and its balanced GL journal atomically."""
     data = dict(folio.data or {})
+    if data.get("status") not in {"open", "part_paid"}:
+        raise HTTPException(409, "Only an open hotel folio can accept charges or deposits")
     entries = list(data.get("entries") or [])
     prior = next((item for item in entries if item.get("idempotency_key") == payload.idempotency_key), None)
     if prior:
@@ -133,6 +135,8 @@ def _post_folio_entry(db, membership, user, folio, payload):
     }
     entries.append(event)
     data.update(entries=entries, balance_due=str(balance_due), deposit_balance=str(deposit_balance))
+    if payload.entry_type == "apply_deposit":
+        data["status"] = "settled" if balance_due == 0 else "part_paid"
     folio.data = data
     folio.updated_at = datetime.now(timezone.utc)
     db.add(AuditEvent(
