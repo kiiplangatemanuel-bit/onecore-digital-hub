@@ -122,7 +122,7 @@ def _post_folio_entry(db, membership, user, folio, payload):
 
     journal = _accounting_make_journal(
         db, membership, user, payload.effective_date,
-        f"HOTEL-FOLIO:{folio.id}:{payload.idempotency_key}",
+        f"HF-{folio.id}-{payload.idempotency_key[:80]}",
         f"Hotel folio {folio.id}: {payload.entry_type}",
         lines, folio.branch_id,
     )
