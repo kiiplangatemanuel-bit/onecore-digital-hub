@@ -116,6 +116,8 @@ services:
         sync: false
       - key: INTEGRATION_SMS_ENABLED
         value: "false"
+      - key: SMS_PROVIDER
+        value: generic_rest
       - key: SMS_BASE_URL
         sync: false
       - key: SMS_API_KEY
