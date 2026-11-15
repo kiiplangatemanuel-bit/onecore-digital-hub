@@ -49,9 +49,9 @@ export function SiteHeader() {
       <Link to={dashboardPath as "/app" | "/superadmin"} onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">
         <span className="inline-flex items-center gap-2"><LayoutDashboard className="size-4" /> Dashboard</span>
       </Link>
-      <Link to="/app/customer-admin" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">
+      <a href="/app/customer-admin" onClick={() => setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">
         <span className="inline-flex items-center gap-2"><Settings className="size-4" /> Settings</span>
-      </Link>
+      </a>
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-base font-medium text-destructive hover:bg-muted">
         <LogOut className="size-4" /> Log out
       </button>
@@ -92,8 +92,8 @@ export function SiteHeader() {
           {!token && <ThemeToggle />}
           {authenticated ? (
             <div className="hidden items-center gap-2 sm:flex">
-              <Button variant="outline" asChild><Link to={dashboardPath as "/app" | "/superadmin"}>Dashboard</Link></Button>
-              <Button variant="ghost" asChild><Link to="/app/customer-admin"><Settings className="mr-2 size-4" />Settings</Link></Button>
+              <Button variant="outline" asChild><a href={dashboardPath}>Dashboard</a></Button>
+              <Button variant="ghost" asChild><a href="/app/customer-admin"><Settings className="mr-2 size-4" />Settings</a></Button>
               <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4" />Log out</Button>
             </div>
           ) : !token ? (
