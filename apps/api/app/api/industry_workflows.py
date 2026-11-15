@@ -39,7 +39,7 @@ TRANSITIONS = {
     "rent_invoices": {"draft": {"issued", "cancelled"}, "issued": {"part_paid", "paid", "overdue"}, "part_paid": {"paid", "overdue"}, "overdue": {"part_paid", "paid"}},
     "maintenance": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "on_hold"}, "on_hold": {"in_progress", "cancelled"}},
     "inspections": {"draft": {"scheduled", "cancelled"}, "scheduled": {"completed"}, "completed": {"approved", "rejected"}},
-    "rooms": {"draft": {"available", "out_of_service"}, "available": {"occupied", "dirty", "out_of_service"}, "occupied": {"dirty", "available"}, "dirty": {"cleaning"}, "cleaning": {"available", "out_of_service"}, "out_of_service": {"available"}},
+    "rooms": {"draft": {"available", "out_of_service"}, "available": {"reserved", "occupied", "dirty", "out_of_service"}, "reserved": {"occupied", "available", "out_of_service"}, "occupied": {"dirty", "available"}, "dirty": {"cleaning"}, "cleaning": {"available", "out_of_service"}, "out_of_service": {"available"}},
     "guests": {"draft": {"active", "inactive"}, "active": {"inactive"}},
     "reservations": {"draft": {"confirmed", "cancelled"}, "confirmed": {"checked_in", "cancelled", "no_show"}, "checked_in": {"checked_out"},},
     "housekeeping": {"draft": {"assigned"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "inspection_required"}, "inspection_required": {"completed", "rework"}},
