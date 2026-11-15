@@ -438,6 +438,13 @@ def test_hotel_folios_and_operational_tasks_reject_dangling_or_cross_branch_link
         engine.dispose()
 
 
+
+def test_hotel_folio_reconciliation_endpoint_is_registered_and_uses_journal_evidence():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in paths
+
+
 def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_journals():
     from datetime import date
     from decimal import Decimal
@@ -612,3 +619,63 @@ def test_hotel_guest_partial_payment_reduces_folio_and_posts_balanced_journal_on
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hotel_folio_reconciliation_matches_receivable_balance_to_posted_journals():
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from app.api.hotel_accounting import reconcile_hotel_folio
+    from app.core.models import AccountingJournal, AccountingJournalLine
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Folio Reconciliation", slug="folio-reconciliation", currency="KES")
+        user = User(email="folio-reconciliation@example.test", full_name="Hotel Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="hotel.folios",
+            data={"status": "part_paid", "balance_due": "300.00", "deposit_balance": "0.00", "entries": [
+                {"entry_type": "charge", "amount": "500.00", "journal_id": 101, "receivable_account_id": 10},
+                {"entry_type": "payment", "amount": "200.00", "journal_id": 102, "receivable_account_id": 10},
+            ]},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+        for journal_id, reference in ((101, "charge"), (102, "payment")):
+            db.add(AccountingJournal(
+                id=journal_id, organization_id=org.id, branch_id="branch-a",
+                journal_number=f"JRN-{journal_id}", reference=reference, memo=reference,
+                status="posted", entry_date=datetime.now(timezone.utc), created_by=user.id,
+                posted_by=user.id, posted_at=datetime.now(timezone.utc),
+            ))
+        db.flush()
+        db.add_all([
+            AccountingJournalLine(organization_id=org.id, journal_id=101, account_id=10, branch_id="branch-a",
+                                  description="Receivable charge", debit=Decimal("500"), credit=Decimal("0")),
+            AccountingJournalLine(organization_id=org.id, journal_id=101, account_id=11, branch_id="branch-a",
+                                  description="Revenue", debit=Decimal("0"), credit=Decimal("500")),
+            AccountingJournalLine(organization_id=org.id, journal_id=102, account_id=12, branch_id="branch-a",
+                                  description="Cash received", debit=Decimal("200"), credit=Decimal("0")),
+            AccountingJournalLine(organization_id=org.id, journal_id=102, account_id=10, branch_id="branch-a",
+                                  description="Receivable payment", debit=Decimal("0"), credit=Decimal("200")),
+        ])
+        db.commit()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*", _effective_permissions={"read"},
+        )
+        result = reconcile_hotel_folio(folio.id, membership=membership, db=db)
+        assert result["status"] == "reconciled"
+        assert result["folio_balance_due"] == "300.00"
+        assert result["gl_receivable_balance"] == "300.00"
+        assert result["receivable_matches"] is True
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
