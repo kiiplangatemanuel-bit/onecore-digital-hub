@@ -64,6 +64,7 @@ export function SiteHeader() {
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
+  const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const modules = useMemo(() => (access.data?.modules ?? []).filter(key => !!moduleLabels[key]),[access.data?.modules]);
 
   function signOut() {
@@ -78,6 +79,14 @@ export function SiteHeader() {
     <>
       <a href="/app" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><LayoutDashboard className="size-4"/> Dashboard</a>
       {modules.map(key=><a key={key} href={key==="support"?"/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]}</a>)}
+      <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
+    </>
+  );
+
+  const applicantLinks = (
+    <>
+      <a href="/careers/portal" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><LayoutDashboard className="size-4"/> My applications</a>
+      <a href="/careers" onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Open positions</a>
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
@@ -114,7 +123,7 @@ export function SiteHeader() {
             <SheetContent side="right" className="w-full max-w-sm overflow-y-auto">
               <SheetHeader><SheetTitle className="text-left"><Logo/></SheetTitle></SheetHeader>
               <nav aria-label="Mobile" className="mt-6 flex flex-col gap-1 px-4 pb-8">
-                {authenticated ? (isPlatformAdmin ? adminLinks : workspaceLinks) : token ? <p className="px-3 py-2 text-sm text-muted-foreground">Verifying your account…</p> : <>
+                {authenticated ? (isPlatformAdmin ? adminLinks : isApplicant ? applicantLinks : workspaceLinks) : token ? <p className="px-3 py-2 text-sm text-muted-foreground">Verifying your account…</p> : <>
                   {primaryNav.map(item=><Link key={item.to} to={item.to} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">{item.label}</Link>)}
                   <p className="eyebrow mt-5 px-3 pb-1 text-muted-foreground">Company</p>
                   {companyNav.map(item=><Link key={item.to} to={item.to} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">{item.label}</Link>)}
