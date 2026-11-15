@@ -19,11 +19,16 @@ The existing organization APIs provide the setup sequence:
    `GET/PUT /api/v1/workspace/permissions/roles` and individual overrides at
    `/api/v1/workspace/permissions/memberships/{membership_id}/overrides`.
 6. Inspect effective workspace access at `GET /api/v1/workspace/access`.
+7. Configure enabled modules at `GET/PUT /api/v1/workspace/modules`.
 
-Module availability is controlled by the active subscription plan's module
-entitlements intersected with the member's effective permissions. An organization
-administrator cannot self-enable an unpurchased module. Plan changes and new
-entitlements require the authorized subscription/platform administration process.
+Module activation is a tenant-level administrator choice bounded by the active
+subscription plan. The API rejects modules outside the plan, records the change
+in the tenant audit log and enforces the enabled-module list in the shared
+`active_membership` dependency on every protected business API. Existing
+organizations with no activation record retain their current plan entitlements
+until an administrator saves a selection. Disabling a module preserves its data;
+it blocks further API access until re-enabled. Plan changes and new entitlements
+still require the authorized subscription/platform administration process.
 
 ## Department manager and employee operations
 
