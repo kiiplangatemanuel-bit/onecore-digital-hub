@@ -33,6 +33,7 @@ from app.api.accounting_completion import router as accounting_completion_router
 from app.api.accounting_pos import router as accounting_pos_router
 from app.api.mpesa import router as mpesa_router
 from app.api.mpesa_settlements import router as mpesa_settlements_router
+from app.api.mpesa_accounting import router as mpesa_accounting_router
 from app.api.crm_campaigns import router as crm_campaigns_router
 from app.api.crm_automation import router as crm_automation_router
 from app.api.crm_analytics import router as crm_analytics_router
@@ -62,6 +63,7 @@ from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
+from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
 from app.core import finance_ops_models  # noqa: F401 - register FX and statutory payroll tables
 from app.core import sacco_models  # noqa: F401 - register SACCO membership tables
 from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan tables
@@ -135,6 +137,7 @@ app.include_router(accounting_completion_router)
 app.include_router(accounting_pos_router)
 app.include_router(mpesa_router)
 app.include_router(mpesa_settlements_router)
+app.include_router(mpesa_accounting_router)
 app.include_router(crm_campaigns_router)
 app.include_router(crm_automation_router)
 app.include_router(crm_analytics_router)
