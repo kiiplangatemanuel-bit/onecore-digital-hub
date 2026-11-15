@@ -694,7 +694,9 @@ def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership),
 
 @router.post("/invoices/{invoice_id}/payments", status_code=201)
 def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
-    invoice = _resource(db,m,invoice_id,"invoice",lock=True)
+    invoice = _resource(db,m,invoice_id,lock=True)
+    if invoice.resource_type not in {"invoice", "pharmacy_invoice"}:
+        raise HTTPException(404, "Healthcare invoice not found")
     patient, emergency, _ = _patient_access(db,m,u,invoice.patient_id,"patient.read",write=False)
     _need(db,m,u,"billing.manage",patient.branch_id)
     if payload.get("idempotency_key"):
@@ -705,7 +707,7 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
             if retry.patient_id!=invoice.patient_id or retry.parent_id!=invoice.id or retry.amount!=_money(payload.get("amount")) or prior.get("reference")!=payload.get("reference") or prior.get("method")!=payload.get("method"):
                 raise HTTPException(409,"Payment idempotency key was used for a different payment")
             return {"invoice":_view(invoice),"payment":_view(retry)}
-    if invoice.status not in {"issued","partially_paid"}:
+    if invoice.status not in {"issued","partially_paid","unpaid"}:
         raise HTTPException(409,"Invoice is not open for payment")
     amount = _money(payload.get("amount"))
     data = _payload(invoice)
@@ -831,8 +833,8 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
     if amount + already > (claim.amount or Decimal("0")): raise HTTPException(422, "Settlement exceeds claim value")
     invoice=None; invoice_data=None
     if data.get("invoice_id"):
-        invoice=_resource(db,m,int(data["invoice_id"]),"invoice",lock=True)
-        if invoice.patient_id!=patient.id: raise HTTPException(409,"Claim invoice patient mismatch")
+        invoice=_resource(db,m,int(data["invoice_id"]),lock=True)
+        if invoice.resource_type not in {"invoice", "pharmacy_invoice"} or invoice.patient_id!=patient.id: raise HTTPException(409,"Claim invoice patient mismatch")
         invoice_data=_payload(invoice)
         outstanding=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))
         if amount>outstanding: raise HTTPException(422,"Insurance settlement exceeds invoice balance")
