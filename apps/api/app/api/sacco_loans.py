@@ -9,19 +9,19 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AuditEvent, Branch, Membership, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
     SaccoLoanGuarantor, SaccoLoanInstallment, SaccoLoanProduct,
-    SaccoLoanRepayment, SaccoLoanRepaymentAllocation, SaccoLoanRepaymentJournalLine,
+    SaccoLoanRepayment, SaccoLoanRepaymentAllocation, SaccoLoanRepaymentJournalLine, SaccoLoanAccountingMapping,
 )
 from app.core.sacco_loan_schemas import (
     SaccoLoanApplicationCreateIn, SaccoLoanAssessmentIn, SaccoLoanCollateralCreateIn,
     SaccoLoanCollateralVerificationIn, SaccoLoanDecisionIn, SaccoLoanDisbursementCreateIn,
     SaccoLoanDisbursementVerificationIn, SaccoLoanGuarantorConsentIn,
     SaccoLoanGuarantorCreateIn, SaccoLoanProductCreateIn,
-    SaccoLoanRepaymentCreateIn, SaccoLoanRepaymentVerificationIn,
+    SaccoLoanRepaymentCreateIn, SaccoLoanRepaymentVerificationIn, SaccoLoanAccountingMappingIn,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -1220,3 +1220,109 @@ def verify_loan_repayment(
         raise HTTPException(409, "Repayment evidence could not be committed; refresh the loan balance and retry")
     db.refresh(row)
     return _repayment_out(row)
+
+
+@router.get("/loan-accounting-mapping")
+def get_loan_accounting_mapping(
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    _require_permission(membership, "read")
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).first()
+    if not mapping:
+        return {"configured": False, "mapping": None}
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_([
+            mapping.cash_clearing_account_id,
+            mapping.loan_principal_receivable_account_id,
+            mapping.loan_interest_income_account_id,
+        ]),
+    ).all()
+    by_id = {account.id: account for account in accounts}
+    return {
+        "configured": len(by_id) == 3,
+        "mapping": {
+            "currency": mapping.currency,
+            "cash_clearing_account": {
+                "id": mapping.cash_clearing_account_id,
+                "code": by_id[mapping.cash_clearing_account_id].code,
+                "name": by_id[mapping.cash_clearing_account_id].name,
+            } if mapping.cash_clearing_account_id in by_id else None,
+            "loan_principal_receivable_account": {
+                "id": mapping.loan_principal_receivable_account_id,
+                "code": by_id[mapping.loan_principal_receivable_account_id].code,
+                "name": by_id[mapping.loan_principal_receivable_account_id].name,
+            } if mapping.loan_principal_receivable_account_id in by_id else None,
+            "loan_interest_income_account": {
+                "id": mapping.loan_interest_income_account_id,
+                "code": by_id[mapping.loan_interest_income_account_id].code,
+                "name": by_id[mapping.loan_interest_income_account_id].name,
+            } if mapping.loan_interest_income_account_id in by_id else None,
+            "updated_at": mapping.updated_at.isoformat() if mapping.updated_at else None,
+        },
+    }
+
+
+@router.put("/loan-accounting-mapping")
+def put_loan_accounting_mapping(
+    payload: SaccoLoanAccountingMappingIn,
+    user: User = Depends(current_user),
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    _require_permission(membership, "manage_products")
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id, is_active=True
+    ).first()
+    if not organization or payload.currency != organization.currency:
+        raise HTTPException(422, "SACCO ledger mapping currency must match the organization base currency")
+
+    ids = [
+        payload.cash_clearing_account_id,
+        payload.loan_principal_receivable_account_id,
+        payload.loan_interest_income_account_id,
+    ]
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_(ids),
+        AccountingAccount.is_active.is_(True),
+    ).all()
+    by_id = {account.id: account for account in accounts}
+    if len(by_id) != 3:
+        raise HTTPException(422, "Every mapped ledger account must exist, be active and belong to this organization")
+    expected_types = {
+        payload.cash_clearing_account_id: "asset",
+        payload.loan_principal_receivable_account_id: "asset",
+        payload.loan_interest_income_account_id: "income",
+    }
+    if any(by_id[account_id].account_type != account_type for account_id, account_type in expected_types.items()):
+        raise HTTPException(422, "SACCO cash and principal accounts must be assets; interest income must be an income account")
+
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id
+    ).with_for_update().first()
+    if mapping is None:
+        mapping = SaccoLoanAccountingMapping(
+            organization_id=membership.organization_id,
+            currency=payload.currency,
+            cash_clearing_account_id=payload.cash_clearing_account_id,
+            loan_principal_receivable_account_id=payload.loan_principal_receivable_account_id,
+            loan_interest_income_account_id=payload.loan_interest_income_account_id,
+            updated_by=user.id,
+        )
+        db.add(mapping)
+    else:
+        mapping.currency = payload.currency
+        mapping.cash_clearing_account_id = payload.cash_clearing_account_id
+        mapping.loan_principal_receivable_account_id = payload.loan_principal_receivable_account_id
+        mapping.loan_interest_income_account_id = payload.loan_interest_income_account_id
+        mapping.updated_by = user.id
+    _audit(db, user, membership, "sacco.loan_accounting_mapping.updated",
+           "sacco_loan_accounting_mapping", mapping.id or 0,
+           "currency=" + payload.currency)
+    db.commit()
+    db.refresh(mapping)
+    return {"configured": True, "currency": mapping.currency, "updated_at": mapping.updated_at.isoformat()}
