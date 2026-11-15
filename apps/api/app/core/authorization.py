@@ -174,7 +174,7 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
                 "acknowledge", "rotate-key", "rotate-secret", "retry", "test", "activate", "deactivate", "revoke", "calibration", "moderation",
                 "promotions", "allocate", "cancel", "close", "reconcile", "void",
                 "refund", "reverse", "activate", "deactivate", "complete", "dispatch",
-                "settle", "publish",
+                "settle", "publish", "transition",
             } else "create"
     else:
         action = "read"
