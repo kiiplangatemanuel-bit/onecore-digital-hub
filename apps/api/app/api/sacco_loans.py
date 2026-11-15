@@ -1624,3 +1624,99 @@ def reconcile_loan_repayment_general_ledger(
             for key, value in actual.items()
         },
     }
+
+
+
+@router.get("/loan-disbursements/{disbursement_id}/general-ledger-reconciliation")
+def reconcile_loan_disbursement_general_ledger(
+    disbursement_id: int,
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Compare verified disbursement evidence with its immutable shared-GL journal."""
+    _require_permission(membership, "read")
+    disbursement = db.query(SaccoLoanDisbursement).filter_by(
+        organization_id=membership.organization_id, id=disbursement_id,
+    ).first()
+    if not disbursement:
+        raise HTTPException(404, "SACCO loan disbursement not found")
+    application = _application_for_membership(
+        db, membership, disbursement.application_id,
+    )
+    if disbursement.status != "verified":
+        raise HTTPException(409, "Only verified SACCO disbursements can be reconciled to the general ledger")
+
+    journal_id = disbursement.general_ledger_journal_id
+    if not journal_id:
+        return {
+            "disbursement_id": disbursement.id,
+            "general_ledger_journal_id": None,
+            "status": "unposted",
+            "reconciled": False,
+            "reason": "No general-ledger journal has been posted",
+        }
+
+    journal = db.query(AccountingJournal).filter_by(
+        id=journal_id, organization_id=membership.organization_id,
+    ).first()
+    if not journal:
+        return {
+            "disbursement_id": disbursement.id,
+            "general_ledger_journal_id": journal_id,
+            "status": "mismatch",
+            "reconciled": False,
+            "reason": "Linked general-ledger journal is missing",
+        }
+
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id,
+    ).first()
+    gl_lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all()
+    expected = {}
+    if mapping:
+        expected = {
+            mapping.loan_principal_receivable_account_id: (
+                disbursement.amount, Decimal("0.00"),
+            ),
+            mapping.cash_clearing_account_id: (
+                Decimal("0.00"), disbursement.amount,
+            ),
+        }
+    actual = {}
+    for line in gl_lines:
+        debit, credit = actual.get(
+            line.account_id, (Decimal("0.00"), Decimal("0.00")),
+        )
+        actual[line.account_id] = (
+            debit + line.debit, credit + line.credit,
+        )
+
+    matches = bool(mapping) and bool(gl_lines) and expected == actual
+    matches = matches and journal.status == "posted"
+    matches = matches and journal.branch_id == application.branch_id
+    matches = matches and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
+    matches = matches and disbursement.amount == application.principal
+    matches = matches and journal.entry_date.date() == disbursement.value_date
+    return {
+        "disbursement_id": disbursement.id,
+        "general_ledger_journal_id": journal.id,
+        "journal_number": journal.journal_number,
+        "status": "matched" if matches else "mismatch",
+        "reconciled": bool(matches),
+        "expected_accounts": {
+            str(key): {
+                "debit": format(value[0], ".2f"),
+                "credit": format(value[1], ".2f"),
+            }
+            for key, value in expected.items()
+        },
+        "actual_accounts": {
+            str(key): {
+                "debit": format(value[0], ".2f"),
+                "credit": format(value[1], ".2f"),
+            }
+            for key, value in actual.items()
+        },
+    }
