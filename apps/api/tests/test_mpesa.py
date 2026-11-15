@@ -905,6 +905,14 @@ def test_sacco_stk_callback_rejects_cross_branch_loan_link():
         ),
         (
             [
+                {"Name": "Amount", "Value": 300.005},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCOFRACT1"},
+                {"Name": "PhoneNumber", "Value": 254712345678},
+            ],
+            "Successful callback contained an invalid or missing amount",
+        ),
+        (
+            [
                 {"Name": "Amount", "Value": 300},
                 {"Name": "MpesaReceiptNumber", "Value": "SACCOPHONE1"},
                 {"Name": "PhoneNumber", "Value": 254711111111},
