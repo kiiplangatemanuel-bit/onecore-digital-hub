@@ -85,7 +85,10 @@ def convert_service_quotation_to_contract(
     ).first()
     if not contact or (contact.branch_id not in (None, quotation.branch_id)):
         raise HTTPException(404, "Service quotation customer contact not found in this branch")
-    amount = _quotation_total(data)
+    try:
+        amount = _quotation_total(data)
+    except (TypeError, ValueError, ArithmeticError):
+        raise HTTPException(422, "Service quotation lines or total are invalid")
     if amount <= 0:
         raise HTTPException(422, "Service quotation must have a positive total")
     organization = db.query(Organization).filter_by(
@@ -94,12 +97,19 @@ def convert_service_quotation_to_contract(
     currency = str(data.get("currency") or (organization.currency if organization else "")).upper()
     if not organization or currency != organization.currency:
         raise HTTPException(422, "Service contract currency must match organization accounting currency")
+    try:
+        start_date = date.fromisoformat(str(payload.get("start_date") or date.today().isoformat()))
+        end_date = date.fromisoformat(str(payload["end_date"])) if payload.get("end_date") else None
+    except ValueError:
+        raise HTTPException(422, "Contract dates must be valid ISO calendar dates")
+    if end_date and end_date < start_date:
+        raise HTTPException(422, "Contract end date cannot precede its start date")
     contract_data = {
         "status": "draft", "quotation_id": quotation.id, "contact_id": contact.id,
         "amount": str(amount), "currency": currency,
         "description": str(data.get("description") or data.get("title") or f"Service contract from quotation {quotation.id}")[:240],
-        "start_date": str(payload.get("start_date") or date.today().isoformat()),
-        "end_date": payload.get("end_date"),
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat() if end_date else None,
     }
     contract = Record(
         organization_id=membership.organization_id, module_key="industry_operations",
@@ -149,6 +159,8 @@ def create_service_recurring_billing(
         raise HTTPException(422, "Recurring billing frequency, due days, amount or tax rate is invalid")
     if tax_rate > 0 and not tax_account_id:
         raise HTTPException(422, "A tax liability account is required when recurring billing is taxable")
+    if tax_rate == 0 and tax_account_id:
+        raise HTTPException(422, "A tax account must be omitted when recurring billing is not taxable")
     organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
     contact = db.query(CRMContact).filter_by(
         id=contact_id, organization_id=membership.organization_id,
@@ -235,6 +247,8 @@ def generate_service_recurring_invoice(
         raise HTTPException(409, "Recurring billing schedule values are invalid")
     if tax_rate > 0 and not tax_account_id:
         raise HTTPException(409, "Recurring billing tax account is missing")
+    if tax_rate == 0 and tax_account_id:
+        raise HTTPException(409, "Recurring billing tax mapping is invalid")
     if len({control_id, revenue_id, *([tax_account_id] if tax_account_id else [])}) != (3 if tax_account_id else 2):
         raise HTTPException(409, "Recurring billing ledger accounts must be distinct")
     cutoff = as_of or datetime.now(timezone.utc).date()
