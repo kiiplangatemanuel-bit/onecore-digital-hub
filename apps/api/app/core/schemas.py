@@ -731,6 +731,12 @@ class OrganizationRegistrationIn(BaseModel):
     timezone: str = Field(default="Africa/Nairobi", min_length=2, max_length=80)
 
 
+class ApplicantRegistrationIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+
+
 class EmailVerificationIn(BaseModel):
     token: str = Field(min_length=32, max_length=256)
 
