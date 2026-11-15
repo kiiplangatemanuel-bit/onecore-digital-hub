@@ -167,7 +167,17 @@ def create_department(payload: DepartmentIn, membership=Depends(active_membershi
     if (membership.role or "").lower() not in ADMIN_ROLES:
         raise HTTPException(403, "Organization HR administrator access required to create departments")
     branch_id = _validate_branch(db, membership, payload.branch_id)
+    if not payload.manager_user_ids:
+        raise HTTPException(422, "Assign at least one department manager before activating the department")
     _validate_department_managers(db, membership.organization_id, payload.manager_user_ids)
+    if branch_id:
+        manager_rows = db.query(Membership.user_id, Membership.branch_scope).filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.is_active.is_(True), Membership.user_id.in_(payload.manager_user_ids),
+        ).all()
+        for manager_id, scope in manager_rows:
+            if scope != "*" and branch_id not in {part.strip() for part in (scope or "").split(",") if part.strip()}:
+                raise HTTPException(422, f"Department manager {manager_id} is not authorized for this branch")
     rows = _record_query(db, membership, DEPARTMENT).all()
     if any((row.data or {}).get("code", "").lower() == payload.code.lower() for row in rows):
         raise HTTPException(409, "Department code already exists in this organization")
@@ -196,6 +206,14 @@ def update_department(department_id: int, payload: DepartmentUpdate,
         if (membership.role or "").lower() not in ADMIN_ROLES:
             raise HTTPException(403, "Only HR administrators can change department managers")
         _validate_department_managers(db, membership.organization_id, changes["manager_user_ids"])
+        if row.branch_id:
+            manager_rows = db.query(Membership.user_id, Membership.branch_scope).filter(
+                Membership.organization_id == membership.organization_id,
+                Membership.is_active.is_(True), Membership.user_id.in_(changes["manager_user_ids"]),
+            ).all()
+            for manager_id, scope in manager_rows:
+                if scope != "*" and row.branch_id not in {part.strip() for part in (scope or "").split(",") if part.strip()}:
+                    raise HTTPException(422, f"Department manager {manager_id} is not authorized for this branch")
         data["manager_user_ids"] = sorted(set(changes["manager_user_ids"]))
     for key in ("name", "description", "is_active"):
         if key in changes and changes[key] is not None:
@@ -258,6 +276,8 @@ def create_department_task(payload: TaskIn, membership=Depends(active_membership
     department = _department(db, membership, payload.department_id)
     _require_department_manager(department, membership, user)
     branch_id = _validate_branch(db, membership, payload.branch_id or department.branch_id)
+    if department.branch_id and branch_id != department.branch_id:
+        raise HTTPException(422, "Tasks for a branch department must remain in that department branch")
     _validate_members(db, membership.organization_id, [payload.assignee_user_id])
     assignee_membership = db.query(Membership).filter_by(
         user_id=payload.assignee_user_id, organization_id=membership.organization_id, is_active=True
