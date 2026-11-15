@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -130,6 +131,9 @@ function WorkflowWorkspace() {
   return <SiteLayout>
     <PageHero eyebrow="Workspace approvals" title="Workflow task queue" intro="Submit requests, review assigned approvals, enforce maker/checker separation and monitor overdue work across your organization." />
     <Section>
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <WorkspaceSidebar />
+        <div>
       {!token ? <EmptyNotice title="Sign in required" body="Approval tasks are private to your organization." action={<Link to="/login" className="font-semibold text-primary underline">Sign in</Link>} /> :
       !organizationId ? <EmptyNotice title="Select an organization" body="Choose an active organization before opening its approval queue." action={<Link to="/app" className="font-semibold text-primary underline">Open workspace</Link>} /> :
       <div className="space-y-6">
@@ -193,6 +197,8 @@ function WorkflowWorkspace() {
           <ul className="space-y-2">{escalations.data?.map(item => <li key={item.id} className="rounded-lg border p-3"><p className="font-medium">{item.title}</p><p className="text-xs text-muted-foreground">Overdue since {item.due_at ? new Date(item.due_at).toLocaleString() : "unknown"} · {item.assignee_role || "Assigned user"}</p></li>)}</ul>}
         </div>
       </div>}
+        </div>
+      </div>
     </Section>
   </SiteLayout>;
 }
