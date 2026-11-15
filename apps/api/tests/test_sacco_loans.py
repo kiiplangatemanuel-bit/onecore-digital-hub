@@ -510,6 +510,20 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
         }
 
         from app.api.sacco_loans import reconcile_loan_disbursement_general_ledger
+        with pytest.raises(HTTPException) as branch_denied:
+            reconcile_loan_disbursement_general_ledger(
+                pending["id"], _membership(org.id, "sacco_auditor", "unauthorized-branch"), db,
+            )
+        assert branch_denied.value.status_code == 404
+        other_org = Organization(name="Other SACCO", slug="other-sacco-disbursement-reconcile")
+        db.add(other_org)
+        db.commit()
+        with pytest.raises(HTTPException) as tenant_denied:
+            reconcile_loan_disbursement_general_ledger(
+                pending["id"], _membership(other_org.id, "sacco_auditor"), db,
+            )
+        assert tenant_denied.value.status_code == 404
+
         reconciliation = reconcile_loan_disbursement_general_ledger(
             pending["id"], _membership(org.id, "sacco_auditor"), db,
         )
