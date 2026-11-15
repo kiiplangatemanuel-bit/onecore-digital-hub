@@ -165,6 +165,59 @@ def test_property_hotel_and_restaurant_linked_lifecycle_consistency():
 
 
 
+
+def test_industry_linked_resources_are_validated_before_record_creation():
+    from app.api.industry_workflows import _validate_initial_linked_relationship
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Linked Resource Validation", slug="linked-resource-validation", currency="KES")
+        user = User(email="linked-resource@example.test", full_name="Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id, branch_scope="branch-a")
+        room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(room)
+        db.flush()
+        reservation = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.reservations", data={"room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(reservation)
+        db.flush()
+        _validate_initial_linked_relationship(db, membership, reservation, "hotel", "reservations")
+
+        foreign_room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"},
+            branch_id="branch-b", created_by=user.id,
+        )
+        db.add(foreign_room)
+        db.flush()
+        reservation.data = {"room_id": foreign_room.id}
+        with pytest.raises(HTTPException) as cross_branch:
+            _validate_initial_linked_relationship(db, membership, reservation, "hotel", "reservations")
+        assert cross_branch.value.status_code == 409
+
+        reservation.data = {"room_id": 999999}
+        with pytest.raises(HTTPException) as missing:
+            _validate_initial_linked_relationship(db, membership, reservation, "hotel", "reservations")
+        assert missing.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+
 def test_industry_linked_relationship_ids_cannot_be_reassigned_after_creation():
     from app.api.industry_workflows import _assert_linked_relationship_immutable
 
