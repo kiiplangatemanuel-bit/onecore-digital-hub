@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.authorization import branch_scope_ids
@@ -131,6 +132,7 @@ def queue_workflow_notifications(
         User.id.in_(sorted(recipient_ids)),
         User.is_active.is_(True),
     ).all()
+    original_user_id = db.info.get("onecore_user_id")
     set_verified_organization_context(db, organization_id)
     queued = 0
     due_at = str(data.get("due_at") or "")
@@ -207,4 +209,14 @@ def queue_workflow_notifications(
                     "Workflow %s delivery was not queued: workflow_id=%s recipient_id=%s reason=%s",
                     channel, workflow_row.id, recipient.id, type(exc).__name__,
                 )
+    # Recipient fan-out temporarily changes the transaction's verified user
+    # context for RLS-protected outbox inserts. Restore the caller context before
+    # returning so subsequent audit/workflow writes cannot run as a recipient.
+    if original_user_id is None:
+        db.info.pop("onecore_user_id", None)
+        bind = getattr(db, "bind", None)
+        if bind is not None and bind.dialect.name == "postgresql":
+            db.execute(text("SELECT set_config('app.user_id', '', true)"))
+    else:
+        set_verified_user_context(db, original_user_id)
     return queued
