@@ -65,7 +65,6 @@ TRANSITIONS = {
     "quotations": {"draft": {"sent", "cancelled"}, "sent": {"accepted", "rejected", "expired"}, "accepted": {"converted"}},
     "contracts": {"draft": {"pending_approval", "active", "cancelled"}, "pending_approval": {"active", "rejected"}, "active": {"expired", "terminated"}},
     "recurring_billing": {"draft": {"active", "cancelled"}, "active": {"paused", "cancelled"}, "paused": {"active", "cancelled"}},
-    "contract_amendments": {"draft": {"approved", "rejected", "cancelled"}},
     "support_cases": {"draft": {"open", "cancelled"}, "open": {"assigned", "resolved"}, "assigned": {"in_progress", "resolved"}, "in_progress": {"waiting_customer", "resolved"}, "waiting_customer": {"in_progress", "closed"}, "resolved": {"closed", "reopened"}, "reopened": {"assigned", "in_progress"}},
     "equipment": {"draft": {"active", "retired"}, "active": {"maintenance", "retired"}, "maintenance": {"active", "retired"}},
     "service_history": {"draft": {"recorded", "voided"}},
