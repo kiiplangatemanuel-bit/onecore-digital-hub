@@ -298,7 +298,7 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
         user = _user(db)
         user.platform_role = "root_superadmin"
         db.commit()
-        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="")
+        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
         result = login(form, db)
         assert result["mfa_enrollment_required"] is True
         assert result["token_type"] == "bearer"
