@@ -55,7 +55,7 @@ from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
 from app.api.industry_workflows import router as industry_workflows_router
-from app.api.workflow_engine import router as workflow_engine_router
+from app.api.workflow_engine import router as workflow_engine_router\nfrom app.api.workflow_notification_receipts import router as workflow_notification_receipts_router
 from app.api.workspace_access import router as workspace_access_router
 from app.api.workspace_permissions import router as workspace_permissions_router
 from app.api.workspace_dashboard import router as workspace_dashboard_router
@@ -160,7 +160,7 @@ app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
 app.include_router(industry_workflows_router)
-app.include_router(workflow_engine_router)
+app.include_router(workflow_engine_router)\napp.include_router(workflow_notification_receipts_router)
 app.include_router(workspace_access_router)
 app.include_router(workspace_permissions_router)
 app.include_router(workspace_dashboard_router)
