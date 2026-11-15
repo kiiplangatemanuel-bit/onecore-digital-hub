@@ -1031,7 +1031,7 @@ def _post_sacco_repayment_to_general_ledger(
             credit=credit,
         ))
     db.flush()
-    row.general_ledger_journal_id = journal.id
+    repayment.general_ledger_journal_id = journal.id
     return journal
 
 
