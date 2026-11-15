@@ -82,7 +82,7 @@ def _receipt_time(value) -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _apply_receipt(payload: dict, callback_token: str, db: Session):
+def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_channel: str):
     token, provider_status, provider_message_id, timestamp = _extract_provider_receipt(
         payload, callback_token
     )
@@ -91,7 +91,7 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session):
     row = db.query(WorkflowNotificationDelivery).filter_by(
         callback_token_hash=digest
     ).with_for_update().first()
-    if row is None:
+    if row is None or row.channel != expected_channel:
         raise HTTPException(404, "Unknown workflow notification receipt token")
 
     now = _receipt_time(timestamp)
@@ -142,7 +142,9 @@ def verify_whatsapp_webhook(
     return PlainTextResponse(challenge)
 
 
-async def _receive_provider_receipt(request: Request, callback_token: str | None, db: Session):
+async def _receive_provider_receipt(
+    request: Request, callback_token: str | None, db: Session, expected_channel: str
+):
     raw = await request.body()
     content_type = request.headers.get("content-type", "").lower()
     if "application/x-www-form-urlencoded" in content_type:
@@ -164,7 +166,7 @@ async def _receive_provider_receipt(request: Request, callback_token: str | None
             "status": (params.get("MessageStatus") or [""])[0],
             "provider_message_id": (params.get("MessageSid") or [""])[0],
         }
-        return _apply_receipt(payload, callback_token, db)
+        return _apply_receipt(payload, callback_token, db, expected_channel)
 
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -183,13 +185,13 @@ async def _receive_provider_receipt(request: Request, callback_token: str | None
         ).hexdigest() if secret else ""
         if not secret or not signature or not hmac.compare_digest(signature, expected):
             raise HTTPException(403, "WhatsApp provider signature verification failed")
-    return _apply_receipt(payload, callback_token, db)
+    return _apply_receipt(payload, callback_token, db, expected_channel)
 
 
 @router.post("/workflow-notifications")
 async def receive_whatsapp_receipt(request: Request, db: Session = Depends(get_db)):
     """Receive Meta WhatsApp status callbacks; signatures are mandatory."""
-    return await _receive_provider_receipt(request, None, db)
+    return await _receive_provider_receipt(request, None, db, "whatsapp")
 
 
 @router.post("/workflow-notifications/{token}")
@@ -199,4 +201,4 @@ async def receive_sms_receipt(
     db: Session = Depends(get_db),
 ):
     """Receive SMS provider receipts bound to a per-delivery path token."""
-    return await _receive_provider_receipt(request, token, db)
+    return await _receive_provider_receipt(request, token, db, "sms")
