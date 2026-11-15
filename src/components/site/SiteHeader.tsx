@@ -18,10 +18,10 @@ const workspaceModules = [
   ["ai","OneCore AI"],["customer-admin","Settings"],["permissions","Permissions"],["support","Support"],
 ] as const;
 const adminLinks = [
-  ["organizations","Organizations"],["users","Users"],["roles","Platform roles"],["subscriptions","Subscriptions"],
+  ["organizations","Organizations"],["users","Users"],["subscriptions","Subscriptions"],
   ["payments","Payments"],["plans","Plans"],["notices","Notices"],["audit","Audit log"],
 ] as const;
-const privilegedRoles=["root_superadmin","platform_admin","cms_admin","support_admin"];
+const privilegedRoles=["root_superadmin","platform_admin","cms_admin"];
 const isPlatformAdmin=(role:string)=>privilegedRoles.includes(role.toLowerCase());
 
 export function SiteHeader(){
