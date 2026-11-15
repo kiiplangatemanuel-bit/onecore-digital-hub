@@ -654,3 +654,38 @@ def mark_workflow_notification_read(
     item = _view(row)
     item["is_read"] = True
     return item
+
+
+@router.get("/notifications/preferences")
+def get_notification_preferences(membership=Depends(active_membership)):
+    """Return channel choices for the signed-in user's current organization membership."""
+    preferences = membership.notification_preferences or {}
+    return {
+        "email": bool(preferences.get("email", True)),
+        "sms": bool(preferences.get("sms", False)),
+        "whatsapp": bool(preferences.get("whatsapp", False)),
+    }
+
+
+@router.put("/notifications/preferences")
+def update_notification_preferences(
+    payload: dict[str, Any] = Body(...),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Allow users to opt in/out of optional SMS and WhatsApp workflow messages."""
+    allowed = {"email", "sms", "whatsapp"}
+    if set(payload) - allowed or any(type(value) is not bool for value in payload.values()):
+        raise HTTPException(422, "Notification preferences accept boolean email, sms and whatsapp fields only")
+    current = membership.notification_preferences or {}
+    updated = {
+        "email": bool(current.get("email", True)),
+        "sms": bool(current.get("sms", False)),
+        "whatsapp": bool(current.get("whatsapp", False)),
+    }
+    updated.update(payload)
+    membership.notification_preferences = updated
+    db.add(membership)
+    db.commit()
+    db.refresh(membership)
+    return updated
