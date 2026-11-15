@@ -15,7 +15,7 @@ export const Route = createFileRoute("/login")({
   component: () => <LoginForm />,
 });
 
-const privilegedRoles = ["root_superadmin","platform_admin","cms_admin","support_admin"];
+const privilegedRoles = ["root_superadmin","platform_admin","cms_admin"];
 
 export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   const configured = isApiConfigured();
