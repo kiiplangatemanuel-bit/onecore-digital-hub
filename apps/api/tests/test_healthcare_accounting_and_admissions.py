@@ -1,0 +1,204 @@
+import json
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.database import Base, get_db
+from app.core.models import (
+    Organization, User, Branch, HealthcarePatient, HealthcareResource,
+    AccountingAccount, AccountingJournal, AccountingJournalLine,
+    HealthcareAccountingMapping, HealthcareAccountingPosting,
+)
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.main import app
+from app.services.healthcare_accounting import post_healthcare_general_ledger
+
+
+def _accounting_fixture():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    db = Session()
+    org = Organization(name="Healthcare Test", slug="healthcare-test", currency="KES")
+    user = User(email="healthcare-test@example.test", full_name="Healthcare Operator", password_hash="x")
+    db.add_all([org, user])
+    db.flush()
+    specs = [
+        ("1000", "Receivables", "asset"), ("1010", "Cash clearing", "asset"),
+        ("4000", "Clinical revenue", "income"), ("4010", "Pharmacy revenue", "income"),
+        ("4020", "Laboratory revenue", "income"), ("1300", "Pharmacy inventory", "asset"),
+        ("5000", "Pharmacy cost of goods", "expense"),
+    ]
+    accounts = []
+    for code, name, kind in specs:
+        row = AccountingAccount(organization_id=org.id, code=code, name=name,
+            account_type=kind, is_active=True, created_by=user.id)
+        db.add(row)
+        accounts.append(row)
+    db.flush()
+    mapping = HealthcareAccountingMapping(
+        organization_id=org.id, currency="KES",
+        receivables_account_id=accounts[0].id, cash_clearing_account_id=accounts[1].id,
+        clinical_revenue_account_id=accounts[2].id, pharmacy_revenue_account_id=accounts[3].id,
+        laboratory_revenue_account_id=accounts[4].id, pharmacy_inventory_account_id=accounts[5].id,
+        pharmacy_cogs_account_id=accounts[6].id, updated_by=user.id,
+    )
+    db.add(mapping)
+    db.flush()
+    return engine, Session, db, org, user, accounts
+
+
+def test_healthcare_invoice_and_payment_post_once_to_balanced_shared_gl():
+    engine, Session, db, org, user, accounts = _accounting_fixture()
+    try:
+        invoice = HealthcareResource(
+            organization_id=org.id, branch_id=None, patient_id=None, parent_id=None,
+            resource_type="invoice", external_key="INV-001", idempotency_key="invoice-001",
+            status="issued", amount=Decimal("250.00"), currency="KES",
+            encrypted_payload="{}", created_by=user.id, updated_by=user.id,
+        )
+        db.add(invoice)
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        journal = post_healthcare_general_ledger(db, membership, user, invoice, "invoice", revenue_kind="clinical")
+        replay = post_healthcare_general_ledger(db, membership, user, invoice, "invoice", revenue_kind="clinical")
+        assert replay.id == journal.id
+        assert db.query(HealthcareAccountingPosting).filter_by(source_resource_id=invoice.id).count() == 1
+        lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
+        assert sum((Decimal(x.debit) for x in lines), Decimal("0.00")) == Decimal("250.00")
+        assert sum((Decimal(x.credit) for x in lines), Decimal("0.00")) == Decimal("250.00")
+        assert {x.account_id for x in lines} == {accounts[0].id, accounts[2].id}
+
+        payment = HealthcareResource(
+            organization_id=org.id, branch_id=None, patient_id=None, parent_id=invoice.id,
+            resource_type="invoice_payment", external_key="PAY-001", idempotency_key="payment-001",
+            status="posted", amount=Decimal("100.00"), currency="KES",
+            encrypted_payload="{}", created_by=user.id, updated_by=user.id,
+        )
+        db.add(payment)
+        db.flush()
+        payment_journal = post_healthcare_general_ledger(db, membership, user, payment, "payment")
+        payment_lines = db.query(AccountingJournalLine).filter_by(journal_id=payment_journal.id).all()
+        assert sum((Decimal(x.debit) for x in payment_lines), Decimal("0.00")) == Decimal("100.00")
+        assert sum((Decimal(x.credit) for x in payment_lines), Decimal("0.00")) == Decimal("100.00")
+        assert {x.account_id for x in payment_lines} == {accounts[0].id, accounts[1].id}
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_healthcare_accounting_mapping_and_reconciliation_routes_registered():
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/healthcare/accounting/mapping" in paths
+    assert "/api/v1/healthcare/accounting/reconciliation/{resource_id}" in paths
+    assert HealthcareAccountingMapping.__tablename__ == "healthcare_accounting_mappings"
+    assert HealthcareAccountingPosting.__tablename__ == "healthcare_accounting_postings"
+
+
+def test_hospital_admission_transfer_and_discharge_end_to_end(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    db = Session()
+    org = Organization(name="Admission E2E", slug="admission-e2e", currency="KES")
+    user = User(email="admission-e2e@example.test", full_name="Ward Clinician", password_hash="x")
+    db.add_all([org, user])
+    db.flush()
+    branch = Branch(id="ward-branch", organization_id=org.id, code="WARD", name="Main Ward", is_active=True)
+    db.add(branch)
+    db.flush()
+    patient = HealthcarePatient(organization_id=org.id, branch_id=branch.id,
+        medical_record_number="MRN-E2E-001", encrypted_profile="opaque", status="active", created_by=user.id)
+    db.add(patient)
+    db.flush()
+    beds = []
+    for label in ("A-01", "A-02"):
+        bed = HealthcareResource(organization_id=org.id, branch_id=branch.id, patient_id=None,
+            parent_id=None, resource_type="bed", external_key=label, idempotency_key=None,
+            status="available", amount=None, currency="KES", encrypted_payload=json.dumps({"label": label}),
+            created_by=user.id, updated_by=user.id)
+        db.add(bed)
+        beds.append(bed)
+    db.commit()
+    patient_id, bed_one, bed_two = patient.id, beds[0].id, beds[1].id
+    org_id, user_id = org.id, user.id
+    db.close()
+
+    monkeypatch.setattr(hospital, "encrypt", lambda value: json.dumps(value))
+    monkeypatch.setattr(hospital, "decrypt", lambda value: json.loads(value))
+    monkeypatch.setattr(hospital, "_patient_access", lambda session, membership, actor, pid, *args, **kwargs:
+        (session.query(HealthcarePatient).filter_by(id=pid, organization_id=membership.organization_id).one(), False, {"healthcare_admin"}))
+    monkeypatch.setattr(hospital, "_need", lambda *args, **kwargs: {"healthcare_admin"})
+    monkeypatch.setattr(hospital, "_audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hospital, "_event", lambda *args, **kwargs: None)
+
+    actor = {"user": Session().query(User).filter_by(id=user_id).one()}
+    def override_db():
+        session = Session()
+        try:
+            yield session
+        finally:
+            session.close()
+    def override_user():
+        return actor["user"]
+    def override_membership():
+        return SimpleNamespace(organization_id=org_id, role="org_admin", branch_scope="*")
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[current_user] = override_user
+    app.dependency_overrides[active_membership] = override_membership
+    try:
+        with TestClient(app) as client:
+            admitted = client.post("/api/v1/healthcare/admissions", json={
+                "patient_id": patient_id, "bed_id": bed_one,
+                "admission_reason": "Observation and inpatient care",
+                "idempotency_key": "admission-e2e-001",
+            })
+            assert admitted.status_code == 201, admitted.text
+            admission_id = admitted.json()["id"]
+            conflict = client.post("/api/v1/healthcare/admissions", json={
+                "patient_id": patient_id, "bed_id": bed_two,
+                "admission_reason": "Duplicate active admission",
+            })
+            assert conflict.status_code == 409, conflict.text
+
+            transferred = client.post(f"/api/v1/healthcare/admissions/{admission_id}/transfer", json={
+                "target_bed_id": bed_two, "reason": "Move closer to nursing station",
+            })
+            assert transferred.status_code == 200, transferred.text
+            check = Session()
+            try:
+                assert check.query(HealthcareResource).filter_by(id=bed_one).one().status == "available"
+                assert check.query(HealthcareResource).filter_by(id=bed_two).one().status == "occupied"
+            finally:
+                check.close()
+
+            discharged = client.post(f"/api/v1/healthcare/admissions/{admission_id}/discharge", json={
+                "discharge_summary": "Stable for discharge", "destination": "home",
+            })
+            assert discharged.status_code == 200, discharged.text
+            assert discharged.json()["status"] == "discharged"
+            check = Session()
+            try:
+                assert check.query(HealthcareResource).filter_by(id=bed_two).one().status == "available"
+            finally:
+                check.close()
+            duplicate_discharge = client.post(f"/api/v1/healthcare/admissions/{admission_id}/discharge", json={
+                "discharge_summary": "Duplicate discharge",
+            })
+            assert duplicate_discharge.status_code == 409
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(current_user, None)
+        app.dependency_overrides.pop(active_membership, None)
+        Base.metadata.drop_all(engine)
+        engine.dispose()
