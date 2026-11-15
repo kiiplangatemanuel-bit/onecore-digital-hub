@@ -50,6 +50,8 @@ def test_pharmacy_and_laboratory_routes_are_registered():
         "/api/v1/pharmacy-lab/claims/{claim_id}/decision",
         "/api/v1/pharmacy-lab/claims/{claim_id}/settle",
         "/api/v1/pharmacy/reports/stock",
+        "/api/v1/pharmacy/reports/stock-reconciliation",
+        "/api/v1/lab/reports/billing-reconciliation",
         "/api/v1/lab/reports/operations",
         "/api/v1/pharmacy-lab/traceability",
     }
