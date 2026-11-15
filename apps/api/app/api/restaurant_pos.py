@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import AccountingJournal, Organization, POSAccountingLink, POSPayment, POSSale, POSSaleLine, Record, User
+from app.core.schemas import POSReturnIn
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -126,3 +127,32 @@ def link_restaurant_order_pos_checkout(order_id: int, payload: dict = Body(...),
     db.commit()
     return {"order_id": order.id, "pos_sale_id": sale.id,
             "pos_accounting_journal_id": link.journal_id, "status": "reconciled"}
+
+
+
+@router.post("/orders/{order_id}/returns", status_code=201)
+def create_restaurant_order_return(
+    order_id: int, payload: POSReturnIn,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    """Route restaurant returns through the shared POS stock, refund and GL controls."""
+    require_permission(membership, "manage")
+    order = db.query(Record).filter_by(
+        id=order_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="restaurant.orders",
+    ).with_for_update().first()
+    if not order or (order.branch_id and not can_access_branch(membership, order.branch_id)):
+        raise HTTPException(404, "Restaurant order not found")
+    _assert_industry_branch(membership, order.branch_id)
+    data = order.data or {}
+    if data.get("status") != "settled" or not data.get("pos_sale_id"):
+        raise HTTPException(409, "Only a settled restaurant order with reconciled POS checkout can be returned")
+    sale, _ = _validated_paid_pos_sale(db, membership, order, int(data["pos_sale_id"]))
+    _validate_menu_sale_items(db, membership, order, sale)
+    from app.api.routes import create_pos_return
+    result = create_pos_return(
+        sale.id, payload, membership=membership, user=user, db=db,
+    )
+    return {**result, "restaurant_order_id": order.id,
+            "refund_execution": "provider_required_for_mpesa"}
