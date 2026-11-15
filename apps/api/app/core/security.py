@@ -121,7 +121,8 @@ def set_verified_organization_context(db: Session, organization_id: int) -> None
     # Never broaden branch scope when a handler changes tenant context. A
     # verified interactive membership or trusted worker must set it explicitly.
     branch_scope = db.info.setdefault("onecore_branch_scope", "")
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
         db.execute(
             text("SELECT set_config('app.organization_id', :organization_id, true)"),
             {"organization_id": str(value)},
@@ -149,7 +150,8 @@ def set_verified_branch_scope(db: Session, branch_scope: str) -> None:
     if not hasattr(db, "info"):
         db.info = {}
     db.info["onecore_branch_scope"] = normalized
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
         db.execute(
             text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
             {"branch_scope": normalized},
