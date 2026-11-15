@@ -34,7 +34,7 @@ export function SiteHeader() {
     if (token && account.isError) { api.logout(); setSessionToken(null); }
   }, [token, account.isError]);
 
-  const dashboardPath = account.data?.platform_role?.toLowerCase().replace(/[\s-]+/g, "_").includes("superadmin")
+  const dashboardPath = account.data?.platform_role?.toLowerCase().replace(/[\s-]+/g, "_").includes("super")
     || account.data?.platform_role?.toLowerCase().replace(/[\s-]+/g, "_").includes("platform_admin")
     ? "/superadmin"
     : "/app";
