@@ -6,7 +6,6 @@ specialist accounting, food-safety, lodging-tax or statutory integrations.
 """
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from hashlib import sha256
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -15,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import AuditEvent, Record, User, InventoryProduct, InventoryStockMovement
+from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
@@ -375,25 +375,63 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
                         raise HTTPException(409, "Recipe ingredient is missing or inactive")
                     required_by_product[product_id] = required_by_product.get(product_id, Decimal("0")) + (per_item * quantity)
             issue_lines = []
+            warehouses = db.query(InventoryWarehouse).filter_by(
+                organization_id=membership.organization_id, branch_id=source.branch_id, is_active=True,
+            ).order_by(InventoryWarehouse.id).all()
             for product_id, required in sorted(required_by_product.items()):
-                on_hand = Decimal(str(db.query(func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0)).filter(
-                    InventoryStockMovement.organization_id == membership.organization_id,
-                    InventoryStockMovement.product_id == product_id,
-                    InventoryStockMovement.branch_id == source.branch_id,
-                    InventoryStockMovement.warehouse_id.is_(None),
-                ).scalar() or 0))
-                if on_hand < required:
-                    raise HTTPException(409, f"Insufficient ingredient stock for product {product_id}: need {required}, available {on_hand}")
-                issue_lines.append((product_id, required))
-            for product_id, required in issue_lines:
-                key = f"restaurant-order:{source.id}:product:{product_id}"
+                remaining = required
+                allocations = []
+                if warehouses:
+                    for warehouse in warehouses:
+                        on_hand = Decimal(str(db.query(func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0)).filter(
+                            InventoryStockMovement.organization_id == membership.organization_id,
+                            InventoryStockMovement.product_id == product_id,
+                            InventoryStockMovement.branch_id == source.branch_id,
+                            InventoryStockMovement.warehouse_id == warehouse.id,
+                        ).scalar() or 0))
+                        reservations = db.query(InventoryReservation).filter_by(
+                            organization_id=membership.organization_id, warehouse_id=warehouse.id,
+                            product_id=product_id, status="active",
+                        ).all()
+                        reserved = Decimal("0")
+                        now_utc = datetime.now(timezone.utc)
+                        for reservation in reservations:
+                            expiry = reservation.expires_at
+                            if expiry.tzinfo is None:
+                                expiry = expiry.replace(tzinfo=timezone.utc)
+                            if expiry > now_utc:
+                                reserved += Decimal(str(reservation.quantity))
+                        available = max(Decimal("0"), on_hand - reserved)
+                        take = min(available, remaining)
+                        if take > 0:
+                            allocations.append((warehouse.id, take))
+                            remaining -= take
+                        if remaining <= 0:
+                            break
+                else:
+                    on_hand = Decimal(str(db.query(func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0)).filter(
+                        InventoryStockMovement.organization_id == membership.organization_id,
+                        InventoryStockMovement.product_id == product_id,
+                        InventoryStockMovement.branch_id == source.branch_id,
+                        InventoryStockMovement.warehouse_id.is_(None),
+                    ).scalar() or 0))
+                    take = min(max(Decimal("0"), on_hand), remaining)
+                    if take > 0:
+                        allocations.append((None, take))
+                        remaining -= take
+                if remaining > 0:
+                    raise HTTPException(409, f"Insufficient unreserved ingredient stock for product {product_id}: need {required}, short {remaining}")
+                issue_lines.extend((product_id, warehouse_id, quantity) for warehouse_id, quantity in allocations)
+            for product_id, warehouse_id, required in issue_lines:
+                warehouse_key = str(warehouse_id) if warehouse_id is not None else "unassigned"
+                key = f"restaurant-order:{source.id}:product:{product_id}:warehouse:{warehouse_key}"
                 if db.query(InventoryStockMovement.id).filter_by(
                     organization_id=membership.organization_id, idempotency_key=key,
                 ).first():
                     raise HTTPException(409, "Restaurant recipe stock was already issued for this order")
                 db.add(InventoryStockMovement(
                     organization_id=membership.organization_id, product_id=product_id,
-                    branch_id=source.branch_id, warehouse_id=None, quantity_delta=-required,
+                    branch_id=source.branch_id, warehouse_id=warehouse_id, quantity_delta=-required,
                     movement_type="issue", reference=f"restaurant-order:{source.id}",
                     idempotency_key=key, created_by=source.created_by,
                 ))
