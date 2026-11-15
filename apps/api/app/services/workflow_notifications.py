@@ -42,12 +42,19 @@ def _channel_ready(channel: str) -> bool:
             and settings.sms_provider.strip().lower() in {"twilio", "generic_rest"}
             and settings.sms_base_url.strip().startswith("https://")
             and settings.sms_api_key.strip() and settings.sms_sender_id.strip()
-            and (settings.sms_provider.strip().lower() != "twilio" or ":" in settings.sms_api_key)
+            and (
+                settings.sms_provider.strip().lower() != "twilio"
+                or (
+                    ":" in settings.sms_api_key
+                    and settings.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
+                    and f"/Accounts/{settings.sms_api_key.split(':', 1)[0]}/Messages.json" in settings.sms_base_url
+                )
+            )
             and callback_ready and encryption_ready
         )
     if channel == "whatsapp":
         return bool(
-            settings.integration_whatsapp_enabled and settings.whatsapp_base_url.strip().startswith("https://")
+            settings.integration_whatsapp_enabled and settings.whatsapp_base_url.strip().startswith("https://graph.facebook.com/")
             and settings.whatsapp_token.strip() and settings.whatsapp_phone_number_id.strip()
             and settings.whatsapp_webhook_verify_token.strip() and settings.whatsapp_app_secret.strip()
             and callback_ready and encryption_ready
