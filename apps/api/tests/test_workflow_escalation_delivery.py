@@ -98,3 +98,9 @@ def test_scheduler_orders_due_workflows_by_instant_and_caps_the_batch():
     future = SimpleNamespace(id=3, data={"status": "pending", "due_at": "2026-11-14T13:00:00+00:00"})
     selected = _due_workflows([later, future, earlier], now, 1)
     assert selected == [earlier]
+
+
+def test_scheduler_treats_legacy_naive_due_timestamp_as_utc():
+    now = datetime.fromisoformat("2026-11-14T12:00:00+00:00")
+    legacy = {"status": "pending", "due_at": "2026-11-14T11:59:00"}
+    assert _due(legacy, now)
