@@ -39,6 +39,7 @@ def _record(db, membership, record_id, kind):
     ).with_for_update().first()
     if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
         raise HTTPException(404, f"Service {kind.replace('_', ' ')} not found")
+    _assert_industry_branch(membership, row.branch_id)
     return row
 
 
@@ -159,6 +160,13 @@ def create_service_recurring_billing(
         raise HTTPException(422, "Recurring billing tax account must be a liability")
     if len(account_ids) != (3 if tax_account_id else 2):
         raise HTTPException(422, "Recurring billing ledger accounts must be distinct")
+    existing_schedules = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="industry_operations",
+        record_type="services.recurring_billing", branch_id=contract.branch_id,
+    ).with_for_update().all()
+    if any(str((row.data or {}).get("contract_id")) == str(contract.id)
+           and (row.data or {}).get("status") != "cancelled" for row in existing_schedules):
+        raise HTTPException(409, "An active recurring billing schedule already exists for this contract")
     billing = Record(
         organization_id=membership.organization_id, module_key="industry_operations",
         record_type="services.recurring_billing",
