@@ -69,10 +69,11 @@ def _key_out(key: DeveloperApiKey, usage_count: int = 0) -> dict:
 def create_developer_api_key(
     payload: DeveloperApiKeyCreate,
     user: User = Depends(current_user),
-    membership=Depends(active_membership),
     db: Session = Depends(get_db),
+    membership=Depends(active_membership),
 ):
-    if payload.organization_id != membership.organization_id:
+    active = membership if isinstance(membership, Membership) else _membership(db, user, payload.organization_id)
+    if payload.organization_id != active.organization_id:
         raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, payload.organization_id)
     if payload.environment == "production" and membership.role != "org_admin":
@@ -110,10 +111,10 @@ def create_developer_api_key(
 def list_developer_api_keys(
     organization_id: int = Query(gt=0),
     user: User = Depends(current_user),
-    active=Depends(active_membership),
     db: Session = Depends(get_db),
+    active=Depends(active_membership),
 ):
-    if organization_id != active.organization_id:
+    if isinstance(active, Membership) and organization_id != active.organization_id:
         raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, organization_id)
     query = db.query(DeveloperApiKey).filter_by(organization_id=organization_id)
@@ -132,10 +133,14 @@ def list_developer_api_keys(
 def revoke_developer_api_key(
     key_id: int,
     user: User = Depends(current_user),
-    membership=Depends(active_membership),
     db: Session = Depends(get_db),
+    membership=Depends(active_membership),
 ):
-    key = db.query(DeveloperApiKey).filter_by(id=key_id, organization_id=membership.organization_id).with_for_update().first()
+    query = db.query(DeveloperApiKey).filter_by(id=key_id)
+    active_org_id = getattr(membership, "organization_id", None)
+    if active_org_id is not None:
+        query = query.filter_by(organization_id=active_org_id)
+    key = query.with_for_update().first()
     if not key or not _can_manage_key(db, key, user):
         raise HTTPException(404, "Developer API key not found")
     if key.revoked_at is None:
@@ -154,10 +159,14 @@ def get_developer_api_key_usage(
     key_id: int,
     limit: int = Query(default=50, ge=1, le=100),
     user: User = Depends(current_user),
-    membership=Depends(active_membership),
     db: Session = Depends(get_db),
+    membership=Depends(active_membership),
 ):
-    key = db.query(DeveloperApiKey).filter_by(id=key_id, organization_id=membership.organization_id).first()
+    query = db.query(DeveloperApiKey).filter_by(id=key_id)
+    active_org_id = getattr(membership, "organization_id", None)
+    if active_org_id is not None:
+        query = query.filter_by(organization_id=active_org_id)
+    key = query.first()
     if not key or not _can_manage_key(db, key, user):
         raise HTTPException(404, "Developer API key not found")
     rows = db.query(DeveloperApiKeyUsage).filter_by(api_key_id=key.id).order_by(
@@ -210,7 +219,7 @@ def current_developer_api_key(
     ).first()
     if not organization or not owner or not owner.is_active or not membership or membership.role not in {"org_admin", "developer"}:
         raise HTTPException(401, "Developer API key owner no longer has active organization access")
-    set_verified_branch_scope(db, membership.branch_scope or "")
+    set_verified_branch_scope(db, getattr(membership, "branch_scope", "") or "")
     if not _has_active_module_entitlement(db, key.organization_id, "developer"):
         raise HTTPException(403, "Developer module is not included in the organization's active subscription")
     if not has_effective_permission(db, membership, "developer", "read"):
