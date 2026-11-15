@@ -326,10 +326,13 @@ def list_department_members(department_id: int, membership=Depends(active_member
         Membership.is_active.is_(True), User.is_active.is_(True),
     ).order_by(User.full_name, User.email).all()
     result = []
+    manager_branches = branch_scope_ids(membership)
     for member, employee in rows:
-        if department.branch_id and member.branch_scope != "*":
-            allowed = {value.strip() for value in (member.branch_scope or "").split(",") if value.strip()}
-            if department.branch_id not in allowed:
+        employee_branches = {value.strip() for value in (member.branch_scope or "").split(",") if value.strip()}
+        if member.branch_scope != "*":
+            if department.branch_id and department.branch_id not in employee_branches:
+                continue
+            if department.branch_id is None and manager_branches is not None and not manager_branches.intersection(employee_branches):
                 continue
         result.append({"user_id": employee.id, "full_name": employee.full_name,
                        "email": employee.email, "role": member.role,
