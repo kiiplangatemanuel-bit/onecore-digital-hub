@@ -980,6 +980,7 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert "/api/v1/sacco/loan-applications/{application_id}/decision" in paths
     assert "/api/v1/sacco/loan-applications/{application_id}/disbursements" in paths
     assert "/api/v1/sacco/loan-disbursements/{disbursement_id}/verification" in paths
+    assert "/api/v1/sacco/loan-disbursements/{disbursement_id}/general-ledger-reconciliation" in paths
     assert "/api/v1/sacco/loan-applications/{application_id}/repayments" in paths
     assert "/api/v1/sacco/loan-applications/{application_id}/balance" in paths
     assert "/api/v1/sacco/loan-repayments/{repayment_id}/verification" in paths
