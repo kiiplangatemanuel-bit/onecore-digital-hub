@@ -164,6 +164,24 @@ def test_property_hotel_and_restaurant_linked_lifecycle_consistency():
         engine.dispose()
 
 
+
+def test_industry_linked_relationship_ids_cannot_be_reassigned_after_creation():
+    from app.api.industry_workflows import _assert_linked_relationship_immutable
+
+    for domain, kind, field in (
+        ("property", "leases", "unit_id"),
+        ("hotel", "reservations", "room_id"),
+        ("restaurant", "reservations", "table_id"),
+    ):
+        with pytest.raises(HTTPException) as denied:
+            _assert_linked_relationship_immutable(domain, kind, {field: 999})
+        assert denied.value.status_code == 422
+
+    # Ordinary mutable fields remain editable.
+    _assert_linked_relationship_immutable("hotel", "reservations", {"guest_note": "late arrival"})
+
+
+
 def test_branch_scoped_industry_records_cannot_be_created_or_mutated_unscoped():
     scoped = SimpleNamespace(branch_scope="branch-a")
     _assert_industry_branch(scoped, "branch-a", require_branch=True)
