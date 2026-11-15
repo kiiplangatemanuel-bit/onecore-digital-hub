@@ -585,6 +585,109 @@ def _stk_callback(db: Session, token: str, body: dict):
             intent.result_description = "M-Pesa receipt number has already been applied to another payment"
             db.commit()
             return True
+        if intent.sacco_loan_application_id is not None:
+            application = db.query(SaccoLoanApplication).filter_by(
+                id=intent.sacco_loan_application_id,
+                organization_id=intent.organization_id,
+            ).with_for_update().first()
+            if (not application or application.branch_id != intent.branch_id
+                    or application.status != "active" or not intent.requested_by):
+                intent.status = "exception"
+                intent.result_description = "Linked SACCO loan is missing, inactive, outside the intent branch, or has no initiating user"
+                db.commit()
+                return True
+            product = db.query(SaccoLoanProduct).filter_by(
+                id=application.product_id,
+                organization_id=intent.organization_id,
+            ).first()
+            disbursement = db.query(SaccoLoanDisbursement).filter_by(
+                organization_id=intent.organization_id,
+                application_id=application.id, status="verified",
+            ).first()
+            value_date = date.today()
+            if not product or product.currency != "KES" or not disbursement or value_date < disbursement.value_date:
+                intent.status = "exception"
+                intent.result_description = "SACCO loan currency or verified disbursement requirements are not satisfied"
+                db.commit()
+                return True
+            receipt_reference = receipt.strip().upper()
+            if len(receipt_reference) < 3:
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt reference is invalid for SACCO repayment evidence"
+                db.commit()
+                return True
+            duplicate_repayment = db.query(SaccoLoanRepayment).filter_by(
+                organization_id=intent.organization_id,
+                channel="mpesa", external_reference=receipt_reference,
+            ).first()
+            if duplicate_repayment:
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt is already linked to a SACCO repayment"
+                db.commit()
+                return True
+            pending_repayment = db.query(SaccoLoanRepayment).filter_by(
+                organization_id=intent.organization_id,
+                application_id=application.id, status="pending_verification",
+            ).first()
+            if pending_repayment:
+                intent.status = "exception"
+                intent.result_description = "Another SACCO repayment is awaiting independent verification"
+                db.commit()
+                return True
+            due_rows = db.query(SaccoLoanInstallment).filter(
+                SaccoLoanInstallment.organization_id == intent.organization_id,
+                SaccoLoanInstallment.application_id == application.id,
+                SaccoLoanInstallment.due_date <= value_date,
+                SaccoLoanInstallment.status.in_(("projected", "due", "overdue", "partially_paid")),
+            ).order_by(
+                SaccoLoanInstallment.due_date,
+                SaccoLoanInstallment.installment_number,
+            ).with_for_update().all()
+            due_outstanding = sum(
+                (row.total_due - row.principal_paid - row.interest_paid for row in due_rows),
+                Decimal("0.00"),
+            )
+            if paid <= 0 or paid > due_outstanding:
+                intent.status = "exception"
+                intent.result_description = "Confirmed M-Pesa amount exceeds the SACCO loan installments currently due"
+                db.commit()
+                return True
+            fingerprint_source = (
+                f"{application.id}|{paid:.2f}|KES|mpesa|{receipt_reference}|"
+                f"{value_date.isoformat()}|daraja:{intent.id}"
+            )
+            repayment = SaccoLoanRepayment(
+                organization_id=intent.organization_id,
+                application_id=application.id,
+                amount=paid, currency="KES", channel="mpesa",
+                external_reference=receipt_reference, value_date=value_date,
+                status="pending_verification",
+                request_note=f"Provider-confirmed Safaricom Daraja STK receipt; intent {intent.id}",
+                requested_by=intent.requested_by,
+                idempotency_key=f"mpesa-intent-{intent.id}",
+                request_fingerprint=hashlib.sha256(fingerprint_source.encode()).hexdigest(),
+            )
+            db.add(repayment)
+            try:
+                db.flush()
+            except IntegrityError:
+                db.rollback()
+                intent = db.query(MpesaPaymentIntent).filter_by(
+                    callback_token_hash=digest
+                ).with_for_update().first()
+                if intent and intent.status not in {"success", "failed", "exception"}:
+                    intent.status = "exception"
+                    intent.result_description = "SACCO repayment conflicts with an existing receipt or pending repayment"
+                    db.commit()
+                return True
+            intent.mpesa_receipt_number = receipt_reference[:40]
+            intent.status = "success"
+            intent.completed_at = datetime.now(timezone.utc)
+            _audit(db, intent.organization_id, intent.requested_by,
+                   "mpesa.sacco_loan.stk.succeeded", "sacco_loan_repayment", repayment.id,
+                   f"application:{application.id};receipt:{receipt_reference};amount:{paid};status:pending_verification")
+            db.commit()
+            return True
         if intent.healthcare_invoice_id is not None:
             from types import SimpleNamespace
             from app.api.healthcare_hospital import _payload, encrypt
@@ -686,7 +789,11 @@ def _stk_callback(db: Session, token: str, body: dict):
                "pos_payment", payment.id, f"receipt:{receipt};journal_link:{link.status}")
     else:
         intent.status = "failed"
-        if intent.healthcare_invoice_id is not None:
+        if intent.sacco_loan_application_id is not None:
+            _audit(db, intent.organization_id, None, "mpesa.sacco_loan.stk.failed",
+                   "sacco_loan_application", intent.sacco_loan_application_id,
+                   f"result_code:{intent.result_code};{intent.result_description}")
+        elif intent.healthcare_invoice_id is not None:
             _audit(db, intent.organization_id, None, "mpesa.healthcare.stk.failed",
                    "healthcare_invoice", intent.healthcare_invoice_id,
                    f"result_code:{intent.result_code};{intent.result_description}")
