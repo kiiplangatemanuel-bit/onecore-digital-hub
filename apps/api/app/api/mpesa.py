@@ -407,9 +407,9 @@ def _stk_callback(db: Session, token: str, body: dict):
             db.commit()
             return True
         receipt = str(metadata.get("MpesaReceiptNumber") or "")
-        if not receipt:
+        if not receipt or len(receipt) > 40:
             intent.status = "exception"
-            intent.result_description = "Successful callback did not include an M-Pesa receipt number"
+            intent.result_description = "Successful callback did not include a valid M-Pesa receipt number"
             db.commit()
             return True
         duplicate_receipt = db.query(MpesaPaymentIntent).filter(
