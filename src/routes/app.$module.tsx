@@ -428,7 +428,7 @@ function ModulePage() {
   const config = modules[module];
   const token = getAccessToken();
   const org = getActiveOrganizationId() ?? "";
-  const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[] }>("/workspace/access"), enabled: !!token && !!org, retry: false });
+  const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[]; role?: string }>("/workspace/access"), enabled: !!token && !!org, retry: false });
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
