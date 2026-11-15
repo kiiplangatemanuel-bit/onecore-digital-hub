@@ -93,7 +93,10 @@ export function SiteHeader() {
           </nav>
           <div className="ml-auto hidden items-center gap-1 sm:flex"><Button variant="ghost" size="icon" asChild><Link to="/search" aria-label="Search the site"><Search/></Link></Button><ThemeToggle/><Button variant="ghost" asChild><Link to="/login">Login</Link></Button><Button variant="hero" asChild><Link to="/register">Get Started</Link></Button></div>
         </>}
-        {!!token && <div className="ml-auto hidden items-center gap-2 sm:flex">
+        {!!token && !me.isPending && me.isSuccess && <nav aria-label="Authenticated navigation" className="ml-auto hidden max-w-[65vw] items-center gap-1 overflow-x-auto xl:flex">
+          {authenticatedLinks.map(item => <a key={item.href} href={item.href} className={linkBase + " whitespace-nowrap"}>{item.label}</a>)}
+        </nav>}
+        {!!token && <div className="hidden items-center gap-2 sm:flex">
           {me.isPending ? <span className="text-xs text-muted-foreground">Checking access…</span> : <span className="max-w-48 truncate text-xs text-muted-foreground">{me.data?.full_name || me.data?.email || "Authenticated account"}</span>}
           <ThemeToggle/>
         </div>}
