@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from app.api.mpesa import normalize_phone, stk_password
 from app.core.database import Base
-from app.core.models import (AuditEvent, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
+from app.core.models import (AuditEvent, HealthcareResource, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
 from app.core.schemas import POSPaymentIn, POSRefundIn
 from app.main import app
 
@@ -37,6 +37,7 @@ def test_mpesa_intent_models_and_api_routes_are_registered():
     assert MpesaPaymentIntent.__tablename__ == "mpesa_payment_intents"
     assert MpesaRefundIntent.__tablename__ == "mpesa_refund_intents"
     paths = set(app.openapi()["paths"])
+    assert "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/payments/{payment_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/callbacks/stk/{token}" in paths
     assert "/api/v1/integrations/mpesa/pos/returns/{return_id}/refunds/{refund_id}/b2c" in paths
@@ -81,7 +82,7 @@ def _mpesa_test_session():
     engine = create_engine("sqlite://")
     tables = [
         AuditEvent.__table__, POSSale.__table__, POSPayment.__table__,
-        MpesaPaymentIntent.__table__, POSReturn.__table__, POSRefund.__table__,
+        MpesaPaymentIntent.__table__, HealthcareResource.__table__, POSReturn.__table__, POSRefund.__table__,
         MpesaRefundIntent.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
@@ -446,4 +447,92 @@ def test_b2c_callback_can_complete_before_initiation_response_is_saved(monkeypat
     assert refund.status == "recorded"
     assert intent.status == "success"
     assert intent.conversation_id == "AG_EARLY"
+    db.close()
+
+
+def test_healthcare_invoice_stk_callback_posts_partial_payment_once(monkeypatch):
+    import app.api.healthcare_hospital as hospital
+    import app.services.healthcare_accounting as healthcare_accounting
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    invoice = HealthcareResource(
+        id=200, organization_id=1, branch_id="branch-1", patient_id=44,
+        resource_type="invoice", amount=Decimal("1000.00"), currency="KES",
+        encrypted_payload="encrypted", created_by=10, updated_by=10,
+    )
+    token = "hospital-invoice-callback"
+    intent = MpesaPaymentIntent(
+        id=201, organization_id=1, branch_id="branch-1", payment_id=None,
+        healthcare_invoice_id=200, phone_number="254712345678",
+        amount=Decimal("400.00"), checkout_request_id="ws_HOSP_200",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(), status="pending",
+    )
+    db.add_all([invoice, intent])
+    db.commit()
+    monkeypatch.setattr(hospital, "_payload", lambda row: {"paid_amount": "0.00", "balance": "1000.00"})
+    monkeypatch.setattr(hospital, "encrypt", lambda value: "updated-encrypted")
+    posted = []
+    monkeypatch.setattr(healthcare_accounting, "post_healthcare_general_ledger",
+                        lambda *args, **kwargs: posted.append(kwargs.get("amount")))
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_HOSP_200", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 400},
+            {"Name": "MpesaReceiptNumber", "Value": "HOSP400ABC"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(invoice)
+    db.refresh(intent)
+    payments = db.query(HealthcareResource).filter_by(
+        organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
+    ).all()
+    assert intent.status == "success"
+    assert invoice.status == "partially_paid"
+    assert invoice.encrypted_payload == "updated-encrypted"
+    assert len(payments) == 1 and payments[0].amount == Decimal("400.00")
+    assert posted == [Decimal("400.00")]
+    assert _stk_callback(db, token, body) is True
+    assert db.query(HealthcareResource).filter_by(
+        organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
+    ).count() == 1
+    assert posted == [Decimal("400.00")]
+    db.close()
+
+
+@pytest.mark.parametrize("amount,phone", [(100, 254712345679), (500, 254712345678)])
+def test_healthcare_invoice_stk_callback_rejects_mismatched_amount_or_payer(monkeypatch, amount, phone):
+    import app.api.healthcare_hospital as hospital
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    invoice = HealthcareResource(
+        id=210, organization_id=1, branch_id="branch-1", patient_id=45,
+        resource_type="invoice", amount=Decimal("500.00"), currency="KES",
+        encrypted_payload="encrypted", created_by=10, updated_by=10,
+    )
+    token = "hospital-invoice-invalid-callback"
+    intent = MpesaPaymentIntent(
+        id=211, organization_id=1, branch_id="branch-1", payment_id=None,
+        healthcare_invoice_id=210, phone_number="254712345678",
+        amount=Decimal("400.00"), checkout_request_id="ws_HOSP_210",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(), status="pending",
+    )
+    db.add_all([invoice, intent])
+    db.commit()
+    monkeypatch.setattr(hospital, "_payload", lambda row: {"paid_amount": "0.00", "balance": "500.00"})
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_HOSP_210", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": amount},
+            {"Name": "MpesaReceiptNumber", "Value": "HOSP-INVALID"},
+            {"Name": "PhoneNumber", "Value": phone},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert db.query(HealthcareResource).filter_by(
+        organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
+    ).count() == 0
     db.close()
