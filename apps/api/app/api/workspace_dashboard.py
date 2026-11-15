@@ -20,7 +20,14 @@ router = APIRouter(prefix="/api/v1/workspace", tags=["workspace dashboard"])
 
 
 def _branch_filter(query, model, branch_ids):
-    if branch_ids is None:
+    """Apply branch scope only to branch-owned models.
+
+    Some catalog entities (for example inventory product definitions) are
+    organization-wide and intentionally have no branch_id column. PostgreSQL
+    tenant RLS still applies; branch stock and transactions are scoped in their
+    own branch-owned ledgers.
+    """
+    if not hasattr(model, "branch_id") or branch_ids is None:
         return query
     if not branch_ids:
         return query.filter(False)
