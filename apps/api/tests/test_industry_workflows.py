@@ -435,10 +435,11 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
     from decimal import Decimal
     from app.api.services_billing import (
         convert_service_quotation_to_contract, create_service_recurring_billing,
-        generate_service_recurring_invoice,
+        generate_service_recurring_invoice, reconcile_service_recurring_billing,
+        create_service_contract_amendment, decide_service_contract_amendment,
     )
     from app.core.models import (
-        AccountingAccount, AccountingInvoice, AccountingInvoiceLine,
+        AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
         AccountingJournal, AccountingJournalLine, CRMContact,
     )
 
@@ -449,7 +450,8 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
     try:
         org = Organization(name="Service Billing", slug="service-billing", currency="KES")
         user = User(email="service-billing@example.test", full_name="Service Manager", password_hash="x")
-        db.add_all([org, user])
+        approver = User(email="service-approver@example.test", full_name="Service Approver", password_hash="x")
+        db.add_all([org, user, approver])
         db.flush()
         contact = CRMContact(
             organization_id=org.id, full_name="Service Customer",
@@ -467,11 +469,15 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
             organization_id=org.id, code="2200", name="Output tax",
             account_type="liability", created_by=user.id,
         )
-        db.add_all([contact, receivable, revenue, tax])
+        cash = AccountingAccount(
+            organization_id=org.id, code="1000", name="Bank",
+            account_type="asset", created_by=user.id,
+        )
+        db.add_all([contact, receivable, revenue, tax, cash])
         db.flush()
         membership = SimpleNamespace(
             organization_id=org.id, branch_scope="*",
-            _effective_permissions={"create", "read", "update"},
+            _effective_permissions={"create", "read", "update", "manage"},
         )
         quotation = Record(
             organization_id=org.id, module_key="industry_operations",
@@ -536,6 +542,98 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         )
         assert replay["status"] == "not_due"
         assert db.query(AccountingInvoice).filter_by(organization_id=org.id).count() == 1
+
+        from app.api.routes import _accounting_make_journal
+        payment_journal = _accounting_make_journal(
+            db, membership, user, date(2026, 11, 15), "SRV-PAY-001", "Service invoice payment",
+            [
+                {"account_id": cash.id, "description": "Customer receipt", "debit": Decimal("500.00"), "credit": Decimal("0")},
+                {"account_id": receivable.id, "description": "Reduce service receivable", "debit": Decimal("0"), "credit": Decimal("500.00")},
+            ], None,
+        )
+        db.add(AccountingInvoicePayment(
+            organization_id=org.id, invoice_id=invoice.id, payment_account_id=cash.id,
+            journal_id=payment_journal.id, amount=Decimal("500.00"),
+            payment_date=datetime(2026, 11, 15, tzinfo=timezone.utc),
+            reference="SRV-PAY-001", idempotency_key="srv-payment-001", created_by=user.id,
+        ))
+        invoice.amount_paid = Decimal("500.00")
+        invoice.status = "partially_paid"
+        db.flush()
+        reconciliation = reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )
+        assert reconciliation["status"] == "reconciled"
+        assert reconciliation["outstanding"] == "660.00"
+
+        amendment = create_service_contract_amendment(
+            contract.id,
+            {"amount": "1500.00", "end_date": "2027-12-31", "reason": "Annual contract rate revision"},
+            membership=membership, user=user, db=db,
+        )
+        with pytest.raises(HTTPException) as self_approval:
+            decide_service_contract_amendment(
+                amendment["amendment_id"], {"decision": "approved"},
+                membership=membership, user=user, db=db,
+            )
+        assert self_approval.value.status_code == 403
+        decision = decide_service_contract_amendment(
+            amendment["amendment_id"], {"decision": "approved", "note": "Reviewed and accepted"},
+            membership=membership, user=approver, db=db,
+        )
+        assert decision["status"] == "approved"
+        assert contract.data["amount"] == "1500.00"
+        assert billing.data["amount"] == "1500.00"
+        assert contract.data["amendment_history"][-1]["amendment_id"] == amendment["amendment_id"]
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_service_recurring_invoice_retry_uses_backoff_and_stops_after_five_failures(monkeypatch):
+    from datetime import datetime, timezone
+    import app.api.services_billing as service_billing
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Retry", slug="service-retry", currency="KES")
+        user = User(email="service-retry@example.test", full_name="Billing Manager", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        billing = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.recurring_billing",
+            data={"status": "active", "retry_attempts": 0, "retry_exhausted": False},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(billing)
+        db.flush()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"manage", "create", "read"},
+        )
+
+        def fail_generation(*args, **kwargs):
+            raise HTTPException(503, "Simulated accounting dependency failure")
+
+        monkeypatch.setattr(service_billing, "generate_service_recurring_invoice", fail_generation)
+        first = service_billing.retry_service_recurring_invoice(
+            billing.id, membership=membership, user=user, db=db,
+        )
+        assert first["status"] == "retry_scheduled"
+        assert first["attempts"] == 1
+        billing.data = {**billing.data, "next_retry_at": None, "retry_attempts": 4}
+        db.flush()
+        fifth = service_billing.retry_service_recurring_invoice(
+            billing.id, membership=membership, user=user, db=db,
+        )
+        assert fifth["status"] == "retry_exhausted"
+        assert fifth["attempts"] == 5
+        assert billing.data["retry_exhausted"] is True
     finally:
         db.close()
         Base.metadata.drop_all(engine)
