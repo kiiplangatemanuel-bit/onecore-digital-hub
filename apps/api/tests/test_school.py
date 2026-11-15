@@ -141,6 +141,15 @@ def test_school_fee_payment_idempotency_binds_all_receipt_fields():
         assert _fee_payment_fingerprint(base) != _fee_payment_fingerprint(changed)
 
 
+def test_school_fee_payment_lock_key_is_stable_and_tenant_scoped():
+    from app.api.school_advanced import _fee_payment_lock_key
+
+    first = _fee_payment_lock_key(1, "receipt-key-123")
+    assert first == _fee_payment_lock_key(1, "receipt-key-123")
+    assert first != _fee_payment_lock_key(2, "receipt-key-123")
+    assert first != _fee_payment_lock_key(1, "receipt-key-124")
+
+
 def test_advanced_school_routes_are_registered():
     paths=app.openapi()["paths"]
     expected={
