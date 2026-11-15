@@ -193,6 +193,7 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("restaurant", "reservations"): {"table_id"},
     ("restaurant", "menu"): {"recipe_id"},
     ("restaurant", "kitchen_tickets"): {"order_id"},
+    ("restaurant", "orders"): {"pos_sale_id", "pos_accounting_journal_id"},
 }
 
 
