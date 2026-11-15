@@ -24,7 +24,7 @@ export const Route = createFileRoute("/superadmin")({
 export function Superadmin() {
   const token = getAccessToken();
   const qc = useQueryClient();
-  const [tab,setTab]=useState<Tab>("overview");
+  const [tab,setTab]=useState<Tab>(()=>{const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
   const [reason,setReason]=useState("Administrative action approved");
   const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
