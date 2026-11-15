@@ -133,6 +133,19 @@ def _validate_members(db: Session, organization_id: int, user_ids: list[int]):
         raise HTTPException(422, "Every department manager and assignee must be an active organization member")
 
 
+def _validate_department_managers(db: Session, organization_id: int, user_ids: list[int]):
+    _validate_members(db, organization_id, user_ids)
+    if not user_ids:
+        return
+    rows = db.query(Membership.user_id, Membership.role).filter(
+        Membership.organization_id == organization_id,
+        Membership.is_active.is_(True), Membership.user_id.in_(user_ids),
+    ).all()
+    invalid = [user_id for user_id, role in rows if (role or "").lower() not in MANAGER_ROLES | OVERSIGHT_ROLES]
+    if invalid:
+        raise HTTPException(422, "Department managers must hold an organization manager or HR management role")
+
+
 def _view(row: Record) -> dict[str, Any]:
     return {**(row.data or {}), "id": row.id, "branch_id": row.branch_id,
             "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat()}
@@ -154,7 +167,7 @@ def create_department(payload: DepartmentIn, membership=Depends(active_membershi
     if (membership.role or "").lower() not in ADMIN_ROLES:
         raise HTTPException(403, "Organization HR administrator access required to create departments")
     branch_id = _validate_branch(db, membership, payload.branch_id)
-    _validate_members(db, membership.organization_id, payload.manager_user_ids)
+    _validate_department_managers(db, membership.organization_id, payload.manager_user_ids)
     rows = _record_query(db, membership, DEPARTMENT).all()
     if any((row.data or {}).get("code", "").lower() == payload.code.lower() for row in rows):
         raise HTTPException(409, "Department code already exists in this organization")
@@ -182,7 +195,7 @@ def update_department(department_id: int, payload: DepartmentUpdate,
     if "manager_user_ids" in changes and changes["manager_user_ids"] is not None:
         if (membership.role or "").lower() not in ADMIN_ROLES:
             raise HTTPException(403, "Only HR administrators can change department managers")
-        _validate_members(db, membership.organization_id, changes["manager_user_ids"])
+        _validate_department_managers(db, membership.organization_id, changes["manager_user_ids"])
         data["manager_user_ids"] = sorted(set(changes["manager_user_ids"]))
     for key in ("name", "description", "is_active"):
         if key in changes and changes[key] is not None:
