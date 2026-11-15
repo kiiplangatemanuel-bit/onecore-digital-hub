@@ -122,6 +122,7 @@ def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
         "/api/v1/integrations/mpesa/callbacks/",
         "/api/v1/procurement/supplier-settlements/callbacks/",
         "/api/v1/crm/unsubscribe/",
+        "/api/v1/files/shared/",
     )
     api_key_only = {"/api/v1/developer/v1/organization"}
     business_prefixes = (
