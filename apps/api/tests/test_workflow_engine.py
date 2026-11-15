@@ -244,3 +244,68 @@ def test_workflow_management_actions_require_manage_permission():
 
     assert request_module_action("/api/v1/workflows/definitions/42", "PUT") == ("workflows", "manage")
     assert request_module_action("/api/v1/workflows/instances/42/migrate", "POST") == ("workflows", "manage")
+
+
+def test_parallel_role_assignees_are_frozen_to_active_branch_memberships():
+    from app.api.workflow_engine import _resolve_step_assignees
+    from app.core.models import Membership
+
+    rows = [
+        SimpleNamespace(user_id=1, role="manager", branch_scope="branch-a"),
+        SimpleNamespace(user_id=2, role="manager", branch_scope="branch-b"),
+        SimpleNamespace(user_id=3, role="manager", branch_scope="*"),
+    ]
+
+    class Query:
+        def __init__(self, values, filters=()):
+            self.values = values
+            self.filters = filters
+        def filter(self, *filters):
+            return Query(self.values, self.filters + filters)
+        def all(self):
+            values = self.values
+            for condition in self.filters:
+                left = getattr(condition, "left", None)
+                key = getattr(left, "key", None)
+                right = getattr(condition, "right", None)
+                expected = getattr(right, "value", None)
+                if key == "user_id" and isinstance(expected, (list, tuple, set)):
+                    values = [row for row in values if row.user_id in expected]
+                elif key == "role" and isinstance(expected, str):
+                    values = [row for row in values if row.role == expected]
+            return values
+
+    class DB:
+        def query(self, model):
+            assert model is Membership
+            return Query(rows)
+
+    step = {
+        "name": "Branch review", "assignee_user_ids": [1],
+        "assignee_role": "manager", "approval_mode": "quorum", "quorum": 2,
+    }
+    resolved = _resolve_step_assignees(DB(), 7, "branch-a", step)
+    assert resolved["eligible_user_ids"] == [1, 3]
+
+
+def test_parallel_quorum_rejects_when_branch_has_too_few_eligible_approvers():
+    from app.api.workflow_engine import _resolve_step_assignees
+    from app.core.models import Membership
+
+    class Query:
+        def filter(self, *_filters):
+            return self
+        def all(self):
+            return [SimpleNamespace(user_id=1, role="manager", branch_scope="branch-a")]
+
+    class DB:
+        def query(self, model):
+            assert model is Membership
+            return Query()
+
+    with pytest.raises(HTTPException, match="quorum exceeds"):
+        _resolve_step_assignees(
+            DB(), 7, "branch-a",
+            {"name": "Board", "assignee_user_ids": [], "assignee_role": "manager",
+             "approval_mode": "quorum", "quorum": 2},
+        )
