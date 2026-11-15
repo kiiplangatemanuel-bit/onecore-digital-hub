@@ -148,7 +148,7 @@ services:
       - key: EMAIL_USE_STARTTLS
         value: "true"
       - key: PUBLIC_SITE_URL
-        value: https://onecore-digital-hub.vercel.app
+        sync: false
       - key: INTEGRATION_SMS_ENABLED
         value: "false"
       - key: SMS_PROVIDER
