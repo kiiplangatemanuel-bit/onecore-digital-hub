@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import User, Membership, Organization, Branch
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
-from app.core.security import current_user, set_verified_organization_context
+from app.core.security import current_user, set_verified_organization_context, set_verified_branch_scope
 from app.core.host_routing import organization_for_host
 from app.core.authorization import (
     ROLE_MODULES, branch_scope_ids, can_access_branch, module_for_request_path,
@@ -110,5 +110,11 @@ def active_membership(
     else:
         request.state.active_branch_id = None
         membership._active_branch_id = None
+
+    # Enforce membership scope at the PostgreSQL row-security boundary. A
+    # selected branch narrows the scope to that branch; no selection preserves
+    # only the membership's explicitly assigned branch list.
+    verified_scope = str(x_branch_id) if x_branch_id else (membership.branch_scope or "")
+    set_verified_branch_scope(db, verified_scope)
 
     return membership
