@@ -236,3 +236,212 @@ def test_escalation_worker_requires_restricted_database_role():
     for db in (DB("postgres"), DB("onecore_api", superuser=True), DB("onecore_api", bypasses_rls=True)):
         with pytest.raises(RuntimeError, match="onecore_api NOBYPASSRLS"):
             _verify_escalation_runtime_role(db)
+
+
+def test_workflow_definition_supports_parallel_any_all_and_quorum_steps():
+    definition = validate_definition({
+        "name": "Parallel approval",
+        "steps": [
+            {"key": "finance", "name": "Finance", "assignee_user_ids": [1, 2], "approval_mode": "all"},
+            {"key": "risk", "name": "Risk", "assignee_user_ids": [3, 4, 5], "approval_mode": "any"},
+            {"key": "board", "name": "Board", "assignee_user_ids": [6, 7, 8], "approval_mode": "quorum", "quorum": 2},
+        ],
+    })
+    assert [step["key"] for step in definition["steps"]] == ["finance", "risk", "board"]
+    assert [step["approval_mode"] for step in definition["steps"]] == ["all", "any", "quorum"]
+    assert definition["steps"][2]["quorum"] == 2
+
+
+@pytest.mark.parametrize("steps", [
+    [{"key": "same", "name": "A", "assignee_role": "manager"},
+     {"key": "same", "name": "B", "assignee_role": "manager"}],
+    [{"name": "Bad mode", "assignee_role": "manager", "approval_mode": "majority"}],
+    [{"name": "Bad quorum", "assignee_user_ids": [1, 2], "approval_mode": "quorum", "quorum": 3}],
+    [{"name": "Zero quorum", "assignee_role": "manager", "approval_mode": "quorum", "quorum": 0}],
+])
+
+
+def test_workflow_definition_rejects_ambiguous_parallel_approval_rules(steps):
+    with pytest.raises(HTTPException) as error:
+        validate_definition({"name": "Invalid approvals", "steps": steps})
+    assert error.value.status_code == 422
+
+
+
+
+def test_all_approval_mode_waits_for_every_assignee_and_rejects_a_no_vote():
+    from app.api.workflow_engine import _record_parallel_decision
+
+    step = {"approval_mode": "all", "eligible_user_ids": [1, 2], "decisions": {}}
+    assert _record_parallel_decision(step, 1, "approve") == "pending"
+    assert _record_parallel_decision(step, 2, "approve") == "approved"
+
+    rejected = {"approval_mode": "all", "eligible_user_ids": [1, 2], "decisions": {}}
+    assert _record_parallel_decision(rejected, 1, "reject") == "rejected"
+
+
+
+
+def test_any_approval_mode_advances_on_first_approval_but_waits_after_one_rejection():
+    from app.api.workflow_engine import _record_parallel_decision
+
+    step = {"approval_mode": "any", "eligible_user_ids": [1, 2], "decisions": {}}
+    assert _record_parallel_decision(step, 1, "reject") == "pending"
+    assert _record_parallel_decision(step, 2, "approve") == "approved"
+
+    all_reject = {"approval_mode": "any", "eligible_user_ids": [1, 2], "decisions": {}}
+    assert _record_parallel_decision(all_reject, 1, "reject") == "pending"
+    assert _record_parallel_decision(all_reject, 2, "reject") == "rejected"
+
+
+
+
+def test_quorum_approval_advances_at_threshold_and_rejects_when_threshold_impossible():
+    from app.api.workflow_engine import _record_parallel_decision
+
+    step = {"approval_mode": "quorum", "quorum": 2, "eligible_user_ids": [1, 2, 3], "decisions": {}}
+    assert _record_parallel_decision(step, 1, "approve") == "pending"
+    assert _record_parallel_decision(step, 2, "approve") == "approved"
+
+    impossible = {"approval_mode": "quorum", "quorum": 2, "eligible_user_ids": [1, 2, 3], "decisions": {}}
+    assert _record_parallel_decision(impossible, 1, "reject") == "pending"
+    assert _record_parallel_decision(impossible, 2, "reject") == "rejected"
+
+
+
+
+def test_parallel_decisions_reject_duplicate_and_ineligible_approvers():
+    from app.api.workflow_engine import _record_parallel_decision
+
+    step = {"approval_mode": "all", "eligible_user_ids": [1, 2], "decisions": {}}
+    _record_parallel_decision(step, 1, "approve")
+    with pytest.raises(HTTPException) as duplicate:
+        _record_parallel_decision(step, 1, "approve")
+    assert duplicate.value.status_code == 409
+    with pytest.raises(HTTPException) as outsider:
+        _record_parallel_decision(step, 3, "approve")
+    assert outsider.value.status_code == 403
+
+
+
+
+def test_workflow_version_update_and_migration_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workflows/definitions/{definition_id}" in paths
+    assert "put" in paths["/api/v1/workflows/definitions/{definition_id}"]
+    assert "/api/v1/workflows/instances/{instance_id}/migrate" in paths
+    assert "post" in paths["/api/v1/workflows/instances/{instance_id}/migrate"]
+
+
+
+
+def test_escalation_worker_rejects_privileged_or_wrong_database_roles():
+    from app.workers.workflow_escalation_delivery import _verify_escalation_runtime_role
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+
+    class DB:
+        def __init__(self, role, superuser=False, bypasses_rls=False):
+            self.calls = 0
+            self.role = role
+            self.flags = {"is_superuser": superuser, "bypasses_rls": bypasses_rls}
+        def execute(self, _statement):
+            self.calls += 1
+            return Result(self.role if self.calls == 1 else self.flags)
+
+    _verify_escalation_runtime_role(DB("onecore_api"))
+    for db in (DB("postgres"), DB("onecore_api", superuser=True), DB("onecore_api", bypasses_rls=True)):
+        with pytest.raises(RuntimeError, match="onecore_api NOBYPASSRLS"):
+            _verify_escalation_runtime_role(db)
+
+
+
+
+def test_workflow_management_actions_require_manage_permission():
+    from app.core.authorization import request_module_action
+
+    assert request_module_action("/api/v1/workflows/definitions/42", "PUT") == ("workflows", "manage")
+    assert request_module_action("/api/v1/workflows/instances/42/migrate", "POST") == ("workflows", "manage")
+
+
+
+
+def test_parallel_role_assignees_are_frozen_to_active_branch_memberships():
+    from app.api.workflow_engine import _resolve_step_assignees
+    from app.core.models import Membership
+
+    rows = [
+        SimpleNamespace(user_id=1, role="manager", branch_scope="branch-a"),
+        SimpleNamespace(user_id=2, role="manager", branch_scope="branch-b"),
+        SimpleNamespace(user_id=3, role="manager", branch_scope="*"),
+    ]
+
+    class Query:
+        def __init__(self, values, filters=()):
+            self.values = values
+            self.filters = filters
+        def join(self, *_args):
+            return self
+        def filter(self, *filters):
+            return Query(self.values, self.filters + filters)
+        def all(self):
+            values = self.values
+            for condition in self.filters:
+                left = getattr(condition, "left", None)
+                key = getattr(left, "key", None)
+                right = getattr(condition, "right", None)
+                expected = getattr(right, "value", None)
+                if key == "user_id" and isinstance(expected, (list, tuple, set)):
+                    values = [row for row in values if row.user_id in expected]
+                elif key == "role" and isinstance(expected, str):
+                    values = [row for row in values if row.role == expected]
+            return values
+
+    class DB:
+        def query(self, model):
+            assert model is Membership
+            return Query(rows)
+
+    step = {
+        "name": "Branch review", "assignee_user_ids": [1],
+        "assignee_role": "manager", "approval_mode": "quorum", "quorum": 2,
+    }
+    resolved = _resolve_step_assignees(DB(), 7, "branch-a", step)
+    assert resolved["eligible_user_ids"] == [1, 3]
+
+
+
+
+def test_parallel_quorum_rejects_when_branch_has_too_few_eligible_approvers():
+    from app.api.workflow_engine import _resolve_step_assignees
+    from app.core.models import Membership
+
+    class Query:
+        def join(self, *_args):
+            return self
+        def filter(self, *_filters):
+            return self
+        def all(self):
+            return [SimpleNamespace(user_id=1, role="manager", branch_scope="branch-a")]
+
+    class DB:
+        def query(self, model):
+            assert model is Membership
+            return Query()
+
+    with pytest.raises(HTTPException, match="quorum exceeds"):
+        _resolve_step_assignees(
+            DB(), 7, "branch-a",
+            {"name": "Board", "assignee_user_ids": [], "assignee_role": "manager",
+             "approval_mode": "quorum", "quorum": 2},
+        )
