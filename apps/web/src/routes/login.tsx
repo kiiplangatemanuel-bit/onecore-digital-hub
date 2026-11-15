@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,12 +17,11 @@ export const Route = createFileRoute("/login")({
 
 function Login() {
   const configured = isApiConfigured();
-  const navigate = useNavigate();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [challengeNotice, setChallengeNotice] = useState("");
   const [challengeExpired, setChallengeExpired] = useState(false);
-  const login = useMutation({ mutationFn: api.login });
+  async function redirectToDashboard() {\n    try {\n      const user = await api.me();\n      const role = user.platform_role.toLowerCase().replace(/[\\s-]+/g, "_");\n      window.location.assign(role.includes("superadmin") || role.includes("platform_admin") ? "/superadmin" : "/app");\n    } catch {\n      window.location.assign("/app");\n    }\n  }\n  const login = useMutation({\n    mutationFn: api.login,\n    onSuccess: (result) => {\n      if (result.access_token && !result.mfa_required && !result.mfa_enrollment_required) void redirectToDashboard();\n    },\n  });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
