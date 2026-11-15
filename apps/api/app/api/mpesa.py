@@ -314,18 +314,30 @@ def initiate_hotel_folio_stk_push(folio_id: int, payload: HotelFolioSTKPushIn,
             "AccountReference": f"HF-{folio.id}"[:12], "TransactionDesc": f"Hotel folio {folio.id}"[:13],
         })
     except HTTPException as exc:
-        intent.status = "unknown" if exc.status_code == 503 else "failed"
-        intent.result_description = str(exc.detail)[:500]
+        if intent.status != "success":
+            intent.status = "unknown" if exc.status_code == 503 else "failed"
+            intent.result_description = str(exc.detail)[:500]
         db.commit()
         raise
     if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
+        if intent.status == "success" and intent.checkout_request_id:
+            return {"intent_id": intent.id, "status": "success", "checkout_request_id": intent.checkout_request_id, "message": "Guest payment was confirmed by the provider callback"}
         intent.status = "failed"
         intent.result_description = str(response.get("ResponseDescription") or response.get("errorMessage") or "Daraja rejected STK request")[:500]
         db.commit()
         raise HTTPException(502, intent.result_description)
-    intent.checkout_request_id = str(response["CheckoutRequestID"])[:100]
+    response_checkout_id = str(response["CheckoutRequestID"])
+    if intent.status == "success" and intent.checkout_request_id:
+        return {"intent_id": intent.id, "status": "success", "checkout_request_id": intent.checkout_request_id, "message": "Guest payment was confirmed by the provider callback"}
+    if intent.checkout_request_id and intent.checkout_request_id != response_checkout_id:
+        intent.status = "exception"
+        intent.result_description = "Daraja initiation response does not match the callback-bound checkout request"
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    intent.checkout_request_id = response_checkout_id[:100]
     intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
-    intent.status = "pending"
+    if intent.status == "initiating":
+        intent.status = "pending"
     _audit(db, membership.organization_id, user.id, "hotel.mpesa.stk.initiated",
            "hotel_folio", folio.id, f"intent:{intent.id};amount:{amount};phone:{phone[-4:]}")
     db.commit()
