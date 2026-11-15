@@ -190,10 +190,18 @@ class Settings(BaseSettings):
                         and self.sms_sender_id.strip() and self.workflow_notification_callback_base_url.startswith("https://")
                         and self.identity_email_encryption_key.strip()):
                     raise ValueError("Enabled SMS delivery requires HTTPS endpoint, API key, sender ID, callback URL and outbox encryption key")
-                if sms_provider == "twilio" and ":" not in self.sms_api_key:
-                    raise ValueError("Twilio SMS_API_KEY must contain ACCOUNT_SID:AUTH_TOKEN")
+                if sms_provider == "twilio":
+                    if ":" not in self.sms_api_key:
+                        raise ValueError("Twilio SMS_API_KEY must contain ACCOUNT_SID:AUTH_TOKEN")
+                    account_sid, auth_token = self.sms_api_key.split(":", 1)
+                    if (
+                        not auth_token.strip()
+                        or not self.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
+                        or f"/Accounts/{account_sid}/Messages.json" not in self.sms_base_url
+                    ):
+                        raise ValueError("Twilio SMS endpoint must be the HTTPS Messages endpoint for the configured account SID")
             if self.integration_whatsapp_enabled:
-                if not (self.whatsapp_base_url.startswith("https://") and self.whatsapp_token.strip()
+                if not (self.whatsapp_base_url.startswith("https://graph.facebook.com/") and self.whatsapp_token.strip()
                         and self.whatsapp_phone_number_id.strip()
                         and self.whatsapp_webhook_verify_token.strip()
                         and self.whatsapp_app_secret.strip()
