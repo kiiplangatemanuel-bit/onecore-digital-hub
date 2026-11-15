@@ -248,11 +248,11 @@ def reconcile_late_provider_callbacks(batch_id: int,
             organization_id=membership.organization_id, actor_user_id=user.id,
             action="mpesa.settlement.reconciled", resource_type="mpesa_settlement_batch",
             resource_id=str(batch.id),
-            detail=f"late_matches:{updated};matched:{batch.matched_lines};exceptions:{batch.exception_lines}",
+            detail=f"updated_lines:{updated};matched:{batch.matched_lines};exceptions:{batch.exception_lines}",
         ))
     db.commit()
     db.refresh(batch)
-    return {**_batch_summary(batch), "newly_matched_lines": updated}
+    return {**_batch_summary(batch), "updated_lines": updated}
 
 def _batch_summary(batch):
     return {
