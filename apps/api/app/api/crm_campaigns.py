@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import User, CRMCampaign, CRMCampaignRecipient, CRMContactConsent, CRMCampaignDelivery, CRMContact
-from app.core.security import current_user, set_crm_delivery_callback_context, set_crm_unsubscribe_token_context, set_verified_organization_context
+from app.core.security import current_user, set_crm_delivery_callback_context, set_crm_unsubscribe_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.services.crm_delivery import build_unsubscribe_url, send_campaign_message
@@ -155,6 +155,18 @@ def unsubscribe_confirmation(token:str,db:Session=Depends(get_db)):
     if not exists:
         raise HTTPException(404,"Unsubscribe link is invalid")
     set_verified_organization_context(db,exists.organization_id)
+    # The one-time unsubscribe token binds this lookup to a single recipient.
+    # Resolve its campaign, then narrow branch context to that campaign.
+    set_verified_branch_scope(db, "*")
+    recipient = db.query(CRMCampaignRecipient).filter_by(
+        id=exists.recipient_id, organization_id=exists.organization_id
+    ).first()
+    campaign = db.query(CRMCampaign).filter_by(
+        id=recipient.campaign_id, organization_id=exists.organization_id
+    ).first() if recipient else None
+    if not campaign:
+        raise HTTPException(404, "Subscription not found")
+    set_verified_branch_scope(db, campaign.branch_id or "")
     # GET is deliberately read-only: mail security scanners must not change consent.
     return HTMLResponse(
         "<!doctype html><html lang='en'><meta charset='utf-8'>"
@@ -174,8 +186,11 @@ def unsubscribe(token:str,db:Session=Depends(get_db)):
     d=db.query(CRMCampaignDelivery).filter_by(unsubscribe_token_hash=digest).first()
     if not d: raise HTTPException(404,"Unsubscribe link is invalid")
     set_verified_organization_context(db,d.organization_id)
+    set_verified_branch_scope(db, "*")
     r=db.query(CRMCampaignRecipient).filter_by(id=d.recipient_id,organization_id=d.organization_id).first()
     c=db.query(CRMCampaign).filter_by(id=r.campaign_id,organization_id=r.organization_id).first() if r else None
+    if c:
+        set_verified_branch_scope(db, c.branch_id or "")
     if not r or not c: raise HTTPException(404,"Subscription not found")
     latest=latest_consent(db,r,c)
     if latest and latest.decision=="granted":
