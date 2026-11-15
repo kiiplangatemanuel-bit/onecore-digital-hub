@@ -113,9 +113,44 @@ def upgrade():
         USING (true)
         WITH CHECK (true)
     """)
+    ci_runtime_role = bind.execute(
+        sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime'")
+    ).first()
+    if ci_runtime_role:
+        op.execute(f"""
+            CREATE POLICY workflow_delivery_ci_access ON public.{table}
+            FOR ALL TO onecore_ci_runtime
+            USING (
+                organization_id = NULLIF(current_setting('app.organization_id', true), '')::integer
+                AND EXISTS (
+                    SELECT 1 FROM public.memberships m
+                    WHERE m.organization_id = workflow_notification_deliveries.organization_id
+                      AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND m.is_active = true
+                )
+            )
+            WITH CHECK (
+                organization_id = NULLIF(current_setting('app.organization_id', true), '')::integer
+                AND EXISTS (
+                    SELECT 1 FROM public.memberships m
+                    WHERE m.organization_id = workflow_notification_deliveries.organization_id
+                      AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND m.is_active = true
+                )
+            )
+        """)
+        op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.{table} TO onecore_ci_runtime")
+        op.execute(
+            "GRANT USAGE, SELECT ON SEQUENCE public.workflow_notification_deliveries_id_seq "
+            "TO onecore_ci_runtime"
+        )
+    policy_roles = ["onecore_api", "onecore_identity_email_worker"]
+    if ci_runtime_role:
+        policy_roles.append("onecore_ci_runtime")
+    policy_role_sql = ", ".join(policy_roles)
     op.execute(f"""
         CREATE POLICY onecore_branch_scope_restrictive ON public.{table}
-        AS RESTRICTIVE FOR ALL TO onecore_api, onecore_identity_email_worker
+        AS RESTRICTIVE FOR ALL TO {policy_role_sql}
         USING (
             branch_id IS NULL
             OR NULLIF(current_setting('app.branch_scope', true), '') = '*'
@@ -164,6 +199,7 @@ def downgrade():
             "workflow_delivery_worker_access",
             "workflow_delivery_callback_update",
             "workflow_delivery_callback_read",
+            "workflow_delivery_ci_access",
             "workflow_delivery_api_insert",
         ):
             op.execute(
