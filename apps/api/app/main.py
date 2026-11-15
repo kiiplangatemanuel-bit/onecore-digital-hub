@@ -378,6 +378,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
               WHERE p.polrelid = c.oid
                 AND p.polname = 'onecore_branch_scope_restrictive'
                 AND NOT p.polpermissive
+                AND (SELECT oid FROM pg_roles WHERE rolname = 'onecore_api') = ANY(p.polroles)
           )
         ORDER BY c.relname
     """)).all()]
