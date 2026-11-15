@@ -124,3 +124,71 @@ def test_workflow_notification_fanout_respects_branch_scope():
 
     assert _eligible_memberships(DB(), 7, "branch-a") == [rows[0], rows[2]]
     assert _eligible_memberships(DB(), 7, None) == [rows[2]]
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ({"name": "Any", "assignee_user_ids": [10, 11], "approval_mode": "any"}, 1),
+        ({"name": "All", "assignee_user_ids": [10, 11], "approval_mode": "all"}, 2),
+        ({"name": "Quorum", "assignee_user_ids": [10, 11, 12], "approval_mode": "quorum", "required_approvals": 2}, 2),
+    ],
+)
+def test_parallel_approval_thresholds_are_normalized(step, expected):
+    normalized = validate_definition({"name": "Parallel approvals", "steps": [step]})
+    assert normalized["steps"][0]["required_approvals"] == expected
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"name": "Bad mode", "assignee_role": "manager", "approval_mode": "everyone"},
+        {"name": "All role", "assignee_role": "manager", "approval_mode": "all"},
+        {"name": "Quorum role", "assignee_role": "manager", "approval_mode": "quorum", "required_approvals": 2},
+        {"name": "Quorum too high", "assignee_user_ids": [10, 11], "approval_mode": "quorum", "required_approvals": 3},
+        {"name": "Quorum too low", "assignee_user_ids": [10, 11], "approval_mode": "quorum", "required_approvals": 1},
+    ],
+)
+def test_parallel_approval_rejects_invalid_policy(step):
+    with pytest.raises(HTTPException) as error:
+        validate_definition({"name": "Invalid parallel", "steps": [step]})
+    assert error.value.status_code == 422
+
+
+def test_quorum_requires_distinct_approvers_and_advances_only_at_threshold():
+    from app.api.workflow_engine import _apply_step_decision
+    now = datetime.now(timezone.utc)
+    data = {
+        "status": "pending", "current_step": 0, "maker_user_id": 99,
+        "steps": [
+            {"name": "Finance quorum", "approval_mode": "quorum",
+             "required_approvals": 2, "assignee_user_ids": [10, 11, 12]},
+            {"name": "Final review", "approval_mode": "any",
+             "required_approvals": 1, "assignee_user_ids": [20],
+             "assignee_role": None, "sla_hours": 24},
+        ],
+        "step_approvals": {}, "history": [],
+    }
+    assert _apply_step_decision(data, 0, 10, "approve", "first", now) is False
+    assert data["status"] == "pending" and data["current_step"] == 0
+    assert data["step_approvals"]["0"] == [10]
+    with pytest.raises(HTTPException) as error:
+        _apply_step_decision(data, 0, 10, "approve", "duplicate", now)
+    assert error.value.status_code == 409
+    assert _apply_step_decision(data, 0, 11, "approve", "second", now) is True
+    assert data["current_step"] == 1 and data["assignee_user_ids"] == [20]
+    assert len(data["history"]) == 2
+
+
+def test_all_approval_policy_completes_final_step_at_threshold():
+    from app.api.workflow_engine import _apply_step_decision
+    now = datetime.now(timezone.utc)
+    data = {
+        "status": "pending", "current_step": 0,
+        "steps": [{"name": "Board", "approval_mode": "all",
+                   "required_approvals": 2, "assignee_user_ids": [1, 2]}],
+        "step_approvals": {}, "history": [],
+    }
+    assert _apply_step_decision(data, 0, 1, "approve", "", now) is False
+    assert _apply_step_decision(data, 0, 2, "approve", "", now) is True
+    assert data["status"] == "approved" and data["completed_at"] == now.isoformat()
