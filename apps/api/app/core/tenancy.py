@@ -5,7 +5,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import User, Membership, Organization, Branch
+from app.core.models import User, Membership, Organization, Branch, Record
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user, set_verified_organization_context, set_verified_branch_scope
 from app.core.host_routing import organization_for_host
@@ -44,6 +44,14 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
                 continue
         plan = db.get(SubscriptionPlan, row.plan_id)
         if plan and plan.is_active and module in _subscription_modules(plan.entitlements):
+            activation = db.query(Record).filter_by(
+                organization_id=organization_id, module_key="customer-admin",
+                record_type="module_activation", branch_id=None,
+            ).first()
+            if activation is not None:
+                enabled = (activation.data or {}).get("enabled_modules", [])
+                if not isinstance(enabled, list) or module not in enabled:
+                    continue
             return True
     return False
 

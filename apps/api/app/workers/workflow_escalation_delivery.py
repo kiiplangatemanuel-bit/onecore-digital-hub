@@ -66,7 +66,7 @@ def build_escalation_notification(data: dict[str, Any], now: datetime) -> dict[s
 
 
 def _verify_escalation_runtime_role(db) -> None:
-    """Fail closed unless the hosted worker uses the restricted tenant role."""
+    """Fail closed unless hosted escalation runs under the restricted tenant role."""
     role = db.execute(text("SELECT current_user")).scalar_one()
     flags = db.execute(text("""
         SELECT rolsuper AS is_superuser, rolbypassrls AS bypasses_rls

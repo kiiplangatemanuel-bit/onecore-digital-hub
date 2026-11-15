@@ -209,6 +209,35 @@ def test_parallel_step_rejection_terminates_without_waiting_for_quorum():
     assert len(data["history"]) == 1
 
 
+
+def test_escalation_worker_requires_restricted_database_role():
+    from app.workers.workflow_escalation_delivery import _verify_escalation_runtime_role
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+
+    class DB:
+        def __init__(self, role, superuser=False, bypasses_rls=False):
+            self.calls = 0
+            self.role = role
+            self.flags = {"is_superuser": superuser, "bypasses_rls": bypasses_rls}
+        def execute(self, _statement):
+            self.calls += 1
+            return Result(self.role if self.calls == 1 else self.flags)
+
+    _verify_escalation_runtime_role(DB("onecore_api"))
+    for db in (DB("postgres"), DB("onecore_api", superuser=True), DB("onecore_api", bypasses_rls=True)):
+        with pytest.raises(RuntimeError, match="onecore_api NOBYPASSRLS"):
+            _verify_escalation_runtime_role(db)
+
+
 def test_workflow_definition_supports_parallel_any_all_and_quorum_steps():
     definition = validate_definition({
         "name": "Parallel approval",
@@ -231,10 +260,12 @@ def test_workflow_definition_supports_parallel_any_all_and_quorum_steps():
     [{"name": "Zero quorum", "assignee_role": "manager", "approval_mode": "quorum", "quorum": 0}],
 ])
 
+
 def test_workflow_definition_rejects_ambiguous_parallel_approval_rules(steps):
     with pytest.raises(HTTPException) as error:
         validate_definition({"name": "Invalid approvals", "steps": steps})
     assert error.value.status_code == 422
+
 
 
 
@@ -247,6 +278,7 @@ def test_all_approval_mode_waits_for_every_assignee_and_rejects_a_no_vote():
 
     rejected = {"approval_mode": "all", "eligible_user_ids": [1, 2], "decisions": {}}
     assert _record_parallel_decision(rejected, 1, "reject") == "rejected"
+
 
 
 
@@ -263,6 +295,7 @@ def test_any_approval_mode_advances_on_first_approval_but_waits_after_one_reject
 
 
 
+
 def test_quorum_approval_advances_at_threshold_and_rejects_when_threshold_impossible():
     from app.api.workflow_engine import _record_parallel_decision
 
@@ -273,6 +306,7 @@ def test_quorum_approval_advances_at_threshold_and_rejects_when_threshold_imposs
     impossible = {"approval_mode": "quorum", "quorum": 2, "eligible_user_ids": [1, 2, 3], "decisions": {}}
     assert _record_parallel_decision(impossible, 1, "reject") == "pending"
     assert _record_parallel_decision(impossible, 2, "reject") == "rejected"
+
 
 
 
@@ -290,6 +324,7 @@ def test_parallel_decisions_reject_duplicate_and_ineligible_approvers():
 
 
 
+
 def test_workflow_version_update_and_migration_routes_are_registered():
     from app.main import app
 
@@ -298,6 +333,7 @@ def test_workflow_version_update_and_migration_routes_are_registered():
     assert "put" in paths["/api/v1/workflows/definitions/{definition_id}"]
     assert "/api/v1/workflows/instances/{instance_id}/migrate" in paths
     assert "post" in paths["/api/v1/workflows/instances/{instance_id}/migrate"]
+
 
 
 
@@ -330,11 +366,13 @@ def test_escalation_worker_rejects_privileged_or_wrong_database_roles():
 
 
 
+
 def test_workflow_management_actions_require_manage_permission():
     from app.core.authorization import request_module_action
 
     assert request_module_action("/api/v1/workflows/definitions/42", "PUT") == ("workflows", "manage")
     assert request_module_action("/api/v1/workflows/instances/42/migrate", "POST") == ("workflows", "manage")
+
 
 
 
@@ -378,6 +416,7 @@ def test_parallel_role_assignees_are_frozen_to_active_branch_memberships():
     }
     resolved = _resolve_step_assignees(DB(), 7, "branch-a", step)
     assert resolved["eligible_user_ids"] == [1, 3]
+
 
 
 

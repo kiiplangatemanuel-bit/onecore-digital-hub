@@ -154,14 +154,13 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
     elif verb == "DELETE":
         action = "delete"
     elif verb in {"PUT", "PATCH"}:
-        if path == "/api/v1/workflows/notifications/preferences":
-            action = "read"
-        else:
-            action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
+        action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
         if path.startswith("/api/v1/workflows/") and tail == "migrate":
             action = "manage"
+        elif path.rstrip("/") == "/api/v1/workflows/department-tasks":
+            action = "update"  # Task assignment is a manager operation, not an employee create grant.
         elif path.startswith("/api/v1/hr/"):
             action = "update"  # HR route-level role guards authorize the specific operation.
         elif path.startswith("/api/v1/payroll/"):

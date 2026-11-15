@@ -138,6 +138,32 @@ def replace_role_permission_matrix(
     return {"role": role, "permissions": normalized, "updated": True}
 
 
+
+
+@router.get("/overrides")
+def list_all_membership_overrides(
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_org_admin(membership)
+    rows = db.query(MembershipPermissionOverride, Membership).join(
+        Membership, Membership.id == MembershipPermissionOverride.membership_id
+    ).filter(
+        MembershipPermissionOverride.organization_id == membership.organization_id,
+        Membership.organization_id == membership.organization_id,
+    ).order_by(MembershipPermissionOverride.updated_at.desc()).limit(1000).all()
+    return [{
+        "membership_id": override.membership_id,
+        "user_id": target.user_id,
+        "role": target.role,
+        "permission_key": override.permission_key,
+        "allowed": override.allowed,
+        "reason": override.reason,
+        "updated_at": override.updated_at.isoformat() if override.updated_at else None,
+    } for override, target in rows]
+
+
 @router.get("/memberships/{membership_id}/overrides")
 def list_membership_overrides(
     membership_id: int,

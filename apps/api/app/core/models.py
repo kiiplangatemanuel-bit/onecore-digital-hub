@@ -40,46 +40,7 @@ class Membership(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     role: Mapped[str] = mapped_column(String(50), default="org_admin")
     branch_scope: Mapped[str] = mapped_column(String(500), default="*")
-    notification_preferences: Mapped[dict] = mapped_column(
-        JSON, nullable=False,
-        default=lambda: {"email": True, "sms": False, "whatsapp": False},
-    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-
-
-class WorkflowNotificationDelivery(Base):
-    __tablename__ = "workflow_notification_deliveries"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
-    branch_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
-    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    channel: Mapped[str] = mapped_column(String(16), nullable=False)
-    event_key: Mapped[str] = mapped_column(String(64), nullable=False)
-    callback_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-    payload_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
-    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    provider_message_id: Mapped[str] = mapped_column(String(255), default="")
-    provider_status: Mapped[str] = mapped_column(String(40), default="")
-    provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str] = mapped_column(String(120), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
-    __table_args__ = (
-        UniqueConstraint("organization_id", "recipient_user_id", "channel", "event_key",
-                         name="uq_workflow_delivery_org_recipient_channel_event"),
-        CheckConstraint("channel IN ('sms', 'whatsapp')", name="ck_workflow_delivery_channel"),
-        CheckConstraint(
-            "status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'cancelled')",
-            name="ck_workflow_delivery_status",
-        ),
-        Index("ix_workflow_delivery_due", "status", "next_attempt_at", "id"),
-        Index("ix_workflow_delivery_org_status", "organization_id", "status"),
-    )
-
 
 class Record(Base):
     __tablename__ = "records"
@@ -1263,7 +1224,10 @@ class MpesaPaymentIntent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
-    payment_id: Mapped[int] = mapped_column(ForeignKey("pos_payments.id"), unique=True)
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("pos_payments.id"), unique=True, nullable=True)
+    healthcare_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), nullable=True, index=True)
+    sacco_loan_application_id: Mapped[int | None] = mapped_column(ForeignKey("sacco_loan_applications.id", ondelete="RESTRICT"), nullable=True, index=True)
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     phone_number: Mapped[str] = mapped_column(String(16))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     checkout_request_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
@@ -1275,6 +1239,18 @@ class MpesaPaymentIntent(Base):
     mpesa_receipt_number: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        CheckConstraint("((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
+                        name="ck_mpesa_payment_intent_one_source"),
+        Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
+        Index("ix_mpesa_sacco_application_status", "sacco_loan_application_id", "status"),
+        Index("uq_mpesa_sacco_active_intent", "organization_id", "sacco_loan_application_id", unique=True,
+              postgresql_where=text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
+              sqlite_where=text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')")),
+        Index("uq_mpesa_payment_receipt_nonempty", "mpesa_receipt_number", unique=True,
+              postgresql_where=text("mpesa_receipt_number <> ''"),
+              sqlite_where=text("mpesa_receipt_number <> ''")),
+    )
 
 
 class MpesaRefundIntent(Base):
