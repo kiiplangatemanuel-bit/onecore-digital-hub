@@ -1,0 +1,85 @@
+# Organization, department and employee operations
+
+This increment adds a real department-task lifecycle to the unified OneCore workspace.
+It reuses the existing organization memberships, branch scope, PostgreSQL RLS,
+workflow notification inbox and audit events. It does not create a second identity
+system or a parallel database.
+
+## Organization administrator setup
+
+The existing organization APIs provide the setup sequence:
+
+1. Register the organization and its initial owner.
+2. Create branches with `POST /api/v1/branches`.
+3. Invite employees with `POST /api/v1/invitations`; invitation tokens are single-use,
+   hashed in storage and expire.
+4. Assign organization roles and branch scopes with
+   `PATCH /api/v1/members/{membership_id}`.
+5. Configure the role permission matrix at
+   `GET/PUT /api/v1/workspace/permissions/roles` and individual overrides at
+   `/api/v1/workspace/permissions/memberships/{membership_id}/overrides`.
+6. Inspect effective workspace access at `GET /api/v1/workspace/access`.
+
+Module availability is controlled by the active subscription plan's module
+entitlements intersected with the member's effective permissions. An organization
+administrator cannot self-enable an unpurchased module. Plan changes and new
+entitlements require the authorized subscription/platform administration process.
+
+## Department manager and employee operations
+
+The new department operations API is under the existing workflow entitlement:
+
+- `GET/POST /api/v1/workflows/departments`
+- `PATCH /api/v1/workflows/departments/{department_id}`
+- `GET /api/v1/workflows/departments/{department_id}/members`
+- `GET/POST /api/v1/workflows/department-tasks`
+- `POST /api/v1/workflows/department-tasks/{task_id}/submission`
+- `PATCH /api/v1/workflows/department-tasks/{task_id}/review`
+- `GET /api/v1/workflows/department-performance`
+
+Departments require at least one active manager. Department manager assignments
+must belong to the organization and have an authorized manager/HR role. Branch
+departments can only be managed by managers authorized for that branch.
+
+Task assignment verifies the employee is an active organization member and, for
+branch tasks, that the employee's membership includes the task branch. Employees
+can submit only their own assigned tasks. Managers can review only tasks in
+departments they manage; organization HR administrators and HR managers have
+the oversight permissions described in the API. A task creator or assignee cannot
+review their own task. Rejected work can be resubmitted and the complete submission
+and review history is retained in the record.
+
+Assignments and submissions generate organization/branch-scoped entries in the
+existing workflow notification inbox. Mutations append audit events. Department
+performance reports count assigned, submitted, approved and overdue tasks.
+
+The unified `/app/workflows` workspace now includes department setup, employee
+assignment, employee submission, manager review and department performance views.
+
+## Developer workspace
+
+The existing developer APIs remain the source of truth:
+
+- API key lifecycle: `/api/v1/developer/api-keys`
+- Usage reporting: `/api/v1/developer/api-keys/{key_id}/usage`
+- Signed webhook lifecycle, delivery history and retry:
+  `/api/v1/developer/webhooks`
+
+API key secrets are returned only once and stored as hashes. Webhook signing
+secrets are encrypted at rest; destinations must use HTTPS and delivery retries
+are bounded. Developer production credentials must be managed as secrets and
+never copied into frontend code.
+
+## Real-money and production safeguards
+
+Department tasks are operational work items; they do not themselves move money.
+Payroll, invoices, payment batches, M-Pesa and general-ledger operations must use
+their dedicated finance APIs and their approval, idempotency, accounting-posting
+and reconciliation controls. Never mark an external payment as settled without
+a verified provider response or bank reconciliation.
+
+This code increment is not a production certification. Before live use, run the
+backend and frontend CI suites, migration/RLS tests on staging PostgreSQL, tenant
+and branch negative tests, backup restoration, provider sandbox reconciliation,
+monitoring/alert checks and customer UAT. Production credentials and payment
+provider onboarding remain environment- and customer-specific release gates.
