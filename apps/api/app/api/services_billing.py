@@ -157,6 +157,14 @@ def create_service_recurring_billing(
         raise HTTPException(422, "Recurring billing requires valid amount, dates, customer and ledger accounts")
     if not 1 <= frequency <= 12 or not 0 <= due_days <= 90 or amount <= 0 or not 0 <= tax_rate <= 100:
         raise HTTPException(422, "Recurring billing frequency, due days, amount or tax rate is invalid")
+    contract_data = contract.data or {}
+    try:
+        contract_start = date.fromisoformat(str(contract_data.get("start_date"))) if contract_data.get("start_date") else None
+        contract_end = date.fromisoformat(str(contract_data.get("end_date"))) if contract_data.get("end_date") else None
+    except ValueError:
+        raise HTTPException(409, "Service contract term dates are invalid")
+    if (contract_start and next_date < contract_start) or (contract_end and next_date > contract_end):
+        raise HTTPException(422, "First recurring invoice date must fall within the service contract term")
     if tax_rate > 0 and not tax_account_id:
         raise HTTPException(422, "A tax liability account is required when recurring billing is taxable")
     if tax_rate == 0 and tax_account_id:
@@ -251,6 +259,20 @@ def generate_service_recurring_invoice(
         raise HTTPException(409, "Recurring billing tax mapping is invalid")
     if len({control_id, revenue_id, *([tax_account_id] if tax_account_id else [])}) != (3 if tax_account_id else 2):
         raise HTTPException(409, "Recurring billing ledger accounts must be distinct")
+    contract_data = contract.data or {}
+    try:
+        contract_start = date.fromisoformat(str(contract_data.get("start_date"))) if contract_data.get("start_date") else None
+        contract_end = date.fromisoformat(str(contract_data.get("end_date"))) if contract_data.get("end_date") else None
+    except ValueError:
+        raise HTTPException(409, "Service contract term dates are invalid")
+    if contract_start and due_date < contract_start:
+        raise HTTPException(409, "Recurring invoice date precedes the service contract term")
+    if contract_end and due_date > contract_end:
+        data["status"] = "cancelled"
+        billing.data = data
+        billing.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "contract_expired", "next_invoice_date": due_date.isoformat()}
     cutoff = as_of or datetime.now(timezone.utc).date()
     if due_date > cutoff:
         return {"status": "not_due", "next_invoice_date": due_date.isoformat()}
