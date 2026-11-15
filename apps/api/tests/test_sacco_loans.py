@@ -608,7 +608,7 @@ def _active_loan_for_repayment(db: Session):
         organization_id=org.id, application_id=application.id,
         installment_number=1, due_date=date.today(),
         principal_due=Decimal("10000.00"), interest_due=Decimal("1200.00"),
-        total_due=Decimal("11200.00"), currency="KES", status="due",
+        total_due=Decimal("11200.00"), currency="KES", status="projected",
     ))
     db.commit()
     return org, application, requester, reviewer
