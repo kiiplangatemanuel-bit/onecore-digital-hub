@@ -26,7 +26,7 @@ RESOURCE_TYPES = {
     "services": {
         "service_catalog", "bookings", "appointments", "job_cards", "work_orders",
         "technicians", "projects", "tasks", "quotations", "contracts",
-        "recurring_billing", "support_cases", "equipment", "service_history",
+        "recurring_billing", "contract_amendments", "support_cases", "equipment", "service_history",
         "completion_reports", "feedback",
     },
 }
@@ -191,11 +191,13 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("services", "job_cards"): {"booking_id"},
     ("services", "work_orders"): {"equipment_id"},
     ("services", "tasks"): {"project_id"},
-    ("services", "contracts"): {"quotation_id"},
+    ("services", "contracts"): {"quotation_id", "amendment_history"},
+    ("services", "contract_amendments"): {"contract_id", "status", "decided_by", "decided_at"},
     ("services", "recurring_billing"): {
         "contract_id", "generated_invoices", "next_invoice_date", "amount", "currency",
         "frequency_months", "due_days", "control_account_id", "revenue_account_id",
-        "tax_rate", "tax_account_id",
+        "tax_rate", "tax_account_id", "retry_attempts", "next_retry_at",
+        "last_error", "retry_exhausted",
     },
 }
 
@@ -270,6 +272,7 @@ def _validate_initial_linked_relationship(db, membership, source, domain, kind):
         ("services", "tasks"): (("projects", "project_id"), ("technicians", "technician_id")),
         ("services", "recurring_billing"): (("contracts", "contract_id"),),
         ("services", "contracts"): (("quotations", "quotation_id"),),
+        ("services", "contract_amendments"): (("contracts", "contract_id"),),
     }.get((domain, kind), ())
     for resource_type, field in relationships:
         _linked_record(db, membership, source, domain, resource_type, field)
