@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -654,6 +655,7 @@ def _active_loan_for_repayment(db: Session):
     application = db.query(SaccoLoanApplication).filter_by(
         organization_id=org.id, id=application_out["id"]
     ).one()
+    today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
     now = datetime.now(timezone.utc)
     application.assessment_status = "eligible"
     application.assessed_by = manager.id
@@ -661,7 +663,7 @@ def _active_loan_for_repayment(db: Session):
     application.status = "active"
     application.decided_by = approver.id
     application.decided_at = now
-    application.first_repayment_date = date.today()
+    application.first_repayment_date = today
     requester = User(
         email="loan-repayment-requester@example.test",
         full_name="Repayment Requester", password_hash="unused",
@@ -697,7 +699,7 @@ def _active_loan_for_repayment(db: Session):
         organization_id=org.id, application_id=application.id,
         amount=Decimal("10000.00"), currency="KES", channel="bank_transfer",
         external_reference="BANK-LOAN-SETTLEMENT-001",
-        value_date=date.today() - timedelta(days=1), status="verified",
+        value_date=today - timedelta(days=1), status="verified",
         request_note="Approved bank settlement evidence",
         requested_by=requester.id, reviewed_by=reviewer.id,
         reviewed_at=now, review_note="Statement checked independently",
@@ -706,7 +708,7 @@ def _active_loan_for_repayment(db: Session):
     ))
     db.add(SaccoLoanInstallment(
         organization_id=org.id, application_id=application.id,
-        installment_number=1, due_date=date.today(),
+        installment_number=1, due_date=today,
         principal_due=Decimal("10000.00"), interest_due=Decimal("1200.00"),
         total_due=Decimal("11200.00"), currency="KES", status="projected",
     ))
