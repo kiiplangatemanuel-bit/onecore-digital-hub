@@ -173,7 +173,9 @@ def create_definition(payload: dict[str, Any] = Body(...),
         }
         if active_ids != set(assigned_ids):
             raise HTTPException(422, "Every workflow assignee must be an active member of this organization")
-    branch_id = _validated_branch_id(db, membership, payload.get("branch_id"), required_for_scoped=False)
+    # Branch-scoped administrators must not create organization-wide definitions.
+    # Only an unrestricted membership may omit branch_id.
+    branch_id = _validated_branch_id(db, membership, payload.get("branch_id"))
     row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
                  record_type=DEFINITION_TYPE, data=data,
                  branch_id=branch_id, created_by=user.id)
