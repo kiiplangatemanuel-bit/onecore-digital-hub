@@ -122,6 +122,17 @@ def test_healthcare_invoice_and_payment_post_once_to_balanced_shared_gl():
         assert sum((Decimal(x.debit) for x in pharmacy_lines), Decimal("0.00")) == Decimal("300.00")
         assert sum((Decimal(x.credit) for x in pharmacy_lines), Decimal("0.00")) == Decimal("300.00")
         assert {x.account_id for x in pharmacy_lines} == {accounts[0].id, accounts[3].id, accounts[5].id, accounts[6].id}
+
+        from app.api.pharmacy_lab import _journal_reconciliation
+        membership = SimpleNamespace(organization_id=org.id)
+        posting = db.query(HealthcareAccountingPosting).filter_by(
+            source_resource_id=pharmacy_invoice.id).one()
+        matched = _journal_reconciliation(db, membership, posting, None, Decimal("300.00"))
+        assert matched["matched"] is True
+        assert matched["debit"] == matched["credit"] == Decimal("300.00")
+        wrong_amount = _journal_reconciliation(db, membership, posting, None, Decimal("250.00"))
+        assert wrong_amount["matched"] is False
+
     finally:
         db.close()
         Base.metadata.drop_all(engine)
