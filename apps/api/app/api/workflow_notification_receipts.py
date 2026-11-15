@@ -58,6 +58,18 @@ def _extract_provider_receipt(payload: dict, callback_token: str | None = None):
     return token, status, provider_message_id, timestamp
 
 
+def _twilio_signature(request_url: str, raw_body: bytes, auth_token: str) -> str:
+    """Return Twilio's HMAC-SHA1 signature for a form-encoded callback."""
+    params = parse_qs(raw_body.decode("utf-8"), keep_blank_values=True)
+    material = request_url + "".join(
+        key + "".join(sorted(values))
+        for key, values in sorted(params.items())
+    )
+    return base64.b64encode(
+        hmac.new(auth_token.encode("utf-8"), material.encode("utf-8"), hashlib.sha1).digest()
+    ).decode("ascii")
+
+
 def _receipt_time(value) -> datetime:
     try:
         if value is not None:
@@ -143,13 +155,7 @@ async def _receive_provider_receipt(request: Request, callback_token: str | None
         auth_token = settings.sms_api_key.split(":", 1)[1] if ":" in settings.sms_api_key else ""
         signature = request.headers.get("X-Twilio-Signature", "")
         signed_url = str(request.url)
-        material = signed_url + "".join(
-            key + "".join(sorted(values))
-            for key, values in sorted(params.items())
-        )
-        expected = base64.b64encode(
-            hmac.new(auth_token.encode("utf-8"), material.encode("utf-8"), hashlib.sha1).digest()
-        ).decode("ascii") if auth_token else ""
+        expected = _twilio_signature(signed_url, raw, auth_token) if auth_token else ""
         if not auth_token or not signature or not hmac.compare_digest(signature, expected):
             raise HTTPException(403, "Twilio receipt signature verification failed")
         payload = {
