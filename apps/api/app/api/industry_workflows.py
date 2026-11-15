@@ -23,13 +23,13 @@ router = APIRouter(prefix="/api/v1/industry", tags=["industry operations"])
 
 RESOURCE_TYPES = {
     "property": {"properties", "units", "tenants", "leases", "rent_invoices", "maintenance", "inspections"},
-    "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios"},
+    "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios", "maintenance"},
     "restaurant": {"menu", "recipes", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
     "industry": {"work_orders", "assets", "maintenance", "quality_inspections", "field_activities", "sites"},
     "services": {
         "service_catalog", "bookings", "appointments", "job_cards", "work_orders",
         "technicians", "projects", "tasks", "quotations", "contracts",
-        "recurring_billing", "support_cases", "equipment", "service_history",
+        "recurring_billing", "contract_amendments", "support_cases", "equipment", "service_history",
         "completion_reports", "feedback",
     },
 }
@@ -175,6 +175,11 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
     if supplied_status not in (None, initial_status):
         raise HTTPException(422, "New operational records must begin in their initial lifecycle state")
     data["status"] = initial_status
+    if domain == "hotel" and kind == "folios":
+        protected_folio_fields = {"entries", "balance_due", "deposit_balance"}
+        if protected_folio_fields.intersection(data):
+            raise HTTPException(422, "Folio ledger entries and balances are created only by the folio accounting API")
+        data.update(entries=[], balance_due="0.00", deposit_balance="0.00")
     if domain == "restaurant" and kind == "orders" and {"pos_sale_id", "pos_accounting_journal_id"}.intersection(data):
         raise HTTPException(422, "POS checkout links can be assigned only through the restaurant POS reconciliation API")
     row = Record(organization_id=membership.organization_id, module_key="industry_operations",
@@ -191,8 +196,23 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
 
 LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
-    ("hotel", "reservations"): {"room_id"},
+    ("hotel", "reservations"): {"room_id", "guest_id"},
+    ("hotel", "folios"): {"reservation_id", "guest_id", "room_id"},
+    ("hotel", "housekeeping"): {"room_id"},
+    ("hotel", "maintenance"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
+    ("services", "appointments"): {"booking_id"},
+    ("services", "job_cards"): {"booking_id"},
+    ("services", "work_orders"): {"equipment_id"},
+    ("services", "tasks"): {"project_id"},
+    ("services", "contracts"): {"quotation_id", "amendment_history"},
+    ("services", "contract_amendments"): {"contract_id", "status", "decided_by", "decided_at"},
+    ("services", "recurring_billing"): {
+        "contract_id", "generated_invoices", "next_invoice_date", "amount", "currency",
+        "frequency_months", "due_days", "control_account_id", "revenue_account_id",
+        "tax_rate", "tax_account_id", "retry_attempts", "next_retry_at",
+        "last_error", "retry_exhausted",
+    },
     ("restaurant", "menu"): {"recipe_id", "pos_product_id"},
     ("restaurant", "kitchen_tickets"): {"order_id"},
     ("restaurant", "orders"): {
@@ -202,7 +222,10 @@ LINKED_RELATIONSHIP_FIELDS = {
 
 
 def _assert_linked_relationship_immutable(domain: str, kind: str, payload: dict[str, Any]):
-    changed = LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()).intersection(payload)
+    protected = set(LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()))
+    if (domain, kind) == ("hotel", "folios"):
+        protected.update({"entries", "balance_due", "deposit_balance"})
+    changed = protected.intersection(payload)
     if changed:
         field = sorted(changed)[0]
         raise HTTPException(
@@ -228,7 +251,11 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Branch ownership cannot be changed after record creation")
     _assert_linked_relationship_immutable(domain, kind, payload)
     _assert_industry_branch(membership, row.branch_id)
-    row.data = {**(row.data or {}), **payload}
+    candidate = type("IndustryCandidate", (), {})()
+    candidate.data = {**(row.data or {}), **payload}
+    candidate.branch_id = row.branch_id
+    _validate_initial_linked_relationship(db, membership, candidate, domain, kind)
+    row.data = candidate.data
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.updated", f"{domain}.{kind}", row.id)
     db.commit()
@@ -257,13 +284,21 @@ def _linked_record(db, membership, source, domain, resource_type, field):
 
 def _validate_initial_linked_relationship(db, membership, source, domain, kind):
     """Reject dangling or cross-branch links before an operational record is committed."""
-    relationship = {
-        ("property", "leases"): ("units", "unit_id"),
-        ("hotel", "reservations"): ("rooms", "room_id"),
-        ("restaurant", "reservations"): ("tables", "table_id"),
-    }.get((domain, kind))
-    if relationship:
-        resource_type, field = relationship
+    relationships = {
+        ("property", "leases"): (("units", "unit_id"),),
+        ("hotel", "reservations"): (("rooms", "room_id"), ("guests", "guest_id")),
+        ("hotel", "folios"): (("reservations", "reservation_id"), ("guests", "guest_id"), ("rooms", "room_id")),
+        ("hotel", "housekeeping"): (("rooms", "room_id"),),
+        ("hotel", "maintenance"): (("rooms", "room_id"),),
+        ("restaurant", "reservations"): (("tables", "table_id"),),
+        ("services", "appointments"): (("bookings", "booking_id"), ("technicians", "technician_id")),
+        ("services", "job_cards"): (("bookings", "booking_id"), ("technicians", "technician_id")),
+        ("services", "work_orders"): (("equipment", "equipment_id"), ("technicians", "technician_id")),
+        ("services", "tasks"): (("projects", "project_id"), ("technicians", "technician_id")),
+        ("services", "recurring_billing"): (("contracts", "contract_id"),),
+        ("services", "contracts"): (("quotations", "quotation_id"),),
+        ("services", "contract_amendments"): (("contracts", "contract_id"),),
+    }.get((domain, kind), ())
         _linked_record(db, membership, source, domain, resource_type, field)
     if domain == "restaurant" and kind == "menu":
         product_id = (source.data or {}).get("pos_product_id")
@@ -280,9 +315,66 @@ def _validate_initial_linked_relationship(db, membership, source, domain, kind):
 
 
 
+def _service_datetime(value, field_name):
+    if not value:
+        raise HTTPException(422, f"Service assignment requires {field_name}")
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(422, f"{field_name} must be an ISO-8601 datetime")
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def _assert_service_technician_capacity(db, membership, source, kind):
+    """Require an active same-branch technician and prevent overlapping assigned work."""
+    data = source.data or {}
+    technician_id = data.get("technician_id")
+    if technician_id in (None, ""):
+        raise HTTPException(422, "A technician must be assigned before work can start")
+    try:
+        technician_id = int(technician_id)
+    except (TypeError, ValueError):
+        raise HTTPException(422, "technician_id must be a valid resource ID")
+    technician = db.query(Record).filter_by(
+        id=technician_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.technicians",
+        branch_id=source.branch_id,
+    ).with_for_update().first()
+    if not technician or (technician.data or {}).get("status") != "active":
+        raise HTTPException(409, "Assigned technician is missing, inactive or belongs to another branch")
+    start = _service_datetime(data.get("scheduled_start") or data.get("start_at"), "scheduled_start")
+    end = _service_datetime(data.get("scheduled_end") or data.get("end_at"), "scheduled_end")
+    if end <= start:
+        raise HTTPException(422, "Service assignment end time must be after its start time")
+    active_states = {"scheduled", "checked_in", "assigned", "in_progress"}
+    candidates = db.query(Record).filter(
+        Record.organization_id == membership.organization_id,
+        Record.module_key == "industry_operations",
+        Record.record_type.in_({
+            "services.appointments", "services.job_cards", "services.work_orders",
+        }),
+        Record.branch_id == source.branch_id,
+        Record.id != source.id,
+    ).with_for_update().all()
+    for candidate in candidates:
+        other = candidate.data or {}
+        if str(other.get("technician_id")) != str(technician_id) or other.get("status") not in active_states:
+            continue
+        other_start_value = other.get("scheduled_start") or other.get("start_at")
+        other_end_value = other.get("scheduled_end") or other.get("end_at")
+        if not other_start_value or not other_end_value:
+            continue
+        other_start = _service_datetime(other_start_value, "scheduled_start")
+        other_end = _service_datetime(other_end_value, "scheduled_end")
+        if other_start < other_end and start < other_end and end > other_start:
+            raise HTTPException(409, "Technician already has overlapping scheduled work")
+
+
 def _apply_linked_transition(db, membership, source, domain, kind, target):
     """Keep key linked operational resources consistent in the same transaction."""
     data = source.data or {}
+    if domain == "services" and kind in {"appointments", "job_cards", "work_orders"} and target in {"checked_in", "in_progress"}:
+        _assert_service_technician_capacity(db, membership, source, kind)
     if domain == "property" and kind == "leases":
         unit = _linked_record(db, membership, source, domain, "units", "unit_id")
         if not unit:
@@ -326,6 +418,53 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
             if room_data.get("status") == "reserved" and room_data.get("reservation_id") == source.id:
                 room_data.update(status="available", last_reservation_id=source.id)
                 room_data.pop("reservation_id", None)
+        else:
+            return
+        room.data = room_data
+        room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "hotel" and kind == "housekeeping":
+        room = _linked_record(db, membership, source, domain, "rooms", "room_id")
+        if not room:
+            return
+        room_data = dict(room.data or {})
+        if target == "in_progress":
+            if room_data.get("status") != "dirty":
+                raise HTTPException(409, "Housekeeping can start only for a dirty room")
+            room_data.update(status="cleaning", housekeeping_task_id=source.id)
+        elif target == "completed":
+            if room_data.get("status") != "cleaning" or room_data.get("housekeeping_task_id") != source.id:
+                raise HTTPException(409, "This housekeeping task does not own the room cleaning state")
+            room_data.update(status="available", last_housekeeping_task_id=source.id)
+            room_data.pop("housekeeping_task_id", None)
+        elif target == "rework":
+            if room_data.get("housekeeping_task_id") != source.id:
+                raise HTTPException(409, "This housekeeping task does not own the room cleaning state")
+            room_data.update(status="dirty")
+            room_data.pop("housekeeping_task_id", None)
+        else:
+            return
+        room.data = room_data
+        room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "hotel" and kind == "maintenance":
+        room = _linked_record(db, membership, source, domain, "rooms", "room_id")
+        if not room:
+            return
+        room_data = dict(room.data or {})
+        if target == "in_progress":
+            if room_data.get("status") not in {"available", "dirty", "out_of_service"}:
+                raise HTTPException(409, "Room cannot enter maintenance from its current state")
+            room_data.update(status="out_of_service", maintenance_work_order_id=source.id)
+        elif target == "completed":
+            if room_data.get("maintenance_work_order_id") != source.id:
+                raise HTTPException(409, "This maintenance work order does not own the room")
+            room_data.update(status="dirty", last_maintenance_work_order_id=source.id)
+            room_data.pop("maintenance_work_order_id", None)
+        elif target == "cancelled":
+            if room_data.get("maintenance_work_order_id") == source.id:
+                room_data.update(status="dirty", last_maintenance_work_order_id=source.id)
+                room_data.pop("maintenance_work_order_id", None)
         else:
             return
         room.data = room_data
