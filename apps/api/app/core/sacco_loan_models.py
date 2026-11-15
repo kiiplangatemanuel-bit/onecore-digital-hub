@@ -110,6 +110,7 @@ class SaccoLoanApplication(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    general_ledger_journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id", ondelete="RESTRICT"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
 
