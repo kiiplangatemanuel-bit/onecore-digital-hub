@@ -62,6 +62,14 @@ def test_unrestricted_membership_can_create_organization_wide_workflow():
     assert _validated_branch_id(None, membership, None) is None
 
 
+def test_branch_scoped_membership_cannot_create_organization_wide_definition():
+    membership = SimpleNamespace(organization_id=7, branch_scope="branch-a")
+    with pytest.raises(HTTPException) as error:
+        _validated_branch_id(None, membership, None)
+    assert error.value.status_code == 422
+    assert "branch_id is required" in error.value.detail
+
+
 
 def test_overdue_workflow_creates_one_role_and_user_targeted_notification():
     now = datetime.now(timezone.utc)
