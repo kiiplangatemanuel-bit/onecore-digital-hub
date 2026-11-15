@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    User, HealthcarePatient, HealthcareResource, HealthcareEvent, HealthcareAccessAudit,
-    HealthcareBreakGlassSession, AuditEvent,
+    User, Organization, AccountingAccount, AccountingJournal, AccountingJournalLine,
+    HealthcarePatient, HealthcareResource, HealthcareEvent, HealthcareAccessAudit,
+    HealthcareBreakGlassSession, HealthcareAccountingMapping, HealthcareAccountingPosting, AuditEvent,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -566,6 +567,100 @@ def create_treatment_plan(patient_id: int, payload: dict, m=Depends(active_membe
     return _view(row)
 
 
+
+@router.get("/accounting/mapping")
+def get_healthcare_accounting_mapping(m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "billing.manage")
+    row = db.query(HealthcareAccountingMapping).filter_by(organization_id=m.organization_id).first()
+    if not row:
+        return {"configured": False}
+    return {"configured": True, "currency": row.currency, "accounts": {
+        "receivables": row.receivables_account_id, "cash_clearing": row.cash_clearing_account_id,
+        "clinical_revenue": row.clinical_revenue_account_id, "pharmacy_revenue": row.pharmacy_revenue_account_id,
+        "laboratory_revenue": row.laboratory_revenue_account_id, "pharmacy_inventory": row.pharmacy_inventory_account_id,
+        "pharmacy_cogs": row.pharmacy_cogs_account_id}, "updated_at": row.updated_at.isoformat() if row.updated_at else None}
+
+
+@router.put("/accounting/mapping")
+def put_healthcare_accounting_mapping(payload: dict, m=Depends(active_membership), u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "billing.manage")
+    org = db.query(Organization).filter_by(id=m.organization_id, is_active=True).first()
+    currency = str(payload.get("currency", "")).upper()
+    if not org or currency != org.currency:
+        raise HTTPException(422, "Healthcare mapping currency must match organization base currency")
+    expected = {
+        "receivables_account_id": "asset", "cash_clearing_account_id": "asset",
+        "clinical_revenue_account_id": "income", "pharmacy_revenue_account_id": "income",
+        "laboratory_revenue_account_id": "income", "pharmacy_inventory_account_id": "asset",
+        "pharmacy_cogs_account_id": "expense",
+    }
+    try:
+        values = {key: int(payload[key]) for key in expected}
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(422, "All seven healthcare ledger account IDs are required")
+    if len(set(values.values())) != len(values):
+        raise HTTPException(422, "Healthcare ledger accounts must be distinct")
+    rows = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == m.organization_id,
+        AccountingAccount.id.in_(list(values.values())), AccountingAccount.is_active.is_(True),
+    ).all()
+    by_id = {x.id: x for x in rows}
+    if set(by_id) != set(values.values()):
+        raise HTTPException(422, "Every mapped account must be active and belong to this organization")
+    if any(by_id[values[key]].account_type != kind for key, kind in expected.items()):
+        raise HTTPException(422, "Healthcare account types do not match required asset, income and expense roles")
+    row = db.query(HealthcareAccountingMapping).filter_by(
+        organization_id=m.organization_id).with_for_update().first()
+    if row is None:
+        row = HealthcareAccountingMapping(organization_id=m.organization_id, currency=currency, updated_by=u.id, **values)
+        db.add(row)
+    else:
+        has_postings = db.query(HealthcareAccountingPosting.id).filter_by(organization_id=m.organization_id).first()
+        proposed = (currency, *[values[k] for k in expected])
+        current = (row.currency, *[getattr(row, k) for k in expected])
+        if has_postings and proposed != current:
+            raise HTTPException(409, "Healthcare mapping cannot change after ledger postings exist")
+        row.currency = currency
+        row.updated_by = u.id
+        for key, value in values.items():
+            setattr(row, key, value)
+    db.add(AuditEvent(actor_user_id=u.id, organization_id=m.organization_id,
+        action="healthcare.accounting_mapping.updated", resource_type="healthcare_accounting_mapping"))
+    db.commit()
+    db.refresh(row)
+    return {"configured": True, "currency": row.currency, "updated_at": row.updated_at.isoformat()}
+
+
+@router.get("/accounting/reconciliation/{resource_id}")
+def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membership),
+    u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "billing.manage")
+    source = db.query(HealthcareResource).filter_by(id=resource_id, organization_id=m.organization_id).first()
+    if not source or source.resource_type not in {"invoice", "invoice_payment", "settlement", "pharmacy_invoice"}:
+        raise HTTPException(404, "Healthcare billing source not found")
+    posting = db.query(HealthcareAccountingPosting).filter_by(
+        organization_id=m.organization_id, source_resource_id=source.id).first()
+    if not posting:
+        return {"source_resource_id": source.id, "reconciled": False, "status": "not_posted"}
+    journal = db.query(AccountingJournal).filter_by(
+        id=posting.journal_id, organization_id=m.organization_id).first()
+    if not journal:
+        return {"source_resource_id": source.id, "reconciled": False, "status": "journal_missing"}
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=m.organization_id, journal_id=journal.id).all()
+    account_ids = {x.id for x in db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == m.organization_id,
+        AccountingAccount.id.in_([line.account_id for line in lines] or [-1])).all()}
+    debit = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
+    credit = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+    matched = bool(lines) and account_ids == {line.account_id for line in lines}
+    matched = matched and debit == credit and journal.status == "posted" and journal.branch_id == source.branch_id
+    return {"source_resource_id": source.id, "journal_id": journal.id,
+        "journal_number": journal.journal_number, "posting_type": posting.posting_type,
+        "debit_total": format(debit, ".2f"), "credit_total": format(credit, ".2f"),
+        "reconciled": bool(matched), "status": "matched" if matched else "mismatch"}
+
+
 # ---- Billing, insurance and settlement ----
 
 @router.post("/patients/{patient_id}/invoices", status_code=201)
@@ -588,6 +683,8 @@ def create_invoice(patient_id: int, payload: dict, m=Depends(active_membership),
         "paid_amount": "0.00", "balance": str(total), "patient_id": patient.id},
         patient.branch_id, patient.id, status="issued", external_key=_required_text(payload, "invoice_number", 80),
         amount=total, currency=currency, idempotency_key=payload.get("idempotency_key"))
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    post_healthcare_general_ledger(db, m, u, row, "invoice", revenue_kind="clinical")
     _audit(db, m, u, patient, "billing.invoice.created", "", emergency)
     _event(db, m, u, patient.id, patient.branch_id, "invoice.issued", {"invoice_id": row.id, "amount": str(total)}, row.id)
     db.commit()
@@ -628,6 +725,8 @@ def record_invoice_payment(invoice_id: int, payload: dict, m=Depends(active_memb
     data.update({"paid_amount":str(paid),"balance":str(balance)})
     invoice.encrypted_payload=encrypt(data);invoice.status="paid" if balance==0 else "partially_paid"
     invoice.updated_by=u.id;invoice.updated_at=NOW()
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    post_healthcare_general_ledger(db, m, u, payment, "payment", amount=amount)
     _audit(db,m,u,patient,"billing.invoice.payment", "",emergency)
     _event(db,m,u,patient.id,patient.branch_id,"invoice.payment.recorded",
         {"invoice_id":invoice.id,"payment_id":payment.id,"amount":str(amount)},invoice.id,payload.get("idempotency_key"))
