@@ -13,7 +13,7 @@ from sqlalchemy import delete, insert, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
-from app.core.models import AuditEvent, Membership, Organization, Record, User
+from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User
 
 
 CI_RUNTIME_ROLE = os.getenv("ONECORE_CI_RLS_ROLE", "").strip()
@@ -107,6 +107,17 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(Membership.id)
         ).scalar_one()
 
+        branch_a1_id = f"br-a1-{suffix}"
+        branch_a2_id = f"br-a2-{suffix}"
+        connection.execute(insert(Branch).values(
+            id=branch_a1_id, organization_id=org_a_id, code="A1",
+            name="Tenant A branch 1", address="", is_active=True, created_at=now,
+        ))
+        connection.execute(insert(Branch).values(
+            id=branch_a2_id, organization_id=org_a_id, code="A2",
+            name="Tenant A branch 2", address="", is_active=True, created_at=now,
+        ))
+
         record_a_id = connection.execute(
             insert(Record).values(
                 organization_id=org_a_id,
@@ -129,6 +140,23 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 created_by=user_b_id,
                 created_at=now,
                 updated_at=now,
+            ).returning(Record.id)
+        ).scalar_one()
+
+        branch_a1_record_id = connection.execute(
+            insert(Record).values(
+                organization_id=org_a_id, module_key="rls-test",
+                record_type="branch-probe", data={"branch": "a1"},
+                branch_id=branch_a1_id, created_by=user_a_id,
+                created_at=now, updated_at=now,
+            ).returning(Record.id)
+        ).scalar_one()
+        branch_a2_record_id = connection.execute(
+            insert(Record).values(
+                organization_id=org_a_id, module_key="rls-test",
+                record_type="branch-probe", data={"branch": "a2"},
+                branch_id=branch_a2_id, created_by=user_a_id,
+                created_at=now, updated_at=now,
             ).returning(Record.id)
         ).scalar_one()
 
@@ -178,6 +206,7 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             text("SELECT set_config('app.user_id', :user_id, true)"),
             {"user_id": str(user_a_id)},
         )
+        connection.execute(text("SELECT set_config('app.branch_scope', '*', true)"))
 
         visible_records = set(connection.execute(
             text("SELECT id FROM records WHERE id IN (:a, :b)"),
@@ -196,6 +225,45 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"a": audit_a_id, "b": audit_b_id},
         ).scalars().all())
         assert visible_audit == {audit_a_id}
+
+        # Restrictive branch policy narrows the existing tenant policy. A
+        # selected branch sees its own rows plus organization-wide (NULL) rows.
+        connection.execute(
+            text("SELECT set_config('app.branch_scope', :scope, true)"),
+            {"scope": branch_a1_id},
+        )
+        visible_branch_records = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:orgwide, :a1, :a2)"),
+            {"orgwide": record_a_id, "a1": branch_a1_record_id, "a2": branch_a2_record_id},
+        ).scalars().all())
+        assert visible_branch_records == {record_a_id, branch_a1_record_id}
+
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(Record).values(
+                    organization_id=org_a_id, module_key="rls-test",
+                    record_type="forbidden-branch", data={"branch": "a2"},
+                    branch_id=branch_a2_id, created_by=user_a_id,
+                    created_at=now, updated_at=now,
+                ))
+
+        connection.execute(
+            text("SELECT set_config('app.branch_scope', :scope, true)"),
+            {"scope": f"{branch_a1_id},{branch_a2_id}"},
+        )
+        visible_assigned_branches = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:a1, :a2)"),
+            {"a1": branch_a1_record_id, "a2": branch_a2_record_id},
+        ).scalars().all())
+        assert visible_assigned_branches == {branch_a1_record_id, branch_a2_record_id}
+
+        connection.execute(text("SELECT set_config('app.branch_scope', '', true)"))
+        visible_org_wide = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:orgwide, :a1, :a2)"),
+            {"orgwide": record_a_id, "a1": branch_a1_record_id, "a2": branch_a2_record_id},
+        ).scalars().all())
+        assert visible_org_wide == {record_a_id}
+        connection.execute(text("SELECT set_config('app.branch_scope', '*', true)"))
 
         assert connection.execute(
             text("SELECT count(*) FROM records WHERE organization_id = :org_id"),
@@ -267,7 +335,8 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
 
         connection.execute(text("RESET ROLE"))
         connection.execute(delete(AuditEvent).where(AuditEvent.id.in_([audit_a_id, audit_b_id])))
-        connection.execute(delete(Record).where(Record.id.in_([record_a_id, record_b_id])))
+        connection.execute(delete(Record).where(Record.id.in_([record_a_id, record_b_id, branch_a1_record_id, branch_a2_record_id])))
         connection.execute(delete(Membership).where(Membership.id.in_([membership_a_id, membership_b_id])))
+        connection.execute(delete(Branch).where(Branch.id.in_([branch_a1_id, branch_a2_id])))
         connection.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
         connection.execute(delete(User).where(User.id.in_([user_a_id, user_b_id])))
