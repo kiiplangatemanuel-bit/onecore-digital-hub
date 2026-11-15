@@ -9,8 +9,10 @@ def test_mpesa_and_supplier_callbacks_bind_token_then_verified_tenant():
     procurement = (ROOT / "app" / "api" / "procurement_workflows.py").read_text()
     assert "set_provider_callback_token_context(db, digest)" in mpesa
     assert "set_verified_organization_context(db, intent.organization_id)" in mpesa
+    assert "set_verified_branch_scope(db, intent.branch_id)" in mpesa
     assert "set_provider_callback_token_context(db, digest)" in procurement
     assert "set_verified_organization_context(db, settlement.organization_id)" in procurement
+    assert 'set_verified_branch_scope(db, "*")' in procurement
 
 
 def test_crm_delivery_and_unsubscribe_callbacks_bind_verified_tenant():
