@@ -1224,7 +1224,8 @@ class MpesaPaymentIntent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
-    payment_id: Mapped[int] = mapped_column(ForeignKey("pos_payments.id"), unique=True)
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("pos_payments.id"), unique=True, nullable=True)
+    healthcare_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), nullable=True, index=True)
     phone_number: Mapped[str] = mapped_column(String(16))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     checkout_request_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
@@ -1236,6 +1237,12 @@ class MpesaPaymentIntent(Base):
     mpesa_receipt_number: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
+        Index("uq_mpesa_payment_receipt_nonempty", "mpesa_receipt_number", unique=True,
+              postgresql_where=text("mpesa_receipt_number <> ''"),
+              sqlite_where=text("mpesa_receipt_number <> ''")),
+    )
 
 
 class MpesaRefundIntent(Base):
