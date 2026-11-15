@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User, InventoryProduct, InventoryStockMovement
+from app.core.models import AuditEvent, Record, User, InventoryProduct, InventoryStockMovement, POSSale, POSPayment, POSAccountingLink
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -441,6 +441,29 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
                 data={"status": "queued", "order_id": source.id, "lines": lines},
                 branch_id=source.branch_id, created_by=source.created_by,
             ))
+        elif target == "settled":
+            sale_id = order_data.get("pos_sale_id")
+            try:
+                sale_id = int(sale_id)
+            except (TypeError, ValueError):
+                raise HTTPException(409, "Restaurant order cannot settle before POS checkout is reconciled")
+            sale = db.query(POSSale).filter_by(
+                id=sale_id, organization_id=membership.organization_id,
+                branch_id=source.branch_id, status="posted",
+            ).with_for_update().first()
+            accounting_link = db.query(POSAccountingLink).filter_by(
+                organization_id=membership.organization_id, source_type="sale", source_id=sale_id,
+                status="posted",
+            ).with_for_update().first()
+            payments = db.query(POSPayment).filter_by(
+                organization_id=membership.organization_id, sale_id=sale_id,
+            ).all()
+            paid_total = sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0"))
+            if (not sale or not accounting_link or not accounting_link.journal_id or not payments
+                    or any(payment.status == "unsettled" for payment in payments)
+                    or paid_total != Decimal(str(sale.total_amount))
+                    or Decimal(str(order_data.get("total_amount", "0"))) != Decimal(str(sale.total_amount))):
+                raise HTTPException(409, "Restaurant POS tender and general-ledger reconciliation is incomplete")
         elif target in {"in_kitchen", "ready", "served"}:
             expected, next_state = {
                 "in_kitchen": ("queued", "preparing"),
