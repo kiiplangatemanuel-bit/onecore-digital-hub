@@ -24,7 +24,7 @@ The existing organization APIs provide the setup sequence:
 Module activation is a tenant-level administrator choice bounded by the active
 subscription plan. The API rejects modules outside the plan, records the change
 in the tenant audit log and enforces the enabled-module list in the shared
-`active_membership` dependency on every protected business API. Existing
+`active_membership` dependency used by protected business API routes. Existing
 organizations with no activation record retain their current plan entitlements
 until an administrator saves a selection. Disabling a module preserves its data;
 it blocks further API access until re-enabled. Plan changes and new entitlements
@@ -59,8 +59,9 @@ Assignments and submissions generate organization/branch-scoped entries in the
 existing workflow notification inbox. Mutations append audit events. Department
 performance reports count assigned, submitted, approved and overdue tasks.
 
-The unified `/app/workflows` workspace now includes department setup, employee
-assignment, employee submission, manager review and department performance views.
+The unified `/app/workflows` workspace now includes the employee personal dashboard,
+department setup, employee assignment, employee submission, manager review,
+notifications and per-employee department performance reporting.
 
 ## Developer workspace
 
