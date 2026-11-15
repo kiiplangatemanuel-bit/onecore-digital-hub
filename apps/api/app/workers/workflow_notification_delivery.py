@@ -56,7 +56,15 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
     ):
         raise ProviderDeliveryError("SMS provider is not configured", retryable=False)
     if settings.sms_provider.strip().lower() == "twilio":
+        if ":" not in settings.sms_api_key:
+            raise ProviderDeliveryError("Twilio credentials are incomplete", retryable=False)
         account_sid, auth_token = settings.sms_api_key.split(":", 1)
+        if (
+            not auth_token.strip()
+            or not settings.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
+            or f"/Accounts/{account_sid}/Messages.json" not in settings.sms_base_url
+        ):
+            raise ProviderDeliveryError("Twilio endpoint does not match the configured account", retryable=False)
         response = httpx.post(
             settings.sms_base_url,
             auth=(account_sid, auth_token),
@@ -95,7 +103,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
 def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
     if not (
         settings.integration_whatsapp_enabled
-        and settings.whatsapp_base_url.startswith("https://")
+        and settings.whatsapp_base_url.startswith("https://graph.facebook.com/")
         and settings.whatsapp_token.strip()
         and settings.whatsapp_phone_number_id.strip()
     ):
