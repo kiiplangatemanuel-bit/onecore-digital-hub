@@ -45,8 +45,8 @@ def login(
     if not user or not verify_password(form.password, user.password_hash) or not user.is_active:
         raise HTTPException(401, "Incorrect email or password")
     # The OAuth2 scope field carries the requested OneCore login audience.
-    # Older non-browser clients with no scope retain legacy behavior.
-    audiences = set(getattr(form, "scopes", []) or [])
+    # Requests without an explicit audience default to the customer login boundary.
+    audiences = set(getattr(form, "scopes", []) or []) or {"customer"}
     if "customer" in audiences and platform_role_requires_mfa(user.platform_role):
         raise HTTPException(403, "Platform administrator accounts must use the administrator sign-in page")
     if "admin" in audiences and user.platform_role not in {"root_superadmin", "platform_admin", "cms_admin"}:
