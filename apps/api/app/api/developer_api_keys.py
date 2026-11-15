@@ -91,7 +91,8 @@ def developer_application_overview(
     )
     if membership.role != "org_admin":
         usage_query = usage_query.filter(DeveloperApiKeyUsage.api_key_id.in_(key_ids)) if key_ids else usage_query.filter(DeveloperApiKeyUsage.id == -1)
-    recent_usage = usage_query.all()
+    total = usage_query.count()
+    errors = usage_query.filter(DeveloperApiKeyUsage.status_code >= 400).count()
     endpoints = db.query(DeveloperWebhookEndpoint).filter_by(organization_id=organization_id).all()
     endpoint_ids = [endpoint.id for endpoint in endpoints]
     delivery_counts = {}
@@ -102,9 +103,13 @@ def developer_application_overview(
             DeveloperWebhookDelivery.organization_id == organization_id,
             DeveloperWebhookDelivery.endpoint_id.in_(endpoint_ids),
         ).group_by(DeveloperWebhookDelivery.status).all())
-    active_keys = sum(1 for key in keys if key.revoked_at is None and (key.expires_at is None or key.expires_at > now))
-    errors = sum(1 for item in recent_usage if item.status_code >= 400)
-    total = len(recent_usage)
+    active_keys = 0
+    for key in keys:
+        expires = key.expires_at
+        if expires is not None and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if key.revoked_at is None and (expires is None or expires > now):
+            active_keys += 1
     return {
         "generated_at": now.isoformat(),
         "api_keys": {"total": len(keys), "active": active_keys, "revoked_or_expired": len(keys) - active_keys},
