@@ -552,7 +552,10 @@ def _stk_callback(db: Session, token: str, body: dict):
         try:
             if metadata.get("Amount") is None:
                 raise ValueError("missing amount")
-            paid = Decimal(str(metadata["Amount"])).quantize(CENT)
+            raw_paid = Decimal(str(metadata["Amount"]))
+            if not raw_paid.is_finite() or raw_paid <= 0 or raw_paid != raw_paid.quantize(CENT):
+                raise ValueError("amount is not a positive exact cent value")
+            paid = raw_paid
         except Exception:
             intent.status = "exception"
             intent.result_description = "Successful callback contained an invalid or missing amount"
