@@ -124,6 +124,7 @@ def _post_folio_entry(db, membership, user, folio, payload):
         f"Hotel folio {folio.id}: {payload.entry_type}",
         lines, folio.branch_id,
     )
+    db.flush()
     event = {
         "entry_type": payload.entry_type,
         "amount": str(amount),
