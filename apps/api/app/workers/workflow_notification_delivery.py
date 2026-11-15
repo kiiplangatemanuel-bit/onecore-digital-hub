@@ -204,11 +204,15 @@ def run_workflow_notification_delivery_worker(limit: int = BATCH_SIZE) -> int:
                     )
                 else:
                     accepted_at = datetime.now(timezone.utc)
-                    row.status = "accepted"
+                    if provider_status in {"failed", "undelivered", "rejected"}:
+                        row.status = "failed"
+                        row.last_error = f"provider_{provider_status}"
+                    else:
+                        row.status = "accepted"
+                        row.last_error = ""
                     row.provider_message_id = provider_message_id
                     row.provider_status = provider_status or "accepted"
                     row.provider_updated_at = accepted_at
-                    row.last_error = ""
                     row.updated_at = accepted_at
                     db.commit()
                 processed += 1
