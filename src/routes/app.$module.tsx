@@ -188,7 +188,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations, audit history and organization configuration.", resources:[
     resource("role-permissions","Role Permissions","/workspace/permissions/roles"),
-    resource("member-overrides","Individual Permission Overrides","/workspace/permissions/roles"),
+    resource("member-overrides","Individual Permission Overrides","/workspace/permissions/overrides"),
     resource("members","Organization Members","/members","",{},[
       {label:"Update member role and access",method:"PATCH",path:"/members/{id}",body:json({role:"viewer",branch_scope:"*",is_active:true})}
     ]),
