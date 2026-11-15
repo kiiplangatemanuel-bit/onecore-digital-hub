@@ -1226,6 +1226,7 @@ class MpesaPaymentIntent(Base):
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("pos_payments.id"), unique=True, nullable=True)
     healthcare_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), nullable=True, index=True)
+    sacco_loan_application_id: Mapped[int | None] = mapped_column(ForeignKey("sacco_loan_applications.id", ondelete="RESTRICT"), nullable=True, index=True)
     requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     phone_number: Mapped[str] = mapped_column(String(16))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
@@ -1239,9 +1240,10 @@ class MpesaPaymentIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
-        CheckConstraint("(payment_id IS NOT NULL) <> (healthcare_invoice_id IS NOT NULL)",
+        CheckConstraint("((payment_id IS NOT NULL)::int + (healthcare_invoice_id IS NOT NULL)::int + (sacco_loan_application_id IS NOT NULL)::int) = 1",
                         name="ck_mpesa_payment_intent_one_source"),
         Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
+        Index("ix_mpesa_sacco_application_status", "sacco_loan_application_id", "status"),
         Index("uq_mpesa_payment_receipt_nonempty", "mpesa_receipt_number", unique=True,
               postgresql_where=text("mpesa_receipt_number <> ''"),
               sqlite_where=text("mpesa_receipt_number <> ''")),
