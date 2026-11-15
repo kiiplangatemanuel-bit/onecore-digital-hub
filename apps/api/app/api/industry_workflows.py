@@ -175,6 +175,8 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
     if supplied_status not in (None, initial_status):
         raise HTTPException(422, "New operational records must begin in their initial lifecycle state")
     data["status"] = initial_status
+    if domain == "restaurant" and kind == "orders" and {"pos_sale_id", "pos_accounting_journal_id"}.intersection(data):
+        raise HTTPException(422, "POS checkout links can be assigned only through the restaurant POS reconciliation API")
     row = Record(organization_id=membership.organization_id, module_key="industry_operations",
                  record_type=f"{domain}.{kind}", data=data, branch_id=str(branch_id) if branch_id else None,
                  created_by=user.id)
