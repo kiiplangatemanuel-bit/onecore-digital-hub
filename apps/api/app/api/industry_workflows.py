@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User, InventoryProduct, InventoryStockMovement, POSSale, POSPayment, POSAccountingLink
+from app.core.models import AuditEvent, Record, User, Organization, InventoryProduct, InventoryStockMovement, POSSale, POSPayment, POSAccountingLink
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.security import current_user
 from app.core.tenancy import active_membership
