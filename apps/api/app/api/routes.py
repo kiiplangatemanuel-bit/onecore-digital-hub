@@ -47,7 +47,7 @@ def login(
     user = db.query(User).filter(User.email == form.username.lower()).first()
     if not user or not verify_password(form.password, user.password_hash) or not user.is_active:
         raise HTTPException(401, "Incorrect email or password")
-    platform_admin_roles = {"root_superadmin", "platform_admin", "cms_admin"}
+    platform_admin_roles = {"root_superadmin", "platform_admin"}
     is_platform_admin = str(user.platform_role or "").strip().lower() in platform_admin_roles
     if audience == "workplace" and is_platform_admin:
         raise HTTPException(403, "Platform administrators must use the administrator sign-in page")
