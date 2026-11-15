@@ -470,7 +470,8 @@ def test_healthcare_invoice_stk_callback_posts_partial_payment_once(monkeypatch)
     db.add_all([invoice, intent])
     db.commit()
     monkeypatch.setattr(hospital, "_payload", lambda row: {"paid_amount": "0.00", "balance": "1000.00"})
-    monkeypatch.setattr(hospital, "encrypt", lambda value: "updated-encrypted")
+    encrypted_payloads = []
+    monkeypatch.setattr(hospital, "encrypt", lambda value: (encrypted_payloads.append(value.copy()) or "updated-encrypted"))
     posted = []
     monkeypatch.setattr(healthcare_accounting, "post_healthcare_general_ledger",
                         lambda *args, **kwargs: posted.append(kwargs.get("amount")))
@@ -491,6 +492,8 @@ def test_healthcare_invoice_stk_callback_posts_partial_payment_once(monkeypatch)
     assert intent.status == "success"
     assert invoice.status == "partially_paid"
     assert invoice.encrypted_payload == "updated-encrypted"
+    assert encrypted_payloads[0]["paid_amount"] == "400.00"
+    assert encrypted_payloads[0]["balance"] == "600.00"
     assert len(payments) == 1 and payments[0].amount == Decimal("400.00")
     assert posted == [Decimal("400.00")]
     assert _stk_callback(db, token, body) is True
