@@ -218,6 +218,27 @@ def list_department_tasks(status: str | None = None, department_id: int | None =
     return result
 
 
+@router.get("/departments/{department_id}/members")
+def list_department_members(department_id: int, membership=Depends(active_membership),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    department = _department(db, membership, department_id)
+    _require_department_manager(department, membership, user)
+    rows = db.query(Membership, User).join(User, User.id == Membership.user_id).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True), User.is_active.is_(True),
+    ).order_by(User.full_name, User.email).all()
+    result = []
+    for member, employee in rows:
+        if department.branch_id and member.branch_scope != "*":
+            allowed = {value.strip() for value in (member.branch_scope or "").split(",") if value.strip()}
+            if department.branch_id not in allowed:
+                continue
+        result.append({"user_id": employee.id, "full_name": employee.full_name,
+                       "email": employee.email, "role": member.role,
+                       "branch_scope": member.branch_scope})
+    return result
+
+
 @router.post("/department-tasks", status_code=201)
 def create_department_task(payload: TaskIn, membership=Depends(active_membership),
                            user: User = Depends(current_user), db: Session = Depends(get_db)):
