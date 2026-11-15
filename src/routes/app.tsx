@@ -45,7 +45,7 @@ function Workspace() {
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
   const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: () => apiRequest<{modules:string[];role:string}>("/workspace/access"), enabled: !!token && !!activeOrg, retry: false });
   useEffect(() => {
-    if (user.data && ["root_superadmin","platform_admin","cms_admin","support_admin"].includes(user.data.platform_role.toLowerCase())) void navigate({to:"/superadmin"});
+    if (user.data && ["root_superadmin","platform_admin","cms_admin"].includes(user.data.platform_role.toLowerCase())) void navigate({to:"/superadmin"});
   }, [user.data, navigate]);
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
   useEffect(() => {
