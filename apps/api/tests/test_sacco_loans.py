@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -31,7 +31,7 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, AccountingAccount.__table__, AccountingJournal.__table__,
+        AuditEvent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
         AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
         SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
