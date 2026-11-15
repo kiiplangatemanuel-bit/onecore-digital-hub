@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Membership, Record, User
+from app.core.models import AuditEvent, Branch, Membership, Record, User, WorkflowNotificationDelivery
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.services.workflow_notifications import _channel_ready, queue_workflow_notifications
@@ -699,3 +699,49 @@ def update_notification_preferences(
     db.commit()
     db.refresh(membership)
     return updated
+
+
+@router.get("/notifications/deliveries")
+def list_workflow_notification_deliveries(
+    status: str | None = None,
+    channel: str | None = None,
+    limit: int = 50,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Admin-only delivery receipt and retry monitor; never returns message payloads."""
+    require_permission(membership, "manage")
+    allowed_statuses = {"pending", "sending", "accepted", "delivered", "failed", "cancelled"}
+    if status is not None and status not in allowed_statuses:
+        raise HTTPException(422, "Unsupported workflow delivery status")
+    if channel is not None and channel not in {"sms", "whatsapp"}:
+        raise HTTPException(422, "Unsupported workflow delivery channel")
+    limit = max(1, min(int(limit), 100))
+    query = db.query(WorkflowNotificationDelivery).filter(
+        WorkflowNotificationDelivery.organization_id == membership.organization_id
+    )
+    if status:
+        query = query.filter(WorkflowNotificationDelivery.status == status)
+    if channel:
+        query = query.filter(WorkflowNotificationDelivery.channel == channel)
+    rows = query.order_by(
+        WorkflowNotificationDelivery.created_at.desc(),
+        WorkflowNotificationDelivery.id.desc(),
+    ).limit(limit).all()
+    return [
+        {
+            "id": row.id,
+            "branch_id": row.branch_id,
+            "recipient_user_id": row.recipient_user_id,
+            "channel": row.channel,
+            "status": row.status,
+            "attempts": row.attempts,
+            "provider_message_id": row.provider_message_id,
+            "provider_status": row.provider_status,
+            "provider_updated_at": row.provider_updated_at,
+            "delivered_at": row.delivered_at,
+            "last_error": row.last_error,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
