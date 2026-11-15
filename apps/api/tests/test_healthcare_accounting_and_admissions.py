@@ -141,7 +141,7 @@ def test_hospital_admission_transfer_and_discharge_end_to_end(monkeypatch):
     monkeypatch.setattr(hospital, "_audit", lambda *args, **kwargs: None)
     monkeypatch.setattr(hospital, "_event", lambda *args, **kwargs: None)
 
-    actor = {"user": Session().query(User).filter_by(id=user_id).one()}
+    actor = {"user": SimpleNamespace(id=user_id, is_active=True, full_name="Ward Clinician")}
     def override_db():
         session = Session()
         try:
