@@ -148,7 +148,8 @@ def test_hospital_admission_transfer_and_discharge_end_to_end(monkeypatch):
     db.add_all([org, user])
     db.flush()
     branch = Branch(id="ward-branch", organization_id=org.id, code="WARD", name="Main Ward", is_active=True)
-    db.add(branch)
+    other_branch = Branch(id="other-ward", organization_id=org.id, code="OTHER", name="Other Ward", is_active=True)
+    db.add_all([branch, other_branch])
     db.flush()
     patient = HealthcarePatient(organization_id=org.id, branch_id=branch.id,
         medical_record_number="MRN-E2E-001", encrypted_profile="opaque", status="active", created_by=user.id)
@@ -162,8 +163,13 @@ def test_hospital_admission_transfer_and_discharge_end_to_end(monkeypatch):
             created_by=user.id, updated_by=user.id)
         db.add(bed)
         beds.append(bed)
+    cross_branch_bed = HealthcareResource(organization_id=org.id, branch_id=other_branch.id,
+        patient_id=None, parent_id=None, resource_type="bed", external_key="OTHER-01",
+        idempotency_key=None, status="available", amount=None, currency="KES",
+        encrypted_payload=json.dumps({"label": "OTHER-01"}), created_by=user.id, updated_by=user.id)
+    db.add(cross_branch_bed)
     db.commit()
-    patient_id, bed_one, bed_two = patient.id, beds[0].id, beds[1].id
+    patient_id, bed_one, bed_two, cross_bed = patient.id, beds[0].id, beds[1].id, cross_branch_bed.id
     org_id, user_id = org.id, user.id
     db.close()
 
@@ -199,6 +205,14 @@ def test_hospital_admission_transfer_and_discharge_end_to_end(monkeypatch):
             })
             assert admitted.status_code == 201, admitted.text
             admission_id = admitted.json()["id"]
+            occupied_bed_change = client.post(f"/api/v1/healthcare/beds/{bed_one}/status", json={
+                "status": "available", "reason": "Must not release an occupied bed",
+            })
+            assert occupied_bed_change.status_code == 409, occupied_bed_change.text
+            cross_branch_transfer = client.post(f"/api/v1/healthcare/admissions/{admission_id}/transfer", json={
+                "target_bed_id": cross_bed, "reason": "Invalid cross-branch transfer",
+            })
+            assert cross_branch_transfer.status_code == 409, cross_branch_transfer.text
             conflict = client.post("/api/v1/healthcare/admissions", json={
                 "patient_id": patient_id, "bed_id": bed_two,
                 "admission_reason": "Duplicate active admission",
