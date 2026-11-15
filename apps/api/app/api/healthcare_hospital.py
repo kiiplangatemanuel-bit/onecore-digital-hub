@@ -664,17 +664,18 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
         else:
             dispense_data = _payload(dispense)
             cost_total = Decimal("0.00")
+            cost_valid = True
             for allocation in dispense_data.get("allocations", []):
                 batch = db.query(HealthcareResource).filter_by(
                     id=int(allocation["batch_id"]), organization_id=m.organization_id,
                     resource_type="pharmacy_batch", branch_id=source.branch_id).first()
                 if not batch:
-                    cost_total = Decimal("-1")
+                    cost_valid = False
                     break
                 batch_data = _payload(batch)
                 cost_total += (Decimal(str(batch_data["unit_cost"])) *
                     Decimal(str(allocation["quantity"]))).quantize(Decimal("0.01"))
-            expected_total += cost_total
+            expected_total = expected_total + cost_total if cost_valid else Decimal("-1")
     matched = bool(lines) and account_ids == {line.account_id for line in lines}
     matched = matched and debit == credit == expected_total and expected_total >= 0
     matched = matched and posting.posting_type == expected_posting_type
