@@ -257,6 +257,31 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         ).scalars().all())
         assert visible_deliveries == {delivery_orgwide_id}
 
+        # A valid provider receipt token can reach exactly its bound delivery
+        # even when the callback arrives without an interactive user session.
+        connection.execute(
+            text("SELECT set_config('app.branch_scope', :scope, true)"),
+            {"scope": branch_a1_id},
+        )
+        connection.execute(
+            text("SELECT set_config('app.provider_callback_token_hash', :token_hash, true)"),
+            {"token_hash": "3" * 64},
+        )
+        callback_visible = set(connection.execute(
+            text("SELECT id FROM workflow_notification_deliveries WHERE id = :id"),
+            {"id": delivery_a2_id},
+        ).scalars().all())
+        assert callback_visible == {delivery_a2_id}
+        assert connection.execute(
+            text("""
+                UPDATE workflow_notification_deliveries
+                SET status = 'delivered', provider_status = 'delivered', delivered_at = :now
+                WHERE id = :id
+            """),
+            {"id": delivery_a2_id, "now": now},
+        ).rowcount == 1
+        connection.execute(text("SELECT set_config('app.provider_callback_token_hash', '', true)"))
+
         visible_memberships = set(connection.execute(
             text("SELECT id FROM memberships WHERE id IN (:a, :b)"),
             {"a": membership_a_id, "b": membership_b_id},
@@ -285,6 +310,15 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"orgwide": delivery_orgwide_id, "a1": delivery_a1_id, "a2": delivery_a2_id},
         ).scalars().all())
         assert visible_branch_deliveries == {delivery_orgwide_id, delivery_a1_id}
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(WorkflowNotificationDelivery).values(
+                    organization_id=org_a_id, branch_id=branch_a2_id,
+                    recipient_user_id=user_a_id, channel="sms",
+                    event_key="f" * 64, callback_token_hash="6" * 64,
+                    payload_ciphertext="encrypted", status="pending", attempts=0,
+                    next_attempt_at=now, expires_at=now,
+                ))
 
         with pytest.raises(DBAPIError):
             with connection.begin_nested():
