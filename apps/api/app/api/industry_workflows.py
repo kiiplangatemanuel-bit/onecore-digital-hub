@@ -171,6 +171,11 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
     if supplied_status not in (None, initial_status):
         raise HTTPException(422, "New operational records must begin in their initial lifecycle state")
     data["status"] = initial_status
+    if domain == "hotel" and kind == "folios":
+        protected_folio_fields = {"entries", "balance_due", "deposit_balance"}
+        if protected_folio_fields.intersection(data):
+            raise HTTPException(422, "Folio ledger entries and balances are created only by the folio accounting API")
+        data.update(entries=[], balance_due="0.00", deposit_balance="0.00")
     row = Record(organization_id=membership.organization_id, module_key="industry_operations",
                  record_type=f"{domain}.{kind}", data=data, branch_id=str(branch_id) if branch_id else None,
                  created_by=user.id)
@@ -194,7 +199,10 @@ LINKED_RELATIONSHIP_FIELDS = {
 
 
 def _assert_linked_relationship_immutable(domain: str, kind: str, payload: dict[str, Any]):
-    changed = LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()).intersection(payload)
+    protected = set(LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()))
+    if (domain, kind) == ("hotel", "folios"):
+        protected.update({"entries", "balance_due", "deposit_balance"})
+    changed = protected.intersection(payload)
     if changed:
         field = sorted(changed)[0]
         raise HTTPException(
