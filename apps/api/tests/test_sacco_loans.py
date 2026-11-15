@@ -31,7 +31,9 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, SaccoMember.__table__, SaccoLoanProduct.__table__,
+        AuditEvent.__table__, AccountingAccount.__table__, AccountingJournal.__table__,
+        AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
+        SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
         SaccoLoanCollateral.__table__, SaccoLoanInstallment.__table__,
         SaccoLoanDisbursement.__table__, SaccoLoanRepayment.__table__,
