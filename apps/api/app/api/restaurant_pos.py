@@ -20,8 +20,11 @@ def _money(value):
 
 
 def _validate_menu_sale_items(db, membership, order, sale):
-    data = order.data or {}
-    _validate_menu_sale_items(db, membership, order, sale)
+    """Revalidate the linked sale's amount, menu mapping, tenders and GL posting."""
+    linked_sale_id = (order.data or {}).get("pos_sale_id")
+    if linked_sale_id in (None, "") or str(linked_sale_id) != str(sale.id):
+        raise HTTPException(409, "Restaurant order is not linked to this POS sale")
+    _validated_paid_pos_sale(db, membership, order, sale.id)
 
 
 def _validated_paid_pos_sale(db, membership, order, sale_id):
