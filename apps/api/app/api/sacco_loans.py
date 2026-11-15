@@ -1430,3 +1430,77 @@ def put_loan_accounting_mapping(
     db.commit()
     db.refresh(mapping)
     return {"configured": True, "currency": mapping.currency, "updated_at": mapping.updated_at.isoformat()}
+
+
+@router.get("/loan-repayments/{repayment_id}/reconciliation")
+def reconcile_loan_repayment_general_ledger(
+    repayment_id: int,
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    _require_permission(membership, "read")
+    repayment = _repayment_for_membership(db, membership, repayment_id)
+    if repayment.status != "verified":
+        raise HTTPException(409, "Only verified SACCO repayments can be reconciled to the general ledger")
+    if not repayment.general_ledger_journal_id:
+        return {
+            "repayment_id": repayment.id,
+            "general_ledger_journal_id": None,
+            "reconciled": False,
+            "reason": "No general-ledger journal has been posted",
+        }
+    journal = db.query(AccountingJournal).filter_by(
+        id=repayment.general_ledger_journal_id,
+        organization_id=membership.organization_id,
+    ).first()
+    if not journal:
+        return {
+            "repayment_id": repayment.id,
+            "general_ledger_journal_id": repayment.general_ledger_journal_id,
+            "reconciled": False,
+            "reason": "Linked general-ledger journal is missing",
+        }
+    subledger = db.query(SaccoLoanRepaymentJournalLine).filter_by(
+        organization_id=membership.organization_id, repayment_id=repayment.id,
+    ).all()
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id,
+    ).first()
+    gl_lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all()
+    expected = {}
+    if mapping:
+        account_for_code = {
+            "cash_clearing": mapping.cash_clearing_account_id,
+            "loan_principal_receivable": mapping.loan_principal_receivable_account_id,
+            "loan_interest_income": mapping.loan_interest_income_account_id,
+        }
+        for line in subledger:
+            account_id = account_for_code.get(line.account_code)
+            if account_id is None:
+                continue
+            debit, credit = expected.get(account_id, (Decimal("0.00"), Decimal("0.00")))
+            expected[account_id] = (debit + line.debit, credit + line.credit)
+    actual = {}
+    for line in gl_lines:
+        debit, credit = actual.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
+        actual[line.account_id] = (debit + line.debit, credit + line.credit)
+    matches = bool(mapping) and expected == actual
+    matches = matches and journal.status == "posted"
+    matches = matches and journal.branch_id == repayment.application.branch_id if hasattr(repayment, "application") else matches
+    return {
+        "repayment_id": repayment.id,
+        "general_ledger_journal_id": journal.id,
+        "journal_number": journal.journal_number,
+        "status": "matched" if matches else "mismatch",
+        "reconciled": matches,
+        "expected_accounts": {
+            str(key): {"debit": format(value[0], ".2f"), "credit": format(value[1], ".2f")}
+            for key, value in expected.items()
+        },
+        "actual_accounts": {
+            str(key): {"debit": format(value[0], ".2f"), "credit": format(value[1], ".2f")}
+            for key, value in actual.items()
+        },
+    }
