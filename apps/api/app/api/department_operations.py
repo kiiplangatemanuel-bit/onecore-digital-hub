@@ -286,6 +286,8 @@ def create_department_task(payload: TaskIn, membership=Depends(active_membership
     assignee_membership = db.query(Membership).filter_by(
         user_id=payload.assignee_user_id, organization_id=membership.organization_id, is_active=True
     ).first()
+    if branch_id is None and assignee_membership.branch_scope != "*":
+        raise HTTPException(422, "Organization-wide tasks can only be assigned to unrestricted organization members")
     if branch_id and assignee_membership.branch_scope != "*":
         permitted = {x.strip() for x in (assignee_membership.branch_scope or "").split(",") if x.strip()}
         if branch_id not in permitted:
