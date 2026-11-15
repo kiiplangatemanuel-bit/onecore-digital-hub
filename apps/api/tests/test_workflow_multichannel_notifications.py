@@ -372,3 +372,41 @@ def test_multichannel_migration_adds_forced_rls_and_worker_column_grants():
     assert "onecore_identity_email_worker" in source
     assert "provider_callback_token_hash" in source
     assert "onecore_branch_scope_restrictive" in source
+
+
+def test_meta_whatsapp_webhook_requires_valid_raw_body_signature(monkeypatch):
+    import asyncio
+    from starlette.requests import Request
+    from app.api.workflow_notification_receipts import _receive_provider_receipt
+
+    monkeypatch.setattr(settings, "whatsapp_app_secret", "expected-app-secret")
+    raw = json.dumps({"entry": []}).encode("utf-8")
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/v1/provider-callbacks/workflow-notifications",
+        "headers": [(b"x-hub-signature-256", b"sha256=invalid")],
+        "query_string": b"", "scheme": "https", "server": ("api.onecore.co.ke", 443),
+        "client": ("127.0.0.1", 12345),
+    }
+    sent = False
+    async def receive():
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": raw, "more_body": False}
+
+    request = Request(scope, receive=receive)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(_receive_provider_receipt(request, None, None))
+    assert error.value.status_code == 403
+
+
+def test_whatsapp_webhook_verification_handshake_checks_shared_token(monkeypatch):
+    from app.api.workflow_notification_receipts import verify_whatsapp_webhook
+
+    monkeypatch.setattr(settings, "whatsapp_webhook_verify_token", "expected-verify-token")
+    response = verify_whatsapp_webhook("subscribe", "expected-verify-token", "challenge-123")
+    assert response.body == b"challenge-123"
+    with pytest.raises(HTTPException) as error:
+        verify_whatsapp_webhook("subscribe", "wrong-token", "challenge-123")
+    assert error.value.status_code == 403
