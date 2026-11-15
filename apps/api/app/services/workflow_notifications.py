@@ -15,7 +15,7 @@ from app.core.security import set_verified_organization_context, set_verified_us
 from app.services.identity_email import encrypt_workflow_channel_payload, queue_workflow_email
 
 logger = logging.getLogger("onecore.workflow_notifications")
-_E164 = re.compile(r"^\\+[1-9][0-9]{7,14}$")
+_E164 = re.compile(r"^\+[1-9][0-9]{7,14}$")
 
 
 def _eligible_memberships(db, organization_id: int, branch_id: str | None):
