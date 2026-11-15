@@ -154,7 +154,10 @@ def request_module_action(path: str, method: str) -> tuple[str, str] | None:
     elif verb == "DELETE":
         action = "delete"
     elif verb in {"PUT", "PATCH"}:
-        action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
+        if path == "/api/v1/workflows/notifications/preferences":
+            action = "read"
+        else:
+            action = "manage" if path.startswith("/api/v1/workflows/definitions/") else "update"
     elif verb == "POST":
         tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
         if path.startswith("/api/v1/workflows/") and tail == "migrate":
