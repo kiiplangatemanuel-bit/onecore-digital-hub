@@ -1,47 +1,86 @@
-# OneCore workflow email notifications
+# OneCore workflow notification delivery
 
-The workflow engine now queues an encrypted email when an approval is assigned and sends an overdue reminder to the assigned approvers and eligible organization administrators. The notification includes the request title, step name, due time and a link to `/app/workflows`; it does not include sensitive request payloads.
+OneCore supports workflow assignment and overdue reminders through an encrypted email outbox and an opt-in SMS/WhatsApp delivery outbox. Workflow transactions enqueue messages; provider network calls run asynchronously in the dedicated background worker.
+
+## Channels and consent
+
+Each organization membership has independent channel preferences:
+
+- Email defaults to enabled for existing workflow email behavior.
+- SMS defaults to disabled.
+- WhatsApp defaults to disabled.
+
+Users can manage their own preferences from the workflow notification settings API:
+
+- `GET /api/v1/workflows/notifications/preferences`
+- `PUT /api/v1/workflows/notifications/preferences`
+
+The update accepts boolean `email`, `sms`, and `whatsapp` fields. SMS and WhatsApp are queued only when the member has opted in, has a phone number in E.164 format (for example `+2547XXXXXXXX`), and the relevant provider integration is enabled and fully configured. No SMS or WhatsApp is sent merely because a phone number exists.
 
 ## Delivery architecture
 
-- FastAPI workflow create/step-transition transactions write encrypted, idempotent messages to the existing `identity_email_deliveries` outbox.
-- A single background worker runs the overdue scan every 60 seconds and drains the encrypted email outbox every 10 seconds.
-- The scheduler uses the `onecore_api` NOBYPASSRLS role and verified organization context.
-- The delivery loop uses the separate `onecore_identity_email_worker` NOBYPASSRLS role. It can read pending outbox items and update delivery status only.
-- Unique `(user_id, event_key)` constraints prevent duplicate messages when a scan is repeated.
-- SMTP failures are retried with bounded exponential backoff; messages stop after the configured maximum attempts or expiry.
+- Workflow create, transition and escalation transactions enqueue encrypted, idempotent messages.
+- Email uses `identity_email_deliveries`; the existing worker sends through SMTP with STARTTLS and bounded retries.
+- SMS and WhatsApp use `workflow_notification_deliveries`. The outbox stores encrypted message payloads, a hash of a random per-delivery callback token, channel, recipient, tenant/branch, attempts, retry time, provider message ID, provider status and delivery timestamps.
+- The background worker uses the dedicated `onecore_identity_email_worker` NOBYPASSRLS role. It can read and update only the email and workflow-channel outboxes; it does not need user, MFA or general tenant-table access.
+- PostgreSQL RLS is forced on the new outbox. API inserts require a verified organization and active membership context. The worker uses a bounded worker-only policy plus the restrictive branch policy. Provider callbacks can access only the row bound to the unguessable callback token.
+- Unique organization/user/channel/event keys prevent duplicate enqueueing when a workflow transaction or worker is retried.
+- The worker claims a bounded batch with `FOR UPDATE SKIP LOCKED`, retries transient network/429/5xx failures with exponential backoff (maximum eight attempts, capped at one hour), and expires pending deliveries after seven days.
+- A provider HTTP acceptance is recorded as `accepted`, not `delivered`. Final SMS/WhatsApp status callbacks update `provider_status`, `provider_message_id`, `provider_updated_at`, and `delivered_at`. Duplicate callbacks are idempotent.
+- SMTP success means the SMTP server accepted the message; it is not a mailbox delivery receipt.
 
-## Render worker configuration required
+## Provider contracts
 
-The worker command is:
+### SMS adapter
 
-```bash
-python -m app.workers.identity_email_delivery
-```
+Set `INTEGRATION_SMS_ENABLED=true` and configure:
 
-Use the same repository and Docker context as the API (`apps/api/Dockerfile`, context `apps/api`). Configure these environment-variable names on the worker, using the existing production values without committing or copying secrets into source control:
+- `SMS_BASE_URL`: exact HTTPS provider send endpoint.
+- `SMS_API_KEY`: bearer token.
+- `SMS_SENDER_ID`: approved sender ID or number.
+- `WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL`: public HTTPS URL for the OneCore callback root, ending in `/api/v1/provider-callbacks/workflow-notifications`.
 
-- `APP_ENV=production`
-- `DATABASE_URL` — the same restricted application login used by the API; the scheduler assumes `onecore_api` transaction-locally
-- `ALEMBIC_DATABASE_URL` — valid Supabase PostgreSQL URL required by production settings validation; the worker does not run migrations
-- `IDENTITY_EMAIL_WORKER_DATABASE_URL` — a dedicated login granted membership in `onecore_identity_email_worker`
-- `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`
-- `SECRET_KEY`
-- `MFA_ENCRYPTION_KEY`
-- `CORS_ORIGINS` — explicit HTTPS origins
-- `PORTAL_REDIRECT_ORIGINS` — explicit HTTPS origins
-- `TRUSTED_HOSTS` — explicit hostnames; no wildcard
-- `FORCE_HTTPS=true`
-- `IDENTITY_EMAIL_ENCRYPTION_KEY`
-- `PUBLIC_SITE_URL`
-- `INTEGRATION_EMAIL_ENABLED=true`
-- `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM`, `EMAIL_USE_STARTTLS=true`
+OneCore sends a JSON POST containing `to`, `from`, `text`, `client_reference`, and `status_callback_url`, plus `Authorization: Bearer <SMS_API_KEY>`. The compatible provider must call the supplied callback URL with a JSON body containing `status` and optionally `message_id`/ `provider_message_id`. The per-delivery token is in the callback URL path and is never stored in plaintext in the database.
 
-The worker is a separate Render background service defined in the root `render.yaml` Blueprint. It runs `python -m app.workers.identity_email_delivery`, polls the encrypted outbox, and runs the overdue-workflow email scan. The worker uses a bounded batch size of 10, handles SIGTERM/SIGINT by draining its current batch, and is configured with a 300-second Render shutdown window. It does not receive the API's MFA encryption key: set `ONECORE_PROCESS_ROLE=identity_email_worker`; production settings validation skips the MFA key only for this email-only process. It still receives a generated, worker-only `SECRET_KEY` because the shared settings model validates it.
+This is an explicit REST adapter contract; a provider with a different API format requires a provider-specific adapter rather than assuming compatibility.
 
-The Blueprint `onecore-production-blueprint` was created with auto-sync disabled. Its first plan is blocked because the Render workspace needs payment information (`need_payment_info`) for the paid `starter` worker plan. No worker service has been created and no recurring worker charge has been approved. Add billing details, review the Blueprint plan, then explicitly approve the first sync. The existing API service is intended to be adopted by name rather than duplicated. Before enabling it, run `apps/api/scripts/provision_runtime_roles.sql` using the migration-owner connection and verify the worker login is a member of `onecore_identity_email_worker`. The API must have the same `IDENTITY_EMAIL_ENCRYPTION_KEY` and email configuration for queueing. On the worker, set `ALEMBIC_DATABASE_URL` to the same restricted application URL as `DATABASE_URL` solely to satisfy settings validation; the worker never runs Alembic. Keep the migration-owner credential exclusively on the API deployment/migration path. The worker requires `DATABASE_URL` for the scheduler's transaction-local `onecore_api` role and `IDENTITY_EMAIL_WORKER_DATABASE_URL` for the outbox delivery role. Render's service-type guidance recommends a background worker for continuously polling a durable queue: https://render.com/docs/service-types
+### WhatsApp Cloud API
 
+Set `INTEGRATION_WHATSAPP_ENABLED=true` and configure:
 
-## Production permissions and security verification
+- `WHATSAPP_BASE_URL`: HTTPS Meta Graph API base, for example `https://graph.facebook.com/v22.0`.
+- `WHATSAPP_TOKEN`: Meta access token.
+- `WHATSAPP_PHONE_NUMBER_ID`: registered WhatsApp Business phone-number ID.
+- `WHATSAPP_WEBHOOK_VERIFY_TOKEN`: random verification token for Meta's webhook subscription handshake.
+- `WHATSAPP_APP_SECRET`: Meta application secret used to verify `X-Hub-Signature-256`.
+- `WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL`: the same public HTTPS webhook URL used for Meta subscription.
 
-The production Supabase project has been hardened so `anon` and `authenticated` have no direct table or sequence privileges in `public`, and cannot execute public functions. Identity/MFA tables now have forced RLS with a backend-only policy. The API's outbox permissions are limited to SELECT/INSERT and column-level cancellation updates; the worker has SELECT/UPDATE on the outbox only and cannot read users or MFA tables. The equivalent Alembic migration is idempotent so it can record the production hotfix during the next controlled deployment.
+OneCore sends a text message to the Graph API and places the random callback token in `biz_opaque_callback_data`. Meta echoes it in the status webhook. The webhook GET handshake checks the verification token; POST callbacks require a valid Meta HMAC signature over the raw request body before any delivery row is accessed.
+
+## Shared worker configuration
+
+The API and worker must use the same `IDENTITY_EMAIL_ENCRYPTION_KEY`. The worker uses:
+
+- `IDENTITY_EMAIL_WORKER_DATABASE_URL`: dedicated login that is a member of `onecore_identity_email_worker`.
+- `ONECORE_DATABASE_RUNTIME_ROLE=onecore_identity_email_worker`.
+- `ONECORE_PROCESS_ROLE=identity_email_worker`.
+- `DATABASE_URL` for the existing restricted scheduler connection and `ALEMBIC_DATABASE_URL` only to satisfy settings validation; the worker never runs migrations.
+- SMTP, SMS, WhatsApp and callback settings listed above.
+
+Run `apps/api/scripts/provision_runtime_roles.sql` using the migration-owner connection before migrations, set a unique password on the worker login, and verify it is a member of `onecore_identity_email_worker`. Never use the migration owner or a superuser for the worker.
+
+## Operations and release gates
+
+The root Render Blueprint defines the background worker, but Render previously rejected the paid worker plan because billing information was missing. No worker service or provider charge is approved or provisioned yet. Do not sync the Blueprint until the owner reviews the plan and supplies billing details.
+
+Before enabling either provider in production:
+
+1. Set the API and worker environment values, with the same encryption key and callback base URL.
+2. Confirm the SMS provider supports the documented REST contract or install its dedicated adapter.
+3. Configure the Meta webhook URL, verification token and app secret, and confirm Meta signature verification.
+4. Opt in a controlled test membership and verify the user has a valid E.164 phone number.
+5. Send a test assignment and escalation, inspect outbox attempts/provider IDs, and confirm delivered/read/failed receipts update the correct tenant and branch row.
+6. Test transient provider errors, rate limits, duplicate callbacks, expired tokens, and worker restart recovery.
+7. Keep delivery payloads free of sensitive clinical, financial or personal request details; the message only directs the user to the authenticated OneCore workspace.
+
+Until the worker is provisioned and real provider credentials are supplied, CI adapter tests prove request formatting and retry logic only. They do not prove a live SMS or WhatsApp provider delivered a message.
