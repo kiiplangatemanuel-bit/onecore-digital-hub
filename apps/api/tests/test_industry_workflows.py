@@ -311,3 +311,155 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_restaurant_order_depletes_recipe_stock_and_advances_kitchen_ticket():
+    from decimal import Decimal
+    from app.core.models import InventoryProduct, InventoryStockMovement
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Restaurant Recipe", slug="restaurant-recipe", currency="KES")
+        user = User(email="restaurant-recipe@example.test", full_name="Chef", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        flour = InventoryProduct(
+            organization_id=org.id, sku="FLOUR-01", name="Flour", unit="kg",
+            sale_price=Decimal("100"), cost_price=Decimal("50"), tax_rate=Decimal("0"),
+            is_active=True, created_by=user.id,
+        )
+        db.add(flour)
+        db.flush()
+        db.add(InventoryStockMovement(
+            organization_id=org.id, product_id=flour.id, branch_id=None, warehouse_id=None,
+            quantity_delta=Decimal("20"), movement_type="receipt", reference="opening",
+            idempotency_key="restaurant-recipe-opening", created_by=user.id,
+        ))
+        recipe = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.recipes",
+            data={"status": "active", "ingredients": [{"product_id": flour.id, "quantity": "0.5"}]},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(recipe)
+        db.flush()
+        menu_item = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.menu",
+            data={"status": "active", "recipe_id": recipe.id, "name": "Chapati"},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(menu_item)
+        db.flush()
+        _validate_initial_linked_relationship(db, membership, menu_item, "restaurant", "menu")
+        order = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.orders",
+            data={"status": "draft", "lines": [{"menu_item_id": menu_item.id, "quantity": "3"}]},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(order)
+        db.flush()
+
+        _apply_linked_transition(db, membership, order, "restaurant", "orders", "submitted")
+        db.flush()
+        balance = db.query(InventoryStockMovement).filter_by(
+            organization_id=org.id, product_id=flour.id, branch_id=None, warehouse_id=None,
+        ).with_entities(func.coalesce(func.sum(InventoryStockMovement.quantity_delta), 0)).scalar()
+        assert Decimal(str(balance)) == Decimal("18.5")
+        ticket = db.query(Record).filter_by(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.kitchen_tickets",
+        ).one()
+        assert ticket.data["status"] == "queued"
+        assert ticket.data["order_id"] == order.id
+
+        _apply_linked_transition(db, membership, order, "restaurant", "orders", "in_kitchen")
+        assert ticket.data["status"] == "preparing"
+        _apply_linked_transition(db, membership, order, "restaurant", "orders", "ready")
+        assert ticket.data["status"] == "ready"
+        _apply_linked_transition(db, membership, order, "restaurant", "orders", "served")
+        assert ticket.data["status"] == "collected"
+        issues = db.query(InventoryStockMovement).filter_by(
+            organization_id=org.id, product_id=flour.id, movement_type="issue",
+            reference=f"restaurant-order:{order.id}",
+        ).all()
+        assert len(issues) == 1
+        assert Decimal(str(issues[0].quantity_delta)) == Decimal("-1.5")
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_restaurant_recipe_depletion_is_atomic_when_ingredient_stock_is_insufficient():
+    from decimal import Decimal
+    from fastapi import HTTPException
+    from app.core.models import InventoryProduct, InventoryStockMovement
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Restaurant Stock Guard", slug="restaurant-stock-guard", currency="KES")
+        user = User(email="restaurant-stock-guard@example.test", full_name="Chef", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        ingredient = InventoryProduct(
+            organization_id=org.id, sku="RICE-01", name="Rice", unit="kg",
+            sale_price=Decimal("100"), cost_price=Decimal("50"), tax_rate=Decimal("0"),
+            is_active=True, created_by=user.id,
+        )
+        db.add(ingredient)
+        db.flush()
+        db.add(InventoryStockMovement(
+            organization_id=org.id, product_id=ingredient.id, branch_id=None, warehouse_id=None,
+            quantity_delta=Decimal("1"), movement_type="receipt", reference="opening",
+            idempotency_key="restaurant-stock-opening", created_by=user.id,
+        ))
+        recipe = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.recipes",
+            data={"status": "active", "ingredients": [{"product_id": ingredient.id, "quantity": "2"}]},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(recipe)
+        db.flush()
+        menu_item = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.menu",
+            data={"status": "active", "recipe_id": recipe.id},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(menu_item)
+        db.flush()
+        order = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.orders",
+            data={"status": "draft", "lines": [{"menu_item_id": menu_item.id, "quantity": "1"}]},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(order)
+        db.flush()
+        with pytest.raises(HTTPException) as insufficient:
+            _apply_linked_transition(db, membership, order, "restaurant", "orders", "submitted")
+        assert insufficient.value.status_code == 409
+        issue_count = db.query(InventoryStockMovement).filter_by(
+            organization_id=org.id, product_id=ingredient.id, movement_type="issue",
+        ).count()
+        assert issue_count == 0
+        ticket_count = db.query(Record).filter_by(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.kitchen_tickets",
+        ).count()
+        assert ticket_count == 0
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
