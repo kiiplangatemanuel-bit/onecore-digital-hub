@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck, KeyRound } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
