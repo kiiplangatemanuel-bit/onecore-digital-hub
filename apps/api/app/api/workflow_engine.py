@@ -34,20 +34,37 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
         raise HTTPException(422, "A workflow must contain between 1 and 20 approval steps")
     normalized = []
+    step_keys = set()
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise HTTPException(422, f"Step {index + 1} must be an object")
         step_name = str(step.get("name", "")).strip()
+        step_key = str(step.get("key") or f"step-{index + 1}").strip().lower()
         users = step.get("assignee_user_ids", [])
         role = str(step.get("assignee_role", "")).strip().lower()
         if not step_name or len(step_name) > 100:
             raise HTTPException(422, f"Step {index + 1} requires a name")
+        if not step_key or len(step_key) > 64 or not all(ch.isalnum() or ch in "-_" for ch in step_key):
+            raise HTTPException(422, f"Step {index + 1} has an invalid stable key")
+        if step_key in step_keys:
+            raise HTTPException(422, f"Duplicate workflow step key: {step_key}")
+        step_keys.add(step_key)
         if not isinstance(users, list) or any(not isinstance(uid, int) or uid <= 0 for uid in users):
             raise HTTPException(422, f"Step {index + 1} has invalid assignee_user_ids")
         if not users and not role:
             raise HTTPException(422, f"Step {index + 1} requires a user or role assignee")
         if len(users) != len(set(users)):
             raise HTTPException(422, f"Step {index + 1} contains duplicate assignees")
+        approval_mode = str(step.get("approval_mode", "all")).strip().lower()
+        if approval_mode not in {"all", "any", "quorum"}:
+            raise HTTPException(422, f"Step {index + 1} approval_mode must be all, any or quorum")
+        quorum = step.get("quorum", 1)
+        if not isinstance(quorum, int) or quorum < 1:
+            raise HTTPException(422, f"Step {index + 1} quorum must be a positive integer")
+        if approval_mode != "quorum" and "quorum" in step:
+            raise HTTPException(422, f"Step {index + 1} may set quorum only when approval_mode is quorum")
+        if approval_mode == "quorum" and users and quorum > len(users) and not role:
+            raise HTTPException(422, f"Step {index + 1} quorum cannot exceed the number of assignees")
         sla_hours = step.get("sla_hours", 72)
         if not isinstance(sla_hours, int) or not 1 <= sla_hours <= 8760:
             raise HTTPException(422, f"Step {index + 1} sla_hours must be between 1 and 8760")
@@ -55,9 +72,9 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         if not escalation_role or len(escalation_role) > 64:
             raise HTTPException(422, f"Step {index + 1} has an invalid escalation_role")
         normalized.append({
-            "name": step_name, "assignee_user_ids": users,
+            "key": step_key, "name": step_name, "assignee_user_ids": users,
             "assignee_role": role or None, "escalation_role": escalation_role,
-            "sla_hours": sla_hours,
+            "sla_hours": sla_hours, "approval_mode": approval_mode, "quorum": quorum,
         })
     modules = payload.get("module_keys", [])
     if not isinstance(modules, list) or any(not isinstance(x, str) or not x.strip() for x in modules):
@@ -66,7 +83,7 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         "name": name, "description": str(payload.get("description", ""))[:1000],
         "module_keys": sorted(set(x.strip() for x in modules)),
         "maker_checker": bool(payload.get("maker_checker", True)),
-        "steps": normalized, "version": 1, "status": "active",
+        "steps": normalized, "version": 1, "versions": [], "status": "active",
     }
 
 
@@ -145,9 +162,85 @@ def _view(row: Record):
 
 
 def _assignee(step: dict[str, Any], user: User, membership) -> bool:
+    eligible = step.get("eligible_user_ids")
+    if isinstance(eligible, list):
+        return user.id in eligible
     return user.id in step.get("assignee_user_ids", []) or (
         step.get("assignee_role") and membership.role.lower() == step["assignee_role"]
     )
+
+
+def _resolve_step_assignees(db: Session, organization_id: int, branch_id: str | None,
+                            step: dict[str, Any]) -> dict[str, Any]:
+    """Freeze the active, branch-authorized approver set when an instance starts."""
+    explicit_ids = set(step.get("assignee_user_ids", []))
+    query = db.query(Membership).filter(
+        Membership.organization_id == organization_id,
+        Membership.is_active.is_(True),
+    )
+    if explicit_ids:
+        explicit_rows = query.filter(Membership.user_id.in_(sorted(explicit_ids))).all()
+        valid_explicit = set()
+        for member in explicit_rows:
+            allowed = branch_scope_ids(member)
+            if allowed is None or (branch_id is not None and branch_id in allowed):
+                valid_explicit.add(member.user_id)
+        if valid_explicit != explicit_ids:
+            raise HTTPException(422, "Every explicit approver must be active and authorized for this workflow branch")
+    eligible_ids = set(explicit_ids)
+    role = step.get("assignee_role")
+    if role:
+        role_rows = query.filter(Membership.role == role).all()
+        for member in role_rows:
+            allowed = branch_scope_ids(member)
+            if allowed is None or (branch_id is not None and branch_id in allowed):
+                eligible_ids.add(member.user_id)
+    if not eligible_ids:
+        raise HTTPException(422, f"No active branch-authorized approvers are available for step {step.get('name', 'Approval')}")
+    mode = step.get("approval_mode", "all")
+    quorum = int(step.get("quorum", 1))
+    if mode == "quorum" and quorum > len(eligible_ids):
+        raise HTTPException(422, f"Step {step.get('name', 'Approval')} quorum exceeds its eligible approver count")
+    return {
+        **step,
+        "eligible_user_ids": sorted(eligible_ids),
+        "decisions": {},
+    }
+
+
+def _record_parallel_decision(step: dict[str, Any], user_id: int, decision: str) -> str:
+    """Record one approver's decision and return pending/approved/rejected."""
+    eligible = step.get("eligible_user_ids") or step.get("assignee_user_ids") or [user_id]
+    if user_id not in eligible:
+        raise HTTPException(403, "You are not assigned to this approval step")
+    decisions = dict(step.get("decisions") or {})
+    key = str(user_id)
+    if key in decisions:
+        raise HTTPException(409, "You have already submitted a decision for this approval step")
+    decisions[key] = decision
+    step["decisions"] = decisions
+    approved = sum(value == "approve" for value in decisions.values())
+    rejected = sum(value == "reject" for value in decisions.values())
+    total = len(eligible)
+    mode = step.get("approval_mode", "all")
+    required = total if mode == "all" else (1 if mode == "any" else int(step.get("quorum", 1)))
+    if approved >= required:
+        return "approved"
+    remaining = total - approved - rejected
+    if mode == "all" and rejected:
+        return "rejected"
+    if mode == "any" and remaining == 0:
+        return "rejected"
+    if mode == "quorum" and approved + remaining < required:
+        return "rejected"
+    return "pending"
+
+
+def _definition_snapshot(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: data.get(key)
+        for key in ("version", "name", "description", "module_keys", "maker_checker", "steps", "status")
+    }
 
 
 @router.get("/definitions")
@@ -187,6 +280,122 @@ def create_definition(payload: dict[str, Any] = Body(...),
     return _view(row)
 
 
+@router.put("/definitions/{definition_id}")
+def update_definition(
+    definition_id: int, payload: dict[str, Any] = Body(...),
+    membership=Depends(active_membership), user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "manage")
+    row = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).filter_by(
+        id=definition_id
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Workflow definition not found")
+    existing = dict(row.data or {})
+    updated = validate_definition(payload)
+    assigned_ids = sorted({uid for step in updated["steps"] for uid in step["assignee_user_ids"]})
+    if assigned_ids:
+        active_ids = {
+            result[0] for result in db.query(Membership.user_id).filter(
+                Membership.organization_id == membership.organization_id,
+                Membership.is_active.is_(True), Membership.user_id.in_(assigned_ids),
+            ).all()
+        }
+        if active_ids != set(assigned_ids):
+            raise HTTPException(422, "Every workflow assignee must be an active member of this organization")
+    updated["version"] = int(existing.get("version", 1)) + 1
+    updated["versions"] = list(existing.get("versions") or []) + [_definition_snapshot(existing)]
+    updated["status"] = str(payload.get("status", existing.get("status", "active"))).lower()
+    if updated["status"] not in {"active", "inactive"}:
+        raise HTTPException(422, "Workflow definition status must be active or inactive")
+    row.data = updated
+    _audit(db, user, membership.organization_id, "workflow.definition.version_created", row.id,
+           f"from={existing.get('version', 1)};to={updated['version']}")
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.post("/instances/{instance_id}/migrate")
+def migrate_workflow_instance(
+    instance_id: int, payload: dict[str, Any] = Body(...),
+    membership=Depends(active_membership), user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "manage")
+    row = _visible_query(db, membership, INSTANCE_TYPE).filter_by(
+        id=instance_id
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Workflow instance not found")
+    data = dict(row.data or {})
+    if data.get("status") != "pending":
+        raise HTTPException(409, "Only pending workflow instances can be migrated")
+    definition = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).filter_by(
+        id=data.get("definition_id")
+    ).first()
+    if not definition:
+        raise HTTPException(404, "Workflow definition not found")
+    target = dict(definition.data or {})
+    target_version = payload.get("target_version", target.get("version"))
+    if target_version != target.get("version"):
+        raise HTTPException(422, "Only the current published workflow definition version can be a migration target")
+    source_version = int(data.get("definition_version", 1))
+    if source_version >= int(target.get("version", 1)):
+        raise HTTPException(409, "Workflow instance is already on the current definition version")
+    step_mapping = payload.get("step_mapping")
+    if not isinstance(step_mapping, dict):
+        raise HTTPException(422, "step_mapping must explicitly map the active source step key to a target step key")
+    old_steps = data.get("steps") or []
+    old_index = data.get("current_step", 0)
+    if not isinstance(old_index, int) or not 0 <= old_index < len(old_steps):
+        raise HTTPException(409, "Workflow instance has no valid active step")
+    old_key = str(old_steps[old_index].get("key") or f"step-{old_index + 1}")
+    target_key = step_mapping.get(old_key)
+    new_steps = target.get("steps") or []
+    new_index = next((i for i, step in enumerate(new_steps) if step.get("key") == target_key), None)
+    if new_index is None:
+        raise HTTPException(422, "The active source step must map to an existing target-version step key")
+    resolved_steps = [
+        _resolve_step_assignees(db, membership.organization_id, row.branch_id, step)
+        for step in new_steps
+    ]
+    now = datetime.now(timezone.utc)
+    active_step = resolved_steps[new_index]
+    data.setdefault("history", []).append({
+        "event": "version_migrated", "from_version": source_version,
+        "to_version": target["version"], "from_step_key": old_key,
+        "to_step_key": target_key, "actor_user_id": user.id, "at": now.isoformat(),
+    })
+    data.update({
+        "definition_version": target["version"], "steps": resolved_steps,
+        "current_step": new_index, "maker_checker": target.get("maker_checker", True),
+        "eligible_user_ids": active_step["eligible_user_ids"],
+        "assignee_user_ids": active_step["eligible_user_ids"],
+        "assignee_role": None, "due_at": (now + timedelta(hours=active_step["sla_hours"])).isoformat(),
+        "escalation_sent_at": None, "escalation_notification_id": None,
+        "escalation_count": 0,
+    })
+    row.data = data
+    _audit(db, user, membership.organization_id, "workflow.instance.version_migrated", row.id,
+           f"from={source_version};to={target['version']};step={old_key}->{target_key}")
+    _queue_notification(
+        db, organization_id=membership.organization_id, branch_id=row.branch_id,
+        created_by=user.id, notification_type="workflow_assignment",
+        title=f"Approval reassigned: {data['title']}",
+        message=f"This pending approval was migrated to workflow version {target['version']}.",
+        recipient_user_ids=active_step["eligible_user_ids"], instance_id=row.id,
+        module_key=data.get("module_key", "workflow_engine"),
+    )
+    queue_workflow_notifications(db, organization_id=membership.organization_id,
+                                 workflow_row=row, kind="workflow_assignment")
+    set_verified_user_context(db, user.id)
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
 @router.post("/instances", status_code=201)
 def start_workflow(payload: dict[str, Any] = Body(...),
                    membership=Depends(active_membership), user: User = Depends(current_user),
@@ -206,18 +415,22 @@ def start_workflow(payload: dict[str, Any] = Body(...),
     if not title or len(title) > 180:
         raise HTTPException(422, "A title (1-180 characters) is required")
     now = datetime.now(timezone.utc)
-    first_step = definition.data["steps"][0]
+    resolved_steps = [
+        _resolve_step_assignees(db, membership.organization_id, branch_id, step)
+        for step in definition.data["steps"]
+    ]
+    first_step = resolved_steps[0]
     data = {
         "definition_id": definition.id, "definition_version": definition.data["version"],
         "module_key": module_key, "resource_type": str(payload.get("resource_type", ""))[:100],
         "resource_id": str(payload.get("resource_id", ""))[:100], "title": title,
         "description": str(payload.get("description", ""))[:2000],
         "maker_user_id": user.id, "status": "pending", "current_step": 0,
-        "steps": definition.data["steps"], "maker_checker": definition.data["maker_checker"],
+        "steps": resolved_steps, "maker_checker": definition.data["maker_checker"],
         "history": [], "created_at": now.isoformat(),
         "due_at": (now + timedelta(hours=first_step["sla_hours"])).isoformat(),
-        "assignee_user_ids": first_step["assignee_user_ids"],
-        "assignee_role": first_step["assignee_role"],
+        "assignee_user_ids": first_step["eligible_user_ids"],
+        "eligible_user_ids": first_step["eligible_user_ids"], "assignee_role": None,
         "escalation_sent_at": None, "escalation_count": 0,
     }
     row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
@@ -257,8 +470,10 @@ def list_my_tasks(status: str = Query(default="pending", max_length=30),
         data = row.data or {}
         if data.get("status") != status:
             continue
-        if user.id in data.get("assignee_user_ids", []) or (
-            data.get("assignee_role") and membership.role.lower() == data["assignee_role"]
+        eligible_ids = data.get("eligible_user_ids", data.get("assignee_user_ids", []))
+        if user.id in eligible_ids or (
+            not data.get("eligible_user_ids")
+            and data.get("assignee_role") and membership.role.lower() == data["assignee_role"]
         ):
             result.append(_view(row))
     return result
@@ -299,22 +514,29 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
         raise HTTPException(422, "decision must be approve or reject")
     comment = str(payload.get("comment", ""))[:1000]
     now = datetime.now(timezone.utc)
+    outcome = _record_parallel_decision(step, user.id, decision)
     data.setdefault("history", []).append({
-        "step": step_index, "step_name": step["name"], "decision": decision,
+        "step": step_index, "step_key": step.get("key", f"step-{step_index + 1}"),
+        "step_name": step["name"], "decision": decision,
         "actor_user_id": user.id, "comment": comment, "at": now.isoformat(),
+        "approval_mode": step.get("approval_mode", "all"),
     })
-    if decision == "reject":
+    step_satisfied = outcome == "approved"
+    step_rejected = outcome == "rejected"
+    if step_rejected:
         data["status"] = "rejected"
         data["completed_at"] = now.isoformat()
-    elif step_index + 1 == len(steps):
+    elif step_satisfied and step_index + 1 == len(steps):
         data["status"] = "approved"
         data["completed_at"] = now.isoformat()
-    else:
+    elif step_satisfied:
         next_index = step_index + 1
         next_step = steps[next_index]
         data.update({
-            "current_step": next_index, "assignee_user_ids": next_step["assignee_user_ids"],
-            "assignee_role": next_step["assignee_role"],
+            "current_step": next_index,
+            "assignee_user_ids": next_step["eligible_user_ids"],
+            "eligible_user_ids": next_step["eligible_user_ids"],
+            "assignee_role": None,
             "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
             "escalation_sent_at": None, "escalation_count": 0,
             "escalation_notification_id": None,
@@ -322,17 +544,20 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
     row.data = data
     _audit(db, user, membership.organization_id, f"workflow.{decision}", row.id,
            f"step={step_index}; actor={user.id}")
-    if data["status"] == "pending":
+    if data["status"] == "pending" and step_satisfied:
         next_step = steps[data["current_step"]]
         _queue_notification(
             db, organization_id=membership.organization_id, branch_id=row.branch_id,
             created_by=user.id, notification_type="workflow_assignment",
             title=f"Approval assigned: {data['title']}",
             message=f"The request is ready for the next approval step: {next_step['name']}",
-            recipient_user_ids=next_step["assignee_user_ids"],
-            recipient_role=next_step.get("assignee_role"), instance_id=row.id,
-            module_key=data.get("module_key", "workflow_engine"),
+            recipient_user_ids=next_step["eligible_user_ids"],
+            instance_id=row.id, module_key=data.get("module_key", "workflow_engine"),
         )
+    elif data["status"] == "pending":
+        # The remaining parallel approvers are still being consulted; no duplicate
+        # assignment fan-out is created for every individual vote.
+        pass
     else:
         _queue_notification(
             db, organization_id=membership.organization_id, branch_id=row.branch_id,
@@ -342,7 +567,7 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
             recipient_user_ids=[data["maker_user_id"]], instance_id=row.id,
             module_key=data.get("module_key", "workflow_engine"),
         )
-    if data["status"] == "pending" and data.get("current_step") != step_index:
+    if data["status"] == "pending" and step_satisfied and data.get("current_step") != step_index:
         queue_workflow_notifications(
             db,
             organization_id=membership.organization_id,
