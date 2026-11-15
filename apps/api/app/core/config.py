@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     public_site_url: str = ""
 
     integration_sms_enabled: bool = False
+    sms_provider: str = "generic_rest"
     sms_base_url: str = ""
     sms_api_key: str = ""
     sms_sender_id: str = ""
@@ -182,10 +183,15 @@ class Settings(BaseSettings):
             if (database_urls[0].host or "").lower() != (database_urls[1].host or "").lower() or database_urls[0].database != database_urls[1].database:
                 raise ValueError("DATABASE_URL and ALEMBIC_DATABASE_URL must target the same PostgreSQL database")
             if self.integration_sms_enabled:
+                sms_provider = self.sms_provider.strip().lower()
+                if sms_provider not in {"twilio", "generic_rest"}:
+                    raise ValueError("SMS_PROVIDER must be twilio or generic_rest")
                 if not (self.sms_base_url.startswith("https://") and self.sms_api_key.strip()
                         and self.sms_sender_id.strip() and self.workflow_notification_callback_base_url.startswith("https://")
                         and self.identity_email_encryption_key.strip()):
                     raise ValueError("Enabled SMS delivery requires HTTPS endpoint, API key, sender ID, callback URL and outbox encryption key")
+                if sms_provider == "twilio" and ":" not in self.sms_api_key:
+                    raise ValueError("Twilio SMS_API_KEY must contain ACCOUNT_SID:AUTH_TOKEN")
             if self.integration_whatsapp_enabled:
                 if not (self.whatsapp_base_url.startswith("https://") and self.whatsapp_token.strip()
                         and self.whatsapp_phone_number_id.strip()
