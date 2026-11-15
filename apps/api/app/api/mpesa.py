@@ -387,7 +387,9 @@ def _stk_callback(db: Session, token: str, body: dict):
         return False
     if not intent.merchant_request_id and callback_merchant_id:
         intent.merchant_request_id = callback_merchant_id[:100]
-    if intent.status == "success":
+    # Provider outcomes and quarantined callbacks are immutable. A later replay
+    # must never turn a failed or mismatched callback into a settled payment.
+    if intent.status in {"success", "failed", "exception"}:
         return True
     code = callback.get("ResultCode")
     intent.result_code = str(code if code is not None else "")[:40]
