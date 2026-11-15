@@ -647,9 +647,9 @@ def _stk_callback(db: Session, token: str, body: dict):
                 (row.total_due - row.principal_paid - row.interest_paid for row in due_rows),
                 Decimal("0.00"),
             )
-            if paid <= 0 or paid > due_outstanding:
+            if paid <= 0 or paid > due_outstanding or paid != paid.quantize(Decimal("1")):
                 intent.status = "exception"
-                intent.result_description = "Confirmed M-Pesa amount exceeds the SACCO loan installments currently due"
+                intent.result_description = "Confirmed M-Pesa amount is fractional or exceeds the SACCO loan installments currently due"
                 db.commit()
                 return True
             fingerprint_source = (
@@ -671,7 +671,11 @@ def _stk_callback(db: Session, token: str, body: dict):
             try:
                 db.flush()
             except IntegrityError:
+                org_id, branch_id = intent.organization_id, intent.branch_id
                 db.rollback()
+                set_provider_callback_token_context(db, digest)
+                set_verified_organization_context(db, org_id)
+                set_verified_branch_scope(db, branch_id)
                 intent = db.query(MpesaPaymentIntent).filter_by(
                     callback_token_hash=digest
                 ).with_for_update().first()
