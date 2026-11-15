@@ -16,7 +16,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Membership, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.api.workflow_engine import _queue_notification
+from app.api.workflow_engine import NOTIFICATION_TYPE, _is_notification_recipient, _queue_notification
 
 router = APIRouter(prefix="/api/v1/workflows", tags=["department operations"])
 DEPARTMENT = "department"
@@ -153,6 +153,69 @@ def _validate_department_managers(db: Session, organization_id: int, user_ids: l
 def _view(row: Record) -> dict[str, Any]:
     return {**(row.data or {}), "id": row.id, "branch_id": row.branch_id,
             "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat()}
+
+
+
+
+def _parse_instant(value: str | None):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+@router.get("/my-dashboard")
+def employee_dashboard(membership=Depends(active_membership), user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    tasks = _record_query(db, membership, TASK).order_by(Record.id.desc()).limit(1000).all()
+    mine = [row for row in tasks if (row.data or {}).get("assignee_user_id") == user.id]
+    now = _now()
+    statuses = {status: sum(1 for row in mine if (row.data or {}).get("status") == status)
+                for status in ("assigned", "in_progress", "submitted", "approved", "rejected")}
+    overdue = 0
+    on_time_approved = 0
+    for row in mine:
+        data = row.data or {}
+        due = _parse_instant(data.get("due_at"))
+        if due and due < now and data.get("status") not in {"approved", "rejected"}:
+            overdue += 1
+        reviewed = _parse_instant(data.get("reviewed_at"))
+        if data.get("status") == "approved" and due and reviewed and reviewed <= due:
+            on_time_approved += 1
+    notification_query = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="workflow_engine",
+        record_type=NOTIFICATION_TYPE,
+    ).order_by(Record.id.desc()).limit(500)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        from sqlalchemy import or_
+        notification_query = notification_query.filter(
+            or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed))
+        )
+    notifications = notification_query.all()
+    unread = sum(1 for row in notifications
+                 if _is_notification_recipient(row.data or {}, user, membership)
+                 and user.id not in (row.data or {}).get("read_by_user_ids", []))
+    total = len(mine)
+    approved = statuses["approved"]
+    return {
+        "employee_user_id": user.id,
+        "summary": {
+            "assigned_tasks": total,
+            "awaiting_submission": statuses["assigned"] + statuses["in_progress"] + statuses["rejected"],
+            "awaiting_review": statuses["submitted"],
+            "approved_tasks": approved,
+            "overdue_tasks": overdue,
+            "completion_rate": round(approved / total * 100, 2) if total else 0.0,
+            "on_time_approved_tasks": on_time_approved,
+            "unread_notifications": unread,
+        },
+        "status_counts": statuses,
+        "recent_tasks": [_view(row) for row in mine[:10]],
+    }
 
 
 @router.get("/departments")
@@ -398,7 +461,26 @@ def department_performance(department_id: int | None = None, membership=Depends(
         submitted = sum(1 for r in tasks if (r.data or {}).get("status") == "submitted")
         overdue = sum(1 for r in tasks if (r.data or {}).get("status") not in {"approved", "rejected"} and
                       (r.data or {}).get("due_at") and datetime.fromisoformat(r.data["due_at"]) < _now())
+        employee_ids = sorted({(row.data or {}).get("assignee_user_id") for row in tasks
+                               if isinstance((row.data or {}).get("assignee_user_id"), int)})
+        employee_names = dict(db.query(User.id, User.full_name).filter(User.id.in_(employee_ids)).all()) if employee_ids else {}
+        employee_performance = []
+        for employee_id in employee_ids:
+            employee_tasks = [row for row in tasks if (row.data or {}).get("assignee_user_id") == employee_id]
+            employee_approved = sum(1 for row in employee_tasks if (row.data or {}).get("status") == "approved")
+            employee_submitted = sum(1 for row in employee_tasks if (row.data or {}).get("status") == "submitted")
+            employee_overdue = sum(1 for row in employee_tasks if
+                (row.data or {}).get("status") not in {"approved", "rejected"} and
+                _parse_instant((row.data or {}).get("due_at")) is not None and
+                _parse_instant((row.data or {}).get("due_at")) <= _now())
+            employee_performance.append({
+                "employee_user_id": employee_id, "employee_name": employee_names.get(employee_id, "Employee"),
+                "assigned_tasks": len(employee_tasks), "approved_tasks": employee_approved,
+                "submitted_tasks": employee_submitted, "overdue_tasks": employee_overdue,
+                "completion_rate": round(employee_approved / len(employee_tasks) * 100, 2) if employee_tasks else 0.0,
+            })
         output.append({"department_id": department.id, "department": department.data.get("name"),
             "total_tasks": total, "approved_tasks": approved, "submitted_tasks": submitted,
-            "overdue_tasks": overdue, "completion_rate": round(approved / total * 100, 2) if total else 0.0})
+            "overdue_tasks": overdue, "completion_rate": round(approved / total * 100, 2) if total else 0.0,
+            "employee_performance": employee_performance})
     return output
