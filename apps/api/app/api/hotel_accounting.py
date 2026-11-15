@@ -36,7 +36,7 @@ class FolioEntryIn(BaseModel):
     cash_account_id: int | None = Field(default=None, gt=0)
     payment_account_id: int | None = Field(default=None, gt=0)
     guest_deposit_liability_account_id: int | None = Field(default=None, gt=0)
-    payment_method: str = Field(default="cash", pattern=r"^(cash|card|bank_transfer)$")
+    payment_method: str = Field(default="cash", pattern=r"^(cash|card|bank_transfer|mpesa)$")
     provider_reference: str = Field(default="", max_length=120)
 
 
@@ -73,8 +73,8 @@ def _post_folio_entry(db, membership, user, folio, payload):
 
     amount = _money(payload.amount)
     if payload.entry_type == "payment":
-        if payload.payment_method in {"card", "bank_transfer"} and not payload.provider_reference.strip():
-            raise HTTPException(422, "Card and bank-transfer payments require a provider or bank reference")
+        if payload.payment_method in {"card", "bank_transfer", "mpesa"} and not payload.provider_reference.strip():
+            raise HTTPException(422, "Card, bank-transfer and M-Pesa payments require a provider reference")
         if payload.provider_reference.strip():
             folios = db.query(Record).filter_by(
                 organization_id=membership.organization_id, module_key="industry_operations",
