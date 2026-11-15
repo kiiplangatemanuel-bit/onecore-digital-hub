@@ -34,7 +34,7 @@ export function LoginForm({ adminMode = false, developerMode = false }: { adminM
     if (!parsed.success) { setErrors(fieldErrors(parsed.error.issues)); return; }
     setErrors({});
     setAccessMessage("");
-    login.mutate(parsed.data);
+    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer"});
   };
   const onMfaSubmit = (event:FormEvent<HTMLFormElement>) => {
     event.preventDefault();
