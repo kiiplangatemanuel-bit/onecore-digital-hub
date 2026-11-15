@@ -70,6 +70,9 @@ describe("MFA login navigation", () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
       () => new Promise((resolve) => { resolveChallenge = resolve; }),
     );
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 1, email: "root@example.test", full_name: "Root Admin", platform_role: "root_superadmin",
+    });
     renderLogin(true);
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "root@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
@@ -82,7 +85,7 @@ describe("MFA login navigation", () => {
     fireEvent.submit(verifyForm);
     expect(completeChallenge).toHaveBeenCalledTimes(1);
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
-    await waitFor(() => expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-admin-access-token"));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
   });
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {
