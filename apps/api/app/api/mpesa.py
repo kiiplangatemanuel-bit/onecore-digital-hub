@@ -7,7 +7,7 @@ No payment is settled from the initiation response.
 import base64
 import hashlib
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from urllib.parse import urljoin, urlparse
 
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db, SessionLocal
 from app.core.models import (
-    AuditEvent, Organization, MpesaPaymentIntent, MpesaRefundIntent, POSPayment,
+    AuditEvent, Organization, Record, User, HotelMpesaPaymentIntent, MpesaPaymentIntent, MpesaRefundIntent, POSPayment,
     POSSale, POSRefund, POSReturn,
 )
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
@@ -119,6 +119,14 @@ class STKPushIn(BaseModel):
 
 class B2CRefundIn(BaseModel):
     phone_number: str = Field(min_length=9, max_length=20)
+
+
+class HotelFolioSTKPushIn(BaseModel):
+    phone_number: str = Field(min_length=9, max_length=20)
+    amount: Decimal = Field(gt=0, le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
+    payment_account_id: int = Field(gt=0)
+    receivable_account_id: int = Field(gt=0)
+    idempotency_key: str = Field(min_length=8, max_length=100)
 
 
 def _b2c_retry_is_blocked(status: str) -> bool:
@@ -240,6 +248,190 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
     return {"intent_id": intent.id, "status": intent.status,
             "checkout_request_id": intent.checkout_request_id,
             "customer_message": response.get("CustomerMessage", "Check your phone to complete M-Pesa payment")}
+
+
+
+@router.post("/hotel/folios/{folio_id}/stk-push", status_code=202)
+def initiate_hotel_folio_stk_push(folio_id: int, payload: HotelFolioSTKPushIn,
+                                  membership=Depends(active_membership), user=Depends(current_user),
+                                  db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    _enabled()
+    if payload.payment_account_id == payload.receivable_account_id:
+        raise HTTPException(422, "Payment and receivable accounts must be different")
+    from app.api.hotel_accounting import _money
+    from app.api.routes import _accounting_get_accounts
+    folio = db.query(Record).filter_by(
+        id=folio_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="hotel.folios",
+    ).with_for_update().first()
+    if not folio or not can_access_branch(membership, folio.branch_id):
+        raise HTTPException(404, "Hotel folio not found")
+    data = folio.data or {}
+    if data.get("status") not in {"open", "part_paid"}:
+        raise HTTPException(409, "Only open or part-paid folios can accept M-Pesa settlement")
+    org = db.query(Organization).filter_by(id=membership.organization_id).first()
+    if not org or org.currency != "KES":
+        raise HTTPException(422, "M-Pesa folio settlement requires KES organization currency")
+    amount = _money(payload.amount)
+    if amount != amount.quantize(Decimal("1")) or amount > _money(data.get("balance_due", "0")):
+        raise HTTPException(422, "Amount must be whole KES and cannot exceed the outstanding folio balance")
+    accounts = _accounting_get_accounts(db, membership.organization_id,
+                                        [payload.payment_account_id, payload.receivable_account_id])
+    if any(accounts[x].account_type != "asset" for x in (payload.payment_account_id, payload.receivable_account_id)):
+        raise HTTPException(422, "Payment and receivable accounts must both be asset accounts")
+    old = db.query(HotelMpesaPaymentIntent).filter_by(
+        organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
+    ).with_for_update().first()
+    if old:
+        if old.folio_id != folio.id or Decimal(str(old.amount)) != amount:
+            raise HTTPException(409, "Idempotency key already belongs to a different folio payment")
+        if old.status in {"initiating", "pending", "success", "unknown"}:
+            return {"intent_id": old.id, "status": old.status, "checkout_request_id": old.checkout_request_id}
+        raise HTTPException(409, "Previous request is terminal; reconcile it before creating another")
+    try:
+        phone = normalize_phone(payload.phone_number)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    token = secrets.token_urlsafe(32)
+    intent = HotelMpesaPaymentIntent(
+        organization_id=membership.organization_id, branch_id=folio.branch_id, folio_id=folio.id,
+        payment_account_id=payload.payment_account_id, receivable_account_id=payload.receivable_account_id,
+        phone_number=phone, amount=amount, idempotency_key=payload.idempotency_key,
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(), status="initiating",
+    )
+    db.add(intent)
+    db.commit()
+    timestamp = _timestamp()
+    shortcode = settings.mpesa_shortcode
+    try:
+        response = _post("mpesa/stkpush/v1/processrequest", {
+            "BusinessShortCode": shortcode,
+            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
+            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Amount": int(amount), "PartyA": phone, "PartyB": shortcode, "PhoneNumber": phone,
+            "CallBackURL": _callback_url("hotel-stk", token),
+            "AccountReference": f"HF-{folio.id}"[:12], "TransactionDesc": f"Hotel folio {folio.id}"[:13],
+        })
+    except HTTPException as exc:
+        intent.status = "unknown" if exc.status_code == 503 else "failed"
+        intent.result_description = str(exc.detail)[:500]
+        db.commit()
+        raise
+    if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
+        intent.status = "failed"
+        intent.result_description = str(response.get("ResponseDescription") or response.get("errorMessage") or "Daraja rejected STK request")[:500]
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    intent.checkout_request_id = str(response["CheckoutRequestID"])[:100]
+    intent.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
+    intent.status = "pending"
+    _audit(db, membership.organization_id, user.id, "hotel.mpesa.stk.initiated",
+           "hotel_folio", folio.id, f"intent:{intent.id};amount:{amount};phone:{phone[-4:]}")
+    db.commit()
+    return {"intent_id": intent.id, "status": intent.status,
+            "checkout_request_id": intent.checkout_request_id,
+            "customer_message": response.get("CustomerMessage", "Check your phone to complete M-Pesa payment")}
+
+
+def _hotel_stk_callback(db: Session, token: str, body: dict):
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    set_provider_callback_token_context(db, digest)
+    intent = db.query(HotelMpesaPaymentIntent).filter_by(callback_token_hash=digest).with_for_update().first()
+    if not intent:
+        return False
+    set_verified_organization_context(db, intent.organization_id)
+    set_verified_branch_scope(db, intent.branch_id)
+    callback = (body.get("Body") or {}).get("stkCallback") or {}
+    checkout = str(callback.get("CheckoutRequestID") or "")
+    if not checkout:
+        return False
+    if not intent.checkout_request_id and intent.status in {"initiating", "unknown"}:
+        intent.checkout_request_id = checkout[:100]
+        intent.merchant_request_id = str(callback.get("MerchantRequestID") or "")[:100]
+    elif checkout != str(intent.checkout_request_id or ""):
+        return False
+    if intent.status == "success":
+        return True
+    code = callback.get("ResultCode")
+    intent.result_code = str(code if code is not None else "")[:40]
+    intent.result_description = str(callback.get("ResultDesc") or "")[:500]
+    if str(code) != "0":
+        intent.status = "failed"
+        db.commit()
+        return True
+    items = ((callback.get("CallbackMetadata") or {}).get("Item") or [])
+    metadata = {str(x.get("Name")): x.get("Value") for x in items if isinstance(x, dict)}
+    try:
+        paid = Decimal(str(metadata["Amount"])).quantize(CENT)
+        phone_ok = normalize_phone(str(metadata["PhoneNumber"])) == intent.phone_number
+    except Exception:
+        paid, phone_ok = Decimal("-1"), False
+    receipt = str(metadata.get("MpesaReceiptNumber") or "")
+    if not phone_ok or paid != Decimal(str(intent.amount)).quantize(CENT) or not receipt:
+        intent.status = "exception"
+        intent.result_description = "Callback receipt, phone or amount failed validation"
+        db.commit()
+        return True
+    if (db.query(MpesaPaymentIntent).filter_by(mpesa_receipt_number=receipt).first()
+        or db.query(HotelMpesaPaymentIntent).filter(
+            HotelMpesaPaymentIntent.mpesa_receipt_number == receipt,
+            HotelMpesaPaymentIntent.id != intent.id).first()):
+        intent.status = "exception"
+        intent.result_description = "M-Pesa receipt has already been applied to another payment"
+        db.commit()
+        return True
+    from types import SimpleNamespace
+    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry
+    folio = db.query(Record).filter_by(
+        id=intent.folio_id, organization_id=intent.organization_id,
+        module_key="industry_operations", record_type="hotel.folios", branch_id=intent.branch_id,
+    ).with_for_update().first()
+    actor = db.query(User).filter_by(id=folio.created_by).first() if folio else None
+    if not folio or not actor:
+        intent.status = "exception"
+        intent.result_description = "Linked folio or accounting audit actor is unavailable"
+        db.commit()
+        return True
+    entry = FolioEntryIn(
+        entry_type="payment", amount=intent.amount, description=f"M-Pesa guest settlement {receipt}",
+        effective_date=datetime.now(timezone.utc).date(), idempotency_key=f"hotel-mpesa-{intent.id}",
+        payment_account_id=intent.payment_account_id, receivable_account_id=intent.receivable_account_id,
+        payment_method="mpesa", provider_reference=receipt,
+    )
+    try:
+        posted = _post_folio_entry(
+            db, SimpleNamespace(organization_id=intent.organization_id, branch_scope="*"),
+            actor, folio, entry,
+        )
+    except HTTPException as exc:
+        intent.status = "exception"
+        intent.result_description = f"Folio settlement rejected: {str(exc.detail)}"[:500]
+        db.commit()
+        return True
+    intent.mpesa_receipt_number = receipt[:40]
+    intent.status = "success"
+    intent.result_description = "Folio settled and GL journal posted"
+    intent.completed_at = datetime.now(timezone.utc)
+    _audit(db, intent.organization_id, actor.id, "hotel.mpesa.stk.succeeded",
+           "hotel_folio", folio.id, f"intent:{intent.id};receipt:{receipt};journal_id:{posted.get('journal_id')}")
+    db.commit()
+    return True
+
+
+@router.post("/callbacks/hotel-stk/{token}")
+async def hotel_stk_callback(token: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid callback JSON")
+    db = SessionLocal()
+    try:
+        if not _hotel_stk_callback(db, token, body):
+            raise HTTPException(404, "Unknown or mismatched hotel M-Pesa callback")
+        return {"ResultCode": 0, "ResultDesc": "Accepted"}
+    finally:
+        db.close()
 
 
 def _stk_callback(db: Session, token: str, body: dict):
