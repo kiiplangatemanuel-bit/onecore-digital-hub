@@ -13,6 +13,7 @@ from app.core.models import (
     AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, User,
 )
 from app.core.security import current_user
+from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
@@ -68,8 +69,11 @@ def _key_out(key: DeveloperApiKey, usage_count: int = 0) -> dict:
 def create_developer_api_key(
     payload: DeveloperApiKeyCreate,
     user: User = Depends(current_user),
+    membership=Depends(active_membership),
     db: Session = Depends(get_db),
 ):
+    if payload.organization_id != membership.organization_id:
+        raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, payload.organization_id)
     if payload.environment == "production" and membership.role != "org_admin":
         raise HTTPException(403, "Only an organization administrator may issue production API keys")
@@ -106,8 +110,11 @@ def create_developer_api_key(
 def list_developer_api_keys(
     organization_id: int = Query(gt=0),
     user: User = Depends(current_user),
+    active=Depends(active_membership),
     db: Session = Depends(get_db),
 ):
+    if organization_id != active.organization_id:
+        raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, organization_id)
     query = db.query(DeveloperApiKey).filter_by(organization_id=organization_id)
     if membership.role != "org_admin":
@@ -125,9 +132,10 @@ def list_developer_api_keys(
 def revoke_developer_api_key(
     key_id: int,
     user: User = Depends(current_user),
+    membership=Depends(active_membership),
     db: Session = Depends(get_db),
 ):
-    key = db.query(DeveloperApiKey).filter_by(id=key_id).with_for_update().first()
+    key = db.query(DeveloperApiKey).filter_by(id=key_id, organization_id=membership.organization_id).with_for_update().first()
     if not key or not _can_manage_key(db, key, user):
         raise HTTPException(404, "Developer API key not found")
     if key.revoked_at is None:
@@ -146,9 +154,10 @@ def get_developer_api_key_usage(
     key_id: int,
     limit: int = Query(default=50, ge=1, le=100),
     user: User = Depends(current_user),
+    membership=Depends(active_membership),
     db: Session = Depends(get_db),
 ):
-    key = db.query(DeveloperApiKey).filter_by(id=key_id).first()
+    key = db.query(DeveloperApiKey).filter_by(id=key_id, organization_id=membership.organization_id).first()
     if not key or not _can_manage_key(db, key, user):
         raise HTTPException(404, "Developer API key not found")
     rows = db.query(DeveloperApiKeyUsage).filter_by(api_key_id=key.id).order_by(
@@ -194,10 +203,16 @@ def current_developer_api_key(
     ).first()
     if not organization or not owner or not owner.is_active or not membership or membership.role not in {"org_admin", "developer"}:
         raise HTTPException(401, "Developer API key owner no longer has active organization access")
-    db.info["onecore_user_id"] = key.created_by_user_id
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.user_id', :user_id, true)"),
-                   {"user_id": str(key.created_by_user_id)})
+    from app.core.security import set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+    set_verified_user_context(db, key.created_by_user_id)
+    set_verified_organization_context(db, key.organization_id)
+    set_verified_branch_scope(db, membership.branch_scope or "")
+    if not _has_active_module_entitlement(db, key.organization_id, "developer"):
+        raise HTTPException(403, "Developer module is not included in the organization's active subscription")
+    if not has_effective_permission(db, membership, "developer", "read"):
+        raise HTTPException(403, "Developer API key owner no longer has developer module access")
     request.state.developer_api_key_id = key.id
     return key
 
