@@ -14,7 +14,7 @@ export const Route=createFileRoute("/login")({
   head:()=>pageHead({title:"Workplace sign in",description:"Sign in to your OneCore workplace.",path:"/login"}),
   component:()=> <LoginForm/>,
 });
-const privilegedRoles=["root_superadmin","platform_admin","cms_admin"];
+const privilegedRoles=["root_superadmin","platform_admin"];
 
 export function LoginForm({adminMode=false}:{adminMode?:boolean}){
   const configured=isApiConfigured();
