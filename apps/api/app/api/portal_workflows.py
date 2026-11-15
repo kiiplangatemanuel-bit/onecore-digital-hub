@@ -422,6 +422,16 @@ def create_portal_record(
             allowed_roles = {"org_admin", "manager", "school_admin", "partner_manager", "developer", "event_manager"}
         if membership.role not in allowed_roles:
             raise HTTPException(403, "Your organization role cannot create this portal resource")
+    if portal == "careers" and record_type == "application":
+        existing_application = db.query(PortalWorkflowRecord).filter(
+            PortalWorkflowRecord.portal_key == "careers",
+            PortalWorkflowRecord.record_type == "application",
+            PortalWorkflowRecord.owner_user_id == user.id,
+            PortalWorkflowRecord.status != "withdrawn",
+            PortalWorkflowRecord.payload["vacancy_id"].as_integer() == int(payload.payload["vacancy_id"]),
+        ).first()
+        if existing_application:
+            raise HTTPException(409, "You have already applied for this vacancy.")
     _validate_related_records(portal, record_type, payload.payload, payload.organization_id, db)
     initial_status = {
         ("trust", "security_report"): "submitted",

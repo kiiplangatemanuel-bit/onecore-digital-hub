@@ -126,6 +126,10 @@ export const api = {
   organizations: () => apiRequest<Organization[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
+  registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
+  listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
+  myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
+  applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
   register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
