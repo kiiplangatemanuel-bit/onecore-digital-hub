@@ -61,6 +61,7 @@ function WorkflowWorkspace() {
   const [departmentName, setDepartmentName] = useState("");
   const [departmentCode, setDepartmentCode] = useState("");
   const [departmentManagers, setDepartmentManagers] = useState("");
+  const [departmentBranchId, setDepartmentBranchId] = useState("");
   const [taskDepartmentId, setTaskDepartmentId] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDescription, setTaskDescription] = useState("");
@@ -178,7 +179,7 @@ function WorkflowWorkspace() {
     mutationFn: () => apiRequest<DepartmentRow>("/workflows/departments", { method: "POST", body: {
       name: departmentName.trim(), code: departmentCode.trim(),
       manager_user_ids: departmentManagers.split(",").map(value => Number(value.trim())).filter(value => Number.isInteger(value) && value > 0),
-      branch_id: branchId.trim() || null,
+      branch_id: departmentBranchId.trim() || null,
     }}),
     onSuccess: () => { toast.success("Department created"); setDepartmentName(""); setDepartmentCode(""); setDepartmentManagers(""); refresh(); },
     onError: error => toast.error(describeApiError(error)),
@@ -231,7 +232,7 @@ function WorkflowWorkspace() {
           <div><h2 className="text-lg font-semibold">My employee dashboard</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
           {employeeDashboard.isError ? <p className="text-sm text-muted-foreground">{describeApiError(employeeDashboard.error)}</p> : employeeDashboard.isPending ? <p className="text-sm text-muted-foreground">Loading dashboard…</p> :
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Assigned</p><p className="text-2xl font-semibold">{employeeDashboard.data.summary.assigned_tasks}</p></div>
+              <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Assigned</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.assigned_tasks}</p></div>
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">To submit</p><p className="text-2xl font-semibold">{employeeDashboard.data.summary.awaiting_submission}</p></div>
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Awaiting review</p><p className="text-2xl font-semibold">{employeeDashboard.data.summary.awaiting_review}</p></div>
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved</p><p className="text-2xl font-semibold">{employeeDashboard.data.summary.approved_tasks}</p></div>
@@ -250,6 +251,7 @@ function WorkflowWorkspace() {
               <label className="block text-sm">Department name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentName} onChange={event => setDepartmentName(event.target.value)} required minLength={2}/></label>
               <label className="block text-sm">Department code<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentCode} onChange={event => setDepartmentCode(event.target.value)} required/></label>
               <label className="block text-sm">Manager user IDs (comma separated)<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentManagers} onChange={event => setDepartmentManagers(event.target.value)} placeholder="e.g. 14, 22"/></label>
+              <label className="block text-sm">Department branch ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={departmentBranchId} onChange={event => setDepartmentBranchId(event.target.value)} placeholder="Required for branch-scoped organizations"/></label>
               <Button type="submit" disabled={createDepartment.isPending || !departmentName.trim() || !departmentCode.trim()}>Create department</Button>
             </form>
             <form onSubmit={event => { event.preventDefault(); createDepartmentTask.mutate(); }} className="space-y-3 rounded-lg border p-4">
