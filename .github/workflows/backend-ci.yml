@@ -67,6 +67,27 @@ jobs:
               with connection.cursor() as cursor:
                   cursor.execute(script, prepare=False)
           PY
+      - name: Create CI NOBYPASSRLS runtime role before branch policies
+        run: |
+          python - <<'PY'
+          from sqlalchemy import create_engine, text
+
+          engine = create_engine("postgresql+psycopg://postgres@localhost:5432/onecore_test", isolation_level="AUTOCOMMIT")
+          try:
+              with engine.connect() as connection:
+                  connection.execute(text("""
+                      DO $
+                      BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN
+                          CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB
+                            NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                        END IF;
+                      END
+                      $;
+                  """))
+          finally:
+              engine.dispose()
+          PY
       - name: Apply all Alembic migration heads to clean PostgreSQL
         run: alembic upgrade heads
       - name: Provision isolated NOBYPASSRLS test role and narrowly scoped grants
@@ -79,8 +100,10 @@ jobs:
           try:
               with engine.connect() as connection:
                   connection.execute(text(
-                      "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER "
-                      "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+                      "DO $ BEGIN IF NOT EXISTS "
+                      "(SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN "
+                      "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB "
+                      "NOCREATEROLE NOINHERIT NOBYPASSRLS; END IF; END $"
                   ))
                   connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
                   connection.execute(text(
