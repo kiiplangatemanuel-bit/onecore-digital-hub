@@ -1418,6 +1418,24 @@ def put_loan_accounting_mapping(
         )
         db.add(mapping)
     else:
+        has_posted_repayments = db.query(SaccoLoanRepayment.id).filter(
+            SaccoLoanRepayment.organization_id == membership.organization_id,
+            SaccoLoanRepayment.general_ledger_journal_id.isnot(None),
+        ).first()
+        proposed = (
+            payload.currency,
+            payload.cash_clearing_account_id,
+            payload.loan_principal_receivable_account_id,
+            payload.loan_interest_income_account_id,
+        )
+        existing = (
+            mapping.currency,
+            mapping.cash_clearing_account_id,
+            mapping.loan_principal_receivable_account_id,
+            mapping.loan_interest_income_account_id,
+        )
+        if has_posted_repayments and proposed != existing:
+            raise HTTPException(409, "Ledger mapping cannot be changed after general-ledger postings exist; historical reconciliation depends on this mapping")
         mapping.currency = payload.currency
         mapping.cash_clearing_account_id = payload.cash_clearing_account_id
         mapping.loan_principal_receivable_account_id = payload.loan_principal_receivable_account_id
