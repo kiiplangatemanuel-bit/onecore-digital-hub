@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -88,6 +89,39 @@ def test_healthcare_invoice_and_payment_post_once_to_balanced_shared_gl():
         assert sum((Decimal(x.debit) for x in payment_lines), Decimal("0.00")) == Decimal("100.00")
         assert sum((Decimal(x.credit) for x in payment_lines), Decimal("0.00")) == Decimal("100.00")
         assert {x.account_id for x in payment_lines} == {accounts[0].id, accounts[1].id}
+
+        batch = HealthcareResource(
+            organization_id=org.id, branch_id=None, patient_id=None, parent_id=None,
+            resource_type="pharmacy_batch", external_key="BATCH-001", idempotency_key=None,
+            status="active", amount=None, currency="KES",
+            encrypted_payload=json.dumps({"unit_cost": "25.00"}),
+            created_by=user.id, updated_by=user.id,
+        )
+        db.add(batch)
+        db.flush()
+        dispense = HealthcareResource(
+            organization_id=org.id, branch_id=None, patient_id=None, parent_id=None,
+            resource_type="pharmacy_dispense", external_key="DISP-001", idempotency_key="dispense-001",
+            status="dispensed", amount=Decimal("250.00"), currency="KES",
+            encrypted_payload=json.dumps({"allocations": [{"batch_id": batch.id, "quantity": "2"}]}),
+            created_by=user.id, updated_by=user.id,
+        )
+        pharmacy_invoice = HealthcareResource(
+            organization_id=org.id, branch_id=None, patient_id=None, parent_id=None,
+            resource_type="pharmacy_invoice", external_key="PHARM-INV-001", idempotency_key="pharmacy-invoice-001",
+            status="unpaid", amount=Decimal("250.00"), currency="KES",
+            encrypted_payload="{}", created_by=user.id, updated_by=user.id,
+        )
+        db.add_all([dispense, pharmacy_invoice])
+        db.flush()
+        pharmacy_journal = post_healthcare_general_ledger(
+            db, membership, user, pharmacy_invoice, "invoice", revenue_kind="pharmacy",
+            dispense=dispense, payload_reader=lambda row: json.loads(row.encrypted_payload),
+        )
+        pharmacy_lines = db.query(AccountingJournalLine).filter_by(journal_id=pharmacy_journal.id).all()
+        assert sum((Decimal(x.debit) for x in pharmacy_lines), Decimal("0.00")) == Decimal("300.00")
+        assert sum((Decimal(x.credit) for x in pharmacy_lines), Decimal("0.00")) == Decimal("300.00")
+        assert {x.account_id for x in pharmacy_lines} == {accounts[0].id, accounts[3].id, accounts[5].id, accounts[6].id}
     finally:
         db.close()
         Base.metadata.drop_all(engine)
@@ -202,3 +236,14 @@ def test_hospital_admission_transfer_and_discharge_end_to_end(monkeypatch):
         app.dependency_overrides.pop(active_membership, None)
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+def test_healthcare_migration_chain_follows_sacco_general_ledger_link():
+    root = Path(__file__).resolve().parents[1]
+    mapping = (root / "migrations" / "versions" / "0079_healthcare_accounting_bridge.py").read_text(encoding="utf-8")
+    assert 'revision = "0079_healthcare_accounting_bridge"' in mapping
+    assert 'down_revision = "0078_sacco_repayment_general_ledger_link"' in mapping
+    assert "healthcare_accounting_mappings" in mapping
+    assert "healthcare_accounting_postings" in mapping
+    assert "FORCE ROW LEVEL SECURITY" in mapping
+
+
