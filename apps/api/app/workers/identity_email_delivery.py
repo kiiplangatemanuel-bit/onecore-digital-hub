@@ -58,12 +58,13 @@ def _send_email(payload: dict[str, str], delivery_id: int) -> None:
 
 def _worker_engine():
     database_url = settings.identity_email_worker_database_url.strip()
-    production = settings.app_env.strip().lower() in {"production", "prod"}
-    if production and not database_url:
+    environment = settings.app_env.strip().lower()
+    hosted = environment in {"production", "prod", "staging"}
+    if hosted and not database_url:
         raise RuntimeError(
             "IDENTITY_EMAIL_WORKER_DATABASE_URL must use the dedicated NOBYPASSRLS worker role"
         )
-    if production and __import__("os").getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_identity_email_worker":
+    if hosted and __import__("os").getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_identity_email_worker":
         raise RuntimeError(
             "ONECORE_DATABASE_RUNTIME_ROLE must be onecore_identity_email_worker for this worker"
         )
@@ -199,9 +200,16 @@ def main() -> None:
             processed = run_identity_email_worker()
             if processed:
                 logger.info("Processed %s identity email deliveries", processed)
-            _write_heartbeat()
         except Exception:
             logger.exception("Identity email delivery iteration failed")
+        try:
+            from app.workers.workflow_notification_delivery import run_workflow_notification_delivery_worker
+            channel_processed = run_workflow_notification_delivery_worker()
+            if channel_processed:
+                logger.info("Processed %s workflow SMS/WhatsApp deliveries", channel_processed)
+        except Exception:
+            logger.exception("Workflow SMS/WhatsApp delivery iteration failed")
+        _write_heartbeat()
         if not _shutdown_requested:
             time.sleep(10)
     logger.info("Identity email worker stopped cleanly")
