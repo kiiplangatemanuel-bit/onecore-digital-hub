@@ -144,10 +144,11 @@ def test_school_fee_payment_idempotency_binds_all_receipt_fields():
 def test_school_fee_payment_lock_key_is_stable_and_tenant_scoped():
     from app.api.school_advanced import _fee_payment_lock_key
 
-    first = _fee_payment_lock_key(1, "receipt-key-123")
-    assert first == _fee_payment_lock_key(1, "receipt-key-123")
-    assert first != _fee_payment_lock_key(2, "receipt-key-123")
-    assert first != _fee_payment_lock_key(1, "receipt-key-124")
+    first = _fee_payment_lock_key(1, "receipt-key-123", "idempotency")
+    assert first == _fee_payment_lock_key(1, "receipt-key-123", "idempotency")
+    assert first != _fee_payment_lock_key(2, "receipt-key-123", "idempotency")
+    assert first != _fee_payment_lock_key(1, "receipt-key-124", "idempotency")
+    assert first != _fee_payment_lock_key(1, "receipt-key-123", "reference")
 
 
 def test_advanced_school_routes_are_registered():
