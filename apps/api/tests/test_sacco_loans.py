@@ -401,6 +401,28 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
             full_name="Disbursement Reviewer", password_hash="unused",
         )
         db.add_all([requester, reviewer])
+        db.flush()
+        cash_account = AccountingAccount(
+            organization_id=org.id, code="SACCO-DISB-CASH", name="SACCO Disbursement Cash",
+            account_type="asset", is_active=True, created_by=requester.id,
+        )
+        principal_account = AccountingAccount(
+            organization_id=org.id, code="SACCO-DISB-AR", name="SACCO Loan Principal Receivable",
+            account_type="asset", is_active=True, created_by=requester.id,
+        )
+        interest_account = AccountingAccount(
+            organization_id=org.id, code="SACCO-DISB-INT", name="SACCO Loan Interest Income",
+            account_type="income", is_active=True, created_by=requester.id,
+        )
+        db.add_all([cash_account, principal_account, interest_account])
+        db.flush()
+        db.add(SaccoLoanAccountingMapping(
+            organization_id=org.id, currency=org.currency,
+            cash_clearing_account_id=cash_account.id,
+            loan_principal_receivable_account_id=principal_account.id,
+            loan_interest_income_account_id=interest_account.id,
+            updated_by=requester.id,
+        ))
         db.commit()
 
         payload = SaccoLoanDisbursementCreateIn(
@@ -470,6 +492,22 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
             pending["id"], decision, reviewer, reviewer_membership, db
         )
         assert verified["status"] == "verified"
+        assert verified["general_ledger_journal_id"] is not None
+        disbursement_journal = db.query(AccountingJournal).filter_by(
+            id=verified["general_ledger_journal_id"], organization_id=org.id,
+        ).one()
+        disbursement_lines = db.query(AccountingJournalLine).filter_by(
+            journal_id=disbursement_journal.id, organization_id=org.id,
+        ).all()
+        assert disbursement_journal.status == "posted"
+        assert disbursement_journal.branch_id == application.branch_id
+        assert disbursement_journal.reference == f"SACCO-LOAN-DISBURSEMENT-{pending['id']}"
+        assert sum((line.debit for line in disbursement_lines), Decimal("0.00")) == Decimal("10000.00")
+        assert sum((line.credit for line in disbursement_lines), Decimal("0.00")) == Decimal("10000.00")
+        assert len(disbursement_lines) == 2
+        assert {line.account_id for line in disbursement_lines} == {
+            cash_account.id, principal_account.id,
+        }
         db.refresh(application)
         assert application.status == "active"
 
