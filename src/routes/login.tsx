@@ -131,7 +131,7 @@ export function LoginForm({ adminMode = false, developerMode = false }: { adminM
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/admin/login" className="underline">Administrator sign in</a></p>}
-          {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>
+          {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>}
         </form>
       )}
     </AuthShell>
