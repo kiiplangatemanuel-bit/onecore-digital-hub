@@ -989,7 +989,7 @@ def request_loan_repayment(
         SaccoLoanInstallment.organization_id == membership.organization_id,
         SaccoLoanInstallment.application_id == application.id,
         SaccoLoanInstallment.due_date <= payload.value_date,
-        SaccoLoanInstallment.status.in_(["due", "overdue", "partially_paid"]),
+        SaccoLoanInstallment.status.in_(["projected", "due", "overdue", "partially_paid"]),
     ).order_by(
         SaccoLoanInstallment.due_date.asc(),
         SaccoLoanInstallment.installment_number.asc(),
@@ -1111,7 +1111,7 @@ def verify_loan_repayment(
             SaccoLoanInstallment.organization_id == membership.organization_id,
             SaccoLoanInstallment.application_id == application.id,
             SaccoLoanInstallment.due_date <= row.value_date,
-            SaccoLoanInstallment.status.in_(["due", "overdue", "partially_paid"]),
+            SaccoLoanInstallment.status.in_(["projected", "due", "overdue", "partially_paid"]),
         ).order_by(
             SaccoLoanInstallment.due_date.asc(),
             SaccoLoanInstallment.installment_number.asc(),
