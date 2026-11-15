@@ -163,6 +163,14 @@ def _controlled_event(db, m, u, medicine_id, batch_id, patient_id, event_type,
     return row
 
 
+def _verifier_roles(db, verifier_membership, target, branch_id):
+    """Resolve the verifier's own branch scope and healthcare role assignments."""
+    if not can_access_branch(verifier_membership, branch_id):
+        raise HTTPException(403, "Verifier is not assigned to the dispensing branch")
+    from app.api.healthcare_hospital import _roles
+    return _roles(db, verifier_membership, target, branch_id)
+
+
 def _verifier(db, m, verifier_id, branch_id):
     if verifier_id == 0:
         raise HTTPException(422, "A second verifier is required")
@@ -171,9 +179,7 @@ def _verifier(db, m, verifier_id, branch_id):
         organization_id=m.organization_id, user_id=verifier_id, is_active=True).first()
     if not target or not member:
         raise HTTPException(403, "Verifier must be an active member of this organization")
-    roles, = (set(),)
-    from app.api.healthcare_hospital import _roles
-    roles = _roles(db, m, target, branch_id)
+    roles = _verifier_roles(db, member, target, branch_id)
     if not roles.intersection({"pharmacist", "healthcare_admin"}):
         raise HTTPException(403, "Verifier must have pharmacist or healthcare administrator role")
     return target
