@@ -92,13 +92,13 @@ const categoryFor = (topic: string) => {
   return "general";
 };
 export const api = {
-  login: async (body: { email: string; password: string }) => {
+  login: async (body: { email: string; password: string }, audience: "workplace" | "admin" = "workplace") => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
     const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password });
-    const res = await fetch(`${base}/api/v1/auth/login`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
+    const res = await fetch(`${base}/api/v1/auth/login?audience=${audience}`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
     return persistAuth(await parseResponse<AuthResponse>(res));
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
