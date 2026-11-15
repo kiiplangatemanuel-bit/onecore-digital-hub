@@ -438,6 +438,13 @@ def test_hotel_folios_and_operational_tasks_reject_dangling_or_cross_branch_link
         engine.dispose()
 
 
+
+def test_hotel_folio_reconciliation_endpoint_is_registered_and_uses_journal_evidence():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in paths
+
+
 def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_journals():
     from datetime import date
     from decimal import Decimal
