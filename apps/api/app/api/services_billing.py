@@ -453,16 +453,34 @@ def reconcile_service_recurring_billing(
         balance = Decimal(str(invoice.total)) - paid_from_invoice
         outstanding += max(Decimal("0"), balance)
         journal = db.query(AccountingJournal).filter_by(
-            id=invoice.journal_id, organization_id=membership.organization_id, status="posted",
+            id=invoice.journal_id, organization_id=membership.organization_id,
+            branch_id=billing.branch_id, status="posted",
         ).first() if invoice.journal_id else None
-        matches = paid_from_allocations == paid_from_invoice and bool(journal)
+        payment_journal_ids = [payment.journal_id for payment in payments]
+        posted_payment_journals = db.query(AccountingJournal.id).filter(
+            AccountingJournal.organization_id == membership.organization_id,
+            AccountingJournal.branch_id == billing.branch_id,
+            AccountingJournal.status == "posted",
+            AccountingJournal.id.in_(payment_journal_ids or [-1]),
+        ).all()
+        payment_journals_reconciled = len(posted_payment_journals) == len(payments)
+        expected_status = "paid" if paid_from_invoice == Decimal(str(invoice.total)) else (
+            "partially_paid" if paid_from_invoice > 0 else "posted"
+        )
+        matches = (
+            paid_from_allocations == paid_from_invoice
+            and Decimal("0") <= paid_from_invoice <= Decimal(str(invoice.total))
+            and invoice.status == expected_status and bool(journal)
+            and payment_journals_reconciled
+        )
         reconciled = reconciled and matches
         results.append({
             "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
             "invoice_status": invoice.status, "total": str(invoice.total),
             "amount_paid": str(paid_from_invoice), "allocated_payments": str(paid_from_allocations),
             "outstanding": str(balance), "journal_id": invoice.journal_id,
-            "journal_posted": bool(journal), "reconciled": matches,
+            "journal_posted": bool(journal), "payment_journals_reconciled": payment_journals_reconciled,
+            "reconciled": matches,
         })
     return {
         "billing_id": billing.id, "status": "reconciled" if reconciled else "exception",
@@ -575,6 +593,11 @@ def decide_service_contract_amendment(
             if str(schedule_data.get("contract_id")) == str(contract.id) and schedule_data.get("status") == "active":
                 if amendment_data.get("proposed_amount") is not None:
                     schedule_data["amount"] = amendment_data["proposed_amount"]
+                if amendment_data.get("proposed_end_date"):
+                    next_invoice_date = date.fromisoformat(str(schedule_data.get("next_invoice_date")))
+                    amended_end = date.fromisoformat(str(amendment_data["proposed_end_date"]))
+                    if next_invoice_date > amended_end:
+                        schedule_data.update(status="cancelled", retry_exhausted=True, next_retry_at=None)
                 schedule.data = schedule_data
                 schedule.updated_at = now
     amendment_data.update(status=decision, decided_by=user.id, decided_at=now.isoformat(),
