@@ -72,3 +72,62 @@ def test_unselected_wildcard_membership_retains_all_branch_access():
     assert branch_scope_ids(m) is None
     assert can_access_branch(m, "branch-a")
     assert can_access_branch(m, "branch-b")
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_module"),
+    [
+        ("/api/v1/school/students", "school"),
+        ("/api/v1/hospital/admissions", "hospital"),
+        ("/api/v1/healthcare/patients", "hospital"),
+        ("/api/v1/pharmacy/dispenses", "pharmacy"),
+        ("/api/v1/pharmacy-lab/stock", "pharmacy"),
+        ("/api/v1/laboratory/orders", "laboratory"),
+        ("/api/v1/lab/orders", "laboratory"),
+        ("/api/v1/sacco/loans", "sacco"),
+        ("/api/v1/property/leases", "property"),
+        ("/api/v1/hotel/reservations", "hotel"),
+        ("/api/v1/restaurant/orders", "restaurant"),
+        ("/api/v1/industry/services/jobs", "industry"),
+        ("/api/v1/developer/credentials", "developer"),
+        ("/api/v1/integrations/webhooks", "developer"),
+        ("/api/v1/branches", "customer-admin"),
+    ],
+)
+def test_business_api_route_families_are_mapped_to_entitlements(path, expected_module):
+    assert module_for_request_path(path) == expected_module
+
+
+def test_unknown_or_public_auth_paths_are_not_misclassified_as_tenant_modules():
+    assert module_for_request_path("/api/v1/auth/login") is None
+    assert module_for_request_path("/api/v1/auth/mfa/challenge") is None
+    assert module_for_request_path("/api/v1/provider/callback") is None
+
+
+def test_branch_scope_validation_rejects_duplicate_and_malformed_ids():
+    from app.core.security import set_verified_branch_scope
+
+    db = SimpleNamespace(info={}, bind=None)
+    with pytest.raises(ValueError, match="Invalid verified branch scope"):
+        set_verified_branch_scope(db, "branch-a,branch-a")
+    with pytest.raises(ValueError, match="Invalid verified branch scope"):
+        set_verified_branch_scope(db, "branch-a,,branch-b")
+    with pytest.raises(ValueError, match="Invalid verified branch scope"):
+        set_verified_branch_scope(db, "branch/a")
+
+
+def test_branch_scope_validation_normalizes_verified_ids():
+    from app.core.security import set_verified_branch_scope
+
+    db = SimpleNamespace(info={}, bind=None)
+    set_verified_branch_scope(db, " branch-a , branch_b-2 ")
+    assert db.info["onecore_branch_scope"] == "branch-a,branch_b-2"
+
+
+def test_selected_branch_keeps_organization_wide_rows_but_denies_other_branches():
+    m = member("org_admin", "branch-a,branch-b")
+    m._active_branch_id = "branch-a"
+    assert can_access_branch(m, None)
+    assert can_access_branch(m, "branch-a")
+    assert not can_access_branch(m, "branch-b")
+    assert branch_scope_ids(m) == ["branch-a"]
