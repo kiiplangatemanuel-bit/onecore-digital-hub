@@ -65,6 +65,7 @@ def _apply_database_identity_context(session, transaction, connection):
     """Set transaction-local identity for PostgreSQL RLS policies."""
     user_id = session.info.get("onecore_user_id")
     organization_id = session.info.get("onecore_organization_id")
+    branch_scope = session.info.get("onecore_branch_scope")
     if connection.dialect.name == "postgresql":
         if user_id is not None:
             connection.execute(
