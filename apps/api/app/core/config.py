@@ -128,13 +128,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self):
-        production = self.app_env.strip().lower() in {"production", "prod"}
+        environment = self.app_env.strip().lower()
+        production = environment in {"production", "prod"}
+        production_like = production or environment == "staging"
         # Render is a production hosting environment for this API. Failing fast
         # prevents the development default from silently disabling the RLS role
         # switch and production security validation when APP_ENV is omitted.
-        if os.getenv("RENDER", "").strip().lower() == "true" and not production:
-            raise ValueError("APP_ENV must be production on Render deployments")
-        if production:
+        render_hosted = os.getenv("RENDER", "").strip().lower() == "true"
+        if render_hosted and not production_like:
+            raise ValueError("APP_ENV must be production or staging on Render deployments")
+        if production_like:
             if self.debug:
                 raise ValueError("DEBUG must be false in production")
             if self.secret_key == "unsafe-development-key-change-me" or len(self.secret_key) < 32:
@@ -162,8 +165,12 @@ class Settings(BaseSettings):
                 if database.get_backend_name() != "postgresql":
                     raise ValueError(f"{setting_name} must use Supabase PostgreSQL in production")
                 host = (database.host or "").lower()
-                if not (host.endswith(".supabase.co") or host.endswith(".pooler.supabase.com")):
-                    raise ValueError(f"{setting_name} host must belong to Supabase (db.<project>.supabase.co or Supabase pooler)")
+                is_supabase_host = host.endswith(".supabase.co") or host.endswith(".pooler.supabase.com")
+                # Render staging/production may use an isolated Render-managed
+                # PostgreSQL instance. Keep Supabase host validation everywhere
+                # else; never silently accept arbitrary external DB hosts.
+                if not is_supabase_host and not (render_hosted and host):
+                    raise ValueError(f"{setting_name} host must belong to Supabase or the configured Render PostgreSQL instance")
                 if host.endswith(".pooler.supabase.com"):
                     username = (database.username or "").strip()
                     if "." not in username or not username.rsplit(".", 1)[-1]:
@@ -179,7 +186,7 @@ class Settings(BaseSettings):
             redirect_origins = [item.strip() for item in self.portal_redirect_origins.split(",") if item.strip()]
             if not redirect_origins or any(not item.startswith("https://") for item in redirect_origins):
                 raise ValueError("PORTAL_REDIRECT_ORIGINS must contain the exact HTTPS origins of the independently deployed portals")
-        if production and self.integration_object_storage_enabled and not self.support_attachment_scanning_enabled:
+        if production_like and self.integration_object_storage_enabled and not self.support_attachment_scanning_enabled:
             raise ValueError("SUPPORT_ATTACHMENT_SCANNING_ENABLED must be true when production Support object storage is enabled")
         if self.support_attachment_scanning_enabled:
             scanner_host = self.clamav_host.strip().lower().rstrip(".")
