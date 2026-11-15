@@ -138,6 +138,15 @@ def developer_documentation(
         "key_prefixes": {"sandbox": "oc_test_", "production": "oc_live_"},
         "supported_scopes": sorted(ALLOWED_SCOPES),
         "organization_read_endpoint": "GET /api/v1/developer/v1/organization",
+        "integration_api_families": [
+            {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
+            {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
+            {"name": "Documents", "api_prefix": "/api/v1/files", "module": "documents"},
+            {"name": "Approval workflows", "api_prefix": "/api/v1/workflows", "module": "workflows"},
+            {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
+        ],
+        "current_api_key_scope_limit": "organization:read",
+        "scope_note": "The currently issued developer API keys are limited to organization:read. Other module APIs require their own user-session authorization and subscription entitlement until additional least-privilege API scopes are implemented.",
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
