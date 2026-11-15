@@ -927,6 +927,61 @@ def test_repayment_requires_independent_verification_and_posts_balanced_partial_
 
 
 
+
+def test_sacco_daraja_stk_initiation_persists_one_active_intent(monkeypatch):
+    from app.api import mpesa
+    from app.api.mpesa import SaccoLoanSTKPushIn, initiate_sacco_loan_stk_push
+
+    engine, db = _database()
+    try:
+        org, application, requester, _ = _active_loan_for_repayment(db)
+        branch = Branch(
+            id="sacco-stk-init-branch", organization_id=org.id,
+            code="SACCO-STK", name="SACCO STK Branch", is_active=True,
+        )
+        db.add(branch)
+        db.flush()
+        application.branch_id = branch.id
+        db.commit()
+        sent = []
+        monkeypatch.setattr(mpesa, "_enabled", lambda: None)
+        monkeypatch.setattr(mpesa, "_timestamp", lambda: "20261115120000")
+        monkeypatch.setattr(mpesa, "_callback_url", lambda path, token: f"https://callbacks.example/{path}/{token}")
+        monkeypatch.setattr(mpesa, "_post", lambda path, payload: (
+            sent.append((path, payload)) or {
+                "ResponseCode": "0", "CheckoutRequestID": "ws_CO_INIT_1",
+                "MerchantRequestID": "merchant-init-1",
+                "CustomerMessage": "Sent",
+            }
+        ))
+        payload = SaccoLoanSTKPushIn(phone_number="0712345678", amount="500.00")
+        result = initiate_sacco_loan_stk_push(
+            application.id, payload, _membership(org.id, "sacco_officer"),
+            requester, db,
+        )
+        assert result["status"] == "pending"
+        assert result["checkout_request_id"] == "ws_CO_INIT_1"
+        assert len(sent) == 1
+        assert sent[0][1]["Amount"] == 500
+        assert sent[0][1]["PhoneNumber"] == "254712345678"
+        intent = db.query(MpesaPaymentIntent).filter_by(
+            organization_id=org.id, sacco_loan_application_id=application.id,
+        ).one()
+        assert intent.status == "pending"
+        assert intent.requested_by == requester.id
+        assert intent.callback_token_hash
+        # An uncertain or pending request is returned, never sent to Daraja twice.
+        second = initiate_sacco_loan_stk_push(
+            application.id, payload, _membership(org.id, "sacco_officer"),
+            requester, db,
+        )
+        assert second["intent_id"] == intent.id
+        assert len(sent) == 1
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_daraja_callback_to_sacco_repayment_review_and_general_ledger(monkeypatch):
     """A valid provider callback creates pending evidence; only independent review posts the GL."""
     import hashlib
