@@ -1562,20 +1562,26 @@ def create_pharmacy_lab_invoice(payload:dict,m=Depends(active_membership),
         "invoice_number":str(payload.get("invoice_number") or f"CLIN-{source_type[:3].upper()}-{source_id}"),
         "amount":str(amount),"currency":currency,"status":"unpaid",
         "created_at":NOW().isoformat()}
-    invoice=_create(db,m,u,"invoice",data,patient.branch_id,patient.id,parent_id=source.id,
-        status="unpaid",amount=amount,currency=data["currency"],
-        idempotency_key=f"clinical-invoice:{source_type}:{source_id}")
-    if source_type == "laboratory_order":
-        from app.services.healthcare_accounting import post_healthcare_general_ledger
-        post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="laboratory")
-    else:
+    if currency != source.currency:
+        raise HTTPException(422, "Invoice currency must match the clinical source currency")
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    if source_type == "pharmacy_dispense":
         existing_pharmacy_invoice = _resource_list(db,m,"pharmacy_invoice",branch_id=patient.branch_id,
             patient_id=patient.id,limit=1000)
-        existing_pharmacy_invoice = next((x for x in existing_pharmacy_invoice if x.parent_id == source.id), None)
-        if existing_pharmacy_invoice:
-            db.rollback()
-            return {"invoice_id": existing_pharmacy_invoice.id, "status": existing_pharmacy_invoice.status,
-                "claim_id": None, "already_billed": True}
+        invoice = next((x for x in existing_pharmacy_invoice if x.parent_id == source.id), None)
+        if invoice is None:
+            invoice = _create(db,m,u,"pharmacy_invoice",data,patient.branch_id,patient.id,
+                parent_id=source.id,status="unpaid",amount=amount,currency=data["currency"],
+                idempotency_key=f"clinical-pharmacy-invoice:{source_id}")
+        elif invoice.amount != amount or invoice.currency != currency:
+            raise HTTPException(409, "Existing pharmacy invoice does not match the verified dispense")
+        post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="pharmacy",
+            dispense=source, payload_reader=_payload)
+    else:
+        invoice=_create(db,m,u,"invoice",data,patient.branch_id,patient.id,parent_id=source.id,
+            status="unpaid",amount=amount,currency=data["currency"],
+            idempotency_key=f"clinical-invoice:{source_type}:{source_id}")
+        post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="laboratory")
     claim_id=None
     if str(payload.get("insurer_name","")).strip():
         _need(db,m,u,"insurance.manage",patient.branch_id)
