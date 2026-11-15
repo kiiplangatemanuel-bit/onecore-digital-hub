@@ -211,7 +211,10 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
             organization_id=org.id, branch_scope="branch-a",
             _effective_permissions={"read", "create", "update"},
         )
-        visible = list_industry_records("property", "properties", membership=membership, db=db)
+        visible = list_industry_records(
+            "property", "properties", status=None, branch_id=None,
+            membership=membership, db=db,
+        )
         assert [row["name"] for row in visible] == ["Branch A"]
         from app.api.industry_workflows import update_industry_record, transition_industry_record
         with pytest.raises(HTTPException) as blocked_update:
