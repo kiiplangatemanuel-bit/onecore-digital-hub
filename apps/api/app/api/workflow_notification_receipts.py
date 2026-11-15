@@ -123,5 +123,7 @@ def receive_workflow_notification_receipt(
     elif row.status not in {"delivered", "failed", "cancelled"}:
         row.status = "accepted"
     row.updated_at = now
+    delivery_id = row.id
+    final_status = row.status
     db.commit()
-    return {"accepted": True, "delivery_id": row.id, "status": row.status}
+    return {"accepted": True, "delivery_id": delivery_id, "status": final_status}
