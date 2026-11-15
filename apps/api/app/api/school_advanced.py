@@ -222,16 +222,16 @@ def _fee_payment_fingerprint(data: dict) -> str:
         json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
-def _fee_payment_lock_key(organization_id: int, idempotency_key: str) -> int:
-    material = f"school-fee-payment:{organization_id}:{idempotency_key}".encode("utf-8")
+def _fee_payment_lock_key(organization_id: int, value: str, purpose: str = "idempotency") -> int:
+    material = f"school-fee-payment:{purpose}:{organization_id}:{value}".encode("utf-8")
     return int.from_bytes(hashlib.sha256(material).digest()[:8], "big", signed=True)
 
 
-def _lock_fee_payment_idempotency_key(db: Session, organization_id: int, idempotency_key: str) -> None:
-    # PostgreSQL transaction-scoped lock closes the cross-learner duplicate-key race.
+def _lock_fee_payment_key(db: Session, organization_id: int, value: str, purpose: str) -> None:
+    # PostgreSQL transaction-scoped lock closes cross-request duplicate-key races.
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"),
-                   {"lock_key": _fee_payment_lock_key(organization_id, idempotency_key)})
+                   {"lock_key": _fee_payment_lock_key(organization_id, value, purpose)})
 
 
 class FeeAllocationIn(BaseModel):
@@ -550,7 +550,8 @@ def create_fee_charge(payload:FeeChargeIn,m=Depends(active_membership),
 def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
                        u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"create")
-    _lock_fee_payment_idempotency_key(db,m.organization_id,payload.idempotency_key)
+    _lock_fee_payment_key(db,m.organization_id,payload.idempotency_key,"idempotency")
+    _lock_fee_payment_key(db,m.organization_id,payload.reference,"reference")
     _learner(db,m,payload.learner_id,for_update=True)
     data=payload.model_dump(mode="json")
     fingerprint=_fee_payment_fingerprint(data)
@@ -564,6 +565,10 @@ def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
         if existing.branch_id is not None and not can_access_branch(m,existing.branch_id):
             raise HTTPException(404,"Payment not found")
         return _data(existing)
+    duplicate_reference=next((x for x in _rows(db,m,"fee_payment")
+                              if x.data.get("reference")==payload.reference),None)
+    if duplicate_reference:
+        raise HTTPException(409,"Payment reference has already been recorded")
     data.update({"amount":str(payload.amount),"unallocated":str(payload.amount),"allocations":[],
                  "request_fingerprint":fingerprint})
     row=_create(db,m,u,"fee_payment",data)
