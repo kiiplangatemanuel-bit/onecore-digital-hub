@@ -272,3 +272,28 @@ def test_healthcare_migration_chain_follows_sacco_general_ledger_link():
     assert "FORCE ROW LEVEL SECURITY" in mapping
 
 
+
+
+def test_healthcare_gl_rejects_duplicate_account_roles():
+    engine, Session, db, org, user, accounts = _accounting_fixture()
+    try:
+        mapping = db.query(HealthcareAccountingMapping).filter_by(organization_id=org.id).one()
+        mapping.clinical_revenue_account_id = mapping.receivables_account_id
+        invoice = HealthcareResource(
+            organization_id=org.id, branch_id=None, patient_id=None, parent_id=None,
+            resource_type="invoice", external_key="INV-DUP-MAP", idempotency_key="invoice-dup-map",
+            status="issued", amount=Decimal("25.00"), currency="KES",
+            encrypted_payload="{}", created_by=user.id, updated_by=user.id,
+        )
+        db.add(invoice)
+        db.flush()
+        with pytest.raises(Exception) as failure:
+            post_healthcare_general_ledger(
+                db, SimpleNamespace(organization_id=org.id), user, invoice,
+                "invoice", revenue_kind="clinical",
+            )
+        assert getattr(failure.value, "status_code", None) == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
