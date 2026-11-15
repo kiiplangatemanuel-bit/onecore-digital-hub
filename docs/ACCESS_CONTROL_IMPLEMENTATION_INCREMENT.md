@@ -63,3 +63,19 @@ The CI restore rehearsal is not a restore of a production Supabase backup into a
 ## Deployment policy
 
 Keep this work on the draft PR. Do not merge or deploy to production, run migrations against production, or use production credentials for staging validation. A separate staging database and any billable staging infrastructure require explicit approval.
+
+## Branch context enforcement increment
+
+- Added migration `0076_branch_scope_rls` after the merged permission-matrix head.
+- The migration discovers every public table containing a `branch_id` column and adds a PostgreSQL **restrictive** RLS policy for `onecore_api`. Restrictive policies combine with existing tenant policies using AND, so they narrow rather than replace tenant isolation.
+- Interactive tenant requests set `app.branch_scope` from the verified membership. Selecting one branch narrows it to that branch; no selection preserves only the membership's assigned branches; an empty scope exposes only organization-wide rows with a null branch.
+- Trusted internal tenant jobs receive an explicit all-branch scope only after setting verified organization context. The database transaction hook reapplies branch scope after transaction boundaries.
+- API readiness now fails if any branch-owned table lacks the restrictive branch policy.
+- Developer API key management and webhook APIs are brought under the developer module entitlement and branch context. The API-key authenticated organization endpoint revalidates the key owner's current membership, module entitlement and permission before returning data.
+- The workspace already exposes a live module-filtered navigation rail and role dashboard. Branch switching updates the request header and invalidates cached workspace queries.
+
+### Not yet release-complete
+
+- The migration has not been applied to production. It must first pass clean PostgreSQL migration and branch-isolation tests in CI/staging.
+- The 75 specification categories still require a route-by-route functional audit and acceptance evidence; a shared record count or UI tile is not proof that a category is complete.
+- Backup restoration and customer UAT remain release gates, not assumed successes.
