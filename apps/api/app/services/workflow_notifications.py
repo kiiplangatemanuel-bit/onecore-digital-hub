@@ -45,6 +45,7 @@ def _channel_ready(channel: str) -> bool:
         return bool(
             settings.integration_whatsapp_enabled and settings.whatsapp_base_url.strip().startswith("https://")
             and settings.whatsapp_token.strip() and settings.whatsapp_phone_number_id.strip()
+            and settings.whatsapp_webhook_verify_token.strip() and settings.whatsapp_app_secret.strip()
             and callback_ready and encryption_ready
         )
     return False
