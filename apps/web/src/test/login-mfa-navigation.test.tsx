@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
@@ -8,7 +9,7 @@ const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
 
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => options,
-  Link: ({ to, children, ...props }: { to: string; children: React.ReactNode; [key: string]: unknown }) =>
+  Link: ({ to, children, ...props }: { to: string; children: ReactNode; [key: string]: unknown }) =>
     <a href={to} {...props}>{children}</a>,
   useNavigate: () => navigateMock,
 }));
@@ -41,10 +42,10 @@ describe("MFA login navigation", () => {
       mfa_required: true,
       challenge_token: "test-challenge-token",
     });
-    vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
       access_token: "verified-access-token",
       token_type: "bearer",
-    });
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
   });
 
   afterEach(() => {
@@ -55,7 +56,11 @@ describe("MFA login navigation", () => {
   it("opens the customer workspace after the API accepts the MFA challenge", async () => {
     await completeMfaLogin(false);
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
-    expect(api.completeMfaChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.onecore.test/api/v1/auth/mfa/challenge",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
   it("does not send administrator MFA sessions to the customer workspace", async () => {
