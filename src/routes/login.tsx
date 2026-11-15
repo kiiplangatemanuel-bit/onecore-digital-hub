@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
@@ -6,85 +6,111 @@ import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
 import { Field, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { api, describeApiError, isApiConfigured } from "@/lib/api";
+import { api, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/login")({
-  head: () => pageHead({ title: "Log in", description: "Log in to your OneCore workspace.", path: "/login" }),
+  head: () => pageHead({ title: "Customer sign in", description: "Log in to your OneCore customer workspace.", path: "/login" }),
   component: Login,
 });
 
-function Login() {
-  return <LoginForm />;
-}
+function Login() { return <LoginForm />; }
 
-export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
+const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
+
+export function LoginForm({ adminMode = false, developerMode = false }: { adminMode?: boolean; developerMode?: boolean }) {
   const configured = isApiConfigured();
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [code, setCode] = useState("");
-  const login = useMutation({ mutationFn: api.login });
-  const challenge = useMutation({ mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value) });
-
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const parsed = loginSchema.safeParse({ email: fd.get("email"), password: fd.get("password") });
-    if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
+  const [errors,setErrors] = useState<FieldErrors>({});
+  const [code,setCode] = useState("");
+  const [accessMessage,setAccessMessage] = useState("");
+  const [developerOrg,setDeveloperOrg] = useState("");
+  const login = useMutation({mutationFn:api.login});
+  const challenge = useMutation({mutationFn:({token,value}:{token:string;value:string})=>api.completeMfaChallenge(token,value)});
+  const onSubmit = (event:FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fd = new FormData(event.currentTarget);
+    const parsed = loginSchema.safeParse({email:fd.get("email"),password:fd.get("password")});
+    if (!parsed.success) { setErrors(fieldErrors(parsed.error.issues)); return; }
     setErrors({});
+    setAccessMessage("");
     login.mutate(parsed.data);
   };
-  const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const onMfaSubmit = (event:FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     const token = login.data?.challenge_token;
-    if (typeof token === "string" && code.trim()) challenge.mutate({ token, value: code.trim() });
+    if (typeof token === "string" && code.trim()) challenge.mutate({token,value:code.trim()});
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
-  const adminProfile = useQuery({ queryKey: ["admin-login-profile"], queryFn: api.me, enabled: adminMode && signedIn, retry: false });
-  const canOpenSuperadmin = ["root_superadmin", "platform_admin", "cms_admin"].includes(adminProfile.data?.platform_role ?? "");
+  const profile = useQuery({queryKey:["login-account-profile"],queryFn:api.me,enabled:signedIn,retry:false});
+  const role = profile.data?.platform_role ?? "";
+  const privileged = privilegedRoles.includes(role);
+  const adminAllowed = ["root_superadmin","platform_admin","cms_admin"].includes(role);
+  const organizations = useQuery({queryKey:["developer-login-organizations"],queryFn:api.organizations,enabled:developerMode && signedIn && profile.isSuccess && !privileged,retry:false});
+  useEffect(() => {
+    if (!organizations.data?.length) return;
+    const id = String(organizations.data[0].id);
+    setDeveloperOrg(id);
+    setActiveOrganizationId(id);
+  },[organizations.data]);
+  const developerAccess = useQuery({queryKey:["developer-login-access",developerOrg],queryFn:api.workspaceAccess,enabled:developerMode && signedIn && !!developerOrg,retry:false});
+  const developerAllowed = developerAccess.data?.modules.includes("developer") === true;
+
+  useEffect(() => {
+    if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
+    if (adminMode) {
+      if (adminAllowed) window.location.assign("/admin");
+      else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role. Use customer or developer sign-in."); }
+      return;
+    }
+    if (privileged) {
+      api.logout();
+      setAccessMessage("Platform administrator accounts cannot sign in through the customer workplace page. Use Administrator sign in.");
+      return;
+    }
+    if (developerMode) {
+      if (organizations.isPending || developerAccess.isPending) return;
+      if (developerAllowed) window.location.assign("/app/developer");
+      else { api.logout(); setAccessMessage("Developer API access is not enabled for this organization. Ask your organization administrator to grant the Developer module, or contact OneCore."); }
+      return;
+    }
+    window.location.assign("/app");
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,adminAllowed,privileged,organizations.isPending,developerAccess.isPending,developerAllowed]);
+
+  const title = adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : "Customer sign in";
+  const subtitle = adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : "Access your OneCore customer workspace.";
+  const footer = adminMode
+    ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></>
+    : developerMode
+      ? <>New developer? <a href="/developers/register" className="font-medium text-primary hover:underline">Create a developer account</a></>
+      : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>;
 
   return (
-    <AuthShell title={adminMode ? "Administrator sign in" : "Log in"} subtitle={adminMode ? "Use your privileged OneCore account to continue to platform administration." : "Access your OneCore workspace."}
-      footer={adminMode ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></> : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
-      {!configured && <ApiPendingNotice feature="Sign-in" />}
-      {(login.isError || challenge.isError) && (
-        <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(login.error ?? challenge.error)}
-        </div>
-      )}
+    <AuthShell title={title} subtitle={subtitle} footer={footer}>
+      {!configured && <ApiPendingNotice feature="Sign-in"/>}
+      {accessMessage && <div role="alert" className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{accessMessage}{!adminMode && !developerMode && <a href="/admin/login" className="ml-1 font-semibold underline">Administrator sign in</a>}</div>}
+      {(login.isError || challenge.isError) && <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0"/>{describeApiError(login.error ?? challenge.error)}</div>}
       {login.data?.mfa_required && typeof login.data.challenge_token === "string" ? (
         <form onSubmit={onMfaSubmit} className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
-          <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
+          <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={event=>setCode(event.target.value)} autoComplete="one-time-code"/>
           <Button type="submit" className="w-full" disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
         </form>
       ) : login.data?.mfa_enrollment_required ? (
-        <div role="status" className="rounded-lg border p-4 text-sm">
-          Privileged accounts must enrol in multi-factor authentication before accessing OneCore.
-          <a href="/mfa-setup" className="mt-3 block font-semibold text-primary underline">Set up MFA →</a>
-        </div>
+        <div role="status" className="rounded-lg border p-4 text-sm">Privileged accounts must enrol in multi-factor authentication before accessing OneCore.<a href="/mfa-setup" className="mt-3 block font-semibold text-primary underline">Set up MFA →</a></div>
       ) : signedIn ? (
-        <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
-          Signed in successfully. Your secure session is ready.
-          {adminMode ? adminProfile.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking your platform role…</p>
-          ) : adminProfile.isError ? (
-            <p className="mt-3 text-destructive">{describeApiError(adminProfile.error)}</p>
-          ) : canOpenSuperadmin ? (
-            <a href="/superadmin" className="mt-3 block font-semibold text-primary underline">Continue to your authorized platform workspace →</a>
-          ) : (
-            <p className="mt-3 text-muted-foreground">Your account is authenticated, but this role does not have access to the Superadmin workspace. Contact the Root Superadmin if you need a different platform role.</p>
-          ) : (
-            <a href="/app" className="mt-3 block font-semibold text-primary underline">Open your workspace →</a>
-          )}
+        <div role="status" className="rounded-lg border bg-card p-4 text-sm">
+          {profile.isPending ? "Verifying your account and permissions…" : developerMode && developerAccess.isPending ? "Checking developer entitlement…" : adminMode ? "Checking administrator access…" : "Opening your workspace…"}
         </div>
       ) : (
         <form onSubmit={onSubmit} noValidate className="space-y-4">
-          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
-          <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
+          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]}/>
+          <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]}/>
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
+          {!adminMode && !developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/admin/login" className="underline">Administrator sign in</a></p>}
+          {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>}
         </form>
       )}
     </AuthShell>
