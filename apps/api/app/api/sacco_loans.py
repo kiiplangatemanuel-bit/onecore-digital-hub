@@ -690,6 +690,7 @@ def _disbursement_out(row: SaccoLoanDisbursement) -> dict:
         "request_note": row.request_note, "requested_by": row.requested_by,
         "reviewed_by": row.reviewed_by, "reviewed_at": row.reviewed_at,
         "review_note": row.review_note, "created_at": row.created_at,
+        "general_ledger_journal_id": row.general_ledger_journal_id,
     }
 
 
