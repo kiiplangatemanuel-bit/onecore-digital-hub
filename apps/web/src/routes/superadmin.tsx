@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
@@ -25,6 +25,7 @@ function Superadmin() {
   const token = getAccessToken();
   const qc = useQueryClient();
   const [tab,setTab]=useState<Tab>("overview");
+  useEffect(()=>{const requested=window.location.hash.slice(1) as Tab;if(tabs.some(item=>item.id===requested))setTab(requested);},[]);
   const [reason,setReason]=useState("Administrative action approved");
   const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
@@ -63,7 +64,7 @@ function Superadmin() {
   return <SiteLayout>
     <PageHero eyebrow="Restricted administration" title="OneCore platform control" intro="Platform-wide governance, customer lifecycle, subscription billing, payments and audit. This route is deliberately absent from public navigation." />
     <Section>
-      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area." action={<Link to="/login" className="text-primary underline">Sign in</Link>}/>:
+      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area." action={<Link to="/admin/login" className="text-primary underline">Administrator sign in</Link>}/>:
       overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying platform administrator permissions…</div>:
       overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">
