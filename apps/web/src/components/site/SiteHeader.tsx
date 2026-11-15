@@ -19,8 +19,14 @@ const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
-  const [sessionToken, setSessionToken] = useState(getAccessToken());
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const token = sessionToken;
+
+  useEffect(() => {
+    setSessionToken(getAccessToken());
+    setAuthReady(true);
+  }, []);
   const account = useQuery({
     queryKey: ["site-auth-user"],
     queryFn: api.me,
@@ -64,7 +70,7 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-md">
       <div className="container-page flex h-16 items-center gap-4">
         <Logo />
-        {!token && (
+        {authReady && !token && (
           <nav aria-label="Main" className="ml-6 hidden items-center xl:flex">
             {primaryNav.map((item) => (
               <Link key={item.to} to={item.to} className={linkBase}
@@ -91,14 +97,14 @@ export function SiteHeader() {
         )}
 
         <div className="ml-auto flex items-center gap-1">
-          {!token && <ThemeToggle />}
+          {authReady && !token && <ThemeToggle />}
           {authenticated ? (
             <div className="hidden items-center gap-2 sm:flex">
               <Button variant="outline" asChild><a href={dashboardPath}>Dashboard</a></Button>
               <Button variant="ghost" asChild><a href="/app/customer-admin"><Settings className="mr-2 size-4" />Settings</a></Button>
               <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4" />Log out</Button>
             </div>
-          ) : !token ? (
+          ) : authReady && !token ? (
             <>
               <Button variant="ghost" asChild className="hidden sm:inline-flex"><Link to="/login">Login</Link></Button>
               <Button variant="hero" asChild className="hidden sm:inline-flex"><Link to="/register">Get Started</Link></Button>
@@ -114,7 +120,7 @@ export function SiteHeader() {
             <SheetContent side="right" className="w-full max-w-sm overflow-y-auto">
               <SheetHeader><SheetTitle className="text-left"><Logo /></SheetTitle></SheetHeader>
               <nav aria-label="Mobile" className="mt-6 flex flex-col gap-1 px-4 pb-8">
-                {authenticated ? accountLinks : !token ? (
+                {authenticated ? accountLinks : authReady && !token ? (
                   <>
                     {primaryNav.map((item) => (
                       <Link key={item.to} to={item.to} onClick={() => setOpen(false)}
