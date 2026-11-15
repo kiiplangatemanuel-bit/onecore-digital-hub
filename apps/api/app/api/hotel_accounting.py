@@ -24,7 +24,7 @@ def _money(value):
 
 
 class FolioEntryIn(BaseModel):
-    entry_type: str = Field(pattern=r"^(charge|deposit|apply_deposit|refund_deposit)$")
+    entry_type: str = Field(pattern=r"^(charge|deposit|apply_deposit|refund_deposit|payment)$")
     amount: Decimal = Field(gt=0, le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
     description: str = Field(min_length=2, max_length=240)
     effective_date: date
@@ -34,7 +34,10 @@ class FolioEntryIn(BaseModel):
     receivable_account_id: int | None = Field(default=None, gt=0)
     revenue_account_id: int | None = Field(default=None, gt=0)
     cash_account_id: int | None = Field(default=None, gt=0)
+    payment_account_id: int | None = Field(default=None, gt=0)
     guest_deposit_liability_account_id: int | None = Field(default=None, gt=0)
+    payment_method: str = Field(default="cash", pattern=r"^(cash|card|bank_transfer)$")
+    provider_reference: str = Field(default="", max_length=120)
 
 
 def _folio_record(db, membership, folio_id):
@@ -61,12 +64,29 @@ def _post_folio_entry(db, membership, user, folio, payload):
     if prior:
         comparable = (prior.get("entry_type") == payload.entry_type
                       and _money(prior.get("amount")) == _money(payload.amount)
-                      and prior.get("description") == payload.description.strip())
+                      and prior.get("description") == payload.description.strip()
+                      and prior.get("payment_method", "cash") == payload.payment_method
+                      and prior.get("provider_reference", "") == payload.provider_reference.strip())
         if not comparable:
             raise HTTPException(409, "Folio idempotency key was already used for a different entry")
         return {"status": "already_applied", **prior}
 
     amount = _money(payload.amount)
+    if payload.entry_type == "payment":
+        if payload.payment_method in {"card", "bank_transfer"} and not payload.provider_reference.strip():
+            raise HTTPException(422, "Card and bank-transfer payments require a provider or bank reference")
+        if payload.provider_reference.strip():
+            folios = db.query(Record).filter_by(
+                organization_id=membership.organization_id, module_key="industry_operations",
+                record_type="hotel.folios",
+            ).with_for_update().all()
+            duplicate_reference = any(
+                entry.get("entry_type") == "payment"
+                and entry.get("provider_reference") == payload.provider_reference.strip()
+                for other in folios for entry in ((other.data or {}).get("entries") or [])
+            )
+            if duplicate_reference:
+                raise HTTPException(409, "Guest payment reference has already been recorded on a hotel folio")
     balance_due = _money(data.get("balance_due", "0"))
     deposit_balance = _money(data.get("deposit_balance", "0"))
     account_ids = set()
@@ -89,12 +109,21 @@ def _post_folio_entry(db, membership, user, folio, payload):
             raise HTTPException(422, "Deposit application exceeds the outstanding folio balance")
         account_ids.update((payload.receivable_account_id, payload.guest_deposit_liability_account_id))
         lines = None
-    else:
+    elif payload.entry_type == "refund_deposit":
         if not payload.cash_account_id or not payload.guest_deposit_liability_account_id:
             raise HTTPException(422, "Deposit refund requires cash and guest-deposit liability accounts")
         if amount > deposit_balance:
             raise HTTPException(422, "Deposit refund exceeds the unapplied guest deposit balance")
         account_ids.update((payload.cash_account_id, payload.guest_deposit_liability_account_id))
+        lines = None
+    else:
+        if not payload.payment_account_id:
+            raise HTTPException(422, "Guest payment requires a cash or bank account")
+        if amount > balance_due:
+            raise HTTPException(422, "Guest payment exceeds the outstanding folio balance")
+        account_ids.update((payload.payment_account_id, payload.receivable_account_id))
+        if not payload.receivable_account_id:
+            raise HTTPException(422, "Guest payment requires the folio receivable control account")
         lines = None
 
     accounts = _accounting_get_accounts(db, membership.organization_id, account_ids)
@@ -103,6 +132,7 @@ def _post_folio_entry(db, membership, user, folio, payload):
         "deposit": {payload.cash_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
         "apply_deposit": {payload.receivable_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
         "refund_deposit": {payload.cash_account_id: "asset", payload.guest_deposit_liability_account_id: "liability"},
+        "payment": {payload.payment_account_id: "asset", payload.receivable_account_id: "asset"},
     }[payload.entry_type]
     for account_id, account_type in expected.items():
         if accounts[account_id].account_type != account_type:
@@ -129,12 +159,18 @@ def _post_folio_entry(db, membership, user, folio, payload):
         ]
         deposit_balance -= amount
         balance_due -= amount
-    else:
+    elif payload.entry_type == "refund_deposit":
         lines = [
             {"account_id": payload.guest_deposit_liability_account_id, "description": "Refund guest deposit: " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
             {"account_id": payload.cash_account_id, "description": "Guest deposit refund paid: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
         ]
         deposit_balance -= amount
+    else:
+        lines = [
+            {"account_id": payload.payment_account_id, "description": "Guest payment (" + payload.payment_method + "): " + payload.description.strip(), "debit": amount, "credit": Decimal("0")},
+            {"account_id": payload.receivable_account_id, "description": "Settle hotel folio receivable: " + payload.description.strip(), "debit": Decimal("0"), "credit": amount},
+        ]
+        balance_due -= amount
 
     journal = _accounting_make_journal(
         db, membership, user, payload.effective_date,
@@ -151,10 +187,12 @@ def _post_folio_entry(db, membership, user, folio, payload):
         "idempotency_key": payload.idempotency_key,
         "journal_id": journal.id,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
+        **({"payment_method": payload.payment_method, "provider_reference": payload.provider_reference.strip()}
+           if payload.entry_type == "payment" else {}),
     }
     entries.append(event)
     data.update(entries=entries, balance_due=str(balance_due), deposit_balance=str(deposit_balance))
-    if payload.entry_type == "apply_deposit":
+    if payload.entry_type in {"apply_deposit", "payment"}:
         data["status"] = "settled" if balance_due == 0 else "part_paid"
     folio.data = data
     folio.updated_at = datetime.now(timezone.utc)
