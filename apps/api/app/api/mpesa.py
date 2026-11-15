@@ -383,10 +383,10 @@ def _stk_callback(db: Session, token: str, body: dict):
         # The callback URL token securely binds the first callback if the STK
         # initiation response was lost after Safaricom accepted the request.
         intent.checkout_request_id = checkout_id[:100]
-        if callback_merchant_id:
-            intent.merchant_request_id = callback_merchant_id[:100]
     elif checkout_id != str(intent.checkout_request_id or ""):
         return False
+    if not intent.merchant_request_id and callback_merchant_id:
+        intent.merchant_request_id = callback_merchant_id[:100]
     if intent.status == "success":
         return True
     code = callback.get("ResultCode")
