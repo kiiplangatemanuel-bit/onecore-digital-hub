@@ -1,6 +1,9 @@
 from fastapi import HTTPException
 
+from types import SimpleNamespace
+
 from app.api.industry_workflows import RESOURCE_TYPES, TRANSITIONS, _kind
+from app.core.authorization import require_permission
 
 
 def test_industry_domains_have_registered_operational_resources():
@@ -31,3 +34,26 @@ def test_lifecycle_transitions_are_explicit_and_nonempty():
         for current, targets in states.items():
             assert targets, f"{kind}:{current} has no valid next state"
             assert current not in targets, f"{kind}:{current} cannot transition to itself"
+
+
+
+def test_industry_create_update_and_transition_use_matching_permission_actions():
+    creator = SimpleNamespace(_effective_permissions={"create"})
+    updater = SimpleNamespace(_effective_permissions={"update"})
+    require_permission(creator, "create")
+    require_permission(updater, "update")
+
+    for membership, action in ((creator, "manage"), (updater, "manage")):
+        try:
+            require_permission(membership, action)
+        except HTTPException as exc:
+            assert exc.status_code == 403
+        else:
+            raise AssertionError("Create/update permissions must not be silently widened to manage")
+
+
+def test_industry_transition_post_is_classified_as_update():
+    from app.core.authorization import request_module_action
+
+    assert request_module_action("/api/v1/industry/property/leases/12/transition", "POST") == ("industry", "update")
+    assert request_module_action("/api/v1/industry/property/leases", "POST") == ("industry", "create")
