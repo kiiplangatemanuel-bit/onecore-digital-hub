@@ -51,13 +51,29 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         sla_hours = step.get("sla_hours", 72)
         if not isinstance(sla_hours, int) or not 1 <= sla_hours <= 8760:
             raise HTTPException(422, f"Step {index + 1} sla_hours must be between 1 and 8760")
+        approval_mode = str(step.get("approval_mode", "any")).strip().lower()
+        if approval_mode not in {"any", "all", "quorum"}:
+            raise HTTPException(422, f"Step {index + 1} approval_mode must be any, all or quorum")
+        required_approvals = step.get("required_approvals")
+        if approval_mode == "any":
+            required_approvals = 1
+        elif approval_mode == "all":
+            if role or len(users) < 2:
+                raise HTTPException(422, f"Step {index + 1} all-approval mode requires at least two explicit user assignees and no role assignee")
+            required_approvals = len(users)
+        else:
+            if role or len(users) < 2:
+                raise HTTPException(422, f"Step {index + 1} quorum mode requires at least two explicit user assignees and no role assignee")
+            if not isinstance(required_approvals, int) or not 2 <= required_approvals <= len(users):
+                raise HTTPException(422, f"Step {index + 1} required_approvals must be between 2 and the number of assignees")
         escalation_role = str(step.get("escalation_role", "org_admin")).strip().lower()
         if not escalation_role or len(escalation_role) > 64:
             raise HTTPException(422, f"Step {index + 1} has an invalid escalation_role")
         normalized.append({
             "name": step_name, "assignee_user_ids": users,
             "assignee_role": role or None, "escalation_role": escalation_role,
-            "sla_hours": sla_hours,
+            "sla_hours": sla_hours, "approval_mode": approval_mode,
+            "required_approvals": required_approvals,
         })
     modules = payload.get("module_keys", [])
     if not isinstance(modules, list) or any(not isinstance(x, str) or not x.strip() for x in modules):
@@ -68,6 +84,53 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         "maker_checker": bool(payload.get("maker_checker", True)),
         "steps": normalized, "version": 1, "status": "active",
     }
+
+
+def _apply_step_decision(data: dict[str, Any], step_index: int, user_id: int,
+                         decision: str, comment: str, now: datetime) -> bool:
+    """Record one approval and return whether the workflow advanced or terminated."""
+    steps = data.get("steps") or []
+    if not isinstance(step_index, int) or not 0 <= step_index < len(steps):
+        raise HTTPException(409, "Workflow has no active approval step")
+    step = steps[step_index]
+    history = data.setdefault("history", [])
+    entry = {"step": step_index, "step_name": step["name"], "decision": decision,
+             "actor_user_id": user_id, "comment": comment, "at": now.isoformat()}
+    if decision == "reject":
+        history.append(entry)
+        data["status"] = "rejected"
+        data["completed_at"] = now.isoformat()
+        return True
+    mode = step.get("approval_mode", "any")
+    if mode == "any":
+        history.append(entry)
+    else:
+        approval_map = data.setdefault("step_approvals", {})
+        approvals = list(approval_map.get(str(step_index), []))
+        if user_id in approvals:
+            raise HTTPException(409, "You have already approved this step")
+        approvals.append(user_id)
+        approval_map[str(step_index)] = approvals
+        threshold = int(step.get("required_approvals") or len(step.get("assignee_user_ids") or []))
+        entry["approval_count"] = len(approvals)
+        entry["required_approvals"] = threshold
+        history.append(entry)
+        if len(approvals) < threshold:
+            return False
+    if step_index + 1 == len(steps):
+        data["status"] = "approved"
+        data["completed_at"] = now.isoformat()
+    else:
+        next_index = step_index + 1
+        next_step = steps[next_index]
+        data.update({
+            "current_step": next_index, "assignee_user_ids": next_step["assignee_user_ids"],
+            "assignee_role": next_step["assignee_role"],
+            "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
+            "escalation_sent_at": None, "escalation_count": 0,
+            "escalation_notification_id": None,
+        })
+    return True
 
 
 def _audit(db: Session, user: User, org_id: int, action: str, resource_id: int, detail: str = ""):
@@ -214,7 +277,7 @@ def start_workflow(payload: dict[str, Any] = Body(...),
         "description": str(payload.get("description", ""))[:2000],
         "maker_user_id": user.id, "status": "pending", "current_step": 0,
         "steps": definition.data["steps"], "maker_checker": definition.data["maker_checker"],
-        "history": [], "created_at": now.isoformat(),
+        "history": [], "step_approvals": {}, "created_at": now.isoformat(),
         "due_at": (now + timedelta(hours=first_step["sla_hours"])).isoformat(),
         "assignee_user_ids": first_step["assignee_user_ids"],
         "assignee_role": first_step["assignee_role"],
@@ -299,30 +362,13 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
         raise HTTPException(422, "decision must be approve or reject")
     comment = str(payload.get("comment", ""))[:1000]
     now = datetime.now(timezone.utc)
-    data.setdefault("history", []).append({
-        "step": step_index, "step_name": step["name"], "decision": decision,
-        "actor_user_id": user.id, "comment": comment, "at": now.isoformat(),
-    })
-    if decision == "reject":
-        data["status"] = "rejected"
-        data["completed_at"] = now.isoformat()
-    elif step_index + 1 == len(steps):
-        data["status"] = "approved"
-        data["completed_at"] = now.isoformat()
-    else:
-        next_index = step_index + 1
-        next_step = steps[next_index]
-        data.update({
-            "current_step": next_index, "assignee_user_ids": next_step["assignee_user_ids"],
-            "assignee_role": next_step["assignee_role"],
-            "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
-            "escalation_sent_at": None, "escalation_count": 0,
-            "escalation_notification_id": None,
-        })
+    step_advanced = _apply_step_decision(
+        data, step_index, user.id, decision, comment, now
+    )
     row.data = data
     _audit(db, user, membership.organization_id, f"workflow.{decision}", row.id,
            f"step={step_index}; actor={user.id}")
-    if data["status"] == "pending":
+    if data["status"] == "pending" and step_advanced:
         next_step = steps[data["current_step"]]
         _queue_notification(
             db, organization_id=membership.organization_id, branch_id=row.branch_id,
@@ -342,7 +388,7 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
             recipient_user_ids=[data["maker_user_id"]], instance_id=row.id,
             module_key=data.get("module_key", "workflow_engine"),
         )
-    if data["status"] == "pending" and data.get("current_step") != step_index:
+    if data["status"] == "pending" and step_advanced and data.get("current_step") != step_index:
         queue_workflow_notifications(
             db,
             organization_id=membership.organization_id,
