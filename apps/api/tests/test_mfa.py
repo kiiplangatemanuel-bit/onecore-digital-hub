@@ -403,3 +403,29 @@ def test_mfa_status_discloses_when_setup_only_token_cannot_manage_sessions():
         normal = mfa_status(user=user, db=db)
         assert normal["session_management_available"] is True
     engine.dispose()
+
+
+def test_platform_admin_cannot_use_workplace_login_audience():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        user.platform_role = "root_superadmin"
+        db.commit()
+        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="")
+        with pytest.raises(HTTPException) as exc:
+            login(form, db, audience="workplace")
+        assert exc.value.status_code == 403
+        assert "administrator sign-in" in exc.value.detail.lower()
+    engine.dispose()
+
+
+def test_customer_account_cannot_use_administrator_login_audience():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="")
+        with pytest.raises(HTTPException) as exc:
+            login(form, db, audience="admin")
+        assert exc.value.status_code == 403
+        assert "platform administrator role" in exc.value.detail.lower()
+    engine.dispose()

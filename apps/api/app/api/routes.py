@@ -40,10 +40,19 @@ def login(
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
     request: Request = None,
+    audience: str = "workplace",
 ):
+    if audience not in {"workplace", "admin"}:
+        raise HTTPException(400, "Invalid sign-in audience")
     user = db.query(User).filter(User.email == form.username.lower()).first()
     if not user or not verify_password(form.password, user.password_hash) or not user.is_active:
         raise HTTPException(401, "Incorrect email or password")
+    platform_admin_roles = {"root_superadmin", "platform_admin"}
+    is_platform_admin = str(user.platform_role or "").strip().lower() in platform_admin_roles
+    if audience == "workplace" and is_platform_admin:
+        raise HTTPException(403, "Platform administrators must use the administrator sign-in page")
+    if audience == "admin" and not is_platform_admin:
+        raise HTTPException(403, "A platform administrator role is required for administrator sign-in")
     # Login has no authenticated-user dependency, so bind the password-verified
     # identity explicitly before any RLS-protected audit write.
     set_verified_user_context(db, user.id)

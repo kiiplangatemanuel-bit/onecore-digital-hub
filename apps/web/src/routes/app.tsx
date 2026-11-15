@@ -5,7 +5,7 @@ import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Walle
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
+import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/app")({
@@ -42,6 +42,8 @@ function Workspace() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
+  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: () => apiRequest<{modules:string[]}>("/workspace/access"), enabled: !!token && !!activeOrg, retry: false });
+  useEffect(() => { if (user.data && ["root_superadmin","platform_admin"].includes(user.data.platform_role.toLowerCase())) window.location.assign("/superadmin"); }, [user.data]);
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
   useEffect(() => {
     if (!activeOrg && organizations.data?.length) {
@@ -70,7 +72,7 @@ function Workspace() {
            <><label className="mt-4 block text-sm font-medium" htmlFor="active-organization">Active organization</label><select id="active-organization" className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={activeOrg} onChange={e=>{setActiveOrg(e.target.value);setActiveOrganizationId(e.target.value);}}><option value="" disabled>Select an organization</option>{organizations.data.map(org=><option key={org.id} value={String(org.id)}>{org.name} — {org.role}</option>)}</select><p className="mt-2 text-xs text-muted-foreground">The selected organization is sent as X-Organization-ID on tenant-scoped API requests.</p></>}
         </div>
         <div><div className="mb-4 flex items-end justify-between gap-3"><div><p className="eyebrow text-primary">Business operations</p><h2 className="mt-2 text-2xl font-semibold">Your connected modules</h2><p className="mt-1 text-sm text-muted-foreground">Each module loads records from the live OneCore API for your selected organization.</p></div></div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{workspaceModules.map(item=>{const Icon=item.icon;return <a key={item.slug} href={"/app/"+item.slug} className="group rounded-xl border bg-card p-5 transition-colors hover:border-primary/60 hover:bg-muted/30"><div className="flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Icon className="size-5"/></span><h3 className="font-semibold">{item.title}</h3></div><p className="mt-3 text-sm text-muted-foreground">{item.description}</p><span className="mt-5 inline-block text-sm font-semibold text-primary">Open module →</span></a>;})}</div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{access.isPending ? <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading features granted to your role…</p> : access.isError ? <p role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(access.error)} Your modules are hidden until permissions can be verified.</p> : workspaceModules.filter(item=>access.data.modules.includes(item.slug)).map(item=>{const Icon=item.icon;return <a key={item.slug} href={"/app/"+item.slug} className="group rounded-xl border bg-card p-5 transition-colors hover:border-primary/60 hover:bg-muted/30"><div className="flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Icon className="size-5"/></span><h3 className="font-semibold">{item.title}</h3></div><p className="mt-3 text-sm text-muted-foreground">{item.description}</p><span className="mt-5 inline-block text-sm font-semibold text-primary">Open module →</span></a>;})}</div>
         </div>
         <div className="rounded-xl border bg-card p-6"><div className="flex items-center gap-2"><LifeBuoy className="size-5 text-primary"/><h2 className="text-lg font-semibold">Support centre</h2></div><p className="mt-2 text-sm text-muted-foreground">Get help and track your OneCore support requests.</p><a href="/support" className="mt-3 inline-block text-sm font-semibold text-primary underline">Visit support centre</a></div>
       </div>}
