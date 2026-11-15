@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.models import (
     User, Membership, Branch, HealthcarePatient, HealthcareEncounter,
     HealthcareResource, HealthcareEvent, AuditEvent, InventoryProduct,
-    InventoryStockMovement, ProcurementSupplier, ProcurementPurchaseOrder,
+    InventoryStockMovement, HealthcareAccountingPosting, ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine,
 )
 from app.core.security import current_user
@@ -1617,6 +1617,68 @@ def settle_pharmacy_lab_claim(claim_id:int,payload:dict,m=Depends(active_members
         raise HTTPException(409,"Only approved claims can be settled")
     from app.api.healthcare_hospital import settle_claim
     return settle_claim(claim_id,payload,m,u,db)
+
+
+
+@router.get("/pharmacy/reports/stock-reconciliation")
+def pharmacy_stock_reconciliation(branch_id: str, m=Depends(active_membership),
+    u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "pharmacy.manage", branch_id)
+    batches = _resource_list(db, m, "pharmacy_batch", branch_id=branch_id, limit=5000)
+    batch_totals = {}
+    for batch in batches:
+        data = _payload(batch)
+        product_id = int(data["inventory_product_id"])
+        batch_totals[product_id] = batch_totals.get(product_id, Decimal("0.000")) + Decimal(data["remaining_quantity"])
+    product_ids = list(batch_totals) or [-1]
+    movements = db.query(InventoryStockMovement).filter(
+        InventoryStockMovement.organization_id == m.organization_id,
+        InventoryStockMovement.branch_id == branch_id,
+        InventoryStockMovement.product_id.in_(product_ids),
+    ).all()
+    ledger_totals = {}
+    for movement in movements:
+        ledger_totals[movement.product_id] = ledger_totals.get(movement.product_id, Decimal("0.000")) + Decimal(movement.quantity_delta)
+    rows = []
+    for product_id in sorted(set(batch_totals) | set(ledger_totals)):
+        batch_qty = batch_totals.get(product_id, Decimal("0.000"))
+        ledger_qty = ledger_totals.get(product_id, Decimal("0.000"))
+        rows.append({"inventory_product_id": product_id,
+            "batch_quantity": format(batch_qty, ".3f"),
+            "stock_ledger_quantity": format(ledger_qty, ".3f"),
+            "difference": format(batch_qty - ledger_qty, ".3f"),
+            "matched": batch_qty == ledger_qty})
+    return {"branch_id": branch_id, "products": rows,
+        "matched": all(x["matched"] for x in rows), "discrepancy_count": sum(not x["matched"] for x in rows)}
+
+
+@router.get("/lab/reports/billing-reconciliation")
+def laboratory_billing_reconciliation(branch_id: str, m=Depends(active_membership),
+    u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "lab.manage", branch_id)
+    orders = _resource_list(db, m, "lab_order", branch_id=branch_id, limit=5000)
+    invoices = _resource_list(db, m, "invoice", branch_id=branch_id, limit=5000)
+    out = []
+    for order in orders:
+        data = _payload(order)
+        expected = sum((Decimal(str(line["price"])) for line in data.get("lines", [])), Decimal("0.00"))
+        linked = [invoice for invoice in invoices if invoice.parent_id == order.id]
+        billed = sum((Decimal(invoice.amount or 0) for invoice in linked), Decimal("0.00"))
+        posting_count = db.query(HealthcareAccountingPosting.id).filter(
+            HealthcareAccountingPosting.organization_id == m.organization_id,
+            HealthcareAccountingPosting.source_resource_id.in_([x.id for x in linked] or [-1]),
+        ).count()
+        clinical_complete = order.status == "validated" and bool(data.get("lines")) and all(
+            line.get("status") == "validated" and line.get("validated_by") for line in data["lines"]
+        )
+        out.append({"order_id": order.id, "status": order.status,
+            "expected_amount": format(expected, ".2f"), "billed_amount": format(billed, ".2f"),
+            "invoice_count": len(linked), "ledger_posting_count": posting_count,
+            "clinical_complete": clinical_complete,
+            "billing_matched": billed == expected and len(linked) == 1 and posting_count == 1})
+    return {"branch_id": branch_id, "orders": out,
+        "clinical_incomplete_count": sum(not x["clinical_complete"] for x in out),
+        "billing_discrepancy_count": sum(not x["billing_matched"] for x in out)}
 
 
 @router.get("/pharmacy/reports/stock")
