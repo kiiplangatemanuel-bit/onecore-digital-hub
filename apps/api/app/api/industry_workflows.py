@@ -316,11 +316,15 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
 
     elif domain == "restaurant" and kind == "orders":
         order_data = dict(source.data or {})
-        tickets = db.query(Record).filter_by(
-            organization_id=membership.organization_id,
-            module_key="industry_operations",
-            record_type="restaurant.kitchen_tickets",
-        ).filter(Record.data["order_id"].as_string() == str(source.id)).with_for_update().all()
+        tickets = [
+            ticket for ticket in db.query(Record).filter_by(
+                organization_id=membership.organization_id,
+                module_key="industry_operations",
+                record_type="restaurant.kitchen_tickets",
+                branch_id=source.branch_id,
+            ).with_for_update().all()
+            if str((ticket.data or {}).get("order_id")) == str(source.id)
+        ]
         if target == "submitted":
             if tickets:
                 raise HTTPException(409, "A kitchen ticket already exists for this order")
