@@ -1320,8 +1320,9 @@ def put_loan_accounting_mapping(
         mapping.loan_principal_receivable_account_id = payload.loan_principal_receivable_account_id
         mapping.loan_interest_income_account_id = payload.loan_interest_income_account_id
         mapping.updated_by = user.id
+    db.flush()
     _audit(db, user, membership, "sacco.loan_accounting_mapping.updated",
-           "sacco_loan_accounting_mapping", mapping.id or 0,
+           "sacco_loan_accounting_mapping", mapping.id,
            "currency=" + payload.currency)
     db.commit()
     db.refresh(mapping)
