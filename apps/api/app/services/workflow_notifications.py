@@ -62,7 +62,7 @@ def _queue_channel_delivery(
     callback_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(callback_token.encode("utf-8")).hexdigest()
     callback_base = settings.workflow_notification_callback_base_url.rstrip("/")
-    callback_url = f"{callback_base}?token={quote(callback_token, safe='')}"
+    callback_url = f"{callback_base}/{quote(callback_token, safe='')}"
     payload = {
         "to": phone,
         "body": body,
