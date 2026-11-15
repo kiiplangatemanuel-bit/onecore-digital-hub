@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: onecore-api
+    name: onecore-digital-hub
     runtime: docker
     plan: free
+    region: ohio
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: ./apps/api
     healthCheckPath: /ready
@@ -25,10 +26,73 @@ services:
       - key: ONECORE_DATABASE_RUNTIME_ROLE
         value: onecore_api
       - key: CORS_ORIGINS
-        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
+        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: PORTAL_REDIRECT_ORIGINS
         value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
       - key: TRUSTED_HOSTS
         value: "*.onrender.com"
+      - key: FORCE_HTTPS
+        value: "true"
+
+  - type: worker
+    name: onecore-email-worker
+    runtime: docker
+    plan: starter
+    region: ohio
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    dockerCommand: python -m app.workers.identity_email_delivery
+    maxShutdownDelaySeconds: 300
+    buildFilter:
+      paths:
+        - apps/api/**
+        - render.yaml
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      # Worker-only throwaway application secrets; the worker does not sign
+      # API tokens or decrypt MFA factors.
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ONECORE_PROCESS_ROLE
+        value: identity_email_worker
+      # Scheduler connection: use the existing restricted onecore_login URL.
+      # ALEMBIC_DATABASE_URL is validated by settings but never runs migrations.
+      - key: DATABASE_URL
+        sync: false
+      - key: ALEMBIC_DATABASE_URL
+        sync: false
+      # Dedicated login with SELECT/UPDATE only on identity_email_deliveries.
+      - key: IDENTITY_EMAIL_WORKER_DATABASE_URL
+        sync: false
+      - key: ONECORE_DATABASE_RUNTIME_ROLE
+        value: onecore_identity_email_worker
+      - key: IDENTITY_EMAIL_ENCRYPTION_KEY
+        sync: false
+      - key: INTEGRATION_EMAIL_ENABLED
+        value: "true"
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USERNAME
+        sync: false
+      - key: EMAIL_PASSWORD
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_USE_STARTTLS
+        value: "true"
+      - key: PUBLIC_SITE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
+      - key: PORTAL_REDIRECT_ORIGINS
+        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
+      - key: TRUSTED_HOSTS
+        value: onecore-digital-hub.onrender.com,onecore.co.ke,www.onecore.co.ke,onecore-digital-hub.vercel.app
       - key: FORCE_HTTPS
         value: "true"

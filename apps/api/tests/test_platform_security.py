@@ -376,3 +376,43 @@ def test_production_readiness_assumes_onecore_api_runtime_role(monkeypatch):
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
         _verify_rls_database_boundary(connection)
+
+
+def test_email_worker_does_not_require_or_receive_mfa_encryption_key(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("ONECORE_PROCESS_ROLE", "identity_email_worker")
+    safe = dict(
+        app_env="production",
+        debug=False,
+        secret_key="w" * 48,
+        database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        alembic_database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        cors_origins="https://onecore.co.ke",
+        portal_redirect_origins="https://onecore.co.ke",
+        trusted_hosts="worker.onrender.com",
+        force_https=True,
+        mfa_encryption_key="",
+    )
+    Settings(_env_file=None, **safe)
+
+
+def test_api_process_still_requires_a_valid_mfa_encryption_key(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    monkeypatch.delenv("ONECORE_PROCESS_ROLE", raising=False)
+    safe = dict(
+        app_env="production",
+        debug=False,
+        secret_key="a" * 48,
+        database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        alembic_database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        cors_origins="https://onecore.co.ke",
+        portal_redirect_origins="https://onecore.co.ke",
+        trusted_hosts="api.onrender.com",
+        force_https=True,
+        mfa_encryption_key="",
+    )
+    with pytest.raises(ValidationError, match="MFA_ENCRYPTION_KEY"):
+        Settings(_env_file=None, **safe)

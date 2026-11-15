@@ -65,6 +65,7 @@ def _apply_database_identity_context(session, transaction, connection):
     """Set transaction-local identity for PostgreSQL RLS policies."""
     user_id = session.info.get("onecore_user_id")
     organization_id = session.info.get("onecore_organization_id")
+    branch_scope = session.info.get("onecore_branch_scope")
     if connection.dialect.name == "postgresql":
         if user_id is not None:
             connection.execute(
@@ -75,6 +76,11 @@ def _apply_database_identity_context(session, transaction, connection):
             connection.execute(
                 text("SELECT set_config('app.organization_id', :organization_id, true)"),
                 {"organization_id": str(organization_id)},
+            )
+        if branch_scope is not None:
+            connection.execute(
+                text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+                {"branch_scope": str(branch_scope)},
             )
 
 
@@ -109,11 +115,46 @@ def set_verified_organization_context(db: Session, organization_id: int) -> None
     value = int(organization_id)
     if value <= 0:
         raise ValueError("A positive organization ID is required")
+    if not hasattr(db, "info"):
+        db.info = {}
     db.info["onecore_organization_id"] = value
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
+    # Never broaden branch scope when a handler changes tenant context. A
+    # verified interactive membership or trusted worker must set it explicitly.
+    branch_scope = db.info.setdefault("onecore_branch_scope", "")
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
         db.execute(
             text("SELECT set_config('app.organization_id', :organization_id, true)"),
             {"organization_id": str(value)},
+        )
+        db.execute(
+            text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+            {"branch_scope": str(branch_scope)},
+        )
+
+
+def set_verified_branch_scope(db: Session, branch_scope: str) -> None:
+    """Set transaction-local branch scope derived from a verified membership."""
+    normalized = str(branch_scope or "").strip()
+    if normalized != "*":
+        parts = normalized.split(",") if normalized else []
+        if any(not part.strip() for part in parts):
+            raise ValueError("Invalid verified branch scope")
+        values = [part.strip() for part in parts]
+        if len(values) != len(set(values)) or any(
+            len(value) > 100 or not all(ch.isalnum() or ch in "_-" for ch in value)
+            for value in values
+        ):
+            raise ValueError("Invalid verified branch scope")
+        normalized = ",".join(values)
+    if not hasattr(db, "info"):
+        db.info = {}
+    db.info["onecore_branch_scope"] = normalized
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+            {"branch_scope": normalized},
         )
 
 

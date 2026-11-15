@@ -15,6 +15,23 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class SaccoLoanAccountingMapping(Base):
+    """Tenant-owned chart-of-accounts mapping for SACCO loan repayments."""
+    __tablename__ = "sacco_loan_accounting_mappings"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_sacco_loan_accounting_mapping_org_id"),
+        CheckConstraint("length(currency) = 3", name="ck_sacco_loan_accounting_mapping_currency"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    cash_clearing_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"), nullable=False)
+    loan_principal_receivable_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"), nullable=False)
+    loan_interest_income_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"), nullable=False)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
+
+
 class SaccoLoanProduct(Base):
     __tablename__ = "sacco_loan_products"
     __table_args__ = (
@@ -278,6 +295,7 @@ class SaccoLoanRepayment(Base):
     review_note: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    general_ledger_journal_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id", ondelete="RESTRICT"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
 

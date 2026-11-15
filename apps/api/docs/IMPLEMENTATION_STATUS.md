@@ -1329,3 +1329,20 @@ Compatibility and release gates:
   or provider-configuration probe ran. Configure that secret with the actual
   deployed API base URL; `ONECORE_MONITOR_TOKEN` is optional for the
   authenticated provider-configuration probe.
+
+## Workspace authorization, branch RLS and persistent navigation increment (15 November 2026; PR #25 draft)
+
+- Added administrator-managed tenant role permission matrices and per-membership allow/deny overrides. Explicit member overrides win over role matrices, which win over safe role defaults. Role matrix replacement is complete (omitted actions become denied), changes are audited, and organization administrators cannot change their own or peer administrator access.
+- Added the /app/permissions administrator workspace for role matrix editing and individual member overrides, with required reason capture.
+- The shared tenant request dependency now intersects active subscription entitlements with effective module/action permissions. An automated route-inventory test verifies that every mapped business API route uses this dependency. Token-bound M-Pesa/procurement callbacks, CRM unsubscribe links and the developer API-key-authenticated organization endpoint are explicit exceptions; the latter independently revalidates the key owner's membership, developer entitlement and read permission.
+- Added migration 0076_branch_scope_rls. It creates a restrictive PostgreSQL RLS policy on every public table with a branch_id column. The policy is restrictive (ANDed with existing tenant policies) and applies to all database roles. Interactive requests set transaction-local branch scope from the verified membership; selecting one branch narrows the scope, no selection uses the member's assigned branch list, and an empty scope permits only organization-wide rows. Trusted worker/provider callback contexts set explicit narrow scopes.
+- /ready now fails if a branch-owned table lacks the restrictive policy. PostgreSQL CI tests prove selected-branch reads/writes are isolated, assigned multi-branch scope works, and organization-wide null-branch rows remain visible.
+- Added a reusable entitlement-driven workspace sidebar to module, workflow and permissions pages. Branch switching updates X-Branch-ID and invalidates workspace queries. Existing role-specific dashboard KPIs, assigned tasks, overdue approval alerts and notices remain wired to the backend dashboard endpoint.
+- Developer API-key management and webhook routes now require the developer entitlement and verified tenant/branch context.
+
+Verification on PR head 6b668a8b842d4f878a089e11ebc8bbd2375fc298:
+- Backend CI run 43686978338 passed: 567 tests, 8 warnings; all Alembic heads migrated on clean PostgreSQL; tenant and branch RLS tests passed; isolated PostgreSQL backup, SHA-256 verification and restore smoke test passed; FastAPI readiness and frontend-to-backend API integration passed (2 tests).
+- Frontend CI run 43686978397 passed lint, route generation/build and frontend tests.
+- The restore rehearsal used a disposable CI database and restored to a separate disposable onecore_restore_test database. It is not a restore of the production Supabase backup.
+- No production migration/deployment was performed. PR #25 remains draft and unmerged. The Supabase staging branch was not created because its recurring cost still requires explicit approval.
+- The 75-category register remains a scope index, not evidence of 75 completed workflows. Existing business areas remain partial. Portal API authorization, category-by-category functional completion, provider sandbox evidence, production-backup restoration into an isolated recovery database and customer UAT/sign-off remain release gates.

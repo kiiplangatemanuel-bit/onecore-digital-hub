@@ -1526,6 +1526,35 @@ class HealthcareResource(Base):
     )
 
 
+class HealthcareAccountingMapping(Base):
+    """Tenant-owned chart-of-accounts mapping for hospital, pharmacy and laboratory billing."""
+    __tablename__ = "healthcare_accounting_mappings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
+    currency: Mapped[str] = mapped_column(String(3))
+    receivables_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    cash_clearing_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    clinical_revenue_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    pharmacy_revenue_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    laboratory_revenue_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    pharmacy_inventory_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    pharmacy_cogs_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class HealthcareAccountingPosting(Base):
+    """Immutable link from a healthcare source resource to its shared GL journal."""
+    __tablename__ = "healthcare_accounting_postings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    source_resource_id: Mapped[int] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), unique=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey("accounting_journals.id", ondelete="RESTRICT"), unique=True)
+    posting_type: Mapped[str] = mapped_column(String(32))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class HealthcareEvent(Base):
     """Append-only clinical and patient-movement event ledger."""
     __tablename__ = "healthcare_events"
@@ -1752,3 +1781,36 @@ class DeveloperWebhookDelivery(Base):
 
 # Re-export the Status outbox model for existing model import conventions.
 from app.core.models_status_alerts import StatusAlertDelivery  # noqa: E402,F401
+
+
+class OrganizationRolePermission(Base):
+    """Tenant-owned permission matrix entry for one organization role."""
+    __tablename__ = "organization_role_permissions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    role_code: Mapped[str] = mapped_column(String(50))
+    permission_key: Mapped[str] = mapped_column(String(140))
+    allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("uq_org_role_permission_key", "organization_id", "role_code", "permission_key", unique=True),
+    )
+
+
+class MembershipPermissionOverride(Base):
+    """Explicit per-member allow/deny, taking precedence over role defaults."""
+    __tablename__ = "membership_permission_overrides"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    membership_id: Mapped[int] = mapped_column(ForeignKey("memberships.id"), index=True)
+    permission_key: Mapped[str] = mapped_column(String(140))
+    allowed: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("uq_membership_permission_override", "organization_id", "membership_id", "permission_key", unique=True),
+    )

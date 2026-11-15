@@ -16,29 +16,202 @@ ROLE_PERMISSIONS = {
     "teacher": {"read", "create", "update"},
     "guardian": {"read"},
     "school_admin": {"read", "create", "update", "delete", "manage"},
-    "hr_admin": {"read"},
-    "hr_manager": {"read"},
-    "payroll_manager": {"read"},
-    "payroll_approver": {"read"},
-    "payroll_payment": {"read"},
+    "hr_admin": {"read", "create", "update"},
+    "hr_manager": {"read", "update"},
+    "payroll_manager": {"read", "update"},
+    "payroll_approver": {"read", "update"},
+    "payroll_payment": {"read", "update"},
     "payroll_accounting": {"read"},
+    "developer": {"read", "create", "update", "delete", "manage"},
 }
 
 def require_permission(membership, action: str) -> None:
     """Raise 403 unless the membership role explicitly grants action."""
-    allowed = ROLE_PERMISSIONS.get((membership.role or "").lower(), set())
+    dynamic = getattr(membership, "_effective_permissions", None)
+    allowed = dynamic if dynamic is not None else ROLE_PERMISSIONS.get((membership.role or "").lower(), set())
     if action not in allowed:
         raise HTTPException(status_code=403, detail="Insufficient organization permissions")
 
-def branch_scope_ids(membership):
-    """Return None for unrestricted access, otherwise the allowed branch IDs."""
+def branch_scope_ids(membership, include_selected: bool = True):
+    """Return allowed branch IDs, optionally narrowed to the selected branch."""
+    selected = getattr(membership, "_active_branch_id", None)
+    if include_selected and selected:
+        return [str(selected)]
     raw = (membership.branch_scope or "").strip()
     if raw == "*":
         return None
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 def can_access_branch(membership, branch_id) -> bool:
+    selected = getattr(membership, "_active_branch_id", None)
+    if selected:
+        # Null branch IDs represent organization-wide records, not another branch.
+        return branch_id is None or str(branch_id) == str(selected)
     allowed = branch_scope_ids(membership)
     if allowed is None:
         return True
     return branch_id is not None and str(branch_id) in allowed
+
+
+# Role-to-module grants are a second boundary after subscription entitlements.
+ALL_TENANT_MODULES = {
+    "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "customer-admin",
+    "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
+    "hotel", "restaurant", "industry", "documents", "developer", "reports",
+    "workflows", "ai",
+}
+ROLE_MODULES = {
+    "org_admin": ALL_TENANT_MODULES | {"customer-admin"},
+    "branch_admin": ALL_TENANT_MODULES | {"customer-admin"},
+    "manager": {"crm", "billing", "inventory", "procurement", "pos", "reports", "workflows", "documents"},
+    "accountant": {"billing", "finance", "reports", "documents", "workflows"},
+    "staff": {"crm", "inventory", "pos", "documents", "workflows"},
+    "viewer": {"reports", "documents"},
+    "teacher": {"school", "documents", "workflows"},
+    "guardian": {"school"},
+    "school_admin": {"school", "billing", "reports", "documents", "workflows"},
+    "hr_admin": {"hr", "reports", "documents", "workflows"},
+    "hr_manager": {"hr", "reports", "documents", "workflows"},
+    "payroll_manager": {"hr", "finance", "reports", "documents", "workflows"},
+    "payroll_approver": {"hr", "finance", "reports", "workflows"},
+    "payroll_payment": {"hr", "finance", "reports"},
+    "payroll_accounting": {"hr", "finance", "reports"},
+    "developer": {"developer", "documents", "workflows"},
+}
+
+# Ordered longest/specific prefixes first to avoid ambiguous route classification.
+MODULE_PATH_PREFIXES = (
+    ("/api/v1/integrations/mpesa/settlements", "finance"),
+    ("/api/v1/integrations/mpesa", "billing"),
+    ("/api/v1/pharmacy-lab/billing", "billing"),
+    ("/api/v1/pharmacy-lab/claims", "billing"),
+    ("/api/v1/pharmacy-lab", "pharmacy"),
+    ("/api/v1/pharmacy", "pharmacy"),
+    ("/api/v1/lab", "laboratory"),
+    ("/api/v1/platform/programme", "customer-admin"),
+    ("/api/v1/domains", "customer-admin"),
+    ("/api/v1/branches", "customer-admin"),
+    ("/api/v1/members", "customer-admin"),
+    ("/api/v1/invitations", "customer-admin"),
+    ("/api/v1/branding", "customer-admin"),
+    ("/api/v1/integrations", "developer"),
+    ("/api/v1/accounting/invoices", "billing"),
+    ("/api/v1/accounting/aging", "billing"),
+    ("/api/v1/subscriptions", "billing"),
+    ("/api/v1/accounting", "finance"),
+    ("/api/v1/billing", "billing"),
+    ("/api/v1/inventory", "inventory"),
+    ("/api/v1/procurement", "procurement"),
+    ("/api/v1/pos", "pos"),
+    ("/api/v1/crm", "crm"),
+    ("/api/v1/school", "school"),
+    ("/api/v1/hospital", "hospital"),
+    ("/api/v1/healthcare", "hospital"),
+    ("/api/v1/pharmacy", "pharmacy"),
+    ("/api/v1/laboratory", "laboratory"),
+    ("/api/v1/sacco", "sacco"),
+    ("/api/v1/property", "property"),
+    ("/api/v1/hotel", "hotel"),
+    ("/api/v1/restaurant", "restaurant"),
+    ("/api/v1/industry", "industry"),
+    ("/api/v1/hr", "hr"),
+    ("/api/v1/payroll", "hr"),
+    ("/api/v1/workflows", "workflows"),
+    ("/api/v1/ai", "ai"),
+    ("/api/v1/developer", "developer"),
+    ("/api/v1/documents", "documents"),
+    ("/api/v1/files", "documents"),
+    ("/api/v1/reports", "reports"),
+    ("/api/v1/operations/audit", "reports"),
+)
+
+
+def module_for_request_path(path: str) -> str | None:
+    """Resolve known operational API paths to their entitlement module."""
+    if path.startswith("/api/v1/records/"):
+        parts = path.split("/")
+        return parts[4] if len(parts) > 4 else None
+    # Canonical module-key routes are automatically covered, so introducing a
+    # new router under /api/v1/<module>/ cannot silently bypass entitlement
+    # classification merely because its prefix was not added to the legacy map.
+    parts = path.split("/")
+    if len(parts) > 3 and parts[3] in ALL_TENANT_MODULES:
+        return parts[3]
+    for prefix, module in MODULE_PATH_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return module
+    return None
+
+
+def request_module_action(path: str, method: str) -> tuple[str, str] | None:
+    """Resolve the module and coarse action required by an HTTP operation."""
+    module = module_for_request_path(path)
+    if not module:
+        return None
+    verb = method.upper()
+    if verb in {"GET", "HEAD", "OPTIONS"}:
+        action = "read"
+    elif verb == "DELETE":
+        action = "delete"
+    elif verb in {"PUT", "PATCH"}:
+        action = "update"
+    elif verb == "POST":
+        tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        if path.startswith("/api/v1/hr/"):
+            action = "update"  # HR route-level role guards authorize the specific operation.
+        elif path.startswith("/api/v1/payroll/"):
+            action = "read" if tail == "post-to-accounting" else "update"
+        elif tail in {"settings", "mapping", "policy", "definitions", "templates", "config",
+                    "configuration", "roles", "domains", "branches", "members", "invitations"}:
+            action = "manage"
+        else:
+            action = "update" if tail in {
+                "approve", "reject", "post", "submit", "submit-for-approval",
+                "approval", "approval-decision", "decision", "mark-paid", "post-to-accounting",
+                "reverse-accounting-journal", "employment-status", "dispense", "refill",
+                "quarantine", "recall", "adjust", "return", "disposition", "convert",
+                "award", "receive", "inspect", "start-processing", "validate", "deliver",
+                "acknowledge", "rotate-key", "rotate-secret", "retry", "test", "activate", "deactivate", "revoke", "calibration", "moderation",
+                "promotions", "allocate", "cancel", "close", "reconcile", "void",
+                "refund", "reverse", "activate", "deactivate", "complete", "dispatch",
+                "settle", "publish", "transition",
+            } else "create"
+    else:
+        action = "read"
+    return module, action
+
+
+def has_effective_permission(db, membership, module: str, action: str) -> bool:
+    """Resolve member override > organization role matrix > safe role default."""
+    permission_key = f"{module}.{action}"
+    cache = getattr(membership, "_effective_permission_cache", None)
+    if cache is None:
+        cache = {}
+        membership._effective_permission_cache = cache
+    if permission_key in cache:
+        return cache[permission_key]
+    from app.core.models import MembershipPermissionOverride, OrganizationRolePermission
+
+    override = db.query(MembershipPermissionOverride).filter_by(
+        organization_id=membership.organization_id,
+        membership_id=membership.id,
+        permission_key=permission_key,
+    ).first()
+    if override is not None:
+        cache[permission_key] = bool(override.allowed)
+        return cache[permission_key]
+
+    configured = db.query(OrganizationRolePermission).filter_by(
+        organization_id=membership.organization_id,
+        role_code=(membership.role or "").lower(),
+        permission_key=permission_key,
+    ).first()
+    if configured is not None:
+        cache[permission_key] = bool(configured.allowed)
+        return cache[permission_key]
+
+    # Defaults preserve the existing least-privilege role matrix. An unknown
+    # role has no implicit permissions; org_admin retains tenant governance.
+    role = (membership.role or "").lower()
+    cache[permission_key] = module in ROLE_MODULES.get(role, set()) and action in ROLE_PERMISSIONS.get(role, set())
+    return cache[permission_key]

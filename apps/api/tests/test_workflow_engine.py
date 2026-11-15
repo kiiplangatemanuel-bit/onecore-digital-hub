@@ -2,8 +2,10 @@ import pytest
 from fastapi import HTTPException
 
 from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
 
 from app.api.workflow_engine import _validated_branch_id, validate_definition
+from app.workers.workflow_escalation_delivery import build_escalation_notification
 
 
 def test_workflow_definition_normalizes_sequential_maker_checker_steps():
@@ -20,6 +22,7 @@ def test_workflow_definition_normalizes_sequential_maker_checker_steps():
     assert result["maker_checker"] is True
     assert result["module_keys"] == ["accounting", "procurement"]
     assert result["steps"][0]["assignee_role"] == "manager"
+    assert result["steps"][0]["escalation_role"] == "org_admin"
     assert result["steps"][1]["assignee_user_ids"] == [12, 13]
 
 
@@ -57,3 +60,67 @@ def test_branch_scoped_workflow_requires_explicit_branch():
 def test_unrestricted_membership_can_create_organization_wide_workflow():
     membership = SimpleNamespace(organization_id=7, branch_scope="*")
     assert _validated_branch_id(None, membership, None) is None
+
+
+def test_branch_scoped_membership_cannot_create_organization_wide_definition():
+    membership = SimpleNamespace(organization_id=7, branch_scope="branch-a")
+    with pytest.raises(HTTPException) as error:
+        _validated_branch_id(None, membership, None)
+    assert error.value.status_code == 422
+    assert "branch_id is required" in error.value.detail
+
+
+
+def test_overdue_workflow_creates_one_role_and_user_targeted_notification():
+    now = datetime.now(timezone.utc)
+    data = {
+        "status": "pending", "title": "Approve supplier invoice",
+        "module_key": "accounting", "current_step": 0,
+        "due_at": (now - timedelta(minutes=10)).isoformat(),
+        "steps": [{"name": "Finance review", "escalation_role": "org_admin"}],
+        "assignee_user_ids": [12, 13, 12],
+    }
+    notification = build_escalation_notification(data, now)
+    assert notification["notification_type"] == "workflow_escalation"
+    assert notification["recipient_role"] == "org_admin"
+    assert notification["recipient_user_ids"] == [12, 13]
+    assert notification["module_key"] == "accounting"
+    data["escalation_sent_at"] = now.isoformat()
+    assert build_escalation_notification(data, now) is None
+
+
+def test_workflow_escalation_skips_future_and_terminal_instances():
+    now = datetime.now(timezone.utc)
+    data = {
+        "status": "pending", "due_at": (now + timedelta(hours=1)).isoformat(),
+        "current_step": 0, "steps": [{"name": "Review"}],
+    }
+    assert build_escalation_notification(data, now) is None
+    data["status"] = "approved"
+    data["due_at"] = (now - timedelta(hours=1)).isoformat()
+    assert build_escalation_notification(data, now) is None
+
+
+def test_workflow_notification_fanout_respects_branch_scope():
+    from app.services.workflow_notifications import _eligible_memberships
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+        def filter(self, *_args):
+            return self
+        def all(self):
+            return self.rows
+
+    rows = [
+        SimpleNamespace(branch_scope="branch-a", is_active=True, organization_id=7),
+        SimpleNamespace(branch_scope="branch-b", is_active=True, organization_id=7),
+        SimpleNamespace(branch_scope="*", is_active=True, organization_id=7),
+        SimpleNamespace(branch_scope="", is_active=True, organization_id=7),
+    ]
+    class DB:
+        def query(self, _model):
+            return Query(rows)
+
+    assert _eligible_memberships(DB(), 7, "branch-a") == [rows[0], rows[2]]
+    assert _eligible_memberships(DB(), 7, None) == [rows[2]]

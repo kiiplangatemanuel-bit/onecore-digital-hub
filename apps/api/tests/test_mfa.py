@@ -403,3 +403,54 @@ def test_mfa_status_discloses_when_setup_only_token_cannot_manage_sessions():
         normal = mfa_status(user=user, db=db)
         assert normal["session_management_available"] is True
     engine.dispose()
+
+
+def test_mfa_challenge_rejects_unknown_and_already_consumed_tokens(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        with pytest.raises(HTTPException) as unknown:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token="x" * 48, code="000000"
+            ), db)
+        assert unknown.value.status_code == 401
+        assert "not valid" in unknown.value.detail.lower()
+
+        user = _user(db)
+        _enable(db, user)
+        # _enable consumed the enrollment TOTP step; use the next step so
+        # this challenge test does not accidentally exercise TOTP replay.
+        fixed_now = mfa._now() + timedelta(seconds=30)
+        monkeypatch.setattr(mfa, "_now", lambda: fixed_now)
+        challenge = issue_mfa_challenge(db, user)
+        factor = db.query(UserMFAFactor).filter_by(user_id=user.id).one()
+        code = _totp_code(mfa._decrypt_secret(factor), fixed_now.timestamp())
+        complete_mfa_challenge(MFAChallengeIn(
+            challenge_token=challenge["challenge_token"], code=code
+        ), db)
+        with pytest.raises(HTTPException) as consumed:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code=code
+            ), db)
+        assert consumed.value.status_code == 401
+        assert "already been used" in consumed.value.detail.lower()
+    engine.dispose()
+
+
+def test_mfa_challenge_is_invalidated_when_factor_is_removed(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        challenge = issue_mfa_challenge(db, user)
+        factor = db.query(UserMFAFactor).filter_by(user_id=user.id).one()
+        db.delete(factor)
+        db.commit()
+        with pytest.raises(HTTPException) as invalid:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="000000"
+            ), db)
+        assert invalid.value.status_code == 401
+        assert "no longer valid" in invalid.value.detail.lower()
+    engine.dispose()

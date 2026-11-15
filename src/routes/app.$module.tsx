@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -292,9 +293,11 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
-  ]}
+  ]},
+  // Dedicated route supplies the editable role matrix and member override controls.
+  permissions: { title: "Permissions", description: "Organization role permissions and individual member overrides.", resources: [] },
 };
-
+ 
 export const Route = createFileRoute("/app/$module")({
   head: ({ params }) => pageHead({ title: "OneCore workspace module", description: "Authenticated OneCore business operations.", path: "/app/" + params.module, noindex: true }),
   component: ModulePage,
@@ -378,6 +381,7 @@ function ModulePage() {
   const config = modules[module];
   const token = getAccessToken();
   const org = getActiveOrganizationId() ?? "";
+  const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[] }>("/workspace/access"), enabled: !!token && !!org, retry: false });
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
@@ -474,8 +478,14 @@ function ModulePage() {
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
     <Section>
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <WorkspaceSidebar />
+        <div>
       {!token ? <EmptyNotice title="Sign in required" body="This module requires an authenticated OneCore account." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /> :
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
+      access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
+      access.isError ? <EmptyNotice title="Access could not be verified" body={describeApiError(access.error)} action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
+      !access.data.modules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
@@ -483,7 +493,8 @@ function ModulePage() {
         </div>
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
-        <div className="grid gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
+          <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
             {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
@@ -524,6 +535,8 @@ function ModulePage() {
           </div>
         </div>
       </div>}
+        </div>
+      </div>
     </Section>
   </SiteLayout>;
 }

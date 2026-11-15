@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -17,13 +18,18 @@ type WorkflowRow = {
   module_key?: string;
   resource_type?: string;
   resource_id?: string;
-  status: string;
+  status?: string;
   current_step?: number;
   steps?: Array<{ name: string; assignee_role?: string | null; assignee_user_ids?: number[]; sla_hours: number }>;
   assignee_role?: string | null;
   due_at?: string;
   maker_user_id?: number;
   history?: Array<{ step_name: string; decision: string; actor_user_id: number; comment?: string; at: string }>;
+  notification_type?: string;
+  message?: string;
+  recipient_role?: string | null;
+  read_by_user_ids?: number[];
+  is_read?: boolean;
   branch_id?: string | null;
 };
 
@@ -43,6 +49,7 @@ function WorkflowWorkspace() {
   const [comment, setComment] = useState<Record<number, string>>({});
   const [definitionName, setDefinitionName] = useState("");
   const [definitionRole, setDefinitionRole] = useState("manager");
+  const [definitionEscalationRole, setDefinitionEscalationRole] = useState("org_admin");
   const [definitionModules, setDefinitionModules] = useState("finance,accounting,procurement,hr");
   const [slaHours, setSlaHours] = useState("24");
   const [makerChecker, setMakerChecker] = useState(true);
@@ -59,6 +66,12 @@ function WorkflowWorkspace() {
     enabled: !!token && !!organizationId,
     retry: false,
   });
+  const notifications = useQuery({
+    queryKey: ["workflow-notifications", organizationId],
+    queryFn: () => apiRequest<WorkflowRow[]>("/workflows/notifications"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
   const escalations = useQuery({
     queryKey: ["workflow-escalations", organizationId],
     queryFn: () => apiRequest<WorkflowRow[]>("/workflows/escalations/due"),
@@ -70,6 +83,7 @@ function WorkflowWorkspace() {
     void queryClient.invalidateQueries({ queryKey: ["workflow-definitions", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["workflow-tasks", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["workflow-escalations", organizationId] });
+    void queryClient.invalidateQueries({ queryKey: ["workflow-notifications", organizationId] });
   };
   const createDefinition = useMutation({
     mutationFn: () => apiRequest<WorkflowRow>("/workflows/definitions", {
@@ -79,7 +93,7 @@ function WorkflowWorkspace() {
         maker_checker: makerChecker,
         module_keys: definitionModules.split(",").map(value => value.trim()).filter(Boolean),
         branch_id: branchId.trim() || null,
-        steps: [{ name: "Approval", assignee_role: definitionRole.trim(), sla_hours: Number(slaHours) }],
+        steps: [{ name: "Approval", assignee_role: definitionRole.trim(), escalation_role: definitionEscalationRole.trim(), sla_hours: Number(slaHours) }],
       },
     }),
     onSuccess: () => { toast.success("Approval workflow created"); setDefinitionName(""); refresh(); },
@@ -93,6 +107,11 @@ function WorkflowWorkspace() {
     onSuccess: () => { toast.success("Approval request submitted"); setTitle(""); refresh(); },
     onError: error => toast.error(describeApiError(error)),
   });
+  const markNotificationRead = useMutation({
+    mutationFn: (id: number) => apiRequest<WorkflowRow>(`/workflows/notifications/${id}/read`, { method: "POST", body: {} }),
+    onSuccess: () => refresh(),
+    onError: error => toast.error(describeApiError(error)),
+  });
   const decide = useMutation({
     mutationFn: ({ id, decision }: { id: number; decision: "approve" | "reject" }) =>
       apiRequest<WorkflowRow>(`/workflows/instances/${id}/decision`, {
@@ -104,6 +123,7 @@ function WorkflowWorkspace() {
 
   const activeDefinitions = useMemo(() => (definitions.data ?? []).filter(item => item.status === "active"), [definitions.data]);
   const pendingTasks = tasks.data ?? [];
+  const unreadNotifications = (notifications.data ?? []).filter(item => !item.is_read);
 
   const submitDefinition = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); createDefinition.mutate(); };
   const submitRequest = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); startWorkflow.mutate(); };
@@ -111,6 +131,9 @@ function WorkflowWorkspace() {
   return <SiteLayout>
     <PageHero eyebrow="Workspace approvals" title="Workflow task queue" intro="Submit requests, review assigned approvals, enforce maker/checker separation and monitor overdue work across your organization." />
     <Section>
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <WorkspaceSidebar />
+        <div>
       {!token ? <EmptyNotice title="Sign in required" body="Approval tasks are private to your organization." action={<Link to="/login" className="font-semibold text-primary underline">Sign in</Link>} /> :
       !organizationId ? <EmptyNotice title="Select an organization" body="Choose an active organization before opening its approval queue." action={<Link to="/app" className="font-semibold text-primary underline">Open workspace</Link>} /> :
       <div className="space-y-6">
@@ -132,12 +155,27 @@ function WorkflowWorkspace() {
             <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">Configure an approval chain</h2></div>
             <label className="block text-sm font-medium">Workflow name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionName} onChange={event => setDefinitionName(event.target.value)} maxLength={120} required placeholder="e.g. Purchase approval"/></label>
             <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label>
+            <label className="block text-sm font-medium">Escalation role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionEscalationRole} onChange={event => setDefinitionEscalationRole(event.target.value)} required placeholder="org_admin"/></label>
             <label className="block text-sm font-medium">Applicable modules<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionModules} onChange={event => setDefinitionModules(event.target.value)} placeholder="finance,procurement"/></label>
             <label className="block text-sm font-medium">Approval SLA (hours)<input type="number" min="1" max="8760" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={slaHours} onChange={event => setSlaHours(event.target.value)} required/></label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={makerChecker} onChange={event => setMakerChecker(event.target.checked)}/> Enforce maker/checker separation</label>
             <p className="text-xs text-muted-foreground">The API requires workflow-management permission and validates all assignees against active organization membership.</p>
             <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || !definitionRole.trim()}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
           </form>
+        </div>
+
+        <div className="rounded-xl border bg-card p-5">
+          <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">Workflow notifications</h2><p className="text-sm text-muted-foreground">New assignments, decisions and automated overdue escalations</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{unreadNotifications.length} unread</span></div>
+          {notifications.isError ? <p className="text-sm text-muted-foreground">{describeApiError(notifications.error)}</p> :
+          notifications.isPending ? <p className="text-sm text-muted-foreground">Loading notifications…</p> :
+          (notifications.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No workflow notifications.</p> :
+          <div className="space-y-2">{notifications.data?.map(item => {
+            const read = Boolean(item.is_read);
+            return <article key={item.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3">
+              <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><span className="text-xs uppercase tracking-wide text-muted-foreground">{(item.notification_type ?? "workflow").replaceAll("_", " ")}</span>{!read && <span className="size-2 rounded-full bg-primary"/>}</div><h3 className="mt-1 font-medium">{item.title}</h3><p className="mt-1 text-sm text-muted-foreground">{item.message}</p></div>
+              {!read && <Button size="sm" variant="outline" disabled={markNotificationRead.isPending} onClick={() => markNotificationRead.mutate(item.id)}>Mark read</Button>}
+            </article>;
+          })}</div>}
         </div>
 
         <div className="rounded-xl border bg-card p-5">
@@ -159,6 +197,8 @@ function WorkflowWorkspace() {
           <ul className="space-y-2">{escalations.data?.map(item => <li key={item.id} className="rounded-lg border p-3"><p className="font-medium">{item.title}</p><p className="text-xs text-muted-foreground">Overdue since {item.due_at ? new Date(item.due_at).toLocaleString() : "unknown"} · {item.assignee_role || "Assigned user"}</p></li>)}</ul>}
         </div>
       </div>}
+        </div>
+      </div>
     </Section>
   </SiteLayout>;
 }

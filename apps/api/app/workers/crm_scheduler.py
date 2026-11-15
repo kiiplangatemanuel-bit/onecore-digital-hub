@@ -5,7 +5,7 @@ from pathlib import Path
 from app.core.models import Organization, CRMWorkerHeartbeat
 from app.core.database import SessionLocal
 from app.services.crm_scheduler import run_due_schedules
-from app.core.security import set_verified_organization_context
+from app.core.security import set_verified_organization_context, set_verified_branch_scope
 
 logging.basicConfig(level=logging.INFO)
 logger=logging.getLogger("onecore.crm_scheduler")
@@ -27,6 +27,7 @@ def main():
             for organization_id in organization_ids:
                 try:
                     set_verified_organization_context(db, organization_id)
+                    set_verified_branch_scope(db, "*")
                     processed = run_due_schedules(
                         db, organization_id=organization_id, limit=10
                     )
@@ -50,6 +51,7 @@ def main():
                         "CRM scheduler failed for organization %s", organization_id
                     )
                     set_verified_organization_context(db, organization_id)
+                    set_verified_branch_scope(db, "*")
                     heartbeat = db.query(CRMWorkerHeartbeat).filter_by(
                         organization_id=organization_id, worker_name="crm-scheduler"
                     ).first()

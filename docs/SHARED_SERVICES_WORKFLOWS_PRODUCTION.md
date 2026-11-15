@@ -19,6 +19,17 @@ Shared service contracts are provider-neutral. Industry modules call the shared 
 
 Provider readiness in /api/v1/integrations means environment configuration is present; it is not proof that credentials are valid or that a provider transaction succeeds. Run provider sandbox/contract tests before enabling a provider for a tenant.
 
+## Integration-test coverage and remaining proof
+
+The release-candidate backend suite now includes:
+- Accounting: balanced journal posting, audit persistence, trial-balance totals and cross-tenant account rejection.
+- Payments: M-Pesa STK/B2C callback settlement, amount/phone/conversation matching, duplicate provider receipt rejection, ambiguous initiation recovery and statement reconciliation.
+- Documents: private-object upload contract, malware-scan gate, SHA-256 metadata, tenant-prefixed object key, immutable first version and audit record (S3 and scanner are mocked in CI).
+- Workflow: branch-scoped notification fan-out, encrypted outbox idempotency, overdue-time handling, MFA challenge single-use and factor-removal regressions.
+- Production database: forced-RLS readiness checks for tenant and account/MFA tables, plus least-privilege API/worker role tests.
+
+These are automated CI tests against disposable SQLite/PostgreSQL fixtures; they are not live Safaricom, SMTP, S3/ClamAV, or customer-tenant UAT. The central Business Intelligence/Advanced Analytics module remains a scaffold. Existing accounting trial-balance/cash-flow and customer/supplier statement endpoints are the current reporting surface; do not describe the cross-module report builder, scheduled exports or predictive analytics as production-complete.
+
 ## Configurable workflow engine
 
 The workflow_engine API is backed by the existing tenant-owned records table and audit_events; it adds no database or identity store.
@@ -30,10 +41,14 @@ The workflow_engine API is backed by the existing tenant-owned records table and
 - GET /api/v1/workflows/instances/{id} — read one tenant/branch-visible instance.
 - POST /api/v1/workflows/instances/{id}/decision — approve/reject the current step (update permission).
 - GET /api/v1/workflows/escalations/due — list overdue tasks for organization administrators.
+- GET /api/v1/workflows/notifications — list notifications addressed to the current user or membership role.
+- POST /api/v1/workflows/notifications/{id}/read — mark the current user's notification as read.
 
 Definitions support ordered steps, user/role assignment, SLA hours and a maker/checker switch. A maker cannot approve their own request when maker/checker is enabled. Each decision and lifecycle event is written to the existing audit log in the same transaction.
 
-Current limitation: the escalation endpoint is a due-task queue for a manager/operator; it does not itself send notifications or run a scheduler. Automated escalation delivery, parallel/quorum approvals, workflow version migration and provider dispatch need a durable worker/outbox implementation before they are described as production-complete. Role assignment must be restricted to active members of the same organization.
+Automated in-app escalation now runs from the API lifespan every five minutes. A PostgreSQL advisory lock prevents duplicate dispatch across API instances; each overdue workflow step creates one tenant/branch-scoped notification for the configured escalation role (default `org_admin`) and assigned users. The next approval step resets its escalation marker. Assignment, next-step and final-decision notifications are written in the same transaction as the workflow change. The workspace exposes the notification inbox and per-user read state.
+
+Remaining limitations: this implementation delivers in-app notifications only. Email, SMS, WhatsApp, push and webhook fan-out still require the central notification engine's durable multi-channel outbox, preferences, templates, provider receipts and retry policies. Parallel/quorum approvals and workflow version migration are also not implemented. Role assignment must be restricted to active members of the same organization.
 
 ## Industry module integration map
 
@@ -86,4 +101,4 @@ Production readiness is not inferred from a successful build. Execute and retain
 
 ## Current release boundary
 
-The workflow API and validation tests are being added on the existing feat/unified-onecore-admin branch. No production database migration, MFA change, branch switch, production deployment, backup restore, or UAT sign-off is implied by this code change.
+The workflow task queue, assignment/decision notifications and overdue escalation are implemented in the release-candidate branch. A production security hotfix has enabled forced RLS on all 178 public tables, removed direct anon/authenticated table and function access, and restricted the email outbox grants; the matching Alembic migration remains to be recorded by the next controlled deployment. Production MFA code was left unchanged; challenge single-use, expiry, auth-version and missing-factor regression tests are included. The verified Vercel domains are onecore.co.ke and www.onecore.co.ke, and the Render API readiness endpoint returned HTTP 200 after its CORS update. The Render worker Blueprint is prepared but not provisioned because the workspace needs billing information for the paid worker plan. Production release remains blocked on CI for the latest head, migration deployment, worker SMTP/role configuration, complete reporting scope, external-provider sandbox checks and customer UAT sign-off.

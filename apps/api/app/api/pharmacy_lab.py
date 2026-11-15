@@ -18,7 +18,8 @@ from app.core.database import get_db
 from app.core.models import (
     User, Membership, Branch, HealthcarePatient, HealthcareEncounter,
     HealthcareResource, HealthcareEvent, AuditEvent, InventoryProduct,
-    InventoryStockMovement, ProcurementSupplier, ProcurementPurchaseOrder,
+    InventoryStockMovement, HealthcareAccountingMapping, HealthcareAccountingPosting, AccountingAccount, AccountingJournal, AccountingJournalLine,
+    ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine,
 )
 from app.core.security import current_user
@@ -138,6 +139,38 @@ def _patient_event(db, m, u, patient, action, detail, resource_id=None, key=None
     _event(db, m, u, patient.id, patient.branch_id, action, detail, resource_id, key)
 
 
+def _journal_reconciliation(db, membership, posting, branch_id, expected_total, expected_accounts=None):
+    """Verify a healthcare posting against a tenant-owned, posted and balanced GL journal."""
+    journal = db.query(AccountingJournal).filter_by(
+        id=posting.journal_id, organization_id=membership.organization_id,
+    ).first()
+    if not journal:
+        return {"matched": False, "journal_id": None, "debit": Decimal("0.00"),
+            "credit": Decimal("0.00"), "status": "journal_missing"}
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all()
+    account_ids = {line.account_id for line in lines}
+    valid_accounts = {row.id for row in db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_(list(account_ids) or [-1]),
+    ).all()}
+    debit = sum((Decimal(line.debit or 0) for line in lines), Decimal("0.00"))
+    credit = sum((Decimal(line.credit or 0) for line in lines), Decimal("0.00"))
+    matched = (
+        posting.posting_type == "invoice"
+        and journal.status == "posted"
+        and journal.branch_id == branch_id
+        and bool(lines)
+        and valid_accounts == account_ids
+        and (expected_accounts is None or account_ids == set(expected_accounts))
+        and debit == credit == Decimal(expected_total)
+    )
+    return {"matched": bool(matched), "journal_id": journal.id,
+        "debit": debit, "credit": credit,
+        "status": "matched" if matched else "mismatch"}
+
+
 def _movement(db, m, u, product_id, branch_id, delta, kind, reference, key):
     existing = db.query(InventoryStockMovement).filter_by(
         organization_id=m.organization_id, idempotency_key=key).first()
@@ -163,6 +196,14 @@ def _controlled_event(db, m, u, medicine_id, batch_id, patient_id, event_type,
     return row
 
 
+def _verifier_roles(db, verifier_membership, target, branch_id):
+    """Resolve the verifier's own branch scope and healthcare role assignments."""
+    if not can_access_branch(verifier_membership, branch_id):
+        raise HTTPException(403, "Verifier is not assigned to the dispensing branch")
+    from app.api.healthcare_hospital import _roles
+    return _roles(db, verifier_membership, target, branch_id)
+
+
 def _verifier(db, m, verifier_id, branch_id):
     if verifier_id == 0:
         raise HTTPException(422, "A second verifier is required")
@@ -171,9 +212,7 @@ def _verifier(db, m, verifier_id, branch_id):
         organization_id=m.organization_id, user_id=verifier_id, is_active=True).first()
     if not target or not member:
         raise HTTPException(403, "Verifier must be an active member of this organization")
-    roles, = (set(),)
-    from app.api.healthcare_hospital import _roles
-    roles = _roles(db, m, target, branch_id)
+    roles = _verifier_roles(db, member, target, branch_id)
     if not roles.intersection({"pharmacist", "healthcare_admin"}):
         raise HTTPException(403, "Verifier must have pharmacist or healthcare administrator role")
     return target
@@ -649,6 +688,10 @@ def dispense_pharmacy_prescription(prescription_id:int,payload:dict,m=Depends(ac
         "source_type":"pharmacy_dispense","source_id":disp.id,"amount":str(amount),
         "currency":"KES","status":"unpaid"},rx.branch_id,rx.patient_id,parent_id=disp.id,
         status="unpaid",amount=amount,currency="KES")
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    from app.api.healthcare_hospital import _payload as _hospital_payload
+    post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="pharmacy",
+        dispense=disp, payload_reader=_hospital_payload)
     _patient_event(db,m,u,patient,"pharmacy.dispense.completed",
         {"prescription_id":rx.id,"dispense_id":disp.id,"quantity":str(qty),"invoice_id":invoice.id},
         disp.id,key)
@@ -1552,9 +1595,26 @@ def create_pharmacy_lab_invoice(payload:dict,m=Depends(active_membership),
         "invoice_number":str(payload.get("invoice_number") or f"CLIN-{source_type[:3].upper()}-{source_id}"),
         "amount":str(amount),"currency":currency,"status":"unpaid",
         "created_at":NOW().isoformat()}
-    invoice=_create(db,m,u,"invoice",data,patient.branch_id,patient.id,parent_id=source.id,
-        status="unpaid",amount=amount,currency=data["currency"],
-        idempotency_key=f"clinical-invoice:{source_type}:{source_id}")
+    if currency != source.currency:
+        raise HTTPException(422, "Invoice currency must match the clinical source currency")
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    if source_type == "pharmacy_dispense":
+        existing_pharmacy_invoice = _resource_list(db,m,"pharmacy_invoice",branch_id=patient.branch_id,
+            patient_id=patient.id,limit=1000)
+        invoice = next((x for x in existing_pharmacy_invoice if x.parent_id == source.id), None)
+        if invoice is None:
+            invoice = _create(db,m,u,"pharmacy_invoice",data,patient.branch_id,patient.id,
+                parent_id=source.id,status="unpaid",amount=amount,currency=data["currency"],
+                idempotency_key=f"clinical-pharmacy-invoice:{source_id}")
+        elif invoice.amount != amount or invoice.currency != currency:
+            raise HTTPException(409, "Existing pharmacy invoice does not match the verified dispense")
+        post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="pharmacy",
+            dispense=source, payload_reader=_payload)
+    else:
+        invoice=_create(db,m,u,"invoice",data,patient.branch_id,patient.id,parent_id=source.id,
+            status="unpaid",amount=amount,currency=data["currency"],
+            idempotency_key=f"clinical-invoice:{source_type}:{source_id}")
+        post_healthcare_general_ledger(db, m, u, invoice, "invoice", revenue_kind="laboratory")
     claim_id=None
     if str(payload.get("insurer_name","")).strip():
         _need(db,m,u,"insurance.manage",patient.branch_id)
@@ -1596,6 +1656,140 @@ def settle_pharmacy_lab_claim(claim_id:int,payload:dict,m=Depends(active_members
         raise HTTPException(409,"Only approved claims can be settled")
     from app.api.healthcare_hospital import settle_claim
     return settle_claim(claim_id,payload,m,u,db)
+
+
+
+@router.get("/pharmacy/reports/stock-reconciliation")
+def pharmacy_stock_reconciliation(branch_id: str, m=Depends(active_membership),
+    u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "pharmacy.manage", branch_id)
+    batches = _resource_list(db, m, "pharmacy_batch", branch_id=branch_id, limit=5000)
+    batch_totals = {}
+    for batch in batches:
+        data = _payload(batch)
+        product_id = int(data["inventory_product_id"])
+        batch_totals[product_id] = batch_totals.get(product_id, Decimal("0.000")) + Decimal(data["remaining_quantity"])
+    product_ids = list(batch_totals) or [-1]
+    movements = db.query(InventoryStockMovement).filter(
+        InventoryStockMovement.organization_id == m.organization_id,
+        InventoryStockMovement.branch_id == branch_id,
+    ).all()
+    ledger_totals = {}
+    for movement in movements:
+        ledger_totals[movement.product_id] = ledger_totals.get(movement.product_id, Decimal("0.000")) + Decimal(movement.quantity_delta)
+    rows = []
+    for product_id in sorted(set(batch_totals) | set(ledger_totals)):
+        batch_qty = batch_totals.get(product_id, Decimal("0.000"))
+        ledger_qty = ledger_totals.get(product_id, Decimal("0.000"))
+        rows.append({"inventory_product_id": product_id,
+            "batch_quantity": format(batch_qty, ".3f"),
+            "stock_ledger_quantity": format(ledger_qty, ".3f"),
+            "difference": format(batch_qty - ledger_qty, ".3f"),
+            "matched": batch_qty == ledger_qty})
+    pharmacy_invoices = _resource_list(db, m, "pharmacy_invoice", branch_id=branch_id, limit=5000)
+    invoice_ids = [x.id for x in pharmacy_invoices]
+    postings = db.query(HealthcareAccountingPosting).filter(
+        HealthcareAccountingPosting.organization_id == m.organization_id,
+        HealthcareAccountingPosting.source_resource_id.in_(invoice_ids or [-1]),
+    ).all()
+    posting_by_source = {x.source_resource_id: x for x in postings}
+    missing_gl, mismatched_gl = [], []
+    for invoice in pharmacy_invoices:
+        posting = posting_by_source.get(invoice.id)
+        if not posting:
+            missing_gl.append(invoice.id)
+            continue
+        expected_total = Decimal(invoice.amount or 0)
+        dispense = db.query(HealthcareResource).filter_by(
+            id=invoice.parent_id, organization_id=m.organization_id,
+            resource_type="pharmacy_dispense", branch_id=branch_id,
+        ).first() if invoice.parent_id else None
+        cost_valid = dispense is not None
+        if dispense:
+            dispense_data = _payload(dispense)
+            cost_total = Decimal("0.00")
+            for allocation in dispense_data.get("allocations", []):
+                batch = db.query(HealthcareResource).filter_by(
+                    id=int(allocation["batch_id"]), organization_id=m.organization_id,
+                    resource_type="pharmacy_batch", branch_id=branch_id,
+                ).first()
+                if not batch:
+                    cost_valid = False
+                    break
+                batch_data = _payload(batch)
+                cost_total += (Decimal(str(batch_data["unit_cost"])) *
+                    Decimal(str(allocation["quantity"]))).quantize(Decimal("0.01"))
+            if cost_valid:
+                expected_total += cost_total
+        if not cost_valid:
+            mismatched_gl.append(invoice.id)
+            continue
+        mapping = db.query(HealthcareAccountingMapping).filter_by(organization_id=m.organization_id).first()
+        if not mapping:
+            mismatched_gl.append(invoice.id)
+            continue
+        expected_accounts = {mapping.receivables_account_id, mapping.pharmacy_revenue_account_id}
+        if cost_total:
+            expected_accounts.update({mapping.pharmacy_inventory_account_id, mapping.pharmacy_cogs_account_id})
+        check = _journal_reconciliation(db, m, posting, branch_id, expected_total, expected_accounts)
+        if not check["matched"]:
+            mismatched_gl.append(invoice.id)
+    return {"branch_id": branch_id, "products": rows,
+        "matched": all(x["matched"] for x in rows) and not missing_gl and not mismatched_gl,
+        "discrepancy_count": sum(not x["matched"] for x in rows),
+        "pharmacy_invoice_count": len(pharmacy_invoices),
+        "missing_general_ledger_posting_count": len(missing_gl),
+        "missing_general_ledger_posting_ids": missing_gl,
+        "mismatched_general_ledger_posting_count": len(mismatched_gl),
+        "mismatched_general_ledger_posting_ids": mismatched_gl}
+
+
+@router.get("/lab/reports/billing-reconciliation")
+def laboratory_billing_reconciliation(branch_id: str, m=Depends(active_membership),
+    u: User=Depends(current_user), db: Session=Depends(get_db)):
+    _need(db, m, u, "lab.manage", branch_id)
+    orders = _resource_list(db, m, "lab_order", branch_id=branch_id, limit=5000)
+    invoices = _resource_list(db, m, "invoice", branch_id=branch_id, limit=5000)
+    out = []
+    for order in orders:
+        data = _payload(order)
+        expected = sum((Decimal(str(line["price"])) for line in data.get("lines", [])), Decimal("0.00"))
+        linked = [invoice for invoice in invoices if invoice.parent_id == order.id]
+        billed = sum((Decimal(invoice.amount or 0) for invoice in linked), Decimal("0.00"))
+        postings = db.query(HealthcareAccountingPosting).filter(
+            HealthcareAccountingPosting.organization_id == m.organization_id,
+            HealthcareAccountingPosting.source_resource_id.in_([x.id for x in linked] or [-1]),
+        ).all()
+        posting_count = len(postings)
+        ledger_check = {"matched": False, "journal_id": None,
+            "debit": Decimal("0.00"), "credit": Decimal("0.00"), "status": "not_posted"}
+        if posting_count == 1:
+            mapping = db.query(HealthcareAccountingMapping).filter_by(organization_id=m.organization_id).first()
+            if mapping:
+                ledger_check = _journal_reconciliation(
+                    db, m, postings[0], order.branch_id, billed,
+                    {mapping.receivables_account_id, mapping.laboratory_revenue_account_id},
+                )
+        ledger_matched = posting_count == 1 and ledger_check["matched"]
+        samples = _resource_list(db, m, "lab_sample", branch_id=branch_id,
+            patient_id=order.patient_id, limit=1000)
+        accepted_sample = any(x.parent_id == order.id and x.status == "accepted" for x in samples)
+        clinical_complete = order.status == "validated" and accepted_sample and bool(data.get("lines")) and all(
+            line.get("status") == "validated" and line.get("validated_by") for line in data["lines"]
+        )
+        out.append({"order_id": order.id, "status": order.status,
+            "expected_amount": format(expected, ".2f"), "billed_amount": format(billed, ".2f"),
+            "invoice_count": len(linked), "ledger_posting_count": posting_count,
+            "ledger_matched": bool(ledger_matched),
+            "ledger_debit_total": format(ledger_check["debit"], ".2f"),
+            "ledger_credit_total": format(ledger_check["credit"], ".2f"),
+            "ledger_journal_id": ledger_check["journal_id"],
+            "accepted_sample": accepted_sample,
+            "clinical_complete": clinical_complete,
+            "billing_matched": billed == expected and len(linked) == 1 and bool(ledger_matched)})
+    return {"branch_id": branch_id, "orders": out,
+        "clinical_incomplete_count": sum(not x["clinical_complete"] for x in out),
+        "billing_discrepancy_count": sum(not x["billing_matched"] for x in out)}
 
 
 @router.get("/pharmacy/reports/stock")

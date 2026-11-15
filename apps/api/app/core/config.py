@@ -139,12 +139,16 @@ class Settings(BaseSettings):
                 raise ValueError("DEBUG must be false in production")
             if self.secret_key == "unsafe-development-key-change-me" or len(self.secret_key) < 32:
                 raise ValueError("SECRET_KEY must be a unique random value of at least 32 characters in production")
-            # Fail startup if production MFA seed encryption is not configured.
-            from cryptography.fernet import Fernet
-            try:
-                Fernet(self.mfa_encryption_key.strip().encode("ascii"))
-            except (ValueError, UnicodeEncodeError) as exc:
-                raise ValueError("MFA_ENCRYPTION_KEY must be a valid Fernet key in production") from exc
+            # The email-only worker never reads or encrypts MFA factors. Keep
+            # the MFA key exclusive to API processes instead of copying it to
+            # a background service that has no need for it.
+            worker_process = os.getenv("ONECORE_PROCESS_ROLE", "").strip().lower() == "identity_email_worker"
+            if not worker_process:
+                from cryptography.fernet import Fernet
+                try:
+                    Fernet(self.mfa_encryption_key.strip().encode("ascii"))
+                except (ValueError, UnicodeEncodeError) as exc:
+                    raise ValueError("MFA_ENCRYPTION_KEY must be a valid Fernet key in production") from exc
             # Validate both effective connections to prevent ORM/migration drift.
             from sqlalchemy.engine import make_url
             for setting_name, connection_value in (

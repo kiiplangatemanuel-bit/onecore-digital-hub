@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_DB: onecore_test
@@ -45,6 +45,8 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/apps/api
       SUPABASE_DB_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
       ONECORE_CI_RLS_ROLE: onecore_ci_runtime
+      # Ephemeral test-only key; never used by Render or production deployments.
+      MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,6 +67,27 @@ jobs:
               with connection.cursor() as cursor:
                   cursor.execute(script, prepare=False)
           PY
+      - name: Create CI NOBYPASSRLS runtime role before branch policies
+        run: |
+          python - <<'PY'
+          from sqlalchemy import create_engine, text
+
+          engine = create_engine("postgresql+psycopg://postgres@localhost:5432/onecore_test", isolation_level="AUTOCOMMIT")
+          try:
+              with engine.connect() as connection:
+                  connection.execute(text("""
+                      DO $onecore$
+                      BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN
+                          CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB
+                            NOCREATEROLE NOINHERIT NOBYPASSRLS;
+                        END IF;
+                      END
+                      $onecore$;
+                  """))
+          finally:
+              engine.dispose()
+          PY
       - name: Apply all Alembic migration heads to clean PostgreSQL
         run: alembic upgrade heads
       - name: Provision isolated NOBYPASSRLS test role and narrowly scoped grants
@@ -77,8 +100,10 @@ jobs:
           try:
               with engine.connect() as connection:
                   connection.execute(text(
-                      "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER "
-                      "NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+                      "DO $onecore$ BEGIN IF NOT EXISTS "
+                      "(SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN "
+                      "CREATE ROLE onecore_ci_runtime NOLOGIN NOSUPERUSER NOCREATEDB "
+                      "NOCREATEROLE NOINHERIT NOBYPASSRLS; END IF; END $onecore$"
                   ))
                   connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
                   connection.execute(text(
@@ -111,6 +136,29 @@ jobs:
           PY
       - name: Run backend API, migration, and tenant-isolation tests
         run: python -m pytest -q
+      - name: Rehearse PostgreSQL backup, checksum verification, and isolated restore
+        run: |
+          mkdir -p /tmp/pgtools
+          cat > /tmp/pgtools/pg_dump <<'EOF'
+          #!/usr/bin/env bash
+          docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD="${PGPASSWORD:-}" postgres:17 pg_dump "$@"
+          EOF
+          cat > /tmp/pgtools/pg_restore <<'EOF'
+          #!/usr/bin/env bash
+          docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD="${PGPASSWORD:-}" postgres:17 pg_restore "$@"
+          EOF
+          chmod +x /tmp/pgtools/pg_dump /tmp/pgtools/pg_restore
+          export PATH="/tmp/pgtools:$PATH"
+          echo "/tmp/pgtools" >> "$GITHUB_PATH"
+          pg_dump --version
+          pg_restore --version
+          psql "postgresql://postgres@localhost:5432/onecore_test" -v ON_ERROR_STOP=1 -c "CREATE DATABASE onecore_restore_test"
+          ONECORE_BACKUP_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_test" \
+            python scripts/postgres_backup.py backup --output /tmp/onecore-ci-backup.dump
+          python scripts/postgres_backup.py verify --archive /tmp/onecore-ci-backup.dump
+          ONECORE_RESTORE_DATABASE_URL="postgresql://postgres@localhost:5432/onecore_restore_test" \
+            python scripts/postgres_backup.py restore --archive /tmp/onecore-ci-backup.dump \
+            --confirm-target onecore_restore_test --allow-restore
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest

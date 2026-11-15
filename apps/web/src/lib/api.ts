@@ -8,6 +8,8 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
+export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
+export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
   const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
@@ -18,6 +20,14 @@ export function getAccessToken(): string | null {
 }
 export function getActiveOrganizationId(): string | null {
   return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_organization_id");
+}
+export function getActiveBranchId(): string | null {
+  return typeof window === "undefined" ? null : window.sessionStorage.getItem("onecore_active_branch_id");
+}
+export function setActiveBranchId(value: string | null) {
+  if (typeof window === "undefined") return;
+  if (value) window.sessionStorage.setItem("onecore_active_branch_id", value);
+  else window.sessionStorage.removeItem("onecore_active_branch_id");
 }
 export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
@@ -49,6 +59,8 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   if (token) headers.Authorization = `Bearer ${token}`;
   const organizationId = getActiveOrganizationId();
   if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
   const req: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
   if (init.body !== undefined) { headers["Content-Type"] = "application/json"; req.body = JSON.stringify(init.body); }
   const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
@@ -63,6 +75,8 @@ export async function apiUpload<T>(path: string, file: File, fields: Record<stri
   if (token) headers.Authorization = `Bearer ${token}`;
   const organizationId = getActiveOrganizationId();
   if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
   const body = new FormData();
   body.append("file", file);
   for (const [key, value] of Object.entries(fields)) body.append(key, value);
@@ -103,6 +117,8 @@ export const api = {
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
+  workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
+  workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",

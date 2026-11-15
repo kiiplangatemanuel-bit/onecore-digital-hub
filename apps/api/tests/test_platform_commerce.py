@@ -1,3 +1,5 @@
+import asyncio
+import hashlib
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -190,4 +192,59 @@ def test_platform_organization_status_change_is_persisted_and_audited():
         result = set_organization_status(org.id, OrganizationStatusIn(is_active=False, reason="Contract ended"), root, db)
         assert result["is_active"] is False
         assert db.query(AuditEvent).filter_by(action="platform.organization_status_changed").count() == 1
+    engine.dispose()
+
+
+def test_document_upload_scans_hashes_versions_and_writes_private_object(monkeypatch):
+    import app.api.platform_commerce as files_api
+
+    engine = _db()
+    class FakeStorage:
+        def __init__(self):
+            self.objects = {}
+        def put_object(self, **kwargs):
+            self.objects[kwargs["Key"]] = kwargs
+        def delete_object(self, **kwargs):
+            self.objects.pop(kwargs["Key"], None)
+
+    class FakeUpload:
+        filename = "../../quarterly-report.pdf"
+        content_type = "application/pdf"
+        async def read(self, _limit):
+            return b"%PDF-1.7 onecore-test-document"
+
+    storage = FakeStorage()
+    scanned = []
+    monkeypatch.setattr(files_api, "_s3", lambda: storage)
+    monkeypatch.setattr(files_api, "_scan", lambda data: scanned.append(hashlib.sha256(data).hexdigest()))
+
+    with Session(engine) as db:
+        org = Organization(name="Document Tenant", slug="document-tenant", currency="KES")
+        user = User(email="docs@example.test", full_name="Documents Admin", password_hash="unused")
+        db.add_all([org, user])
+        db.flush()
+        membership = Membership(
+            user_id=user.id, organization_id=org.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
+        db.add(membership)
+        db.commit()
+
+        result = asyncio.run(files_api.upload_file(
+            file=FakeUpload(), parent_id=None, classification="confidential",
+            membership=membership, user=user, db=db,
+        ))
+        row = db.query(ManagedFile).filter_by(id=result["id"], organization_id=org.id).one()
+        version = db.query(ManagedFileVersion).filter_by(file_id=row.id, organization_id=org.id).one()
+        assert row.name == "quarterly-report.pdf"
+        assert row.object_key.startswith(f"organizations/{org.id}/files/")
+        assert row.sha256 == hashlib.sha256(b"%PDF-1.7 onecore-test-document").hexdigest()
+        assert version.version_number == 1
+        assert version.object_key == row.object_key
+        assert row.object_key in storage.objects
+        assert scanned == [row.sha256]
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org.id, action="file.uploaded"
+        ).count() == 1
+
     engine.dispose()

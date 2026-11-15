@@ -10,12 +10,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
     SaccoLoanGuarantor, SaccoLoanInstallment, SaccoLoanProduct,
     SaccoLoanRepayment, SaccoLoanRepaymentAllocation, SaccoLoanRepaymentJournalLine,
+    SaccoLoanAccountingMapping,
 )
 from app.core.sacco_loan_schemas import (
     SaccoLoanApplicationCreateIn, SaccoLoanAssessmentIn, SaccoLoanCollateralCreateIn,
@@ -30,7 +31,9 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, SaccoMember.__table__, SaccoLoanProduct.__table__,
+        AuditEvent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
+        AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
+        SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
         SaccoLoanCollateral.__table__, SaccoLoanInstallment.__table__,
         SaccoLoanDisbursement.__table__, SaccoLoanRepayment.__table__,
@@ -593,6 +596,27 @@ def _active_loan_for_repayment(db: Session):
     )
     db.add_all([requester, reviewer])
     db.flush()
+    cash_account = AccountingAccount(
+        organization_id=org.id, code="SACCO-CASH", name="SACCO Cash Clearing",
+        account_type="asset", is_active=True, created_by=requester.id,
+    )
+    principal_account = AccountingAccount(
+        organization_id=org.id, code="SACCO-LOAN-AR", name="SACCO Loan Principal Receivable",
+        account_type="asset", is_active=True, created_by=requester.id,
+    )
+    interest_account = AccountingAccount(
+        organization_id=org.id, code="SACCO-INTEREST", name="SACCO Loan Interest Income",
+        account_type="income", is_active=True, created_by=requester.id,
+    )
+    db.add_all([cash_account, principal_account, interest_account])
+    db.flush()
+    db.add(SaccoLoanAccountingMapping(
+        organization_id=org.id, currency=org.currency,
+        cash_clearing_account_id=cash_account.id,
+        loan_principal_receivable_account_id=principal_account.id,
+        loan_interest_income_account_id=interest_account.id,
+        updated_by=requester.id,
+    ))
     db.add(SaccoLoanDisbursement(
         organization_id=org.id, application_id=application.id,
         amount=Decimal("10000.00"), currency="KES", channel="bank_transfer",
@@ -608,7 +632,7 @@ def _active_loan_for_repayment(db: Session):
         organization_id=org.id, application_id=application.id,
         installment_number=1, due_date=date.today(),
         principal_due=Decimal("10000.00"), interest_due=Decimal("1200.00"),
-        total_due=Decimal("11200.00"), currency="KES", status="due",
+        total_due=Decimal("11200.00"), currency="KES", status="projected",
     ))
     db.commit()
     return org, application, requester, reviewer
@@ -665,7 +689,7 @@ def test_repayment_allocation_is_oldest_due_and_interest_first():
 def test_repayment_requires_independent_verification_and_posts_balanced_partial_allocations():
     from app.api.sacco_loans import (
         get_loan_balance, get_loan_schedule, list_loan_repayments,
-        request_loan_repayment, verify_loan_repayment,
+        reconcile_loan_repayment_general_ledger, request_loan_repayment, verify_loan_repayment,
     )
 
     engine, db = _database()
@@ -758,6 +782,24 @@ def test_repayment_requires_independent_verification_and_posts_balanced_partial_
         assert {line.account_code for line in first_lines} == {
             "cash_clearing", "loan_interest_income"
         }
+        db.refresh(pending_row := db.query(SaccoLoanRepayment).filter_by(id=pending["id"]).one())
+        assert pending_row.general_ledger_journal_id is not None
+        gl_journal = db.query(AccountingJournal).filter_by(
+            id=pending_row.general_ledger_journal_id, organization_id=org.id
+        ).one()
+        gl_lines = db.query(AccountingJournalLine).filter_by(
+            journal_id=gl_journal.id, organization_id=org.id
+        ).all()
+        assert gl_journal.status == "posted"
+        assert gl_journal.branch_id == application.branch_id
+        assert sum((line.debit for line in gl_lines), Decimal("0.00")) == Decimal("500.00")
+        assert sum((line.credit for line in gl_lines), Decimal("0.00")) == Decimal("500.00")
+        assert len(gl_lines) == 2
+        reconciliation = reconcile_loan_repayment_general_ledger(
+            pending["id"], reviewer_membership, db,
+        )
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["status"] == "matched"
 
         second = request_loan_repayment(
             application.id,
@@ -865,6 +907,8 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert "/api/v1/sacco/loan-applications/{application_id}/repayments" in paths
     assert "/api/v1/sacco/loan-applications/{application_id}/balance" in paths
     assert "/api/v1/sacco/loan-repayments/{repayment_id}/verification" in paths
+    assert "/api/v1/sacco/loan-repayments/{repayment_id}/reconciliation" in paths
+    assert "/api/v1/sacco/loan-accounting-mapping" in paths
     root = Path(__file__).resolve().parents[1]
     migration = (root / "migrations" / "versions" / "0068_sacco_loan_origination.py").read_text(encoding="utf-8")
     assert 'revision = "0068_sacco_loan_origination"' in migration
@@ -881,6 +925,11 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert 'down_revision = "0069_sacco_loan_disbursement"' in repayment_migration
     assert "FORCE ROW LEVEL SECURITY" in repayment_migration
     assert "onecore_assert_sacco_loan_repayment_journal_balanced" in repayment_migration
+    mapping_migration = (root / "migrations" / "versions" / "0077_sacco_loan_accounting_mapping.py").read_text(encoding="utf-8")
+    assert 'revision = "0077_sacco_loan_accounting_mapping"' in mapping_migration
+    assert "FORCE ROW LEVEL SECURITY" in mapping_migration
+    gl_link_migration = (root / "migrations" / "versions" / "0078_sacco_repayment_general_ledger_link.py").read_text(encoding="utf-8")
+    assert 'revision = "0078_sacco_repayment_general_ledger_link"' in gl_link_migration
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page

@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -24,6 +23,12 @@ RESOURCE_TYPES = {
     "hotel": {"rooms", "guests", "reservations", "housekeeping", "folios"},
     "restaurant": {"menu", "tables", "orders", "kitchen_tickets", "reservations", "shifts", "waste"},
     "industry": {"work_orders", "assets", "maintenance", "quality_inspections", "field_activities", "sites"},
+    "services": {
+        "service_catalog", "bookings", "appointments", "job_cards", "work_orders",
+        "technicians", "projects", "tasks", "quotations", "contracts",
+        "recurring_billing", "support_cases", "equipment", "service_history",
+        "completion_reports", "feedback",
+    },
 }
 TRANSITIONS = {
     "properties": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
@@ -33,7 +38,7 @@ TRANSITIONS = {
     "rent_invoices": {"draft": {"issued", "cancelled"}, "issued": {"part_paid", "paid", "overdue"}, "part_paid": {"paid", "overdue"}, "overdue": {"part_paid", "paid"}},
     "maintenance": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "on_hold"}, "on_hold": {"in_progress", "cancelled"}},
     "inspections": {"draft": {"scheduled", "cancelled"}, "scheduled": {"completed"}, "completed": {"approved", "rejected"}},
-    "rooms": {"draft": {"available", "out_of_service"}, "available": {"occupied", "dirty", "out_of_service"}, "occupied": {"dirty", "available"}, "dirty": {"cleaning"}, "cleaning": {"available", "out_of_service"}, "out_of_service": {"available"}},
+    "rooms": {"draft": {"available", "out_of_service"}, "available": {"reserved", "occupied", "dirty", "out_of_service"}, "reserved": {"occupied", "available", "out_of_service"}, "occupied": {"dirty", "available"}, "dirty": {"cleaning"}, "cleaning": {"available", "out_of_service"}, "out_of_service": {"available"}},
     "guests": {"draft": {"active", "inactive"}, "active": {"inactive"}},
     "reservations": {"draft": {"confirmed", "cancelled"}, "confirmed": {"checked_in", "cancelled", "no_show"}, "checked_in": {"checked_out"},},
     "housekeeping": {"draft": {"assigned"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "inspection_required"}, "inspection_required": {"completed", "rework"}},
@@ -49,13 +54,70 @@ TRANSITIONS = {
     "quality_inspections": {"draft": {"in_review", "rejected"}, "in_review": {"approved", "rejected"}},
     "field_activities": {"draft": {"scheduled", "cancelled"}, "scheduled": {"in_progress", "cancelled"}, "in_progress": {"completed"}},
     "sites": {"draft": {"active", "inactive"}, "active": {"inactive"}},
+    "service_catalog": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
+    "bookings": {"draft": {"confirmed", "cancelled"}, "confirmed": {"in_progress", "cancelled", "no_show"}, "in_progress": {"completed"}},
+    "appointments": {"draft": {"scheduled", "cancelled"}, "scheduled": {"checked_in", "cancelled", "no_show"}, "checked_in": {"completed"}},
+    "job_cards": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"awaiting_review", "on_hold"}, "awaiting_review": {"completed", "rework"}, "on_hold": {"in_progress", "cancelled"}},
+    "work_orders": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "on_hold"}, "on_hold": {"in_progress", "cancelled"}},
+    "technicians": {"draft": {"active", "inactive"}, "active": {"inactive"}, "inactive": {"active"}},
+    "projects": {"draft": {"planned", "cancelled"}, "planned": {"in_progress", "cancelled"}, "in_progress": {"on_hold", "completed"}, "on_hold": {"in_progress", "cancelled"}},
+    "tasks": {"draft": {"assigned", "cancelled"}, "assigned": {"in_progress", "cancelled"}, "in_progress": {"completed", "blocked"}, "blocked": {"assigned", "cancelled"}},
+    "quotations": {"draft": {"sent", "cancelled"}, "sent": {"accepted", "rejected", "expired"}, "accepted": {"converted"}},
+    "contracts": {"draft": {"pending_approval", "active", "cancelled"}, "pending_approval": {"active", "rejected"}, "active": {"expired", "terminated"}},
+    "recurring_billing": {"draft": {"active", "cancelled"}, "active": {"paused", "cancelled"}, "paused": {"active", "cancelled"}},
+    "support_cases": {"draft": {"open", "cancelled"}, "open": {"assigned", "resolved"}, "assigned": {"in_progress", "resolved"}, "in_progress": {"waiting_customer", "resolved"}, "waiting_customer": {"in_progress", "closed"}, "resolved": {"closed", "reopened"}, "reopened": {"assigned", "in_progress"}},
+    "equipment": {"draft": {"active", "retired"}, "active": {"maintenance", "retired"}, "maintenance": {"active", "retired"}},
+    "service_history": {"draft": {"recorded", "voided"}},
+    "completion_reports": {"draft": {"submitted"}, "submitted": {"approved", "rejected"}, "rejected": {"submitted"}},
+    "feedback": {"draft": {"submitted"}, "submitted": {"reviewed", "rejected"}},
 }
+
+
+def _assert_industry_branch(membership, branch_id, *, require_branch=False):
+    """Prevent branch-scoped members from creating or mutating org-wide records."""
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if branch_id is None:
+            raise HTTPException(422 if require_branch else 404,
+                "A branch-scoped member cannot create or modify an organization-wide industry record")
+        if str(branch_id) not in allowed:
+            raise HTTPException(404, "Resource not found")
+    elif branch_id is not None and not can_access_branch(membership, str(branch_id)):
+        raise HTTPException(404, "Branch not found")
 
 
 def _kind(domain: str, resource_type: str):
     if domain not in RESOURCE_TYPES or resource_type not in RESOURCE_TYPES[domain]:
         raise HTTPException(404, "Unknown industry resource")
     return resource_type
+
+# Some resource names are shared across industries but represent different
+# operational state machines. Domain overrides take precedence over the
+# generic resource lifecycle map.
+DOMAIN_TRANSITIONS = {
+    "hotel": {
+        "reservations": {
+            "draft": {"confirmed", "cancelled"},
+            "confirmed": {"checked_in", "cancelled", "no_show"},
+            "checked_in": {"checked_out"},
+        },
+    },
+    "restaurant": {
+        "reservations": {
+            "draft": {"confirmed", "cancelled"},
+            "confirmed": {"seated", "cancelled", "no_show"},
+            "seated": {"completed", "cancelled"},
+        },
+    },
+}
+
+
+def allowed_transitions(domain: str, resource_type: str, current_status: str) -> set[str]:
+    """Return the lifecycle targets for this specific industry resource."""
+    states = DOMAIN_TRANSITIONS.get(domain, {}).get(resource_type)
+    if states is None:
+        states = TRANSITIONS.get(resource_type, {})
+    return set(states.get(current_status, set()))
 
 
 def _view(row: Record):
@@ -86,7 +148,7 @@ def list_industry_records(domain: str, resource_type: str,
     if allowed_branches is not None:
         if not allowed_branches:
             return []
-        query = query.filter(or_(Record.branch_id.is_(None), Record.branch_id.in_(allowed_branches)))
+        query = query.filter(Record.branch_id.in_(allowed_branches))
     if status:
         query = query.filter(Record.data["status"].as_string() == status)
     return [_view(row) for row in query.order_by(Record.id.desc()).limit(500).all()]
@@ -97,13 +159,13 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
     kind = _kind(domain, resource_type)
-    require_permission(membership, "manage")
+    require_permission(membership, "create")
     if not isinstance(payload, dict) or not payload:
         raise HTTPException(422, "A non-empty operational record is required")
     data = dict(payload)
     branch_id = data.pop("branch_id", None)
-    if branch_id is not None and not can_access_branch(membership, str(branch_id)):
-        raise HTTPException(404, "Branch not found")
+    branch_id = str(branch_id) if branch_id not in (None, "") else None
+    _assert_industry_branch(membership, branch_id, require_branch=True)
     initial_status = "queued" if kind == "kitchen_tickets" else "draft"
     supplied_status = data.get("status")
     if supplied_status not in (None, initial_status):
@@ -114,10 +176,28 @@ def create_industry_record(domain: str, resource_type: str, payload: dict[str, A
                  created_by=user.id)
     db.add(row)
     db.flush()
+    _validate_initial_linked_relationship(db, membership, row, domain, kind)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.created", f"{domain}.{kind}", row.id)
     db.commit()
     db.refresh(row)
     return _view(row)
+
+
+LINKED_RELATIONSHIP_FIELDS = {
+    ("property", "leases"): {"unit_id"},
+    ("hotel", "reservations"): {"room_id"},
+    ("restaurant", "reservations"): {"table_id"},
+}
+
+
+def _assert_linked_relationship_immutable(domain: str, kind: str, payload: dict[str, Any]):
+    changed = LINKED_RELATIONSHIP_FIELDS.get((domain, kind), set()).intersection(payload)
+    if changed:
+        field = sorted(changed)[0]
+        raise HTTPException(
+            422,
+            f"{field} cannot be changed after creation; cancel or close the existing record and create a new one",
+        )
 
 
 @router.patch("/{domain}/{resource_type}/{record_id}")
@@ -126,7 +206,7 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
                            membership=Depends(active_membership), user: User = Depends(current_user),
                            db: Session = Depends(get_db)):
     kind = _kind(domain, resource_type)
-    require_permission(membership, "manage")
+    require_permission(membership, "update")
     row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
         module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
     if not row:
@@ -135,8 +215,8 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Use the lifecycle transition endpoint to change status")
     if "branch_id" in payload:
         raise HTTPException(422, "Branch ownership cannot be changed after record creation")
-    if row.branch_id and not can_access_branch(membership, row.branch_id):
-        raise HTTPException(404, "Resource not found")
+    _assert_linked_relationship_immutable(domain, kind, payload)
+    _assert_industry_branch(membership, row.branch_id)
     row.data = {**(row.data or {}), **payload}
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.updated", f"{domain}.{kind}", row.id)
@@ -145,25 +225,133 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
     return _view(row)
 
 
+def _linked_record(db, membership, source, domain, resource_type, field):
+    data = source.data or {}
+    linked_id = data.get(field)
+    if linked_id in (None, ""):
+        return None
+    try:
+        linked_id = int(linked_id)
+    except (TypeError, ValueError):
+        raise HTTPException(422, f"{field} must be a valid resource ID")
+    linked = db.query(Record).filter_by(
+        id=linked_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type=f"{domain}.{resource_type}",
+    ).with_for_update().first()
+    if not linked or linked.branch_id != source.branch_id:
+        raise HTTPException(409, f"Linked {resource_type} record is missing or belongs to another branch")
+    return linked
+
+
+
+def _validate_initial_linked_relationship(db, membership, source, domain, kind):
+    """Reject dangling or cross-branch links before an operational record is committed."""
+    relationship = {
+        ("property", "leases"): ("units", "unit_id"),
+        ("hotel", "reservations"): ("rooms", "room_id"),
+        ("restaurant", "reservations"): ("tables", "table_id"),
+    }.get((domain, kind))
+    if relationship:
+        resource_type, field = relationship
+        _linked_record(db, membership, source, domain, resource_type, field)
+
+
+
+def _apply_linked_transition(db, membership, source, domain, kind, target):
+    """Keep key linked operational resources consistent in the same transaction."""
+    data = source.data or {}
+    if domain == "property" and kind == "leases":
+        unit = _linked_record(db, membership, source, domain, "units", "unit_id")
+        if not unit:
+            return
+        unit_data = dict(unit.data or {})
+        if target == "active":
+            if unit_data.get("status") != "available":
+                raise HTTPException(409, "The lease unit is not available")
+            unit_data.update(status="occupied", active_lease_id=source.id)
+        elif target in {"terminated", "expired"}:
+            if unit_data.get("active_lease_id") != source.id:
+                raise HTTPException(409, "The lease does not own the unit occupancy")
+            unit_data.update(status="available", last_lease_id=source.id)
+            unit_data.pop("active_lease_id", None)
+        else:
+            return
+        unit.data = unit_data
+        unit.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "hotel" and kind == "reservations":
+        room = _linked_record(db, membership, source, domain, "rooms", "room_id")
+        if not room:
+            return
+        room_data = dict(room.data or {})
+        if target == "confirmed":
+            if room_data.get("status") != "available":
+                raise HTTPException(409, "The hotel room is not available for reservation")
+            room_data.update(status="reserved", reservation_id=source.id)
+        elif target == "checked_in":
+            if room_data.get("status") not in {"available", "reserved"}:
+                raise HTTPException(409, "The reserved hotel room is not available for check-in")
+            if room_data.get("reservation_id") not in (None, source.id):
+                raise HTTPException(409, "The hotel room is reserved by another reservation")
+            room_data.update(status="occupied", reservation_id=source.id)
+        elif target == "checked_out":
+            if room_data.get("status") != "occupied" or room_data.get("reservation_id") != source.id:
+                raise HTTPException(409, "The reservation does not own the occupied hotel room")
+            room_data.update(status="dirty", last_reservation_id=source.id)
+            room_data.pop("reservation_id", None)
+        elif target in {"cancelled", "no_show"}:
+            if room_data.get("status") == "reserved" and room_data.get("reservation_id") == source.id:
+                room_data.update(status="available", last_reservation_id=source.id)
+                room_data.pop("reservation_id", None)
+        else:
+            return
+        room.data = room_data
+        room.updated_at = datetime.now(timezone.utc)
+
+    elif domain == "restaurant" and kind == "reservations":
+        table = _linked_record(db, membership, source, domain, "tables", "table_id")
+        if not table:
+            return
+        table_data = dict(table.data or {})
+        if target == "confirmed":
+            if table_data.get("status") != "available":
+                raise HTTPException(409, "The restaurant table is not available for reservation")
+            table_data.update(status="reserved", reservation_id=source.id)
+        elif target == "seated":
+            if table_data.get("status") != "reserved" or table_data.get("reservation_id") != source.id:
+                raise HTTPException(409, "The restaurant table is not reserved by this reservation")
+            table_data.update(status="seated")
+        elif target in {"completed", "cancelled"}:
+            if table_data.get("reservation_id") == source.id:
+                table_data.update(status="available", last_reservation_id=source.id)
+                table_data.pop("reservation_id", None)
+        else:
+            return
+        table.data = table_data
+        table.updated_at = datetime.now(timezone.utc)
+
+
 @router.post("/{domain}/{resource_type}/{record_id}/transition")
 def transition_industry_record(domain: str, resource_type: str, record_id: int,
                                payload: dict[str, str] = Body(...),
                                membership=Depends(active_membership), user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
     kind = _kind(domain, resource_type)
-    require_permission(membership, "manage")
+    require_permission(membership, "update")
     target = str(payload.get("status", "")).strip()
     reason = str(payload.get("reason", "")).strip()
     if not target or len(target) > 40 or len(reason) < 3 or len(reason) > 1000:
         raise HTTPException(422, "Provide a valid target status and an audit reason of at least three characters")
     row = db.query(Record).filter_by(id=record_id, organization_id=membership.organization_id,
         module_key="industry_operations", record_type=f"{domain}.{kind}").with_for_update().first()
-    if not row or (row.branch_id and not can_access_branch(membership, row.branch_id)):
+    if not row:
         raise HTTPException(404, "Resource not found")
+    _assert_industry_branch(membership, row.branch_id)
     current = str((row.data or {}).get("status", "draft"))
-    allowed = TRANSITIONS.get(kind, {}).get(current, set())
+    allowed = allowed_transitions(domain, kind, current)
     if target not in allowed:
         raise HTTPException(409, f"Invalid {kind} transition: {current} -> {target}")
+    _apply_linked_transition(db, membership, row, domain, kind, target)
     row.data = {**(row.data or {}), "status": target,
                 "status_reason": reason, "status_changed_at": datetime.now(timezone.utc).isoformat(),
                 "status_changed_by": user.id}

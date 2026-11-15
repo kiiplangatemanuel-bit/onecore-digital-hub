@@ -1,0 +1,163 @@
+from app.api.workspace_access import ALL_TENANT_MODULES, _entitled_modules
+from app.core.authorization import ROLE_MODULES
+
+
+def test_module_entitlements_fail_closed_when_missing_or_malformed():
+    assert _entitled_modules(None) == set()
+    assert _entitled_modules({}) == set()
+    assert _entitled_modules({"modules": "finance,hr"}) == set()
+
+
+def test_module_entitlements_accept_explicit_list_and_boolean_map():
+    assert _entitled_modules({"modules": ["finance", "hr", "finance"]}) == {"finance", "hr"}
+    assert _entitled_modules({"modules": {"finance": True, "hr": False, "pos": 1}}) == {"finance"}
+    assert _entitled_modules({"modules": "*"}) == ALL_TENANT_MODULES
+
+
+def test_role_module_grants_are_narrower_than_subscription_entitlements():
+    assert "finance" in ROLE_MODULES["org_admin"]
+    assert "finance" not in ROLE_MODULES["staff"]
+    assert "pos" in ROLE_MODULES["staff"]
+    assert "platform-admin" not in ALL_TENANT_MODULES
+    assert "customer-admin" in ALL_TENANT_MODULES
+
+
+def test_workspace_access_route_is_registered():
+    from app.main import app
+
+    assert "/api/v1/workspace/access" in app.openapi()["paths"]
+
+
+def test_operational_api_paths_resolve_to_entitlement_modules():
+    from app.core.authorization import module_for_request_path
+
+    assert module_for_request_path("/api/v1/accounting/journals") == "finance"
+    assert module_for_request_path("/api/v1/accounting/invoices") == "billing"
+    assert module_for_request_path("/api/v1/subscriptions/current") == "billing"
+    assert module_for_request_path("/api/v1/crm/leads") == "crm"
+    assert module_for_request_path("/api/v1/school/learners") == "school"
+    assert module_for_request_path("/api/v1/lab/orders") == "laboratory"
+    assert module_for_request_path("/api/v1/pharmacy-lab/claims/3/decision") == "billing"
+    assert module_for_request_path("/api/v1/integrations/mpesa/stk") == "billing"
+    assert module_for_request_path("/api/v1/integrations/mpesa/settlements/import") == "finance"
+    assert module_for_request_path("/api/v1/branches") == "customer-admin"
+    assert module_for_request_path("/api/v1/records/finance") == "finance"
+    assert module_for_request_path("/api/v1/finance/journals") == "finance"
+    assert module_for_request_path("/api/v1/pharmacy/dispense") == "pharmacy"
+    assert module_for_request_path("/api/v1/workspace/access") is None
+    assert module_for_request_path("/api/v1/auth/me") is None
+
+
+def test_verified_branch_scope_is_transaction_local_and_validated():
+    from types import SimpleNamespace
+    import pytest
+    from app.core.security import set_verified_branch_scope
+
+    executed = []
+    db = SimpleNamespace(
+        info={},
+        bind=SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
+        execute=lambda statement, params=None: executed.append((str(statement), params)),
+    )
+    set_verified_branch_scope(db, "branch-a,branch-b")
+    assert db.info["onecore_branch_scope"] == "branch-a,branch-b"
+    assert executed[-1][1] == {"branch_scope": "branch-a,branch-b"}
+
+    with pytest.raises(ValueError):
+        set_verified_branch_scope(db, "branch-a,,branch-b")
+    with pytest.raises(ValueError):
+        set_verified_branch_scope(db, "branch-a;DROP")
+
+
+def test_branch_scope_policy_targets_only_the_api_runtime_role():
+    from pathlib import Path
+
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0076_branch_scope_rls.py"
+    source = migration.read_text(encoding="utf-8")
+    assert "'onecore_api'" in source
+    assert "'onecore_ci_runtime'" in source
+    assert "AS RESTRICTIVE FOR ALL TO {policy_roles}" in source
+    assert "AS RESTRICTIVE FOR ALL TO PUBLIC" not in source
+    assert "current_setting('app.branch_scope', true)" in source
+
+
+def test_dashboard_branch_filter_supports_organization_wide_catalog_models():
+    from types import SimpleNamespace
+    from app.api.workspace_dashboard import _branch_filter
+
+    class Query:
+        def filter(self, expression):
+            self.filtered = True
+            return self
+
+    query = Query()
+    model_without_branch = SimpleNamespace(id=1)
+    assert _branch_filter(query, model_without_branch, ["branch-a"]) is query
+    assert not hasattr(query, "filtered")
+
+
+def test_selected_branch_overrides_membership_branch_scope():
+    from types import SimpleNamespace
+    from app.core.authorization import branch_scope_ids, can_access_branch
+
+    membership = SimpleNamespace(branch_scope="*", _active_branch_id="branch-2")
+    assert branch_scope_ids(membership) == ["branch-2"]
+    assert can_access_branch(membership, "branch-2")
+    assert can_access_branch(membership, None)  # organization-wide records remain visible
+    assert not can_access_branch(membership, "branch-1")
+
+
+def _dependency_names(dependant):
+    names = set()
+    call = getattr(dependant, "call", None)
+    if call is not None:
+        names.add(getattr(call, "__name__", call.__class__.__name__))
+    for child in getattr(dependant, "dependencies", []):
+        names.update(_dependency_names(child))
+    return names
+
+
+def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
+    from fastapi.routing import APIRoute
+    from app.main import app
+    from app.core.authorization import module_for_request_path
+
+    token_authenticated_exceptions = (
+        "/api/v1/integrations/mpesa/callbacks/",
+        "/api/v1/procurement/supplier-settlements/callbacks/",
+        "/api/v1/crm/unsubscribe/",
+        "/api/v1/files/shared/",
+    )
+    api_key_only = {"/api/v1/developer/v1/organization"}
+    business_prefixes = (
+        "/api/v1/accounting", "/api/v1/billing", "/api/v1/inventory",
+        "/api/v1/procurement", "/api/v1/pos", "/api/v1/crm",
+        "/api/v1/school", "/api/v1/hospital", "/api/v1/healthcare",
+        "/api/v1/pharmacy", "/api/v1/pharmacy-lab", "/api/v1/lab",
+        "/api/v1/laboratory", "/api/v1/sacco", "/api/v1/property",
+        "/api/v1/hotel", "/api/v1/restaurant", "/api/v1/industry",
+        "/api/v1/hr", "/api/v1/payroll", "/api/v1/workflows",
+        "/api/v1/ai", "/api/v1/developer", "/api/v1/documents",
+        "/api/v1/files", "/api/v1/reports", "/api/v1/operations/audit",
+        "/api/v1/integrations", "/api/v1/subscriptions",
+        "/api/v1/branches", "/api/v1/members", "/api/v1/invitations",
+        "/api/v1/domains", "/api/v1/branding", "/api/v1/platform/programme",
+        "/api/v1/records/",
+    )
+    unclassified = []
+    unguarded = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith("/api/v1/"):
+            continue
+        if any(route.path == prefix or route.path.startswith(prefix + "/") for prefix in business_prefixes):
+            if not module_for_request_path(route.path):
+                unclassified.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+                continue
+        if not module_for_request_path(route.path):
+            continue
+        if route.path in api_key_only or any(route.path.startswith(p) for p in token_authenticated_exceptions):
+            continue
+        if "active_membership" not in _dependency_names(route.dependant):
+            unguarded.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+    assert not unclassified, "Business routes missing module entitlement classification: " + ", ".join(unclassified)
+    assert not unguarded, "Business routes missing server-side entitlement dependency: " + ", ".join(unguarded)

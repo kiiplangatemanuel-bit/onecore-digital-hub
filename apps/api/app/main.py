@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import logging
 from pathlib import Path
 from fastapi import FastAPI
@@ -55,6 +56,9 @@ from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
 from app.api.industry_workflows import router as industry_workflows_router
 from app.api.workflow_engine import router as workflow_engine_router
+from app.api.workspace_access import router as workspace_access_router
+from app.api.workspace_permissions import router as workspace_permissions_router
+from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
@@ -65,8 +69,25 @@ from app.core import platform_commerce_models  # noqa: F401 - register subscript
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
+from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 
 logger = logging.getLogger(__name__)
+
+async def _workflow_escalation_loop():
+    # A PostgreSQL advisory lock inside the worker ensures only one API instance
+    # dispatches overdue notifications, even if the service later scales out.
+    await asyncio.sleep(60)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_due_workflow_escalations)
+            if processed:
+                logger.info("Dispatched %s workflow escalation notifications", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Workflow escalation scheduler iteration failed")
+        await asyncio.sleep(300)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -81,7 +102,13 @@ async def lifespan(app: FastAPI):
                 db.commit()
     finally:
         db.close()
-    yield
+    escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    try:
+        yield
+    finally:
+        escalation_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await escalation_task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
@@ -91,7 +118,7 @@ app.add_middleware(CORSMiddleware,
                    allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
+                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
 app.state.login_rate_limiter = LoginRateLimiter(
     max_attempts=settings.login_rate_limit_attempts,
     window_seconds=settings.login_rate_limit_window_seconds,
@@ -134,6 +161,9 @@ app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
 app.include_router(industry_workflows_router)
 app.include_router(workflow_engine_router)
+app.include_router(workspace_access_router)
+app.include_router(workspace_permissions_router)
+app.include_router(workspace_dashboard_router)
 
 @app.get("/school", response_class=HTMLResponse)
 def school_ui():
@@ -307,6 +337,11 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "organization_role_permissions", "membership_permission_overrides",
+        # Account-global identity and MFA records are security-critical too.
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
@@ -327,6 +362,28 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     ]
     if missing or unsafe:
         raise RuntimeError("Critical tenant RLS schema is incomplete or unsafe")
+
+    branch_policy_gaps = [row["relname"] for row in connection.execute(text("""
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE n.nspname = 'public'
+          AND c.relkind IN ('r', 'p')
+          AND a.attname = 'branch_id'
+          AND a.attnum > 0
+          AND NOT a.attisdropped
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_policy p
+              WHERE p.polrelid = c.oid
+                AND p.polname = 'onecore_branch_scope_restrictive'
+                AND NOT p.polpermissive
+                AND (SELECT oid FROM pg_roles WHERE rolname = 'onecore_api') = ANY(p.polroles)
+          )
+        ORDER BY c.relname
+    """)).all()]
+    if branch_policy_gaps:
+        raise RuntimeError("Branch RLS policies are missing from one or more branch-owned tables")
 
 
 @app.get("/ready")
