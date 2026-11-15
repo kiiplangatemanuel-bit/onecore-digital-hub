@@ -41,7 +41,9 @@ const workspaceModules = [
 function Workspace() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
-  const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });\n  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: () => apiRequest<{modules:string[]}>("/workspace/access"), enabled: !!token && !!activeOrg, retry: false });\n  useEffect(() => { if (user.data && ["root_superadmin","platform_admin","cms_admin"].includes(user.data.platform_role.toLowerCase())) window.location.assign("/superadmin"); }, [user.data]);
+  const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
+  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: () => apiRequest<{modules:string[]}>("/workspace/access"), enabled: !!token && !!activeOrg, retry: false });
+  useEffect(() => { if (user.data && ["root_superadmin","platform_admin","cms_admin"].includes(user.data.platform_role.toLowerCase())) window.location.assign("/superadmin"); }, [user.data]);
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
   useEffect(() => {
     if (!activeOrg && organizations.data?.length) {
