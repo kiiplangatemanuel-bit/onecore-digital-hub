@@ -174,9 +174,13 @@ def _resolve_step_assignees(db: Session, organization_id: int, branch_id: str | 
                             step: dict[str, Any]) -> dict[str, Any]:
     """Freeze the active, branch-authorized approver set when an instance starts."""
     explicit_ids = set(step.get("assignee_user_ids", []))
-    query = db.query(Membership).filter(
+    # Membership activity alone is insufficient: a disabled user must not
+    # remain eligible to approve merely because an administrator forgot to
+    # deactivate the corresponding membership row.
+    query = db.query(Membership).join(User, User.id == Membership.user_id).filter(
         Membership.organization_id == organization_id,
         Membership.is_active.is_(True),
+        User.is_active.is_(True),
     )
     if explicit_ids:
         explicit_rows = query.filter(Membership.user_id.in_(sorted(explicit_ids))).all()
