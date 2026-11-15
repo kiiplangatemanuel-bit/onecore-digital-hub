@@ -1,9 +1,14 @@
 from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from types import SimpleNamespace
 
-from app.api.industry_workflows import RESOURCE_TYPES, TRANSITIONS, _kind
+from app.api.industry_workflows import RESOURCE_TYPES, TRANSITIONS, _kind, _apply_linked_transition
 from app.core.authorization import require_permission
+from app.core.database import Base
+from app.core.models import Organization, User, Record
 
 
 def test_industry_domains_have_registered_operational_resources():
@@ -81,3 +86,78 @@ def test_industry_transition_post_is_classified_as_update():
 
     assert request_module_action("/api/v1/industry/property/leases/12/transition", "POST") == ("industry", "update")
     assert request_module_action("/api/v1/industry/property/leases", "POST") == ("industry", "create")
+
+
+def test_property_hotel_and_restaurant_linked_lifecycle_consistency():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Industry Lifecycle", slug="industry-lifecycle", currency="KES")
+        user = User(email="industry-lifecycle@example.test", full_name="Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+
+        room = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"}, branch_id="branch-a", created_by=user.id)
+        hotel_reservation = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.reservations", data={"status": "draft", "room_id": 0},
+            branch_id="branch-a", created_by=user.id)
+        db.add_all([room, hotel_reservation])
+        db.flush()
+        hotel_reservation.data = {"status": "draft", "room_id": room.id}
+        _apply_linked_transition(db, membership, hotel_reservation, "hotel", "reservations", "confirmed")
+        assert room.data["status"] == "reserved"
+        assert room.data["reservation_id"] == hotel_reservation.id
+        _apply_linked_transition(db, membership, hotel_reservation, "hotel", "reservations", "checked_in")
+        assert room.data["status"] == "occupied"
+        _apply_linked_transition(db, membership, hotel_reservation, "hotel", "reservations", "checked_out")
+        assert room.data["status"] == "dirty"
+        assert "reservation_id" not in room.data
+
+        unit = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="property.units", data={"status": "available"}, branch_id="branch-a", created_by=user.id)
+        lease = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="property.leases", data={"status": "pending_approval", "unit_id": 0},
+            branch_id="branch-a", created_by=user.id)
+        db.add_all([unit, lease])
+        db.flush()
+        lease.data = {"status": "pending_approval", "unit_id": unit.id}
+        _apply_linked_transition(db, membership, lease, "property", "leases", "active")
+        assert unit.data == {"status": "occupied", "active_lease_id": lease.id}
+        _apply_linked_transition(db, membership, lease, "property", "leases", "terminated")
+        assert unit.data == {"status": "available", "last_lease_id": lease.id}
+
+        table = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.tables", data={"status": "available"}, branch_id="branch-a", created_by=user.id)
+        reservation = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="restaurant.reservations", data={"status": "draft", "table_id": 0},
+            branch_id="branch-a", created_by=user.id)
+        db.add_all([table, reservation])
+        db.flush()
+        reservation.data = {"status": "draft", "table_id": table.id}
+        _apply_linked_transition(db, membership, reservation, "restaurant", "reservations", "confirmed")
+        assert table.data["status"] == "reserved"
+        _apply_linked_transition(db, membership, reservation, "restaurant", "reservations", "seated")
+        assert table.data["status"] == "seated"
+        _apply_linked_transition(db, membership, reservation, "restaurant", "reservations", "completed")
+        assert table.data["status"] == "available"
+
+        foreign_room = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"}, branch_id="branch-b", created_by=user.id)
+        db.add(foreign_room)
+        db.flush()
+        invalid_reservation = Record(organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.reservations", data={"room_id": foreign_room.id},
+            branch_id="branch-a", created_by=user.id)
+        db.add(invalid_reservation)
+        db.flush()
+        with pytest.raises(HTTPException) as denied:
+            _apply_linked_transition(db, membership, invalid_reservation, "hotel", "reservations", "confirmed")
+        assert denied.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
