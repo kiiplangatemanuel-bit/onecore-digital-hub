@@ -187,6 +187,12 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
     ("hotel", "reservations"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
+    ("services", "appointments"): {"booking_id"},
+    ("services", "job_cards"): {"booking_id"},
+    ("services", "work_orders"): {"equipment_id"},
+    ("services", "tasks"): {"project_id"},
+    ("services", "contracts"): {"quotation_id"},
+    ("services", "recurring_billing"): {"contract_id"},
 }
 
 
@@ -217,7 +223,11 @@ def update_industry_record(domain: str, resource_type: str, record_id: int,
         raise HTTPException(422, "Branch ownership cannot be changed after record creation")
     _assert_linked_relationship_immutable(domain, kind, payload)
     _assert_industry_branch(membership, row.branch_id)
-    row.data = {**(row.data or {}), **payload}
+    candidate = type("IndustryCandidate", (), {})()
+    candidate.data = {**(row.data or {}), **payload}
+    candidate.branch_id = row.branch_id
+    _validate_initial_linked_relationship(db, membership, candidate, domain, kind)
+    row.data = candidate.data
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, f"industry.{domain}.{kind}.updated", f"{domain}.{kind}", row.id)
     db.commit()
