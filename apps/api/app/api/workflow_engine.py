@@ -5,6 +5,7 @@ no parallel database, identity store, or MFA flow is introduced.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Any
+import re
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -14,7 +15,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Membership, Record, User
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
-from app.services.workflow_notifications import queue_workflow_notifications
+from app.services.workflow_notifications import _channel_ready, queue_workflow_notifications
 
 router = APIRouter(prefix="/api/v1/workflows", tags=["workflow-engine"])
 DEFINITION_TYPE = "workflow.definition"
@@ -664,6 +665,8 @@ def get_notification_preferences(membership=Depends(active_membership)):
         "email": bool(preferences.get("email", True)),
         "sms": bool(preferences.get("sms", False)),
         "whatsapp": bool(preferences.get("whatsapp", False)),
+        "sms_available": _channel_ready("sms"),
+        "whatsapp_available": _channel_ready("whatsapp"),
     }
 
 
@@ -671,12 +674,19 @@ def get_notification_preferences(membership=Depends(active_membership)):
 def update_notification_preferences(
     payload: dict[str, Any] = Body(...),
     membership=Depends(active_membership),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     """Allow users to opt in/out of optional SMS and WhatsApp workflow messages."""
     allowed = {"email", "sms", "whatsapp"}
     if set(payload) - allowed or any(type(value) is not bool for value in payload.values()):
         raise HTTPException(422, "Notification preferences accept boolean email, sms and whatsapp fields only")
+    for channel in ("sms", "whatsapp"):
+        if payload.get(channel) is True:
+            if not re.fullmatch(r"^\\+[1-9][0-9]{7,14}$", str(user.phone or "").strip()):
+                raise HTTPException(422, "Set your phone number in E.164 format before enabling SMS or WhatsApp")
+            if not _channel_ready(channel):
+                raise HTTPException(409, f"{channel.upper()} delivery is not configured for this organization yet")
     current = membership.notification_preferences or {}
     updated = {
         "email": bool(current.get("email", True)),
