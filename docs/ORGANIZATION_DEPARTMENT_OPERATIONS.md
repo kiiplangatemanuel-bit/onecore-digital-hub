@@ -40,7 +40,8 @@ The new department operations API is under the existing workflow entitlement:
 - `GET/POST /api/v1/workflows/department-tasks`
 - `POST /api/v1/workflows/department-tasks/{task_id}/submission`
 - `PATCH /api/v1/workflows/department-tasks/{task_id}/review`
-- `GET /api/v1/workflows/department-performance`
+- `GET /api/v1/workflows/department-performance` (department and per-employee report)
+- `GET /api/v1/workflows/my-dashboard` (employee's assigned work, completion, overdue items and unread notifications)
 
 Departments require at least one active manager. Department manager assignments
 must belong to the organization and have an authorized manager/HR role. Branch
