@@ -12,6 +12,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.database import SessionLocal, engine
 from app.core.models import Organization, Record
+from app.core.security import set_verified_organization_context, set_verified_branch_scope
 
 logger = logging.getLogger("onecore.workflow_escalations")
 LOCK_KEY = 0x4F4E45434F524557  # "ONECOREW"
@@ -87,10 +88,11 @@ def run_due_workflow_escalations(limit_per_organization: int = 100) -> int:
             for organization_id in organization_ids:
                 try:
                     with SessionLocal() as db:
-                        db.execute(
-                            text("SELECT set_config('app.organization_id', :org_id, true)"),
-                            {"org_id": str(organization_id)},
-                        )
+                        set_verified_organization_context(db, organization_id)
+                        # The escalation worker is a trusted cross-branch service:
+                        # it has no interactive membership, so it explicitly
+                        # scopes this tenant transaction to all of its branches.
+                        set_verified_branch_scope(db, "*")
                         rows = (
                             db.query(Record)
                             .filter(
