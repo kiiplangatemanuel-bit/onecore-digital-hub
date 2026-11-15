@@ -6,7 +6,7 @@ from sqlalchemy.pool import StaticPool
 
 from types import SimpleNamespace
 
-from app.api.industry_workflows import RESOURCE_TYPES, TRANSITIONS, _kind, _apply_linked_transition
+from app.api.industry_workflows import RESOURCE_TYPES, TRANSITIONS, _kind, _apply_linked_transition, _assert_industry_branch
 from app.core.authorization import require_permission
 from app.core.database import Base
 from app.core.models import Organization, User, Record
@@ -162,3 +162,19 @@ def test_property_hotel_and_restaurant_linked_lifecycle_consistency():
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_branch_scoped_industry_records_cannot_be_created_or_mutated_unscoped():
+    scoped = SimpleNamespace(branch_scope="branch-a")
+    _assert_industry_branch(scoped, "branch-a", require_branch=True)
+    with pytest.raises(HTTPException) as missing:
+        _assert_industry_branch(scoped, None, require_branch=True)
+    assert missing.value.status_code == 422
+    with pytest.raises(HTTPException) as unscoped_mutation:
+        _assert_industry_branch(scoped, None)
+    assert unscoped_mutation.value.status_code == 404
+    with pytest.raises(HTTPException) as foreign:
+        _assert_industry_branch(scoped, "branch-b", require_branch=True)
+    assert foreign.value.status_code == 404
+    unrestricted = SimpleNamespace(branch_scope="*")
+    _assert_industry_branch(unrestricted, None, require_branch=True)
