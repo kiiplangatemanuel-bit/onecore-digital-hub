@@ -15,7 +15,7 @@ def upgrade():
             "notification_preferences",
             sa.JSON(),
             nullable=False,
-            server_default=sa.text("""'{\"email\": true, \"sms\": false, \"whatsapp\": false}'"""),
+            server_default=sa.text("""'{"email": true, "sms": false, "whatsapp": false}'"""),
         ),
     )
     op.create_table(
@@ -39,22 +39,36 @@ def upgrade():
         sa.Column("last_error", sa.String(120), nullable=False, server_default=""),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.UniqueConstraint("organization_id", "recipient_user_id", "channel", "event_key",
-                            name="uq_workflow_delivery_org_recipient_channel_event"),
+        sa.UniqueConstraint(
+            "organization_id", "recipient_user_id", "channel", "event_key",
+            name="uq_workflow_delivery_org_recipient_channel_event",
+        ),
         sa.CheckConstraint("channel IN ('sms', 'whatsapp')", name="ck_workflow_delivery_channel"),
-        sa.CheckConstraint("status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'cancelled')",
-                           name="ck_workflow_delivery_status"),
+        sa.CheckConstraint(
+            "status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'cancelled')",
+            name="ck_workflow_delivery_status",
+        ),
     )
-    op.create_index("ix_workflow_delivery_due", "workflow_notification_deliveries",
-                    ["status", "next_attempt_at", "id"])
-    op.create_index("ix_workflow_delivery_org_status", "workflow_notification_deliveries",
-                    ["organization_id", "status"])
-    op.create_index("ix_workflow_notification_deliveries_organization_id",
-                    "workflow_notification_deliveries", ["organization_id"])
-    op.create_index("ix_workflow_notification_deliveries_branch_id",
-                    "workflow_notification_deliveries", ["branch_id"])
-    op.create_index("ix_workflow_notification_deliveries_recipient_user_id",
-                    "workflow_notification_deliveries", ["recipient_user_id"])
+    op.create_index(
+        "ix_workflow_delivery_due", "workflow_notification_deliveries",
+        ["status", "next_attempt_at", "id"],
+    )
+    op.create_index(
+        "ix_workflow_delivery_org_status", "workflow_notification_deliveries",
+        ["organization_id", "status"],
+    )
+    op.create_index(
+        "ix_workflow_notification_deliveries_organization_id",
+        "workflow_notification_deliveries", ["organization_id"],
+    )
+    op.create_index(
+        "ix_workflow_notification_deliveries_branch_id",
+        "workflow_notification_deliveries", ["branch_id"],
+    )
+    op.create_index(
+        "ix_workflow_notification_deliveries_recipient_user_id",
+        "workflow_notification_deliveries", ["recipient_user_id"],
+    )
 
     bind = op.get_bind()
     if bind.dialect.name != "postgresql":
@@ -92,17 +106,25 @@ def upgrade():
     op.execute(f"""
         CREATE POLICY workflow_delivery_callback_read ON public.{table}
         FOR SELECT TO onecore_api
-        USING (callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), ''))
+        USING (
+            callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+        )
     """)
     op.execute(f"""
         CREATE POLICY workflow_delivery_callback_update ON public.{table}
         FOR UPDATE TO onecore_api
-        USING (callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), ''))
-        WITH CHECK (callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), ''))
+        USING (
+            callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+        )
+        WITH CHECK (
+            callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+        )
     """)
     op.execute(f"""
         CREATE POLICY workflow_delivery_worker_access ON public.{table}
-        FOR ALL TO onecore_identity_email_worker USING (true) WITH CHECK (true)
+        FOR ALL TO onecore_identity_email_worker
+        USING (true)
+        WITH CHECK (true)
     """)
     ci_runtime_role = bind.execute(
         sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime'")
@@ -133,16 +155,25 @@ def upgrade():
         op.execute(f"""
             CREATE POLICY workflow_delivery_ci_callback_read ON public.{table}
             FOR SELECT TO onecore_ci_runtime
-            USING (callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), ''))
+            USING (
+                callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+            )
         """)
         op.execute(f"""
             CREATE POLICY workflow_delivery_ci_callback_update ON public.{table}
             FOR UPDATE TO onecore_ci_runtime
-            USING (callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), ''))
-            WITH CHECK (callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), ''))
+            USING (
+                callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+            )
+            WITH CHECK (
+                callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
+            )
         """)
         op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.{table} TO onecore_ci_runtime")
-        op.execute("GRANT USAGE, SELECT ON SEQUENCE public.workflow_notification_deliveries_id_seq TO onecore_ci_runtime")
+        op.execute(
+            "GRANT USAGE, SELECT ON SEQUENCE public.workflow_notification_deliveries_id_seq "
+            "TO onecore_ci_runtime"
+        )
     policy_roles = ["onecore_api", "onecore_identity_email_worker"]
     if ci_runtime_role:
         policy_roles.append("onecore_ci_runtime")
@@ -169,34 +200,55 @@ def upgrade():
             OR callback_token_hash = NULLIF(current_setting('app.provider_callback_token_hash', true), '')
         )
     """)
-    op.execute(f"GRANT SELECT, INSERT ON TABLE public.{table} TO onecore_api")
+    op.execute(f"""
+        GRANT SELECT, INSERT ON TABLE public.{table} TO onecore_api
+    """)
     op.execute(f"""
         GRANT UPDATE (provider_message_id, provider_status, provider_updated_at,
                       delivered_at, status, last_error, updated_at)
         ON TABLE public.{table} TO onecore_api
     """)
-    op.execute(f"GRANT SELECT ON TABLE public.{table} TO onecore_identity_email_worker")
+    op.execute(f"""
+        GRANT SELECT ON TABLE public.{table} TO onecore_identity_email_worker
+    """)
     op.execute(f"""
         GRANT UPDATE (status, attempts, next_attempt_at, provider_message_id,
                       provider_status, provider_updated_at, delivered_at, last_error, updated_at)
         ON TABLE public.{table} TO onecore_identity_email_worker
     """)
-    op.execute("GRANT USAGE, SELECT ON SEQUENCE public.workflow_notification_deliveries_id_seq TO onecore_api")
+    op.execute(
+        "GRANT USAGE, SELECT ON SEQUENCE public.workflow_notification_deliveries_id_seq TO onecore_api"
+    )
 
 
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
         for policy in (
-            "onecore_branch_scope_restrictive", "workflow_delivery_worker_access",
-            "workflow_delivery_callback_update", "workflow_delivery_callback_read",
-            "workflow_delivery_api_read", "workflow_delivery_ci_callback_update",
-            "workflow_delivery_ci_callback_read", "workflow_delivery_ci_access",
+            "onecore_branch_scope_restrictive",
+            "workflow_delivery_worker_access",
+            "workflow_delivery_callback_update",
+            "workflow_delivery_callback_read",
+            "workflow_delivery_api_read",
+            "workflow_delivery_ci_callback_update",
+            "workflow_delivery_ci_callback_read",
+            "workflow_delivery_ci_access",
             "workflow_delivery_api_insert",
         ):
-            op.execute(f"DROP POLICY IF EXISTS {policy} ON public.workflow_notification_deliveries")
-        op.execute("ALTER TABLE public.workflow_notification_deliveries NO FORCE ROW LEVEL SECURITY")
-        op.execute("ALTER TABLE public.workflow_notification_deliveries DISABLE ROW LEVEL SECURITY")
-        op.execute("REVOKE ALL ON TABLE public.workflow_notification_deliveries FROM onecore_api, onecore_identity_email_worker")
+            op.execute(
+                f"DROP POLICY IF EXISTS {policy} ON public.workflow_notification_deliveries"
+            )
+        op.execute(
+            "ALTER TABLE public.workflow_notification_deliveries "
+            "NO FORCE ROW LEVEL SECURITY"
+        )
+        op.execute(
+            "ALTER TABLE public.workflow_notification_deliveries "
+            "DISABLE ROW LEVEL SECURITY"
+        )
+        op.execute(
+            "REVOKE ALL ON TABLE public.workflow_notification_deliveries "
+            "FROM onecore_api, onecore_identity_email_worker"
+        )
     op.drop_table("workflow_notification_deliveries")
     op.drop_column("memberships", "notification_preferences")
