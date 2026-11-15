@@ -147,9 +147,19 @@ The following evidence is available on `feat/onecore-workflow-security-delivery`
 | SACCO repayment accounting | SACCO repayment-to-GL link migration and reconciliation tests in `apps/api/tests/test_sacco_loans.py` | Disbursement accounting, live bank/M-Pesa settlement, PostgreSQL migration/restore, finance UAT |
 | Property, hotel and restaurant | Domain resource/lifecycle and linked room/unit/table transitions in `apps/api/tests/test_industry_workflows.py` | Full payment, inventory/procurement, tax, reporting and frontend journeys; tenant/branch PostgreSQL tests and UAT |
 | Services | Service catalogue, bookings, appointments, job cards, projects, tasks, quotations, contracts, recurring billing, support and equipment resources/lifecycles | End-to-end scheduling, technician assignment, contract billing, service history, customer portal and UAT |
+| Industry branch isolation | Branch-scoped property, hotel, restaurant, industry and services records now require branch ownership on creation; list queries exclude organization-wide and foreign-branch rows for branch-scoped memberships. Regression coverage in `apps/api/tests/test_industry_workflows.py`. | PostgreSQL/RLS and selected-branch integration tests, domain-specific operational validation and frontend UAT |
 
 ### CI evidence
 
 - Backend and frontend CI passed on commit `e7d53f29be7dc909e9d1d5f8ae40bf9100da1c69` (workflow runs `43701297741` and `43701297732`).
 - Additional branch-scope and journal-integrity regression tests were then committed as `538caa77be99364f82466205046108cbb0d47ee9`; CI for this newer commit must pass before it is treated as the current verified head.
 - No production deployment, backup restoration, external-provider settlement, or customer UAT is claimed by this register update.
+
+
+### Latest in-progress increment
+
+- Pharmacy stock reconciliation now includes every stock-ledger movement for the selected tenant and branch, including products with no remaining batch rows; it compares batch balances with the full movement ledger.
+- Pharmacy and laboratory billing reconciliation now validates posted journal status, tenant-owned accounts, exact mapped account IDs, branch, debit/credit equality and expected total—not merely the presence of a posting link.
+- Hospital admission, transfer and discharge end-to-end API journey remains covered by the healthcare acceptance tests.
+- Property/hotel/restaurant/services operational records now enforce branch ownership at create, list, update and transition boundaries. Organization-wide records are no longer exposed to branch-scoped members through the generic industry list.
+- Backend and frontend CI for the latest feature head `95bb820b3dbd40284c57e1c794c5f6f712e73f91` is running; no pass is claimed until that exact commit completes.
