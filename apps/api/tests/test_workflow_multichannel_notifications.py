@@ -116,6 +116,8 @@ def test_workflow_notification_channel_fanout_obeys_opt_in_and_encrypts_rows(mon
     monkeypatch.setattr(settings, "whatsapp_base_url", "https://graph.facebook.com/v22.0")
     monkeypatch.setattr(settings, "whatsapp_token", "meta-token")
     monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456")
+    monkeypatch.setattr(settings, "whatsapp_webhook_verify_token", "verify-token")
+    monkeypatch.setattr(settings, "whatsapp_app_secret", "app-secret")
     monkeypatch.setattr(settings, "workflow_notification_callback_base_url",
                         "https://api.onecore.co.ke/api/v1/provider-callbacks/workflow-notifications")
 
