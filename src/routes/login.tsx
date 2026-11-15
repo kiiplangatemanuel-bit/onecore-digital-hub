@@ -22,7 +22,7 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   const [errors,setErrors]=useState<FieldErrors>({});
   const [code,setCode]=useState("");
   const [roleRejected,setRoleRejected]=useState(false);
-  const login=useMutation({mutationFn:api.login});
+  const login=useMutation({mutationFn:(body:{email:string;password:string})=>api.login(body,adminMode?"admin":"workplace")});
   const challenge=useMutation({mutationFn:({token,value}:{token:string;value:string})=>api.completeMfaChallenge(token,value)});
   const signedIn=!!challenge.data?.access_token||!!login.data?.access_token&& !login.data.mfa_required&&!login.data.mfa_enrollment_required;
   const profile=useQuery({queryKey:["post-login-role",adminMode],queryFn:api.me,enabled:signedIn,retry:false});
