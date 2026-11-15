@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -192,9 +192,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Revoke invitation",method:"DELETE",path:"/invitations/{id}"}
     ]),
     resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""}),
-    resource("module-activation","Module Activation","/workspace/modules","",{},[
-      {label:"Save enabled modules",method:"PUT",path:"/workspace/modules",body:json({modules:["crm","finance","hr","workflows"]})}
-    ]),
+    resource("module-activation","Module Activation","/workspace/modules"),
     resource("domains","Organization Domains","/domains","/domains",{hostname:"portal.example.com"},[
       {label:"Verify DNS",path:"/domains/{id}/verify"},{label:"Set as primary",path:"/domains/{id}/primary"}
     ]),
@@ -379,6 +377,52 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
   return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction.</p>{renderObject(data,write,"root")}</div>;
 }
 
+
+type OrganizationModuleSettings = {
+  enabled_modules: string[];
+  entitled_modules: string[];
+  available_to_activate: string[];
+  not_entitled: string[];
+  subscription_status: string;
+  plan_code: string | null;
+};
+
+function ModuleActivationEditor({ org, role }: { org: string; role: string }) {
+  const qc = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["organization-module-settings", org],
+    queryFn: () => apiRequest<OrganizationModuleSettings>("/workspace/modules"),
+    enabled: !!org && role === "org_admin",
+    retry: false,
+  });
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
+  useEffect(() => {
+    if (settings.data) setSelectedModules(settings.data.enabled_modules);
+  }, [settings.data]);
+  const save = useMutation({
+    mutationFn: () => apiRequest<{ enabled_modules: string[] }>("/workspace/modules", {
+      method: "PUT", body: { modules: selectedModules },
+    }),
+    onSuccess: async () => {
+      toast.success("Organization modules updated");
+      await qc.invalidateQueries({ queryKey: ["workspace-access", org] });
+      await qc.invalidateQueries({ queryKey: ["organization-module-settings", org] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  if (role !== "org_admin") return <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">Only the organization administrator can activate modules. Branch administrators can manage branch operations but cannot change subscription module access.</div>;
+  if (settings.isPending) return <div className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading your subscription entitlements…</div>;
+  if (settings.isError || !settings.data) return <div role="alert" className="rounded-xl border border-destructive/30 p-4 text-sm text-destructive">{describeApiError(settings.error)}</div>;
+  return <div className="space-y-4 rounded-xl border bg-card p-5">
+    <div><h3 className="font-semibold">Activate subscribed modules</h3><p className="mt-1 text-sm text-muted-foreground">Only modules included in your active subscription can be enabled. Changes are enforced by the backend on every protected API request; disabling a module preserves its records.</p></div>
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="rounded-full bg-muted px-2 py-1">Plan: {settings.data.plan_code ?? "No active plan"}</span><span className="rounded-full bg-muted px-2 py-1">Subscription: {settings.data.subscription_status}</span></div>
+    {settings.data.entitled_modules.length === 0 ? <p className="text-sm text-muted-foreground">No modules are currently entitled. Contact OneCore subscription administration to activate an eligible plan.</p> :
+      <div className="grid gap-2 sm:grid-cols-2">{settings.data.entitled_modules.map(moduleKey => <label key={moduleKey} className="flex items-center gap-3 rounded-lg border p-3 text-sm"><input type="checkbox" checked={selectedModules.includes(moduleKey)} onChange={event => setSelectedModules(current => event.target.checked ? [...current, moduleKey].sort() : current.filter(item => item !== moduleKey))} className="size-4"/><span className="font-medium capitalize">{moduleKey.replaceAll("-", " ")}</span><span className="ml-auto text-xs text-muted-foreground">{selectedModules.includes(moduleKey) ? "Enabled" : "Disabled"}</span></label>)}</div>}
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{selectedModules.length} of {settings.data.entitled_modules.length} entitled modules enabled</p><Button disabled={save.isPending || JSON.stringify([...selectedModules].sort()) === JSON.stringify([...settings.data.enabled_modules].sort())} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save module activation"}</Button></div>
+    {settings.data.not_entitled.length > 0 && <p className="text-xs text-muted-foreground">Not included in this plan: {settings.data.not_entitled.join(", ")}. These cannot be enabled until the subscription changes.</p>}
+  </div>;
+}
+
 function ModulePage() {
   const { module } = Route.useParams();
   const config = modules[module];
@@ -494,6 +538,7 @@ function ModulePage() {
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
           <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>
+        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
