@@ -73,3 +73,30 @@ The repayment increment adds staff-recorded receipt evidence for active loans:
 The /sacco workspace supports receipt submission, independent review, history, allocation visibility and scheduled balance display. The workflow records staff-reviewed evidence; it does not initiate collections, validate a live provider callback or independently confirm bank/M-Pesa settlement. cash_clearing, loan_principal_receivable and loan_interest_income are SACCO subledger codes; configurable chart-of-accounts mapping and automatic posting into the general ledger remain outstanding.
 
 Remaining repayment scope includes provider callback/statement reconciliation, advance/early settlement with accrued-interest calculation and approved waivers, penalty/arrears accrual, allocation reversals and refunds, receipt document storage, member-facing statements, and GL/cashbook reconciliation. Production Supabase role rehearsal, monitoring, backup/restore and financial UAT remain release gates.
+
+## Provider-confirmed M-Pesa loan repayments
+
+SACCO loan repayments can be initiated through
+`POST /api/v1/integrations/mpesa/sacco/loan-applications/{application_id}/stk-push`
+with a Kenyan payer phone number and whole-KES amount. The request is allowed only
+for an active KES loan with a verified disbursement and a contractual installment
+balance currently due. It is branch-scoped, blocks loan creators/assessors/approvers
+from preparing their own repayment evidence, and prevents a second active STK
+request or a second pending repayment for the same loan.
+
+The Daraja callback is bound to a high-entropy one-time token hash and exact checkout
+request ID. It must match the requested phone and amount, contain a receipt, and
+must not reuse a receipt already attached to another payment intent or SACCO
+repayment. The callback rechecks the active loan, branch, verified disbursement,
+loan currency and amount due while locking the application/installments. A valid
+provider callback creates a `pending_verification` SACCO repayment with the
+provider receipt and an idempotency key; it does **not** allocate installments or
+post the loan subledger/general ledger. Those actions remain behind the existing
+independent treasurer/admin verification workflow. Failed, mismatched, over-due,
+duplicate and cross-branch callbacks are quarantined and cannot be replayed into
+success.
+
+This is provider callback evidence, not independent bank settlement reconciliation.
+Daraja sandbox testing, callback delivery/retry testing, PostgreSQL migration and
+RLS validation, and end-to-end verification through the independent reviewer and
+GL reconciliation endpoint remain release gates.

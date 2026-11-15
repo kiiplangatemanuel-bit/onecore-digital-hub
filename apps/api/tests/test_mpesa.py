@@ -1,4 +1,6 @@
 from base64 import b64decode
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 import hashlib
 from types import SimpleNamespace
@@ -13,6 +15,11 @@ from app.api.mpesa import normalize_phone, stk_password
 from app.core.database import Base
 from app.core.models import (AuditEvent, HealthcareResource, MpesaPaymentIntent, MpesaRefundIntent, POSPayment, POSSale, POSRefund, POSReturn)
 from app.core.schemas import POSPaymentIn, POSRefundIn
+from app.core.sacco_loan_models import (
+    SaccoLoanApplication, SaccoLoanProduct, SaccoLoanDisbursement,
+    SaccoLoanInstallment, SaccoLoanRepayment, SaccoLoanRepaymentAllocation,
+    SaccoLoanRepaymentJournalLine,
+)
 from app.main import app
 
 
@@ -38,6 +45,7 @@ def test_mpesa_intent_models_and_api_routes_are_registered():
     assert MpesaRefundIntent.__tablename__ == "mpesa_refund_intents"
     paths = set(app.openapi()["paths"])
     assert "/api/v1/integrations/mpesa/healthcare/invoices/{invoice_id}/stk-push" in paths
+    assert "/api/v1/integrations/mpesa/sacco/loan-applications/{application_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/payments/{payment_id}/stk-push" in paths
     assert "/api/v1/integrations/mpesa/callbacks/stk/{token}" in paths
     assert "/api/v1/integrations/mpesa/pos/returns/{return_id}/refunds/{refund_id}/b2c" in paths
@@ -84,6 +92,10 @@ def _mpesa_test_session():
         AuditEvent.__table__, POSSale.__table__, POSPayment.__table__,
         MpesaPaymentIntent.__table__, HealthcareResource.__table__, POSReturn.__table__, POSRefund.__table__,
         MpesaRefundIntent.__table__,
+        SaccoLoanProduct.__table__, SaccoLoanApplication.__table__,
+        SaccoLoanDisbursement.__table__, SaccoLoanInstallment.__table__,
+        SaccoLoanRepayment.__table__, SaccoLoanRepaymentAllocation.__table__,
+        SaccoLoanRepaymentJournalLine.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     return sessionmaker(bind=engine)()
@@ -747,5 +759,217 @@ def test_healthcare_invoice_callback_rejects_unmatched_checkout_request(monkeypa
     assert intent.checkout_request_id == "ws_HOSP_EXPECTED"
     assert db.query(HealthcareResource).filter_by(
         organization_id=1, resource_type="invoice_payment", parent_id=invoice.id
+    ).count() == 0
+    db.close()
+
+
+def _seed_sacco_mpesa_callback(db, *, intent_status="pending", branch_id="branch-1"):
+    today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
+    product = SaccoLoanProduct(
+        id=300, organization_id=1, branch_id=branch_id, code="TEST-LOAN",
+        name="Test loan", currency="KES", minimum_principal=Decimal("100.00"),
+        maximum_principal=Decimal("5000.00"), annual_interest_rate_bps=1200,
+        minimum_term_months=1, maximum_term_months=12, created_by=10,
+    )
+    application = SaccoLoanApplication(
+        id=301, organization_id=1, product_id=300, member_id=400,
+        branch_id=branch_id, principal=Decimal("1000.00"), term_months=1,
+        purpose="Working capital", monthly_net_income=Decimal("5000.00"),
+        monthly_existing_debt=Decimal("0.00"), first_repayment_date=today,
+        assessment_status="eligible", status="active", created_by=10,
+        idempotency_key="sacco-app-301", request_fingerprint="a" * 64,
+    )
+    disbursement = SaccoLoanDisbursement(
+        id=302, organization_id=1, application_id=301,
+        amount=Decimal("1000.00"), currency="KES", channel="bank_transfer",
+        external_reference="DISB-302", value_date=today,
+        status="verified", request_note="Verified disbursement",
+        requested_by=10, reviewed_by=12, idempotency_key="disb-302",
+        request_fingerprint="b" * 64,
+    )
+    installment = SaccoLoanInstallment(
+        id=303, organization_id=1, application_id=301, installment_number=1,
+        due_date=today, principal_due=Decimal("1000.00"),
+        interest_due=Decimal("0.00"), total_due=Decimal("1000.00"),
+        currency="KES", status="due", principal_paid=Decimal("0.00"),
+        interest_paid=Decimal("0.00"),
+    )
+    token = "sacco-stk-callback-token"
+    intent = MpesaPaymentIntent(
+        id=304, organization_id=1, branch_id=branch_id,
+        payment_id=None, healthcare_invoice_id=None,
+        sacco_loan_application_id=301, requested_by=11,
+        phone_number="254712345678", amount=Decimal("300.00"),
+        checkout_request_id="ws_SACCO_301",
+        callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        status=intent_status,
+    )
+    db.add_all([product, application, disbursement, installment, intent])
+    db.commit()
+    return token, intent
+
+
+def test_sacco_stk_callback_creates_pending_provider_confirmed_repayment_once():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO300ABC"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    repayments = db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).all()
+    assert intent.status == "success"
+    assert intent.mpesa_receipt_number == "SACCO300ABC"
+    assert len(repayments) == 1
+    repayment = repayments[0]
+    assert repayment.amount == Decimal("300.00")
+    assert repayment.currency == "KES"
+    assert repayment.channel == "mpesa"
+    assert repayment.external_reference == "SACCO300ABC"
+    assert repayment.status == "pending_verification"
+    assert repayment.requested_by == 11
+    assert repayment.idempotency_key == f"mpesa-intent-{intent.id}"
+    assert db.query(SaccoLoanRepaymentAllocation).filter_by(repayment_id=repayment.id).count() == 0
+    assert db.query(SaccoLoanRepaymentJournalLine).filter_by(repayment_id=repayment.id).count() == 0
+    assert _stk_callback(db, token, body) is True
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 1
+    db.close()
+
+
+def test_sacco_stk_callback_quarantines_amount_above_due_installments():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    intent.amount = Decimal("1200.00")
+    db.commit()
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 1200},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO1200ABC"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert "exceeds the SACCO loan installments" in intent.result_description
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 0
+    db.close()
+
+
+def test_sacco_stk_callback_rejects_cross_branch_loan_link():
+    from app.api.mpesa import _stk_callback
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db, branch_id="branch-2")
+    intent.branch_id = "branch-1"
+    db.commit()
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCOBRANCH"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert "outside the intent branch" in intent.result_description
+    assert db.query(SaccoLoanRepayment).count() == 0
+    db.close()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_message"),
+    [
+        (
+            [
+                {"Name": "Amount", "Value": 299},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCOAMT001"},
+                {"Name": "PhoneNumber", "Value": 254712345678},
+            ],
+            "Callback amount does not match requested tender",
+        ),
+        (
+            [
+                {"Name": "Amount", "Value": 300.005},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCOFRACT1"},
+                {"Name": "PhoneNumber", "Value": 254712345678},
+            ],
+            "Successful callback contained an invalid or missing amount",
+        ),
+        (
+            [
+                {"Name": "Amount", "Value": 300},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCOPHONE1"},
+                {"Name": "PhoneNumber", "Value": 254711111111},
+            ],
+            "Callback phone number is missing or does not match the requested payer",
+        ),
+    ],
+)
+def test_sacco_stk_callback_quarantines_tender_and_payer_mismatches(metadata, expected_message):
+    from app.api.mpesa import _stk_callback
+
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": metadata},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert expected_message in intent.result_description
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
+    ).count() == 0
+    db.close()
+
+
+def test_sacco_stk_callback_quarantines_receipt_already_used_by_another_intent():
+    from app.api.mpesa import _stk_callback
+
+    db = _mpesa_test_session()
+    token, intent = _seed_sacco_mpesa_callback(db)
+    other = MpesaPaymentIntent(
+        id=305, organization_id=1, branch_id="branch-1",
+        payment_id=999, healthcare_invoice_id=None,
+        sacco_loan_application_id=None, requested_by=11,
+        phone_number="254712345678", amount=Decimal("300.00"),
+        callback_token_hash=hashlib.sha256(b"other-token").hexdigest(),
+        status="success", mpesa_receipt_number="SACCO300ABC",
+    )
+    # The existing receipt may belong to a different payment source. It must
+    # never be applied again to this SACCO repayment.
+    db.add(other)
+    db.commit()
+    body = {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_SACCO_301", "ResultCode": 0, "ResultDesc": "Success",
+        "CallbackMetadata": {"Item": [
+            {"Name": "Amount", "Value": 300},
+            {"Name": "MpesaReceiptNumber", "Value": "SACCO300ABC"},
+            {"Name": "PhoneNumber", "Value": 254712345678},
+        ]},
+    }}}
+    assert _stk_callback(db, token, body) is True
+    db.refresh(intent)
+    assert intent.status == "exception"
+    assert "already been applied to another payment" in intent.result_description
+    assert db.query(SaccoLoanRepayment).filter_by(
+        organization_id=1, application_id=301,
     ).count() == 0
     db.close()

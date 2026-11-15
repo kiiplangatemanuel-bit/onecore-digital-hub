@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, MpesaPaymentIntent, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -31,7 +32,7 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
+        AuditEvent.__table__, MpesaPaymentIntent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
         AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
         SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
@@ -654,6 +655,7 @@ def _active_loan_for_repayment(db: Session):
     application = db.query(SaccoLoanApplication).filter_by(
         organization_id=org.id, id=application_out["id"]
     ).one()
+    today = datetime.now(ZoneInfo("Africa/Nairobi")).date()
     now = datetime.now(timezone.utc)
     application.assessment_status = "eligible"
     application.assessed_by = manager.id
@@ -661,7 +663,7 @@ def _active_loan_for_repayment(db: Session):
     application.status = "active"
     application.decided_by = approver.id
     application.decided_at = now
-    application.first_repayment_date = date.today()
+    application.first_repayment_date = today
     requester = User(
         email="loan-repayment-requester@example.test",
         full_name="Repayment Requester", password_hash="unused",
@@ -697,7 +699,7 @@ def _active_loan_for_repayment(db: Session):
         organization_id=org.id, application_id=application.id,
         amount=Decimal("10000.00"), currency="KES", channel="bank_transfer",
         external_reference="BANK-LOAN-SETTLEMENT-001",
-        value_date=date.today() - timedelta(days=1), status="verified",
+        value_date=today - timedelta(days=1), status="verified",
         request_note="Approved bank settlement evidence",
         requested_by=requester.id, reviewed_by=reviewer.id,
         reviewed_at=now, review_note="Statement checked independently",
@@ -706,7 +708,7 @@ def _active_loan_for_repayment(db: Session):
     ))
     db.add(SaccoLoanInstallment(
         organization_id=org.id, application_id=application.id,
-        installment_number=1, due_date=date.today(),
+        installment_number=1, due_date=today,
         principal_due=Decimal("10000.00"), interest_due=Decimal("1200.00"),
         total_due=Decimal("11200.00"), currency="KES", status="projected",
     ))
@@ -926,6 +928,154 @@ def test_repayment_requires_independent_verification_and_posts_balanced_partial_
         engine.dispose()
 
 
+
+
+def test_sacco_daraja_stk_initiation_persists_one_active_intent(monkeypatch):
+    from app.api import mpesa
+    from app.api.mpesa import SaccoLoanSTKPushIn, initiate_sacco_loan_stk_push
+
+    engine, db = _database()
+    try:
+        org, application, requester, _ = _active_loan_for_repayment(db)
+        branch = Branch(
+            id="sacco-stk-init-branch", organization_id=org.id,
+            code="SACCO-STK", name="SACCO STK Branch", is_active=True,
+        )
+        db.add(branch)
+        db.flush()
+        application.branch_id = branch.id
+        db.commit()
+        sent = []
+        monkeypatch.setattr(mpesa, "_enabled", lambda: None)
+        monkeypatch.setattr(mpesa, "_timestamp", lambda: "20261115120000")
+        monkeypatch.setattr(mpesa, "_callback_url", lambda path, token: f"https://callbacks.example/{path}/{token}")
+        monkeypatch.setattr(mpesa, "_post", lambda path, payload: (
+            sent.append((path, payload)) or {
+                "ResponseCode": "0", "CheckoutRequestID": "ws_CO_INIT_1",
+                "MerchantRequestID": "merchant-init-1",
+                "CustomerMessage": "Sent",
+            }
+        ))
+        payload = SaccoLoanSTKPushIn(phone_number="0712345678", amount="500.00")
+        result = initiate_sacco_loan_stk_push(
+            application.id, payload, _membership(org.id, "sacco_officer"),
+            requester, db,
+        )
+        assert result["status"] == "pending"
+        assert result["checkout_request_id"] == "ws_CO_INIT_1"
+        assert len(sent) == 1
+        assert sent[0][1]["Amount"] == 500
+        assert sent[0][1]["PhoneNumber"] == "254712345678"
+        intent = db.query(MpesaPaymentIntent).filter_by(
+            organization_id=org.id, sacco_loan_application_id=application.id,
+        ).one()
+        assert intent.status == "pending"
+        assert intent.requested_by == requester.id
+        assert intent.callback_token_hash
+        # An uncertain or pending request is returned, never sent to Daraja twice.
+        second = initiate_sacco_loan_stk_push(
+            application.id, payload, _membership(org.id, "sacco_officer"),
+            requester, db,
+        )
+        assert second["intent_id"] == intent.id
+        assert len(sent) == 1
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_daraja_callback_to_sacco_repayment_review_and_general_ledger(monkeypatch):
+    """A valid provider callback creates pending evidence; only independent review posts the GL."""
+    import hashlib
+    from app.api.mpesa import _stk_callback
+    from app.api.sacco_loans import verify_loan_repayment, reconcile_loan_repayment_general_ledger
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        branch = Branch(
+            id="sacco-mpesa-branch", organization_id=org.id,
+            code="SACCO-MPESA", name="SACCO M-Pesa Branch", is_active=True,
+        )
+        db.add(branch)
+        db.flush()
+        application.branch_id = branch.id
+        token = "sacco-provider-callback-token"
+        intent = MpesaPaymentIntent(
+            organization_id=org.id, branch_id=branch.id,
+            payment_id=None, healthcare_invoice_id=None,
+            sacco_loan_application_id=application.id, requested_by=requester.id,
+            phone_number="254712345678", amount=Decimal("500.00"),
+            checkout_request_id="ws_CO_SACCO_001",
+            merchant_request_id="merchant-sacco-001",
+            callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            status="pending",
+        )
+        db.add(intent)
+        db.commit()
+        body = {"Body": {"stkCallback": {
+            "CheckoutRequestID": "ws_CO_SACCO_001",
+            "MerchantRequestID": "merchant-sacco-001",
+            "ResultCode": 0, "ResultDesc": "Success",
+            "CallbackMetadata": {"Item": [
+                {"Name": "Amount", "Value": 500},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCO500ABC"},
+                {"Name": "PhoneNumber", "Value": 254712345678},
+            ]},
+        }}}
+        assert _stk_callback(db, token, body) is True
+        db.refresh(intent)
+        assert intent.status == "success"
+        assert intent.mpesa_receipt_number == "SACCO500ABC"
+        repayment = db.query(SaccoLoanRepayment).filter_by(
+            organization_id=org.id, channel="mpesa",
+            external_reference="SACCO500ABC",
+        ).one()
+        assert repayment.status == "pending_verification"
+        assert repayment.amount == Decimal("500.00")
+        assert repayment.requested_by == requester.id
+
+        # Replaying the same successful provider callback cannot create another receipt.
+        assert _stk_callback(db, token, body) is True
+        assert db.query(SaccoLoanRepayment).filter_by(
+            organization_id=org.id, external_reference="SACCO500ABC",
+        ).count() == 1
+
+        # Provider confirmation alone must not allocate installments or post accounting.
+        assert db.query(SaccoLoanRepaymentAllocation).filter_by(
+            organization_id=org.id, repayment_id=repayment.id,
+        ).count() == 0
+        assert db.query(SaccoLoanRepaymentJournalLine).filter_by(
+            organization_id=org.id, repayment_id=repayment.id,
+        ).count() == 0
+
+        verified = verify_loan_repayment(
+            repayment.id,
+            SaccoLoanRepaymentVerificationIn(
+                decision="verify",
+                note="Daraja receipt independently checked against provider evidence",
+            ),
+            reviewer, _membership(org.id, "sacco_treasurer"), db,
+        )
+        assert verified["status"] == "verified"
+        db.refresh(repayment)
+        assert repayment.general_ledger_journal_id is not None
+        journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id,
+            journal_id=repayment.general_ledger_journal_id,
+        ).all()
+        assert sum((line.debit for line in journal_lines), Decimal("0.00")) == Decimal("500.00")
+        assert sum((line.credit for line in journal_lines), Decimal("0.00")) == Decimal("500.00")
+        reconciliation = reconcile_loan_repayment_general_ledger(
+            repayment.id, _membership(org.id, "sacco_treasurer"), db,
+        )
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["status"] == "matched"
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_repayment_rejection_does_not_post_and_allows_a_new_evidence_request():
     from app.api.sacco_loans import (
         list_loan_repayments, request_loan_repayment, verify_loan_repayment,
@@ -1007,6 +1157,27 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert "FORCE ROW LEVEL SECURITY" in mapping_migration
     gl_link_migration = (root / "migrations" / "versions" / "0078_sacco_repayment_general_ledger_link.py").read_text(encoding="utf-8")
     assert 'revision = "0078_sacco_repayment_general_ledger_link"' in gl_link_migration
+    mpesa_posting_migration = (root / "migrations" / "versions" / "0080_mpesa_accounting_posting.py").read_text(encoding="utf-8")
+    assert 'revision = "0080_mpesa_accounting_posting"' in mpesa_posting_migration
+    healthcare_mpesa_migration = (root / "migrations" / "versions" / "0081_healthcare_mpesa_invoice_intents.py").read_text(encoding="utf-8")
+    assert 'revision = "0081_healthcare_mpesa_invoice_intents"' in healthcare_mpesa_migration
+    assert 'down_revision = "0080_mpesa_accounting_posting"' in healthcare_mpesa_migration
+    sacco_mpesa_migration = (root / "migrations" / "versions" / "0082_sacco_mpesa_loan_intents.py").read_text(encoding="utf-8")
+    assert 'revision = "0082_sacco_mpesa_loan_intents"' in sacco_mpesa_migration
+    assert 'down_revision = "0081_healthcare_mpesa_invoice_intents"' in sacco_mpesa_migration
+    assert "uq_mpesa_sacco_active_intent" in sacco_mpesa_migration
+    workflow_migration = (root / "migrations" / "versions" / "0081_workflow_multichannel_delivery.py").read_text(encoding="utf-8")
+    assert 'revision = "0081_workflow_multichannel_delivery"' in workflow_migration
+    assert 'down_revision = "0080_sacco_disbursement_general_ledger_link"' in workflow_migration
+    merge_migration = (root / "migrations" / "versions" / "0083_merge_workflow_sacco.py").read_text(encoding="utf-8")
+    assert 'revision = "0083_merge_workflow_sacco"' in merge_migration
+    assert '"0081_workflow_multichannel_delivery"' in merge_migration
+    assert '"0082_sacco_mpesa_loan_intents"' in merge_migration
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    migration_config = Config(str(root / "alembic.ini"))
+    migration_config.set_main_option("script_location", str(root / "migrations"))
+    assert ScriptDirectory.from_config(migration_config).get_heads() == ["0083_merge_workflow_sacco"]
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
