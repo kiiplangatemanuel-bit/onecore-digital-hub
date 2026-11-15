@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.models import (
     User, Membership, Branch, HealthcarePatient, HealthcareEncounter,
     HealthcareResource, HealthcareEvent, AuditEvent, InventoryProduct,
-    InventoryStockMovement, HealthcareAccountingPosting, AccountingAccount, AccountingJournal, AccountingJournalLine,
+    InventoryStockMovement, HealthcareAccountingMapping, HealthcareAccountingPosting, AccountingAccount, AccountingJournal, AccountingJournalLine,
     ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine,
 )
@@ -139,7 +139,7 @@ def _patient_event(db, m, u, patient, action, detail, resource_id=None, key=None
     _event(db, m, u, patient.id, patient.branch_id, action, detail, resource_id, key)
 
 
-def _journal_reconciliation(db, membership, posting, branch_id, expected_total):
+def _journal_reconciliation(db, membership, posting, branch_id, expected_total, expected_accounts=None):
     """Verify a healthcare posting against a tenant-owned, posted and balanced GL journal."""
     journal = db.query(AccountingJournal).filter_by(
         id=posting.journal_id, organization_id=membership.organization_id,
@@ -155,14 +155,15 @@ def _journal_reconciliation(db, membership, posting, branch_id, expected_total):
         AccountingAccount.organization_id == membership.organization_id,
         AccountingAccount.id.in_(list(account_ids) or [-1]),
     ).all()}
-    debit = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
-    credit = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+    debit = sum((Decimal(line.debit or 0) for line in lines), Decimal("0.00"))
+    credit = sum((Decimal(line.credit or 0) for line in lines), Decimal("0.00"))
     matched = (
         posting.posting_type == "invoice"
         and journal.status == "posted"
         and journal.branch_id == branch_id
         and bool(lines)
         and valid_accounts == account_ids
+        and (expected_accounts is None or account_ids == set(expected_accounts))
         and debit == credit == Decimal(expected_total)
     )
     return {"matched": bool(matched), "journal_id": journal.id,
@@ -1672,7 +1673,6 @@ def pharmacy_stock_reconciliation(branch_id: str, m=Depends(active_membership),
     movements = db.query(InventoryStockMovement).filter(
         InventoryStockMovement.organization_id == m.organization_id,
         InventoryStockMovement.branch_id == branch_id,
-        InventoryStockMovement.product_id.in_(product_ids),
     ).all()
     ledger_totals = {}
     for movement in movements:
@@ -1724,7 +1724,14 @@ def pharmacy_stock_reconciliation(branch_id: str, m=Depends(active_membership),
         if not cost_valid:
             mismatched_gl.append(invoice.id)
             continue
-        check = _journal_reconciliation(db, m, posting, branch_id, expected_total)
+        mapping = db.query(HealthcareAccountingMapping).filter_by(organization_id=m.organization_id).first()
+        if not mapping:
+            mismatched_gl.append(invoice.id)
+            continue
+        expected_accounts = {mapping.receivables_account_id, mapping.pharmacy_revenue_account_id}
+        if cost_total:
+            expected_accounts.update({mapping.pharmacy_inventory_account_id, mapping.pharmacy_cogs_account_id})
+        check = _journal_reconciliation(db, m, posting, branch_id, expected_total, expected_accounts)
         if not check["matched"]:
             mismatched_gl.append(invoice.id)
     return {"branch_id": branch_id, "products": rows,
@@ -1757,7 +1764,12 @@ def laboratory_billing_reconciliation(branch_id: str, m=Depends(active_membershi
         ledger_check = {"matched": False, "journal_id": None,
             "debit": Decimal("0.00"), "credit": Decimal("0.00"), "status": "not_posted"}
         if posting_count == 1:
-            ledger_check = _journal_reconciliation(db, m, postings[0], order.branch_id, billed)
+            mapping = db.query(HealthcareAccountingMapping).filter_by(organization_id=m.organization_id).first()
+            if mapping:
+                ledger_check = _journal_reconciliation(
+                    db, m, postings[0], order.branch_id, billed,
+                    {mapping.receivables_account_id, mapping.laboratory_revenue_account_id},
+                )
         ledger_matched = posting_count == 1 and ledger_check["matched"]
         samples = _resource_list(db, m, "lab_sample", branch_id=branch_id,
             patient_id=order.patient_id, limit=1000)
