@@ -520,8 +520,16 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
             _post_folio_entry(db, membership, user, folio, excessive)
         assert overdrawn.value.status_code == 422
 
+        refund = FolioEntryIn(
+            entry_type="refund_deposit", amount=Decimal("1000.00"), description="Refund unused guest deposit",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-refund-001",
+            cash_account_id=cash.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        refunded = _post_folio_entry(db, membership, user, folio, refund)
+        assert refunded["deposit_balance"] == "0.00"
+
         journals = db.query(AccountingJournal).all()
-        assert len(journals) == 3
+        assert len(journals) == 4
         for journal in journals:
             lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
             assert sum((Decimal(str(line.debit)) for line in lines), Decimal("0")) == sum(
@@ -529,8 +537,8 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
             )
         db.commit()
         assert folio.data["balance_due"] == "8000.00"
-        assert folio.data["deposit_balance"] == "1000.00"
-        assert len(folio.data["entries"]) == 3
+        assert folio.data["deposit_balance"] == "0.00"
+        assert len(folio.data["entries"]) == 4
     finally:
         db.close()
         Base.metadata.drop_all(engine)
