@@ -1,9 +1,11 @@
 """Public, token-bound provider receipt callbacks for workflow SMS/WhatsApp."""
 import hashlib
+import hmac
+import json
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -19,11 +21,12 @@ from app.core.security import (
 router = APIRouter(prefix="/api/v1/provider-callbacks", tags=["provider-callbacks"])
 
 
-def _extract_provider_receipt(payload: dict, query_token: str | None = None) -> tuple[str, str, str, str]:
+def _extract_provider_receipt(payload: dict, callback_token: str | None = None):
     """Accept the documented SMS adapter receipt or Meta WhatsApp status webhook."""
-    token = str(query_token or payload.get("callback_token") or "").strip()
+    token = str(callback_token or payload.get("callback_token") or "").strip()
     status = str(payload.get("status") or "").strip().lower()
     provider_message_id = str(payload.get("provider_message_id") or payload.get("message_id") or "").strip()
+    timestamp = payload.get("timestamp")
 
     if not token:
         for entry in payload.get("entry", []) if isinstance(payload.get("entry"), list) else []:
@@ -37,6 +40,7 @@ def _extract_provider_receipt(payload: dict, query_token: str | None = None) -> 
                     if token:
                         status = str(item.get("status") or "").strip().lower()
                         provider_message_id = str(item.get("id") or "").strip()
+                        timestamp = item.get("timestamp")
                         break
                 if token:
                     break
@@ -46,12 +50,10 @@ def _extract_provider_receipt(payload: dict, query_token: str | None = None) -> 
     if not token or len(token) > 256:
         raise HTTPException(400, "Provider receipt is missing its OneCore callback token")
     if not provider_message_id or len(provider_message_id) > 255:
-        # Some compatible SMS adapters omit IDs; the unguessable callback token
-        # remains the primary correlation key.
         provider_message_id = ""
     if status not in {"sent", "accepted", "queued", "submitted", "delivered", "read", "failed", "undelivered", "rejected"}:
         raise HTTPException(422, "Unsupported provider receipt status")
-    return token, status, provider_message_id, status
+    return token, status, provider_message_id, timestamp
 
 
 def _receipt_time(value) -> datetime:
@@ -66,33 +68,11 @@ def _receipt_time(value) -> datetime:
     return datetime.now(timezone.utc)
 
 
-@router.get("/workflow-notifications", response_class=PlainTextResponse)
-def verify_whatsapp_webhook(
-    mode: str | None = Query(None, alias="hub.mode"),
-    verify_token: str | None = Query(None, alias="hub.verify_token"),
-    challenge: str | None = Query(None, alias="hub.challenge"),
-):
-    """Meta WhatsApp webhook subscription verification handshake."""
-    if (
-        mode != "subscribe"
-        or not settings.whatsapp_webhook_verify_token
-        or not verify_token
-        or not secrets.compare_digest(verify_token, settings.whatsapp_webhook_verify_token)
-        or not challenge
-    ):
-        raise HTTPException(403, "WhatsApp webhook verification failed")
-    return PlainTextResponse(challenge)
-
-
-@router.post("/workflow-notifications")
-def receive_workflow_notification_receipt(
-    payload: dict = Body(...),
-    token: str | None = Query(None),
-    db: Session = Depends(get_db),
-):
-    """Update one delivery using its unguessable per-message callback token."""
-    callback_token, provider_status, provider_message_id, _ = _extract_provider_receipt(payload, token)
-    digest = hashlib.sha256(callback_token.encode("utf-8")).hexdigest()
+def _apply_receipt(payload: dict, callback_token: str, db: Session):
+    token, provider_status, provider_message_id, timestamp = _extract_provider_receipt(
+        payload, callback_token
+    )
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     set_provider_callback_token_context(db, digest)
     row = db.query(WorkflowNotificationDelivery).filter_by(
         callback_token_hash=digest
@@ -100,8 +80,9 @@ def receive_workflow_notification_receipt(
     if row is None:
         raise HTTPException(404, "Unknown workflow notification receipt token")
 
-    now = _receipt_time(payload.get("timestamp"))
-    if row.expires_at and row.expires_at <= now:
+    now = _receipt_time(timestamp)
+    expires_at = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
         raise HTTPException(410, "Workflow notification receipt token has expired")
     if row.provider_message_id and provider_message_id and row.provider_message_id != provider_message_id:
         raise HTTPException(409, "Provider message ID does not match the queued delivery")
@@ -127,3 +108,59 @@ def receive_workflow_notification_receipt(
     final_status = row.status
     db.commit()
     return {"accepted": True, "delivery_id": delivery_id, "status": final_status}
+
+
+@router.get("/workflow-notifications", response_class=PlainTextResponse)
+def verify_whatsapp_webhook(
+    mode: str | None = Query(None, alias="hub.mode"),
+    verify_token: str | None = Query(None, alias="hub.verify_token"),
+    challenge: str | None = Query(None, alias="hub.challenge"),
+):
+    """Meta WhatsApp webhook subscription verification handshake."""
+    if (
+        mode != "subscribe"
+        or not settings.whatsapp_webhook_verify_token
+        or not verify_token
+        or not secrets.compare_digest(verify_token, settings.whatsapp_webhook_verify_token)
+        or not challenge
+    ):
+        raise HTTPException(403, "WhatsApp webhook verification failed")
+    return PlainTextResponse(challenge)
+
+
+async def _receive_provider_receipt(request: Request, callback_token: str | None, db: Session):
+    raw = await request.body()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError):
+        raise HTTPException(400, "Invalid provider receipt JSON")
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Provider receipt must be a JSON object")
+
+    # Meta signs the raw webhook body with the WhatsApp app secret. SMS
+    # adapters use a random per-delivery token in the callback URL path.
+    if "entry" in payload:
+        secret = settings.whatsapp_app_secret.strip()
+        signature = request.headers.get("X-Hub-Signature-256", "")
+        expected = "sha256=" + hmac.new(
+            secret.encode("utf-8"), raw, hashlib.sha256
+        ).hexdigest() if secret else ""
+        if not secret or not signature or not hmac.compare_digest(signature, expected):
+            raise HTTPException(403, "WhatsApp provider signature verification failed")
+    return _apply_receipt(payload, callback_token, db)
+
+
+@router.post("/workflow-notifications")
+async def receive_whatsapp_receipt(request: Request, db: Session = Depends(get_db)):
+    """Receive Meta WhatsApp status callbacks; signatures are mandatory."""
+    return await _receive_provider_receipt(request, None, db)
+
+
+@router.post("/workflow-notifications/{token}")
+async def receive_sms_receipt(
+    request: Request,
+    token: str = Path(..., min_length=32, max_length=256),
+    db: Session = Depends(get_db),
+):
+    """Receive SMS provider receipts bound to a per-delivery path token."""
+    return await _receive_provider_receipt(request, token, db)
