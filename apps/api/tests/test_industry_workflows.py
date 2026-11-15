@@ -718,3 +718,303 @@ def test_service_recurring_invoice_waits_until_schedule_is_due():
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hotel_housekeeping_and_maintenance_keep_room_state_consistent():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Operations", slug="hotel-operations", currency="KES")
+        user = User(email="hotel-operations@example.test", full_name="Hotel Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "dirty"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        housekeeping = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.housekeeping", data={"status": "assigned", "room_id": 0},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([room, housekeeping])
+        db.flush()
+        housekeeping.data = {"status": "assigned", "room_id": room.id}
+        _apply_linked_transition(db, membership, housekeeping, "hotel", "housekeeping", "in_progress")
+        assert room.data == {"status": "cleaning", "housekeeping_task_id": housekeeping.id}
+        _apply_linked_transition(db, membership, housekeeping, "hotel", "housekeeping", "completed")
+        assert room.data == {"status": "available", "last_housekeeping_task_id": housekeeping.id}
+
+        maintenance = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.maintenance", data={"status": "assigned", "room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(maintenance)
+        db.flush()
+        _apply_linked_transition(db, membership, maintenance, "hotel", "maintenance", "in_progress")
+        assert room.data["status"] == "out_of_service"
+        assert room.data["maintenance_work_order_id"] == maintenance.id
+        _apply_linked_transition(db, membership, maintenance, "hotel", "maintenance", "completed")
+        assert room.data == {
+            "status": "dirty",
+            "last_maintenance_work_order_id": maintenance.id,
+        }
+
+        second_task = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.housekeeping", data={"status": "assigned", "room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(second_task)
+        db.flush()
+        with pytest.raises(HTTPException) as invalid_start:
+            _apply_linked_transition(db, membership, second_task, "hotel", "housekeeping", "in_progress")
+        assert invalid_start.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+
+def test_hotel_folios_and_operational_tasks_reject_dangling_or_cross_branch_links():
+    from app.api.industry_workflows import _validate_initial_linked_relationship
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Link Validation", slug="hotel-link-validation", currency="KES")
+        user = User(email="hotel-links@example.test", full_name="Hotel Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        guest = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.guests", data={"status": "active"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        reservation = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.reservations", data={"guest_id": 0, "room_id": 0},
+            branch_id="branch-a", created_by=user.id,
+        )
+        room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([guest, reservation, room])
+        db.flush()
+        reservation.data = {"guest_id": guest.id, "room_id": room.id}
+        _validate_initial_linked_relationship(db, membership, reservation, "hotel", "reservations")
+
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.folios",
+            data={"reservation_id": reservation.id, "guest_id": guest.id, "room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+        _validate_initial_linked_relationship(db, membership, folio, "hotel", "folios")
+
+        foreign_room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"},
+            branch_id="branch-b", created_by=user.id,
+        )
+        db.add(foreign_room)
+        db.flush()
+        folio.data = {"reservation_id": reservation.id, "guest_id": guest.id, "room_id": foreign_room.id}
+        with pytest.raises(HTTPException) as cross_branch:
+            _validate_initial_linked_relationship(db, membership, folio, "hotel", "folios")
+        assert cross_branch.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+
+def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_journals():
+    from datetime import date
+    from decimal import Decimal
+    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry
+    from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Folio Ledger", slug="hotel-folio-ledger", currency="KES")
+        user = User(email="hotel-folio-ledger@example.test", full_name="Hotel Accountant", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        receivable = AccountingAccount(organization_id=org.id, code="1100", name="Guest receivables",
+                                       account_type="asset", created_by=user.id)
+        cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash",
+                                 account_type="asset", created_by=user.id)
+        revenue = AccountingAccount(organization_id=org.id, code="4000", name="Room revenue",
+                                    account_type="revenue", created_by=user.id)
+        deposit_liability = AccountingAccount(organization_id=org.id, code="2200", name="Guest deposits",
+                                              account_type="liability", created_by=user.id)
+        db.add_all([receivable, cash, revenue, deposit_liability])
+        db.flush()
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="hotel.folios",
+            data={"status": "open", "balance_due": "0.00", "deposit_balance": "0.00", "entries": []},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+
+        charge = FolioEntryIn(
+            entry_type="charge", amount=Decimal("12000.00"), description="Two nights accommodation",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-charge-001",
+            receivable_account_id=receivable.id, revenue_account_id=revenue.id,
+        )
+        first = _post_folio_entry(db, membership, user, folio, charge)
+        assert first["status"] == "posted"
+        assert first["balance_due"] == "12000.00"
+
+        deposit = FolioEntryIn(
+            entry_type="deposit", amount=Decimal("5000.00"), description="Guest arrival deposit",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-deposit-001",
+            cash_account_id=cash.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        second = _post_folio_entry(db, membership, user, folio, deposit)
+        assert second["deposit_balance"] == "5000.00"
+
+        apply = FolioEntryIn(
+            entry_type="apply_deposit", amount=Decimal("4000.00"), description="Apply deposit at checkout",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-apply-001",
+            receivable_account_id=receivable.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        third = _post_folio_entry(db, membership, user, folio, apply)
+        assert third["balance_due"] == "8000.00"
+        assert third["deposit_balance"] == "1000.00"
+
+        replay = _post_folio_entry(db, membership, user, folio, apply)
+        assert replay["status"] == "already_applied"
+        assert db.query(AccountingJournal).count() == 3
+
+        conflicting = FolioEntryIn(
+            entry_type="apply_deposit", amount=Decimal("3000.00"), description="Different amount",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-apply-001",
+            receivable_account_id=receivable.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        with pytest.raises(HTTPException) as reused_key:
+            _post_folio_entry(db, membership, user, folio, conflicting)
+        assert reused_key.value.status_code == 409
+
+        excessive = FolioEntryIn(
+            entry_type="apply_deposit", amount=Decimal("2000.00"), description="Excess deposit",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-apply-002",
+            receivable_account_id=receivable.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        with pytest.raises(HTTPException) as overdrawn:
+            _post_folio_entry(db, membership, user, folio, excessive)
+        assert overdrawn.value.status_code == 422
+
+        refund = FolioEntryIn(
+            entry_type="refund_deposit", amount=Decimal("1000.00"), description="Refund unused guest deposit",
+            effective_date=date(2026, 11, 15), idempotency_key="folio-refund-001",
+            cash_account_id=cash.id, guest_deposit_liability_account_id=deposit_liability.id,
+        )
+        refunded = _post_folio_entry(db, membership, user, folio, refund)
+        assert refunded["deposit_balance"] == "0.00"
+
+        journals = db.query(AccountingJournal).all()
+        assert len(journals) == 4
+        for journal in journals:
+            lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
+            assert sum((Decimal(str(line.debit)) for line in lines), Decimal("0")) == sum(
+                (Decimal(str(line.credit)) for line in lines), Decimal("0")
+            )
+        db.commit()
+        assert folio.data["balance_due"] == "8000.00"
+        assert folio.data["deposit_balance"] == "0.00"
+        assert len(folio.data["entries"]) == 4
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+
+def test_hotel_guest_partial_payment_reduces_folio_and_posts_balanced_journal_once():
+    from datetime import date
+    from decimal import Decimal
+    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry
+    from app.core.models import AccountingAccount, AccountingJournal, Organization, Record, User
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Guest Payment", slug="hotel-guest-payment", currency="KES")
+        user = User(email="hotel-guest-payment@example.test", full_name="Front Desk", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash", account_type="asset", created_by=user.id)
+        receivable = AccountingAccount(organization_id=org.id, code="1100", name="Guest receivable", account_type="asset", created_by=user.id)
+        db.add_all([cash, receivable])
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations", record_type="hotel.folios",
+            data={"status": "open", "balance_due": "10000.00", "deposit_balance": "0.00", "entries": []},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        payment = FolioEntryIn(
+            entry_type="payment", amount=Decimal("3500.00"), description="Guest cash partial payment",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-001",
+            payment_account_id=cash.id, receivable_account_id=receivable.id,
+            payment_method="cash", provider_reference="FRONTDESK-001",
+        )
+        result = _post_folio_entry(db, membership, user, folio, payment)
+        assert result["balance_due"] == "6500.00"
+        assert folio.data["status"] == "part_paid"
+        replay = _post_folio_entry(db, membership, user, folio, payment)
+        assert replay["status"] == "already_applied"
+        assert db.query(AccountingJournal).count() == 1
+        missing_card_reference = FolioEntryIn(
+            entry_type="payment", amount=Decimal("100.00"), description="Card payment",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-card-001",
+            payment_account_id=cash.id, receivable_account_id=receivable.id, payment_method="card",
+        )
+        with pytest.raises(HTTPException) as missing_reference:
+            _post_folio_entry(db, membership, user, folio, missing_card_reference)
+        assert missing_reference.value.status_code == 422
+        duplicate_reference = FolioEntryIn(
+            entry_type="payment", amount=Decimal("100.00"), description="Duplicate bank reference",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-bank-001",
+            payment_account_id=cash.id, receivable_account_id=receivable.id,
+            payment_method="bank_transfer", provider_reference="FRONTDESK-001",
+        )
+        with pytest.raises(HTTPException) as reused_reference:
+            _post_folio_entry(db, membership, user, folio, duplicate_reference)
+        assert reused_reference.value.status_code == 409
+        excessive = FolioEntryIn(
+            entry_type="payment", amount=Decimal("7000.00"), description="Overpayment attempt",
+            effective_date=date(2026, 11, 15), idempotency_key="hotel-payment-002",
+            payment_account_id=cash.id, receivable_account_id=receivable.id,
+        )
+        with pytest.raises(HTTPException) as overpayment:
+            _post_folio_entry(db, membership, user, folio, excessive)
+        assert overpayment.value.status_code == 422
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
