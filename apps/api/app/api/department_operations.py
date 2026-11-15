@@ -223,7 +223,7 @@ def list_departments(membership=Depends(active_membership), user: User = Depends
                      db: Session = Depends(get_db)):
     rows = _record_query(db, membership, DEPARTMENT).order_by(Record.id.desc()).limit(500).all()
     role = (membership.role or "").lower()
-    if role not in ADMIN_ROLES and role not in {"manager", "hr_manager", "branch_admin"}:
+    if role not in ADMIN_ROLES and role != "hr_manager":
         rows = [row for row in rows if user.id in (row.data or {}).get("manager_user_ids", [])]
     return [_view(row) for row in rows if (row.data or {}).get("is_active", True)]
 
