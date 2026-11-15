@@ -1,0 +1,49 @@
+databases:
+  - name: onecore-staging-postgres
+    databaseName: onecore_staging
+    user: onecore_staging_owner
+    plan: basic_256mb
+    region: frankfurt
+    postgresMajorVersion: 16
+
+services:
+  - type: web
+    name: onecore-staging-api
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    branch: staging
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    healthCheckPath: /ready
+    autoDeployTrigger: checksPass
+    maxShutdownDelaySeconds: 60
+    buildFilter:
+      paths:
+        - apps/api/**
+        - render.staging.yaml
+    envVars:
+      - key: APP_ENV
+        value: staging
+      - key: DEBUG
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ALEMBIC_DATABASE_URL
+        fromDatabase:
+          name: onecore-staging-postgres
+          property: connectionString
+      - key: ONECORE_DATABASE_RUNTIME_ROLE
+        value: onecore_api
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://onecore-digital-hub.vercel.app
+      - key: PORTAL_REDIRECT_ORIGINS
+        value: https://onecore-digital-hub.vercel.app
+      - key: TRUSTED_HOSTS
+        value: onecore-staging-api.onrender.com
+      - key: FORCE_HTTPS
+        value: "true"

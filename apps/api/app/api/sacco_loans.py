@@ -1557,6 +1557,7 @@ def reconcile_loan_repayment_general_ledger(
     membership: Membership = Depends(active_membership),
     db: Session = Depends(get_db),
 ):
+    """Compare a verified repayment's immutable subledger with its exact posted GL journal."""
     _require_permission(membership, "read")
     repayment = _repayment_for_membership(db, membership, repayment_id)
     application = _application_for_membership(db, membership, repayment.application_id)
@@ -1566,6 +1567,7 @@ def reconcile_loan_repayment_general_ledger(
         return {
             "repayment_id": repayment.id,
             "general_ledger_journal_id": None,
+            "status": "unposted",
             "reconciled": False,
             "reason": "No general-ledger journal has been posted",
         }
@@ -1577,6 +1579,7 @@ def reconcile_loan_repayment_general_ledger(
         return {
             "repayment_id": repayment.id,
             "general_ledger_journal_id": repayment.general_ledger_journal_id,
+            "status": "mismatch",
             "reconciled": False,
             "reason": "Linked general-ledger journal is missing",
         }
@@ -1589,7 +1592,10 @@ def reconcile_loan_repayment_general_ledger(
     gl_lines = db.query(AccountingJournalLine).filter_by(
         organization_id=membership.organization_id, journal_id=journal.id,
     ).all()
+
     expected = {}
+    subledger_debits = sum((line.debit for line in subledger), Decimal("0.00"))
+    subledger_credits = sum((line.credit for line in subledger), Decimal("0.00"))
     if mapping:
         account_for_code = {
             "cash_clearing": mapping.cash_clearing_account_id,
@@ -1602,19 +1608,42 @@ def reconcile_loan_repayment_general_ledger(
                 continue
             debit, credit = expected.get(account_id, (Decimal("0.00"), Decimal("0.00")))
             expected[account_id] = (debit + line.debit, credit + line.credit)
+
     actual = {}
     for line in gl_lines:
         debit, credit = actual.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
         actual[line.account_id] = (debit + line.debit, credit + line.credit)
-    matches = bool(mapping) and bool(subledger) and bool(expected) and expected == actual
-    matches = matches and journal.status == "posted"
-    matches = matches and journal.branch_id == application.branch_id
+
+    expected_reference = f"SACCO-LOAN-REPAYMENT-{repayment.id}"
+    line_branches_match = all(line.branch_id == application.branch_id for line in gl_lines)
+    subledger_balanced = (
+        bool(subledger)
+        and subledger_debits == repayment.amount
+        and subledger_credits == repayment.amount
+    )
+    general_ledger_balanced = (
+        bool(gl_lines)
+        and sum((line.debit for line in gl_lines), Decimal("0.00")) == repayment.amount
+        and sum((line.credit for line in gl_lines), Decimal("0.00")) == repayment.amount
+    )
+    matches = (
+        bool(mapping)
+        and subledger_balanced
+        and general_ledger_balanced
+        and bool(expected)
+        and expected == actual
+        and journal.status == "posted"
+        and journal.branch_id == application.branch_id
+        and journal.reference == expected_reference
+        and journal.entry_date.date() == repayment.value_date
+        and line_branches_match
+    )
     return {
         "repayment_id": repayment.id,
         "general_ledger_journal_id": journal.id,
         "journal_number": journal.journal_number,
         "status": "matched" if matches else "mismatch",
-        "reconciled": matches,
+        "reconciled": bool(matches),
         "expected_accounts": {
             str(key): {"debit": format(value[0], ".2f"), "credit": format(value[1], ".2f")}
             for key, value in expected.items()
@@ -1624,7 +1653,6 @@ def reconcile_loan_repayment_general_ledger(
             for key, value in actual.items()
         },
     }
-
 
 
 @router.get("/loan-disbursements/{disbursement_id}/general-ledger-reconciliation")
