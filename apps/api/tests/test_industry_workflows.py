@@ -232,6 +232,10 @@ def test_industry_linked_relationship_ids_cannot_be_reassigned_after_creation():
 
     # Ordinary mutable fields remain editable.
     _assert_linked_relationship_immutable("hotel", "reservations", {"guest_note": "late arrival"})
+    for protected in ("entries", "balance_due", "deposit_balance"):
+        with pytest.raises(HTTPException) as ledger_mutation:
+            _assert_linked_relationship_immutable("hotel", "folios", {protected: "tampered"})
+        assert ledger_mutation.value.status_code == 422
 
 
 
