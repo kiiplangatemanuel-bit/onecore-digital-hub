@@ -28,7 +28,7 @@ from app.core.procurement_workflow_models import (
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
     ProcurementSupplierStatement, ProcurementSupplierStatementLine,
 )
-from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context
+from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
