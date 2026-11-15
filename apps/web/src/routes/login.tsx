@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,15 @@ export function LoginForm({ adminMode = false }: { adminMode?: boolean }) {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const login = useMutation({ mutationFn: api.login });
-  const challenge = useMutation({ mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value) });
+  const navigate = useNavigate();
+  const challenge = useMutation({
+    mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
+    onSuccess: () => {
+      // Do not route an administrator to the platform console until its role
+      // has been checked by the existing adminProfile query below.
+      if (!adminMode) void navigate({ to: "/app" });
+    },
+  });
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
