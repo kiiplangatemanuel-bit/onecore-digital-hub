@@ -193,7 +193,7 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("property", "leases"): {"unit_id"},
     ("hotel", "reservations"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
-    ("restaurant", "menu"): {"recipe_id"},
+    ("restaurant", "menu"): {"recipe_id", "pos_product_id"},
     ("restaurant", "kitchen_tickets"): {"order_id"},
     ("restaurant", "orders"): {
         "pos_sale_id", "pos_accounting_journal_id", "total_amount", "lines",
@@ -265,6 +265,18 @@ def _validate_initial_linked_relationship(db, membership, source, domain, kind):
     if relationship:
         resource_type, field = relationship
         _linked_record(db, membership, source, domain, resource_type, field)
+    if domain == "restaurant" and kind == "menu":
+        product_id = (source.data or {}).get("pos_product_id")
+        if product_id not in (None, ""):
+            try:
+                product_id = int(product_id)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "Menu POS product mapping must be a valid inventory product ID")
+            product = db.query(InventoryProduct).filter_by(
+                id=product_id, organization_id=membership.organization_id, is_active=True,
+            ).first()
+            if not product:
+                raise HTTPException(409, "Menu POS product mapping is missing, inactive or belongs to another organization")
 
 
 
