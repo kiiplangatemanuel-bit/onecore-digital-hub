@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, MpesaPaymentIntent, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -31,7 +31,7 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
+        AuditEvent.__table__, MpesaPaymentIntent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
         AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
         SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
@@ -921,6 +921,99 @@ def test_repayment_requires_independent_verification_and_posts_balanced_partial_
         assert {event.action for event in events} >= {
             "sacco.loan_repayment.requested", "sacco.loan_repayment.verified"
         }
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_daraja_callback_to_sacco_repayment_review_and_general_ledger(monkeypatch):
+    """A valid provider callback creates pending evidence; only independent review posts the GL."""
+    import hashlib
+    from app.api.mpesa import _stk_callback
+    from app.api.sacco_loans import verify_loan_repayment, reconcile_loan_repayment_general_ledger
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        branch = Branch(
+            id="sacco-mpesa-branch", organization_id=org.id,
+            code="SACCO-MPESA", name="SACCO M-Pesa Branch", is_active=True,
+        )
+        db.add(branch)
+        db.flush()
+        application.branch_id = branch.id
+        token = "sacco-provider-callback-token"
+        intent = MpesaPaymentIntent(
+            organization_id=org.id, branch_id=branch.id,
+            payment_id=None, healthcare_invoice_id=None,
+            sacco_loan_application_id=application.id, requested_by=requester.id,
+            phone_number="254712345678", amount=Decimal("500.00"),
+            checkout_request_id="ws_CO_SACCO_001",
+            merchant_request_id="merchant-sacco-001",
+            callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            status="pending",
+        )
+        db.add(intent)
+        db.commit()
+        body = {"Body": {"stkCallback": {
+            "CheckoutRequestID": "ws_CO_SACCO_001",
+            "MerchantRequestID": "merchant-sacco-001",
+            "ResultCode": 0, "ResultDesc": "Success",
+            "CallbackMetadata": {"Item": [
+                {"Name": "Amount", "Value": 500},
+                {"Name": "MpesaReceiptNumber", "Value": "SACCO500ABC"},
+                {"Name": "PhoneNumber", "Value": 254712345678},
+            ]},
+        }}}
+        assert _stk_callback(db, token, body) is True
+        db.refresh(intent)
+        assert intent.status == "success"
+        assert intent.mpesa_receipt_number == "SACCO500ABC"
+        repayment = db.query(SaccoLoanRepayment).filter_by(
+            organization_id=org.id, channel="mpesa",
+            external_reference="SACCO500ABC",
+        ).one()
+        assert repayment.status == "pending_verification"
+        assert repayment.amount == Decimal("500.00")
+        assert repayment.requested_by == requester.id
+
+        # Replaying the same successful provider callback cannot create another receipt.
+        assert _stk_callback(db, token, body) is True
+        assert db.query(SaccoLoanRepayment).filter_by(
+            organization_id=org.id, external_reference="SACCO500ABC",
+        ).count() == 1
+
+        # Provider confirmation alone must not allocate installments or post accounting.
+        assert db.query(SaccoLoanRepaymentAllocation).filter_by(
+            organization_id=org.id, repayment_id=repayment.id,
+        ).count() == 0
+        assert db.query(SaccoLoanRepaymentJournalLine).filter_by(
+            organization_id=org.id, repayment_id=repayment.id,
+        ).count() == 0
+
+        verified = verify_loan_repayment(
+            repayment.id,
+            SaccoLoanRepaymentVerificationIn(
+                decision="verify",
+                note="Daraja receipt independently checked against provider evidence",
+            ),
+            reviewer, _membership(org.id, "sacco_treasurer"), db,
+        )
+        assert verified["status"] == "verified"
+        db.refresh(repayment)
+        assert repayment.general_ledger_journal_id is not None
+        journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id,
+            journal_id=repayment.general_ledger_journal_id,
+        ).all()
+        assert sum((line.debit for line in journal_lines), Decimal("0.00")) == Decimal("500.00")
+        assert sum((line.credit for line in journal_lines), Decimal("0.00")) == Decimal("500.00")
+        reconciliation = reconcile_loan_repayment_general_ledger(
+            repayment.id, _membership(org.id, "sacco_treasurer"), db,
+        )
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["status"] == "matched"
     finally:
         db.close()
         engine.dispose()
