@@ -29,12 +29,12 @@ def upgrade():
         sa.Column("mpesa_receipt_number", sa.String(40), nullable=True, unique=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
-        sa.UniqueConstraint("organization_id", "idempotency_key", name="uq_hotel_mpesa_org_idempotency"),
     )
     op.create_index("ix_hotel_mpesa_payment_intents_organization_id", "hotel_mpesa_payment_intents", ["organization_id"])
     op.create_index("ix_hotel_mpesa_payment_intents_branch_id", "hotel_mpesa_payment_intents", ["branch_id"])
     op.create_index("ix_hotel_mpesa_payment_intents_folio_id", "hotel_mpesa_payment_intents", ["folio_id"])
     op.create_index("ix_hotel_mpesa_folio_status", "hotel_mpesa_payment_intents", ["organization_id", "folio_id", "status"])
+    op.create_index("ix_hotel_mpesa_idempotency", "hotel_mpesa_payment_intents", ["organization_id", "idempotency_key"], unique=True)
 
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
@@ -77,6 +77,7 @@ def downgrade():
         op.execute("DROP POLICY IF EXISTS provider_callback_tenant_scope ON public.hotel_mpesa_payment_intents")
         op.execute("ALTER TABLE public.hotel_mpesa_payment_intents NO FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.hotel_mpesa_payment_intents DISABLE ROW LEVEL SECURITY")
+    op.drop_index("ix_hotel_mpesa_idempotency", table_name="hotel_mpesa_payment_intents")
     op.drop_index("ix_hotel_mpesa_folio_status", table_name="hotel_mpesa_payment_intents")
     op.drop_index("ix_hotel_mpesa_payment_intents_folio_id", table_name="hotel_mpesa_payment_intents")
     op.drop_index("ix_hotel_mpesa_payment_intents_branch_id", table_name="hotel_mpesa_payment_intents")
