@@ -91,6 +91,19 @@ def upgrade():
         )
     """)
     op.execute(f"""
+        CREATE POLICY workflow_delivery_api_read ON public.{table}
+        FOR SELECT TO onecore_api
+        USING (
+            organization_id = NULLIF(current_setting('app.organization_id', true), '')::integer
+            AND EXISTS (
+                SELECT 1 FROM public.memberships m
+                WHERE m.organization_id = workflow_notification_deliveries.organization_id
+                  AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND m.is_active = true
+            )
+        )
+    """)
+    op.execute(f"""
         CREATE POLICY workflow_delivery_callback_read ON public.{table}
         FOR SELECT TO onecore_api
         USING (
@@ -216,6 +229,7 @@ def downgrade():
             "workflow_delivery_worker_access",
             "workflow_delivery_callback_update",
             "workflow_delivery_callback_read",
+            "workflow_delivery_api_read",
             "workflow_delivery_ci_callback_update",
             "workflow_delivery_ci_callback_read",
             "workflow_delivery_ci_access",
