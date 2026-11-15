@@ -50,6 +50,7 @@ def test_department_workflow_routes_are_registered():
     from app.main import app
 
     paths = app.openapi()["paths"]
+    assert "/api/v1/workflows/my-dashboard" in paths
     assert "/api/v1/workflows/departments" in paths
     assert "/api/v1/workflows/departments/{department_id}" in paths
     assert "/api/v1/workflows/department-tasks" in paths
