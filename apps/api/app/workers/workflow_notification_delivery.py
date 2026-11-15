@@ -211,8 +211,8 @@ def run_workflow_notification_delivery_worker(limit: int = BATCH_SIZE) -> int:
                 try:
                     payload = decrypt_workflow_channel_payload(row.payload_ciphertext)
                     provider_message_id, provider_status = _send(row, payload)
-                except Exception as exc:
-                    retryable = not isinstance(exc, ProviderDeliveryError) or exc.retryable
+                except ProviderDeliveryError as exc:
+                    retryable = exc.retryable
                     if not retryable or row.attempts >= MAX_ATTEMPTS:
                         row.status = "failed"
                     else:
@@ -225,11 +225,37 @@ def run_workflow_notification_delivery_worker(limit: int = BATCH_SIZE) -> int:
                         "Workflow %s delivery %s failed (%s)",
                         row.channel, delivery_id, type(exc).__name__,
                     )
+                except httpx.RequestError as exc:
+                    if row.attempts >= MAX_ATTEMPTS:
+                        row.status = "failed"
+                    else:
+                        row.status = "pending"
+                        row.next_attempt_at = now + _retry_delay(row.attempts)
+                    row.last_error = type(exc).__name__[:120]
+                    row.updated_at = datetime.now(timezone.utc)
+                    db.commit()
+                    logger.warning(
+                        "Workflow %s delivery %s had a transient transport error (%s)",
+                        row.channel, delivery_id, type(exc).__name__,
+                    )
+                except Exception as exc:
+                    row.status = "failed"
+                    row.last_error = type(exc).__name__[:120]
+                    row.updated_at = datetime.now(timezone.utc)
+                    db.commit()
+                    logger.exception(
+                        "Workflow %s delivery %s failed permanently",
+                        row.channel, delivery_id,
+                    )
                 else:
                     accepted_at = datetime.now(timezone.utc)
                     if provider_status in {"failed", "undelivered", "rejected"}:
                         row.status = "failed"
                         row.last_error = f"provider_{provider_status}"
+                    elif provider_status in {"delivered", "read"}:
+                        row.status = "delivered"
+                        row.delivered_at = accepted_at
+                        row.last_error = ""
                     else:
                         row.status = "accepted"
                         row.last_error = ""
