@@ -124,6 +124,23 @@ def test_advanced_school_schemas_validate_ranking_exam_and_bulk_promotion():
     assert str(payment.amount) == "1500.00"
 
 
+def test_school_fee_payment_idempotency_binds_all_receipt_fields():
+    from app.api.school_advanced import _fee_payment_fingerprint
+
+    base = {
+        "learner_id": 17, "amount": "1500.00", "payment_date": "2026-11-08",
+        "method": "mpesa", "reference": "QWERTY123",
+    }
+    assert _fee_payment_fingerprint(base) == _fee_payment_fingerprint(dict(base))
+    for field, value in (
+        ("learner_id", 18), ("amount", "1500.01"),
+        ("payment_date", "2026-11-09"), ("method", "cash"),
+        ("reference", "OTHER123"),
+    ):
+        changed = {**base, field: value}
+        assert _fee_payment_fingerprint(base) != _fee_payment_fingerprint(changed)
+
+
 def test_advanced_school_routes_are_registered():
     paths=app.openapi()["paths"]
     expected={
