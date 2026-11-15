@@ -840,9 +840,11 @@ def settle_claim(claim_id: int, payload: dict, m=Depends(active_membership), u: 
         "settled_at": NOW().isoformat(), "adjustment_reason": str(payload.get("adjustment_reason", ""))[:1000]})
     claim.encrypted_payload=encrypt(data); claim.status="settled" if already+amount==(claim.amount or Decimal("0")) else "partially_settled"
     claim.updated_by=u.id
-    _create(db,m,u,"settlement",{"claim_id":claim.id,"settlement_reference":data["settlement_reference"],
+    settlement = _create(db,m,u,"settlement",{"claim_id":claim.id,"settlement_reference":data["settlement_reference"],
         "amount":str(amount),"settled_at":data["settled_at"]},patient.branch_id,patient.id,
         status="posted",external_key=data["settlement_reference"],amount=amount,currency=claim.currency)
+    from app.services.healthcare_accounting import post_healthcare_general_ledger
+    post_healthcare_general_ledger(db, m, u, settlement, "payment", amount=amount)
     if invoice is not None:
         paid=Decimal(invoice_data.get("paid_amount","0.00"))+amount
         balance=Decimal(invoice_data.get("balance",str(invoice.amount or "0")))-amount
