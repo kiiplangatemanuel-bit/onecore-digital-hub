@@ -372,6 +372,30 @@ def test_hospital_invoice_rejects_unverified_mpesa_reference_without_posting(mon
             })
             assert response.status_code == 409, response.text
             assert "provider-confirmed" in response.json()["detail"]
+
+            # A legacy staff-entered M-Pesa payment may already exist with the
+            # same idempotency key. The method guard must still reject replay.
+            legacy = Session()
+            try:
+                legacy.add(HealthcareResource(
+                    organization_id=org_id, branch_id="mpesa-guard-branch",
+                    patient_id=patient_id, parent_id=invoice_id,
+                    resource_type="invoice_payment", external_key="LEGACY-MPESA-001",
+                    idempotency_key="legacy-manual-mpesa-001", status="posted",
+                    amount=Decimal("1250.00"), currency="KES",
+                    encrypted_payload=json.dumps({
+                        "invoice_id": invoice_id, "reference": "LEGACY-MPESA-001",
+                        "method": "mpesa", "recorded_by": user_id,
+                    }), created_by=user_id, updated_by=user_id,
+                ))
+                legacy.commit()
+            finally:
+                legacy.close()
+            replay = client.post(f"/api/v1/healthcare/invoices/{invoice_id}/payments", json={
+                "amount":"1250.00", "method":"mpesa", "reference":"LEGACY-MPESA-001",
+                "idempotency_key":"legacy-manual-mpesa-001",
+            })
+            assert replay.status_code == 409, replay.text
         check = Session()
         try:
             current_invoice = check.query(HealthcareResource).filter_by(id=invoice_id).one()
