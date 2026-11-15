@@ -311,3 +311,124 @@ def test_industry_api_branch_scope_excludes_org_wide_records_and_requires_branch
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hotel_housekeeping_and_maintenance_keep_room_state_consistent():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Operations", slug="hotel-operations", currency="KES")
+        user = User(email="hotel-operations@example.test", full_name="Hotel Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "dirty"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        housekeeping = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.housekeeping", data={"status": "assigned", "room_id": 0},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([room, housekeeping])
+        db.flush()
+        housekeeping.data = {"status": "assigned", "room_id": room.id}
+        _apply_linked_transition(db, membership, housekeeping, "hotel", "housekeeping", "in_progress")
+        assert room.data == {"status": "cleaning", "housekeeping_task_id": housekeeping.id}
+        _apply_linked_transition(db, membership, housekeeping, "hotel", "housekeeping", "completed")
+        assert room.data == {"status": "available", "last_housekeeping_task_id": housekeeping.id}
+
+        maintenance = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.maintenance", data={"status": "assigned", "room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(maintenance)
+        db.flush()
+        _apply_linked_transition(db, membership, maintenance, "hotel", "maintenance", "in_progress")
+        assert room.data["status"] == "out_of_service"
+        assert room.data["maintenance_work_order_id"] == maintenance.id
+        _apply_linked_transition(db, membership, maintenance, "hotel", "maintenance", "completed")
+        assert room.data == {
+            "status": "dirty",
+            "last_maintenance_work_order_id": maintenance.id,
+        }
+
+        second_task = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.housekeeping", data={"status": "assigned", "room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(second_task)
+        db.flush()
+        with pytest.raises(HTTPException) as invalid_start:
+            _apply_linked_transition(db, membership, second_task, "hotel", "housekeeping", "in_progress")
+        assert invalid_start.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_hotel_folios_and_operational_tasks_reject_dangling_or_cross_branch_links():
+    from app.api.industry_workflows import _validate_initial_linked_relationship
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Hotel Link Validation", slug="hotel-link-validation", currency="KES")
+        user = User(email="hotel-links@example.test", full_name="Hotel Operator", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        membership = SimpleNamespace(organization_id=org.id)
+        guest = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.guests", data={"status": "active"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        reservation = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.reservations", data={"guest_id": 0, "room_id": 0},
+            branch_id="branch-a", created_by=user.id,
+        )
+        room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add_all([guest, reservation, room])
+        db.flush()
+        reservation.data = {"guest_id": guest.id, "room_id": room.id}
+        _validate_initial_linked_relationship(db, membership, reservation, "hotel", "reservations")
+
+        folio = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.folios",
+            data={"reservation_id": reservation.id, "guest_id": guest.id, "room_id": room.id},
+            branch_id="branch-a", created_by=user.id,
+        )
+        db.add(folio)
+        db.flush()
+        _validate_initial_linked_relationship(db, membership, folio, "hotel", "folios")
+
+        foreign_room = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="hotel.rooms", data={"status": "available"},
+            branch_id="branch-b", created_by=user.id,
+        )
+        db.add(foreign_room)
+        db.flush()
+        folio.data = {"reservation_id": reservation.id, "guest_id": guest.id, "room_id": foreign_room.id}
+        with pytest.raises(HTTPException) as cross_branch:
+            _validate_initial_linked_relationship(db, membership, folio, "hotel", "folios")
+        assert cross_branch.value.status_code == 409
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
