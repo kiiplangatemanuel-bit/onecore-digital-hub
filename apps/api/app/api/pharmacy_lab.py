@@ -18,7 +18,8 @@ from app.core.database import get_db
 from app.core.models import (
     User, Membership, Branch, HealthcarePatient, HealthcareEncounter,
     HealthcareResource, HealthcareEvent, AuditEvent, InventoryProduct,
-    InventoryStockMovement, HealthcareAccountingPosting, ProcurementSupplier, ProcurementPurchaseOrder,
+    InventoryStockMovement, HealthcareAccountingPosting, AccountingJournal, AccountingJournalLine,
+    ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine,
 )
 from app.core.security import current_user
@@ -1654,8 +1655,20 @@ def pharmacy_stock_reconciliation(branch_id: str, m=Depends(active_membership),
             "stock_ledger_quantity": format(ledger_qty, ".3f"),
             "difference": format(batch_qty - ledger_qty, ".3f"),
             "matched": batch_qty == ledger_qty})
+    pharmacy_invoices = _resource_list(db, m, "pharmacy_invoice", branch_id=branch_id, limit=5000)
+    pharmacy_invoice_ids = [x.id for x in pharmacy_invoices]
+    posted_sources = db.query(HealthcareAccountingPosting).filter(
+        HealthcareAccountingPosting.organization_id == m.organization_id,
+        HealthcareAccountingPosting.source_resource_id.in_(pharmacy_invoice_ids or [-1]),
+    ).all()
+    posted_ids = {x.source_resource_id for x in posted_sources}
+    missing_gl = [x.id for x in pharmacy_invoices if x.id not in posted_ids]
     return {"branch_id": branch_id, "products": rows,
-        "matched": all(x["matched"] for x in rows), "discrepancy_count": sum(not x["matched"] for x in rows)}
+        "matched": all(x["matched"] for x in rows) and not missing_gl,
+        "discrepancy_count": sum(not x["matched"] for x in rows),
+        "pharmacy_invoice_count": len(pharmacy_invoices),
+        "missing_general_ledger_posting_count": len(missing_gl),
+        "missing_general_ledger_posting_ids": missing_gl}
 
 
 @router.get("/lab/reports/billing-reconciliation")
@@ -1670,18 +1683,34 @@ def laboratory_billing_reconciliation(branch_id: str, m=Depends(active_membershi
         expected = sum((Decimal(str(line["price"])) for line in data.get("lines", [])), Decimal("0.00"))
         linked = [invoice for invoice in invoices if invoice.parent_id == order.id]
         billed = sum((Decimal(invoice.amount or 0) for invoice in linked), Decimal("0.00"))
-        posting_count = db.query(HealthcareAccountingPosting.id).filter(
+        postings = db.query(HealthcareAccountingPosting).filter(
             HealthcareAccountingPosting.organization_id == m.organization_id,
             HealthcareAccountingPosting.source_resource_id.in_([x.id for x in linked] or [-1]),
-        ).count()
-        clinical_complete = order.status == "validated" and bool(data.get("lines")) and all(
+        ).all()
+        posting_count = len(postings)
+        ledger_matched = posting_count == 1
+        for posting in postings:
+            journal = db.query(AccountingJournal).filter_by(
+                id=posting.journal_id, organization_id=m.organization_id).first()
+            journal_lines = db.query(AccountingJournalLine).filter_by(
+                organization_id=m.organization_id, journal_id=posting.journal_id).all()
+            debit = sum((Decimal(x.debit) for x in journal_lines), Decimal("0.00"))
+            credit = sum((Decimal(x.credit) for x in journal_lines), Decimal("0.00"))
+            ledger_matched = ledger_matched and bool(journal) and journal.status == "posted"
+            ledger_matched = ledger_matched and bool(journal_lines) and debit == credit
+            ledger_matched = ledger_matched and journal.branch_id == order.branch_id
+        samples = _resource_list(db, m, "lab_sample", branch_id=branch_id,
+            patient_id=order.patient_id, limit=1000)
+        accepted_sample = any(x.parent_id == order.id and x.status == "accepted" for x in samples)
+        clinical_complete = order.status == "validated" and accepted_sample and bool(data.get("lines")) and all(
             line.get("status") == "validated" and line.get("validated_by") for line in data["lines"]
         )
         out.append({"order_id": order.id, "status": order.status,
             "expected_amount": format(expected, ".2f"), "billed_amount": format(billed, ".2f"),
             "invoice_count": len(linked), "ledger_posting_count": posting_count,
+            "ledger_matched": bool(ledger_matched), "accepted_sample": accepted_sample,
             "clinical_complete": clinical_complete,
-            "billing_matched": billed == expected and len(linked) == 1 and posting_count == 1})
+            "billing_matched": billed == expected and len(linked) == 1 and bool(ledger_matched)})
     return {"branch_id": branch_id, "orders": out,
         "clinical_incomplete_count": sum(not x["clinical_complete"] for x in out),
         "billing_discrepancy_count": sum(not x["billing_matched"] for x in out)}
