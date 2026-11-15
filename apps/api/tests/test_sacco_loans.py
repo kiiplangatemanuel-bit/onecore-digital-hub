@@ -1166,6 +1166,18 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     assert 'revision = "0082_sacco_mpesa_loan_intents"' in sacco_mpesa_migration
     assert 'down_revision = "0081_healthcare_mpesa_invoice_intents"' in sacco_mpesa_migration
     assert "uq_mpesa_sacco_active_intent" in sacco_mpesa_migration
+    workflow_migration = (root / "migrations" / "versions" / "0081_workflow_multichannel_delivery.py").read_text(encoding="utf-8")
+    assert 'revision = "0081_workflow_multichannel_delivery"' in workflow_migration
+    assert 'down_revision = "0080_sacco_disbursement_general_ledger_link"' in workflow_migration
+    merge_migration = (root / "migrations" / "versions" / "0083_merge_workflow_sacco.py").read_text(encoding="utf-8")
+    assert 'revision = "0083_merge_workflow_sacco"' in merge_migration
+    assert '"0081_workflow_multichannel_delivery"' in merge_migration
+    assert '"0082_sacco_mpesa_loan_intents"' in merge_migration
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    migration_config = Config(str(root / "alembic.ini"))
+    migration_config.set_main_option("script_location", str(root / "migrations"))
+    assert ScriptDirectory.from_config(migration_config).get_heads() == ["0083_merge_workflow_sacco"]
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
