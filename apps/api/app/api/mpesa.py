@@ -390,6 +390,8 @@ def initiate_sacco_loan_stk_push(
     application = _application_for_membership(db, membership, application_id, for_update=True)
     if application.status != "active":
         raise HTTPException(409, "Only active loans can receive repayments")
+    if not application.branch_id:
+        raise HTTPException(409, "Assign the SACCO loan to an active branch before initiating M-Pesa repayment")
     if user.id in {application.created_by, application.assessed_by, application.decided_by}:
         raise HTTPException(403, "The loan creator, assessor or credit approver cannot initiate repayment evidence")
     product = _product_for_application(db, membership, application)
