@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, BriefcaseBusiness, FileText, LogOut } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/careers/portal")({
 });
 
 type Vacancy = {id:number;payload:Record<string,unknown>};
-type Application = {id:number;payload:Record<string,unknown>;status:string};
+type Application = {id:number;payload:Record<string,unknown>;status:string;created_at:string};
 
 function ApplicantPortal() {
   const [tokenReady,setTokenReady] = useState(false);
@@ -32,7 +32,7 @@ function ApplicantPortal() {
   const vacancies = useQuery({queryKey:["careers-public-vacancies"],queryFn:api.listPublicVacancies,enabled:tokenReady && signedIn,retry:false});
   const applications = useQuery({queryKey:["my-career-applications"],queryFn:api.myCareerApplications,enabled:tokenReady && signedIn,retry:false});
   const apply = useMutation({mutationFn:api.applyForCareer,onSuccess:async()=>{setNotice("Your application has been submitted.");setCoverLetter("");await queryClient.invalidateQueries({queryKey:["my-career-applications"]});}});
-  const submit = (event:React.FormEvent<HTMLFormElement>) => {
+  const submit = (event:FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const vacancyId = Number(selected);
     if (!Number.isInteger(vacancyId) || vacancyId <= 0 || coverLetter.trim().length < 30) return;
