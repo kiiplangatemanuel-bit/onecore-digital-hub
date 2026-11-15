@@ -453,14 +453,16 @@ def _apply_linked_transition(db, membership, source, domain, kind, target):
                 branch_id=source.branch_id, status="posted",
             ).with_for_update().first()
             accounting_link = db.query(POSAccountingLink).filter_by(
-                organization_id=membership.organization_id, source_type="sale", source_id=sale_id,
-                status="posted",
+                organization_id=membership.organization_id, branch_id=source.branch_id,
+                source_type="sale", source_id=sale_id, status="posted",
             ).with_for_update().first()
             payments = db.query(POSPayment).filter_by(
                 organization_id=membership.organization_id, sale_id=sale_id,
             ).all()
             paid_total = sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0"))
-            if (not sale or not accounting_link or not accounting_link.journal_id or not payments
+            organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
+            if (not sale or not organization or sale.currency != organization.currency
+                    or not accounting_link or not accounting_link.journal_id or not payments
                     or any(payment.status == "unsettled" for payment in payments)
                     or paid_total != Decimal(str(sale.total_amount))
                     or Decimal(str(order_data.get("total_amount", "0"))) != Decimal(str(sale.total_amount))):
