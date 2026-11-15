@@ -18,10 +18,11 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.api.workflow_engine import _queue_notification
 
-router = APIRouter(prefix="/api/v1/hr", tags=["department operations"])
+router = APIRouter(prefix="/api/v1/workflows", tags=["department operations"])
 DEPARTMENT = "department"
 TASK = "department_task"
 ADMIN_ROLES = {"org_admin", "hr_admin"}
+OVERSIGHT_ROLES = ADMIN_ROLES | {"hr_manager"}
 MANAGER_ROLES = {"org_admin", "hr_admin", "hr_manager", "manager", "branch_admin"}
 
 
@@ -114,7 +115,7 @@ def _is_department_manager(department: Record, user: User) -> bool:
 
 def _require_department_manager(department: Record, membership, user: User):
     role = (membership.role or "").lower()
-    if role not in ADMIN_ROLES and not (role in MANAGER_ROLES and _is_department_manager(department, user)):
+    if role not in OVERSIGHT_ROLES and not (role in MANAGER_ROLES and _is_department_manager(department, user)):
         raise HTTPException(403, "Department manager or organization HR administrator access required")
 
 
@@ -211,7 +212,7 @@ def list_department_tasks(status: str | None = None, department_id: int | None =
         if assigned_to_me:
             if data.get("assignee_user_id") != user.id:
                 continue
-        elif role not in ADMIN_ROLES and not _is_department_manager(department, user) and data.get("assignee_user_id") != user.id and data.get("created_by_user_id") != user.id:
+        elif role not in OVERSIGHT_ROLES and not _is_department_manager(department, user) and data.get("assignee_user_id") != user.id and data.get("created_by_user_id") != user.id:
             continue
         result.append(_view(row))
     return result
@@ -257,7 +258,7 @@ def create_department_task(payload: TaskIn, membership=Depends(active_membership
     return _view(row)
 
 
-@router.post("/department-tasks/{task_id}/submit")
+@router.post("/department-tasks/{task_id}/submission")
 def submit_department_task(task_id: int, payload: TaskSubmitIn, membership=Depends(active_membership),
                            user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = _record_query(db, membership, TASK).filter_by(id=task_id).with_for_update().first()
@@ -324,7 +325,7 @@ def department_performance(department_id: int | None = None, membership=Depends(
                            user: User = Depends(current_user), db: Session = Depends(get_db)):
     departments = _record_query(db, membership, DEPARTMENT).all()
     role = (membership.role or "").lower()
-    if role not in ADMIN_ROLES:
+    if role not in OVERSIGHT_ROLES:
         departments = [d for d in departments if _is_department_manager(d, user)]
     if department_id is not None:
         departments = [d for d in departments if d.id == department_id]
