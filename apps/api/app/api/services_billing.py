@@ -83,8 +83,8 @@ def convert_service_quotation_to_contract(
     contact = db.query(CRMContact).filter_by(
         id=contact_id, organization_id=membership.organization_id,
     ).first()
-    if not contact:
-        raise HTTPException(404, "Service quotation customer contact not found")
+    if not contact or (contact.branch_id not in (None, quotation.branch_id)):
+        raise HTTPException(404, "Service quotation customer contact not found in this branch")
     amount = _quotation_total(data)
     if amount <= 0:
         raise HTTPException(422, "Service quotation must have a positive total")
@@ -150,8 +150,12 @@ def create_service_recurring_billing(
     if tax_rate > 0 and not tax_account_id:
         raise HTTPException(422, "A tax liability account is required when recurring billing is taxable")
     organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
-    if not organization or data.get("currency") != organization.currency:
-        raise HTTPException(422, "Contract currency must match organization accounting currency")
+    contact = db.query(CRMContact).filter_by(
+        id=contact_id, organization_id=membership.organization_id,
+    ).first()
+    if (not organization or data.get("currency") != organization.currency
+            or not contact or contact.branch_id not in (None, contract.branch_id)):
+        raise HTTPException(422, "Contract customer and currency must be valid for this branch")
     account_ids = {control_id, revenue_id}
     if tax_account_id:
         account_ids.add(tax_account_id)
@@ -231,7 +235,8 @@ def generate_service_recurring_invoice(
         return {"status": "not_due", "next_invoice_date": due_date.isoformat()}
     organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
     contact = db.query(CRMContact).filter_by(id=contact_id, organization_id=membership.organization_id).first()
-    if not organization or not contact or data.get("currency") != organization.currency:
+    if (not organization or not contact or contact.branch_id not in (None, billing.branch_id)
+            or data.get("currency") != organization.currency):
         raise HTTPException(409, "Recurring billing customer or currency is no longer valid")
     account_ids = {control_id, revenue_id}
     if tax_account_id:
