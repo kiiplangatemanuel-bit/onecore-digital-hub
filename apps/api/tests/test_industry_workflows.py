@@ -428,3 +428,164 @@ def test_services_relationships_reject_cross_branch_and_dangling_links():
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_gl():
+    from datetime import date
+    from decimal import Decimal
+    from app.api.services_billing import (
+        convert_service_quotation_to_contract, create_service_recurring_billing,
+        generate_service_recurring_invoice,
+    )
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AccountingInvoiceLine,
+        AccountingJournal, AccountingJournalLine, CRMContact,
+    )
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Billing", slug="service-billing", currency="KES")
+        user = User(email="service-billing@example.test", full_name="Service Manager", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        contact = CRMContact(
+            organization_id=org.id, full_name="Service Customer",
+            email="service-customer@example.test", created_by=user.id,
+        )
+        receivable = AccountingAccount(
+            organization_id=org.id, code="1100", name="Accounts receivable",
+            account_type="asset", created_by=user.id,
+        )
+        revenue = AccountingAccount(
+            organization_id=org.id, code="4100", name="Service revenue",
+            account_type="revenue", created_by=user.id,
+        )
+        tax = AccountingAccount(
+            organization_id=org.id, code="2200", name="Output tax",
+            account_type="liability", created_by=user.id,
+        )
+        db.add_all([contact, receivable, revenue, tax])
+        db.flush()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"create", "read", "update"},
+        )
+        quotation = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.quotations",
+            data={"status": "accepted", "contact_id": contact.id, "currency": "KES",
+                  "description": "Annual equipment maintenance", "total_amount": "12000.00"},
+            branch_id=None, created_by=user.id,
+        )
+        db.add(quotation)
+        db.flush()
+
+        converted = convert_service_quotation_to_contract(
+            quotation.id, {}, membership=membership, user=user, db=db,
+        )
+        contract = db.query(Record).filter_by(id=converted["contract_id"]).one()
+        assert contract.data["quotation_id"] == quotation.id
+        assert contract.data["amount"] == "12000.00"
+        contract.data["status"] = "active"
+        db.flush()
+
+        schedule = create_service_recurring_billing(
+            contract.id,
+            {
+                "frequency_months": 1, "due_days": 14,
+                "next_invoice_date": "2026-10-31", "amount": "1000.00",
+                "control_account_id": receivable.id, "revenue_account_id": revenue.id,
+                "tax_rate": "16", "tax_account_id": tax.id,
+            },
+            membership=membership, user=user, db=db,
+        )
+        billing = db.query(Record).filter_by(id=schedule["recurring_billing_id"]).one()
+        billing.data = {**billing.data, "status": "active"}
+        db.flush()
+
+        generated = generate_service_recurring_invoice(
+            billing.id, as_of=date(2026, 11, 15),
+            membership=membership, user=user, db=db,
+        )
+        assert generated["status"] == "generated"
+        assert generated["amount"] == "1160.00"
+        assert generated["next_invoice_date"] == "2026-11-30"
+
+        invoice = db.query(AccountingInvoice).filter_by(id=generated["invoice_id"]).one()
+        assert invoice.status == "posted"
+        assert invoice.total == Decimal("1160.00")
+        line = db.query(AccountingInvoiceLine).filter_by(invoice_id=invoice.id).one()
+        assert line.tax_amount == Decimal("160.00")
+        journal = db.query(AccountingJournal).filter_by(id=generated["journal_id"]).one()
+        journal_lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
+        assert sum((Decimal(str(row.debit)) for row in journal_lines), Decimal("0")) == Decimal("1160.00")
+        assert sum((Decimal(str(row.credit)) for row in journal_lines), Decimal("0")) == Decimal("1160.00")
+        assert billing.data["generated_invoices"][0]["invoice_id"] == invoice.id
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_service_recurring_invoice_waits_until_schedule_is_due():
+    from datetime import date
+    from app.api.services_billing import generate_service_recurring_invoice
+    from app.core.models import AccountingAccount, CRMContact
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Billing Not Due", slug="service-billing-not-due", currency="KES")
+        user = User(email="service-billing-not-due@example.test", full_name="Manager", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        contact = CRMContact(organization_id=org.id, full_name="Customer", created_by=user.id)
+        receivable = AccountingAccount(
+            organization_id=org.id, code="1100", name="Receivables",
+            account_type="asset", created_by=user.id,
+        )
+        revenue = AccountingAccount(
+            organization_id=org.id, code="4100", name="Revenue",
+            account_type="revenue", created_by=user.id,
+        )
+        db.add_all([contact, receivable, revenue])
+        db.flush()
+        contract = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.contracts",
+            data={"status": "active"}, branch_id=None, created_by=user.id,
+        )
+        billing = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.recurring_billing",
+            data={"status": "active", "contract_id": 0, "contact_id": contact.id,
+                  "amount": "1000.00", "currency": "KES", "frequency_months": 1,
+                  "due_days": 14, "next_invoice_date": "2026-12-01",
+                  "control_account_id": receivable.id, "revenue_account_id": revenue.id,
+                  "tax_rate": "0", "generated_invoices": []},
+            branch_id=None, created_by=user.id,
+        )
+        db.add_all([contract, billing])
+        db.flush()
+        billing.data = {**billing.data, "contract_id": contract.id}
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"create"},
+        )
+        result = generate_service_recurring_invoice(
+            billing.id, as_of=date(2026, 11, 30),
+            membership=membership, user=user, db=db,
+        )
+        assert result["status"] == "not_due"
+        assert db.query(Record).filter_by(
+            organization_id=org.id, record_type="services.recurring_billing",
+        ).one().data["generated_invoices"] == []
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
