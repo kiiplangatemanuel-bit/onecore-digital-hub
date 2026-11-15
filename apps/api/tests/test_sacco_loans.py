@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AccountingAccount, AuditEvent, Branch, Membership, Organization, User
+from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -780,6 +780,19 @@ def test_repayment_requires_independent_verification_and_posts_balanced_partial_
         assert {line.account_code for line in first_lines} == {
             "cash_clearing", "loan_interest_income"
         }
+        db.refresh(pending_row := db.query(SaccoLoanRepayment).filter_by(id=pending["id"]).one())
+        assert pending_row.general_ledger_journal_id is not None
+        gl_journal = db.query(AccountingJournal).filter_by(
+            id=pending_row.general_ledger_journal_id, organization_id=org.id
+        ).one()
+        gl_lines = db.query(AccountingJournalLine).filter_by(
+            journal_id=gl_journal.id, organization_id=org.id
+        ).all()
+        assert gl_journal.status == "posted"
+        assert gl_journal.branch_id == application.branch_id
+        assert sum((line.debit for line in gl_lines), Decimal("0.00")) == Decimal("500.00")
+        assert sum((line.credit for line in gl_lines), Decimal("0.00")) == Decimal("500.00")
+        assert len(gl_lines) == 2
 
         second = request_loan_repayment(
             application.id,
