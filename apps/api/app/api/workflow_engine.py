@@ -736,6 +736,8 @@ def list_workflow_notification_deliveries(
             "channel": row.channel,
             "status": row.status,
             "attempts": row.attempts,
+            "next_attempt_at": row.next_attempt_at,
+            "expires_at": row.expires_at,
             "provider_message_id": row.provider_message_id,
             "provider_status": row.provider_status,
             "provider_updated_at": row.provider_updated_at,
