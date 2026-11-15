@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.api.mpesa_settlements import SettlementEntry, _match_entry
+from app.api.mpesa_settlements import (SettlementEntry, _match_entry, _reconcile_unmatched_line, _recalculate_batch)
 
 
 class _Query:
@@ -85,3 +85,62 @@ def test_confirmed_supplier_b2c_payout_is_included_in_settlement_matching():
     assert expected == Decimal("125.00")
     assert status == "matched"
     assert detail == ""
+
+
+
+def test_unmatched_statement_line_can_match_after_late_provider_callback():
+    confirmed = SimpleNamespace(id=41, amount=Decimal("250.00"))
+    line = SimpleNamespace(
+        receipt_number="QAB1234567", transaction_type="collection",
+        transaction_at=datetime(2026, 11, 9, tzinfo=timezone.utc),
+        amount=Decimal("250.00"), account_reference="",
+        status="unmatched", matched_type="", matched_id=None,
+        expected_amount=None, exception_detail="No successful receipt yet",
+    )
+    changed = _reconcile_unmatched_line(_DB(payment=confirmed), 7, line)
+    assert changed is True
+    assert line.status == "matched"
+    assert line.matched_type == "collection"
+    assert line.matched_id == 41
+    assert line.expected_amount == Decimal("250.00")
+    assert line.exception_detail == ""
+
+
+def test_late_reconciliation_does_not_overwrite_non_unmatched_exceptions():
+    line = SimpleNamespace(
+        receipt_number="QAB1234567", transaction_type="collection",
+        transaction_at=datetime(2026, 11, 9, tzinfo=timezone.utc),
+        amount=Decimal("250.00"), account_reference="",
+        status="already_imported", matched_type="", matched_id=None,
+        expected_amount=None, exception_detail="Already imported",
+    )
+    assert _reconcile_unmatched_line(
+        _DB(payment=SimpleNamespace(id=42, amount=Decimal("250.00"))), 7, line
+    ) is False
+    assert line.status == "already_imported"
+    assert line.exception_detail == "Already imported"
+
+
+def test_recalculated_batch_totals_include_late_matches_and_preserve_exceptions():
+    batch = SimpleNamespace()
+    lines = [
+        SimpleNamespace(status="matched", amount=Decimal("250.00")),
+        SimpleNamespace(status="unmatched", amount=Decimal("75.00")),
+        SimpleNamespace(status="amount_mismatch", amount=Decimal("20.00")),
+    ]
+    _recalculate_batch(batch, lines)
+    assert batch.total_lines == 3
+    assert batch.matched_lines == 1
+    assert batch.exception_lines == 2
+    assert batch.total_amount == Decimal("345.00")
+    assert batch.matched_amount == Decimal("250.00")
+    assert batch.status == "review_required"
+
+
+def test_recalculated_batch_is_reconciled_only_when_every_line_matches():
+    batch = SimpleNamespace()
+    lines = [SimpleNamespace(status="matched", amount=Decimal("10.00"))]
+    _recalculate_batch(batch, lines)
+    assert batch.status == "reconciled"
+    assert batch.exception_lines == 0
+    assert batch.matched_amount == Decimal("10.00")
