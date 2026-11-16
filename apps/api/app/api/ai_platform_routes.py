@@ -382,6 +382,8 @@ def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active
     data = row.data or {}
     if data.get("status") != "pending_approval":
         raise HTTPException(409, "This agent run is no longer awaiting approval")
+    if int(data.get("created_by") or 0) == user.id:
+        raise HTTPException(403, "A different organisation administrator must review this agent proposal")
     data.update({"status": "approved" if payload.decision == "approve" else "rejected",
                  "approval_comment": payload.comment, "approved_by": user.id,
                  "approved_at": _now(), "execution_status": "awaiting_executor"
