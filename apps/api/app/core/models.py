@@ -31,6 +31,7 @@ class Organization(Base):
     currency: Mapped[str] = mapped_column(String(3), default="KES")
     timezone: Mapped[str] = mapped_column(String(80), default="Africa/Nairobi")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_test_tenant: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 class Membership(Base):
