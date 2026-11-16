@@ -548,3 +548,45 @@ def test_redis_login_limiter_requires_store_configuration():
 
     with pytest.raises(ValueError, match="REDIS_URL"):
         RedisLoginRateLimiter("")
+
+def test_configured_bootstrap_repairs_existing_root_account_and_invalidates_sessions(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.models import Base, User, AuditEvent
+    from app.core.config import settings
+    from app.main import _bootstrap_root_superadmin
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    original_password_hash = "existing-password-hash"
+    user = User(
+        email="emanuelkirui1@gmail.com",
+        full_name="Existing administrator",
+        password_hash=original_password_hash,
+        platform_role="customer",
+        auth_version=7,
+    )
+    db.add(user)
+    db.commit()
+
+    monkeypatch.setattr(settings, "bootstrap_admin_email", " EmanuelKirui1@gmail.com ")
+    monkeypatch.setattr(settings, "bootstrap_admin_password", "temporary-bootstrap-secret")
+
+    try:
+        _bootstrap_root_superadmin(db)
+        db.refresh(user)
+        assert user.platform_role == "root_superadmin"
+        assert user.auth_version == 8
+        assert user.password_hash == original_password_hash
+        event = db.query(AuditEvent).filter_by(
+            action="platform.root_superadmin.role_repaired",
+            resource_id=str(user.id),
+        ).one()
+        assert "sessions invalidated" in event.detail
+    finally:
+        db.close()
+        engine.dispose()
+

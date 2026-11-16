@@ -15,17 +15,17 @@ class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
-from sqlalchemy import text
+from sqlalchemy import text, func
 from app.core.platform_security import LoginRateLimiter, RedisLoginRateLimiter
 from fastapi.responses import HTMLResponse
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.core.models import User
+from app.core.models import User, AuditEvent
 from app.core import identity_models  # noqa: F401 - register account-owned identity tables
 from app.core import platform_control_models  # noqa: F401 - register platform feature flags
 from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
 from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
-from app.core.security import hash_password
+from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
 from app.api.pos_completion import router as pos_completion_router
@@ -101,17 +101,63 @@ async def _workflow_escalation_loop():
         await asyncio.sleep(300)
 
 
+def _bootstrap_root_superadmin(db):
+    """Provision the explicitly configured Root account and safely repair its role.
+
+    The bootstrap email/password pair is an operator-controlled, temporary
+    deployment credential. Existing account passwords are never overwritten.
+    Promoting an existing account invalidates all previously issued sessions;
+    the normal privileged-login flow then requires MFA enrollment/verification.
+    """
+    email = settings.bootstrap_admin_email.strip().lower()
+    if not email or not settings.bootstrap_admin_password:
+        return
+
+    user = db.query(User).filter(func.lower(User.email) == email).first()
+    if user is None:
+        user = User(
+            email=email,
+            full_name="OneCore Bootstrap Administrator",
+            password_hash=hash_password(settings.bootstrap_admin_password),
+            platform_role="root_superadmin",
+        )
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            organization_id=None,
+            action="platform.root_superadmin.bootstrapped",
+            resource_type="user",
+            resource_id=str(user.id),
+            detail="Root Superadmin provisioned through controlled deployment bootstrap.",
+        ))
+        db.commit()
+        logger.warning("Provisioned configured Root Superadmin account")
+        return
+
+    if user.platform_role != "root_superadmin":
+        previous_role = user.platform_role
+        user.platform_role = "root_superadmin"
+        user.auth_version = int(user.auth_version or 0) + 1
+        set_verified_user_context(db, user.id)
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            organization_id=None,
+            action="platform.root_superadmin.role_repaired",
+            resource_type="user",
+            resource_id=str(user.id),
+            detail=f"Configured bootstrap account role changed from {previous_role!r} to 'root_superadmin'; prior sessions invalidated.",
+        ))
+        db.commit()
+        logger.warning("Repaired configured Root Superadmin role; prior sessions invalidated")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
-        if settings.bootstrap_admin_email and settings.bootstrap_admin_password:
-            email = settings.bootstrap_admin_email.lower()
-            if not db.query(User).filter_by(email=email).first():
-                db.add(User(email=email, full_name="OneCore Bootstrap Administrator",
-                            password_hash=hash_password(settings.bootstrap_admin_password),
-                            platform_role="root_superadmin"))
-                db.commit()
+        _bootstrap_root_superadmin(db)
     finally:
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
