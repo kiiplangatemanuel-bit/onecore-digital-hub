@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CheckCircle2, LifeBuoy, ShieldAlert, Receipt, Activity } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { ApiPendingNotice, PageHero, Section } from "@/components/site/blocks";
 import { Field, TextareaField, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { api, describeApiError, isApiConfigured } from "@/lib/api";
+import { api, describeApiError, getAccessToken, isApiConfigured } from "@/lib/api";
 import { supportSchema } from "@/lib/validation";
 import { pageHead, type StaticPath } from "@/lib/site";
 
