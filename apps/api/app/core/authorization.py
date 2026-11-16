@@ -98,6 +98,7 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/accounting/invoices", "billing"),
     ("/api/v1/accounting/aging", "billing"),
     ("/api/v1/subscriptions", "billing"),
+    ("/api/v1/services", "billing"),
     ("/api/v1/accounting", "finance"),
     ("/api/v1/billing", "billing"),
     ("/api/v1/inventory", "inventory"),

@@ -22,6 +22,9 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.models import User
 from app.core import identity_models  # noqa: F401 - register account-owned identity tables
+from app.core import platform_control_models  # noqa: F401 - register platform feature flags
+from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
+from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
 from app.core.security import hash_password
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -369,6 +372,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
         "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.
         "users", "organizations", "notice_dismissals", "email_verifications",

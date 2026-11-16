@@ -104,3 +104,27 @@ class IdentityEmailDelivery(Base):
     last_error: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
+
+
+
+class PlatformPermissionOverride(Base):
+    """Audited per-user grant/revoke layered over the user's platform role."""
+    __tablename__ = "platform_permission_overrides"
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission", name="uq_platform_permission_override_user_permission"),
+        CheckConstraint("effect IN ('grant', 'revoke')", name="ck_platform_permission_override_effect"),
+        Index("ix_platform_permission_override_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    permission: Mapped[str] = mapped_column(String(120), nullable=False)
+    effect: Mapped[str] = mapped_column(String(12), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    granted_by_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)

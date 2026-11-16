@@ -13,6 +13,8 @@ from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, TenantEntitlement
+from app.core.tenancy import _has_active_module_entitlement
 
 
 def _db():
@@ -56,9 +58,12 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         db.add_all([admin, platform_admin, org]); db.flush()
         membership = Membership(user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True)
         db.add(membership)
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School Management", status="active")
         plan = SubscriptionPlan(code="starter", name="Starter", amount=Decimal("2500.00"),
-                                currency="KES", interval="monthly", entitlements={"seats": 5}, is_active=True)
-        db.add(plan); db.commit()
+                                currency="KES", interval="monthly", entitlements={"seats": 5, "modules": ["school"]}, is_active=True)
+        db.add_all([module, plan]); db.commit()
         subscription = start_subscription(SubscriptionStartIn(plan_id=plan.id), membership, admin, db)
         assert subscription["status"] == "pending_payment"
         payload = SubscriptionPaymentIn(method="mpesa", external_reference="QAB123XYZ",
@@ -69,6 +74,7 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert replay["idempotent_replay"] is True
         row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
         assert row.status == "pending_payment"
+        assert _has_active_module_entitlement(db, org.id, "school") is False
         assert row.amount == Decimal("2500.00")
         assert row.currency == "KES"
         reviewed = review_subscription_payment(created["id"], PaymentReviewIn(decision="verified", note="Matched"),
@@ -76,6 +82,7 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert reviewed["payment_status"] == "verified"
         assert reviewed["subscription_status"] == "active"
         assert row.starts_at is not None and row.ends_at is not None
+        assert _has_active_module_entitlement(db, org.id, "school") is True
         first_end = row.ends_at
         renewal_payload = SubscriptionPaymentIn(method="mpesa", external_reference="QAB123XYZ2",
                                                 idempotency_key="subscription-pay-0002")
@@ -84,6 +91,10 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
                                               platform_admin, db)
         assert renewed["subscription_status"] == "active"
         assert row.ends_at > first_end
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+        row.ends_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        db.commit()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
         assert db.query(AuditEvent).filter(AuditEvent.action.like("subscription.%")).count() >= 2
     engine.dispose()
 
@@ -248,3 +259,110 @@ def test_document_upload_scans_hashes_versions_and_writes_private_object(monkeyp
         ).count() == 1
 
     engine.dispose()
+
+
+
+def test_product_catalogue_migration_seeds_runtime_rows_and_select_rls():
+    from pathlib import Path
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0088_seed_product_module_entitlements.py"
+    source = migration.read_text()
+    assert 'revision = "0088_seed_product_module_entitlements"' in source
+    assert 'down_revision = "0087_platform_catalog_entitlements"' in source
+    assert '("school", "School Management", "onecore-school")' in source
+    assert "platform_products_tenant_catalog_read" in source
+    assert "platform_modules_tenant_catalog_read" in source
+    assert "tenant_entitlements_own_tenant_read" in source
+    assert "USING (true)" in source
+
+
+
+def test_runtime_entitlement_precedence_product_grant_module_deny_and_lifecycle_kill_switch():
+    engine = _db()
+    with Session(engine) as db:
+        actor = User(email="licensing-admin@example.test", password_hash="unused")
+        org = Organization(name="Licensed Tenant", slug="licensed-tenant")
+        db.add_all([actor, org]); db.flush()
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School", status="active")
+        db.add(module); db.flush()
+        product_grant = TenantEntitlement(
+            organization_id=org.id, entitlement_key="onecore-school", enabled=True,
+            source="contract", reason="Contract grant", created_by_user_id=actor.id,
+        )
+        db.add(product_grant); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+
+        module_deny = TenantEntitlement(
+            organization_id=org.id, entitlement_key="school", enabled=False,
+            source="manual", reason="Module suspended", created_by_user_id=actor.id,
+        )
+        db.add(module_deny); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+
+        db.delete(module_deny); db.flush()
+        product.status = "disabled"
+        db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+    engine.dispose()
+
+
+def test_runtime_entitlement_does_not_grant_pending_or_expired_subscription():
+    from datetime import timedelta
+    from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
+    engine = _db()
+    with Session(engine) as db:
+        actor = User(email="subscription-admin@example.test", password_hash="unused")
+        org = Organization(name="Pending Tenant", slug="pending-tenant")
+        db.add_all([actor, org]); db.flush()
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School", status="active")
+        plan = SubscriptionPlan(code="school-plan", name="School Plan", amount=Decimal("10"),
+                                currency="KES", interval="monthly", entitlements={"modules": ["school"]},
+                                is_active=True)
+        db.add_all([module, plan]); db.flush()
+        pending = OrganizationSubscription(
+            organization_id=org.id, plan_id=plan.id, status="pending_payment",
+            amount=Decimal("10"), currency="KES", billing_interval="monthly", created_by=actor.id,
+        )
+        db.add(pending); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+        pending.status = "active"
+        pending.starts_at = datetime.now(timezone.utc) - timedelta(days=60)
+        pending.ends_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+    engine.dispose()
+
+
+
+def test_all_registered_product_api_families_resolve_to_entitlement_modules():
+    from app.core.authorization import module_for_request_path
+    expected = {
+        "/api/v1/crm/campaigns": "crm",
+        "/api/v1/accounting/journals": "finance",
+        "/api/v1/inventory/items": "inventory",
+        "/api/v1/procurement/suppliers": "procurement",
+        "/api/v1/pos/sales": "pos",
+        "/api/v1/school/exam-timetables": "school",
+        "/api/v1/healthcare/admissions": "hospital",
+        "/api/v1/pharmacy/medicines": "pharmacy",
+        "/api/v1/lab/orders": "laboratory",
+        "/api/v1/sacco/loan-applications": "sacco",
+        "/api/v1/property/leases": "property",
+        "/api/v1/hotel/folios/1": "hotel",
+        "/api/v1/restaurant/orders/1": "restaurant",
+        "/api/v1/industry/manufacturing/work-orders": "industry",
+        "/api/v1/hr/employees": "hr",
+        "/api/v1/payroll/runs": "hr",
+        "/api/v1/workflows/instances": "workflows",
+        "/api/v1/ai/assist": "ai",
+        "/api/v1/developer/api-keys": "developer",
+        "/api/v1/documents": "documents",
+        "/api/v1/reports": "reports",
+        "/api/v1/services/quotations": "billing",
+        "/api/v1/integrations/mpesa/callback": "billing",
+    }
+    for path, module in expected.items():
+        assert module_for_request_path(path) == module, path

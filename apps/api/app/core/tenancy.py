@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import User, Membership, Organization, Branch, Record
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct, TenantEntitlement
 from app.core.security import current_user, set_verified_organization_context, set_verified_branch_scope
 from app.core.host_routing import organization_for_host
 from app.core.authorization import (
@@ -27,34 +28,116 @@ def _subscription_modules(entitlements: dict | None) -> set[str]:
     return set()
 
 
+def _within_entitlement_window(starts_at, expires_at, now):
+    """Normalize database timestamps and enforce inclusive start/exclusive expiry."""
+    starts = starts_at
+    expires = expires_at
+    if starts is not None and starts.tzinfo is None:
+        starts = starts.replace(tzinfo=timezone.utc)
+    if expires is not None and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return (starts is None or starts <= now) and (expires is None or expires > now)
+
+
+def _catalog_module(db: Session, module: str):
+    """Return the module and parent product records for lifecycle enforcement."""
+    return db.query(PlatformModule).filter_by(module_key=module).first()
+
+
+def _catalog_module_available(db: Session, module: str):
+    """Return (available, product_key); missing legacy entries use plan-only licensing."""
+    catalog_module = _catalog_module(db, module)
+    if catalog_module is None:
+        return True, None
+    if catalog_module.status not in {"active", "beta", "deprecated"}:
+        return False, None
+    product = db.get(PlatformProduct, catalog_module.product_id)
+    if not product or product.status not in {"active", "beta", "deprecated"}:
+        return False, None
+    return True, product.product_key
+
+
+def _active_override(db: Session, organization_id: int, key: str, now):
+    override = db.query(TenantEntitlement).filter_by(
+        organization_id=organization_id, entitlement_key=key
+    ).first()
+    if override is None:
+        return None
+    if not _within_entitlement_window(override.starts_at, override.expires_at, now):
+        return False
+    return bool(override.enabled)
+
+
+def _plan_includes_module(entitlements: dict | None, module: str, product_key: str | None) -> bool:
+    values = entitlements or {}
+    modules = values.get("modules", values.get("module_keys", []))
+    if modules == "*" or (isinstance(modules, list) and module in modules):
+        return True
+    if isinstance(modules, dict):
+        module_value = modules.get(module, False)
+        if module_value is True or (isinstance(module_value, dict) and bool(module_value.get("enabled", True))):
+            return True
+    products = values.get("products", values.get("product_keys", []))
+    if product_key and (products == "*" or (isinstance(products, list) and product_key in products)):
+        return True
+    if product_key and isinstance(products, dict):
+        product_value = products.get(product_key, False)
+        if product_value is True or (isinstance(product_value, dict) and bool(product_value.get("enabled", True))):
+            return True
+    # Backwards-compatible plans may name an individual product or module key.
+    direct = values.get(module, values.get(product_key, False) if product_key else False)
+    if direct is True:
+        return True
+    if isinstance(direct, dict):
+        return bool(direct.get("enabled", True))
+    return False
+
+
 def _has_active_module_entitlement(db: Session, organization_id: int, module: str) -> bool:
+    """Enforce product lifecycle, module/product overrides and subscription at the API boundary.
+
+    A module-specific override takes precedence over its parent-product override;
+    either explicit override takes precedence over plan licensing. A disabled
+    product/module is a hard platform kill switch and cannot be overridden by a
+    tenant contract grant.
+    """
     if module == "customer-admin":
         return True  # tenant administration is always available to authorized admins
+    available, product_key = _catalog_module_available(db, module)
+    if not available:
+        return False
+
     now = datetime.now(timezone.utc)
+    module_override = _active_override(db, organization_id, module, now)
+    if module_override is not None:
+        return module_override
+    if product_key:
+        product_override = _active_override(db, organization_id, product_key, now)
+        if product_override is not None:
+            return product_override
+
     rows = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
         OrganizationSubscription.status.in_(("active", "trialing")),
     ).order_by(OrganizationSubscription.created_at.desc()).all()
     for row in rows:
-        end = row.ends_at
-        if end is not None:
-            if end.tzinfo is None:
-                end = end.replace(tzinfo=timezone.utc)
-            if end <= now:
-                continue
+        if not _within_entitlement_window(row.starts_at, row.ends_at, now):
+            continue
         plan = db.get(SubscriptionPlan, row.plan_id)
-        if plan and plan.is_active and module in _subscription_modules(plan.entitlements):
-            activation = db.query(Record).filter_by(
-                organization_id=organization_id, module_key="customer-admin",
-                record_type="module_activation", branch_id=None,
-            ).first()
-            if activation is not None:
-                enabled = (activation.data or {}).get("enabled_modules", [])
-                if not isinstance(enabled, list) or module not in enabled:
-                    continue
-            return True
+        if not plan or not plan.is_active:
+            continue
+        if not _plan_includes_module(plan.entitlements, module, product_key):
+            continue
+        activation = db.query(Record).filter_by(
+            organization_id=organization_id, module_key="customer-admin",
+            record_type="module_activation", branch_id=None,
+        ).first()
+        if activation is not None:
+            enabled = (activation.data or {}).get("enabled_modules", [])
+            if not isinstance(enabled, list) or module not in enabled:
+                continue
+        return True
     return False
-
 
 def active_membership(
     request: Request,

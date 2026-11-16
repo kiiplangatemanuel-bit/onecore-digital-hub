@@ -608,17 +608,26 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
     payment.review_note = payload.note.strip()
     if payload.decision == "verified":
         plan = db.get(SubscriptionPlan, subscription.plan_id)
+        if not plan or not plan.is_active:
+            raise HTTPException(409, "The subscription plan is inactive; payment cannot activate or renew it")
+        if payment.amount != subscription.amount or payment.currency != subscription.currency:
+            raise HTTPException(409, "Verified payment does not match the subscription amount and currency")
         now = _utc()
+        months = 12 if subscription.billing_interval == "yearly" else 1
         if subscription.status == "pending_payment":
             subscription.starts_at = now
-            subscription.ends_at = _add_months(now, 12 if subscription.billing_interval == "yearly" else 1)
-        elif subscription.status == "active":
+            subscription.ends_at = _add_months(now, months)
+        elif subscription.status in {"active", "past_due"}:
             base = subscription.ends_at or now
             if base.tzinfo is None:
                 base = base.replace(tzinfo=timezone.utc)
+            # Renewal never shortens an unexpired term; overdue subscriptions
+            # resume from the verification time rather than extending an expired term.
             if base <= now:
                 base = now
-            subscription.ends_at = _add_months(base, 12 if subscription.billing_interval == "yearly" else 1)
+            subscription.ends_at = _add_months(base, months)
+            if subscription.starts_at is None:
+                subscription.starts_at = now
         else:
             raise HTTPException(409, "Subscription cannot be activated or renewed in its current state")
         subscription.status = "active"

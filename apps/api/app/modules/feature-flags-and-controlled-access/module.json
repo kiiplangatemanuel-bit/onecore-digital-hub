@@ -2,7 +2,7 @@
   "category_number": 66,
   "name": "Feature Flags and Controlled Access",
   "scope_from_master_specification": "Global/product/module/tenant/user/developer flags; beta/experimental/internal; staged and percentage/country/plan rollouts; temporary expiry; rollback/emergency disable; usage analytics and audit.",
-  "status": "scaffold",
+  "status": "partial",
   "required_before_production": [
     "domain schema and migrations",
     "service layer and API contracts",
@@ -13,5 +13,19 @@
     "automated tests and UAT",
     "monitoring, backup and recovery",
     "operator and user documentation"
+  ],
+  "implemented": [
+    "scoped flag schema and migration",
+    "permission-protected administration APIs",
+    "deterministic rollout evaluator",
+    "audit events and PostgreSQL row-level security",
+    "Superadmin create/list/enable/disable interface"
+  ],
+  "remaining": [
+    "integrate evaluator at every product/module enforcement point",
+    "developer beta workflows",
+    "rollout analytics",
+    "high-risk flag approval workflows",
+    "production PostgreSQL and end-to-end UAT"
   ]
 }
