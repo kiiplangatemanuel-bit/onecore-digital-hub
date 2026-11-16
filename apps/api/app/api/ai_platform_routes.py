@@ -4,7 +4,7 @@ All AI provider credentials remain server-side environment secrets. Agent runs
 produce proposals and require a human approval record; this API never executes
 financial, clinical, payroll or other write actions directly.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 import logging
 import json
@@ -1025,7 +1025,7 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
         entry["requests"] += 1
         entry["tokens"] += int(data.get("total_tokens") or 0)
     now = datetime.now(timezone.utc)
-    since = now - __import__("datetime").timedelta(days=7)
+    since = now - timedelta(days=7)
     recent_by_org_day = {}
     for row in rows:
         data = row.data or {}
@@ -1041,7 +1041,7 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
             recent_by_org_day[key] = recent_by_org_day.get(key, 0) + int(data.get("total_tokens") or 0)
     anomalies = []
     for org_id in by_org:
-        daily = [value for (tenant, _day), value in recent_by_org_day.items() if tenant == org_id]
+        daily = [value for (tenant, _day), value in sorted(recent_by_org_day.items(), key=lambda item: item[0][1]) if tenant == org_id]
         if len(daily) >= 2:
             average = sum(daily[:-1]) / max(1, len(daily) - 1)
             if daily[-1] > max(10000, average * 3):
@@ -1049,11 +1049,15 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
                     "organization_id": int(org_id), "observed_tokens": daily[-1],
                     "baseline_daily_tokens": int(average),
                     "recommendation": "Review recent AI activity, feature budgets and agent run approvals"})
+    provider_failures_24h = db.query(Record).filter(Record.module_key == "onecore_ai", Record.record_type == "ai_provider_failure", Record.created_at >= now - timedelta(hours=24)).count()
+    if provider_failures_24h >= 5:
+        anomalies.append({"type": "provider_failures", "severity": "warning", "count": provider_failures_24h,
+            "recommendation": "Check provider availability, model names, quotas and fallback configuration"})
     failed_jobs = db.query(OneCoreAIAgentJob).filter_by(status="failed").count()
     queued_jobs = db.query(OneCoreAIAgentJob).filter_by(status="queued").count()
     stale_jobs = db.query(OneCoreAIAgentJob).filter(
         OneCoreAIAgentJob.status == "running",
-        OneCoreAIAgentJob.locked_at < now - __import__("datetime").timedelta(minutes=10),
+        OneCoreAIAgentJob.locked_at < now - timedelta(minutes=10),
     ).count()
     if failed_jobs:
         anomalies.append({"type": "agent_execution_failures", "severity": "warning",
@@ -1070,6 +1074,7 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
         "organizations": sorted(by_org.values(), key=lambda x: x["tokens"], reverse=True)[:100],
         "anomalies": anomalies,
         "agent_jobs": {"queued": queued_jobs, "failed": failed_jobs, "stale": stale_jobs},
+        "provider_failures_24h": provider_failures_24h,
         "generated_at": _now(),
     }
 
