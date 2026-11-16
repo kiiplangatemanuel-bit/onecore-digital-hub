@@ -46,12 +46,12 @@ function Support() {
     onError: (e) => toast.error(describeApiError(e)),
   });
   const lookupMutation = useMutation({
-    mutationFn: ({ number, token }: { number: string; token: string }) => api.lookupGuestSupportTicket(number, token),
+    mutationFn: ({ number, token }: { number: string; token: string }) => api.getPublicSupportTicket(number, token),
     onError: (e) => toast.error(describeApiError(e)),
   });
   const replyMutation = useMutation({
     mutationFn: ({ number, token, message }: { number: string; token: string; message: string }) =>
-      api.replyGuestSupportTicket(number, token, message),
+      api.replyPublicSupportTicket(number, token, message),
     onSuccess: () => { setReply(""); toast.success("Your reply was added to the ticket."); },
     onError: (e) => toast.error(describeApiError(e)),
   });
