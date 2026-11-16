@@ -129,7 +129,7 @@ export function Superadmin() {
     }catch(error){toast.error(describeApiError(error));}
   }
   async function approveMaintenanceWindow(id:number){
-    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/approve`,{method:"POST"});toast.success("Maintenance window approved and scheduled");await refresh();}
+    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/approve?reason=${encodeURIComponent(reason.trim()||"Independent maintenance approval")}`,{method:"POST"});toast.success("Maintenance window approved and scheduled");await refresh();}
     catch(error){toast.error(describeApiError(error));}
   }
   async function cancelMaintenanceWindow(id:number){
