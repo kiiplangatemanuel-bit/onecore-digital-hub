@@ -310,11 +310,12 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     validated_scope=_validated_branch_scope(db,row.organization_id,row.branch_scope,status_code=409)
     existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id).first()
     if existing and existing.is_active:
-        raise HTTPException(409,"You already have active access to this organization")
-    if existing:
+        if existing.role != row.role or existing.branch_scope != validated_scope:
+            raise HTTPException(409,"You already have organization access with a different role. Ask an administrator to update your membership.")
+    elif existing:
         existing.role=row.role;existing.branch_scope=validated_scope;existing.is_active=True
     else:
-        db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope))
+        db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope,is_active=True))
     row.accepted_at=datetime.now(timezone.utc)
     db.flush()
     set_verified_user_context(db,user.id)
