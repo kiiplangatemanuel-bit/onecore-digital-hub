@@ -78,6 +78,12 @@ def _plan_includes_module(entitlements: dict | None, module: str, product_key: s
         if module_value is True or (isinstance(module_value, dict) and bool(module_value.get("enabled", True))):
             return True
     products = values.get("products", values.get("product_keys", []))
+    if module == "ai" and (
+        products == "*" or
+        (isinstance(products, list) and "onecore-business-suite" in products) or
+        (isinstance(products, dict) and products.get("onecore-business-suite") is True)
+    ):
+        return True
     if product_key and (products == "*" or (isinstance(products, list) and product_key in products)):
         return True
     if product_key and isinstance(products, dict):
