@@ -52,6 +52,9 @@ def test_superadmin_read_only_organization_profile_is_scoped_to_requested_tenant
             assert "tenant.b.secret" not in {item["action"] for item in profile["activity"]}
             assert "member-b@example.test" not in {item["email"] for item in profile["members"]}
             assert not hasattr(profile, "update")
+            from app.main import app
+            profile_path = app.openapi()["paths"]["/api/v1/admin/platform/organizations/{organization_id}"]
+            assert set(profile_path) == {"get"}  # Viewing a profile does not expose profile mutation.
     finally:
         engine.dispose()
 
