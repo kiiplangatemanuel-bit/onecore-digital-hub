@@ -244,13 +244,30 @@ def create_invitation(payload:InvitationIn,membership=Depends(active_membership)
     if pending:
         raise HTTPException(409,"An active invitation already exists for this email")
     token=secrets.token_urlsafe(32)
+    token_hash=hashlib.sha256(token.encode()).hexdigest()
+    expires_at=datetime.now(timezone.utc)+timedelta(days=7)
+    organization=db.get(Organization,membership.organization_id)
     row=OrganizationInvitation(organization_id=membership.organization_id,email=email,role=payload.role,
-        branch_scope=scope,token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        expires_at=datetime.now(timezone.utc)+timedelta(days=7),created_by=user.id)
-    db.add(row);db.commit();db.refresh(row)
+        branch_scope=scope,token_hash=token_hash,expires_at=expires_at,created_by=user.id)
+    try:
+        db.add(row)
+        db.flush()
+        from app.services.identity_email import queue_organization_invitation_email
+        queue_organization_invitation_email(
+            db,user_id=user.id,email=email,full_name="",organization_name=organization.name if organization else "your organization",
+            token=token,token_hash=token_hash,expires_at=expires_at,
+        )
+        db.commit()
+        db.refresh(row)
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503,"Invitation email delivery is not configured. Configure Resend and retry.") from exc
+    except Exception:
+        db.rollback()
+        raise
     _audit(db,user.id,membership.organization_id,"invitation.created","organization_invitation",row.id,email)
     return {"id":row.id,"email":email,"role":row.role,"expires_at":row.expires_at.isoformat(),
-            "invitation_token":token,"delivery":"Token returned once; deliver it using the configured secure email service."}
+            "delivery":"queued"}
 
 @router.get("/invitations")
 def list_invitations(membership=Depends(active_membership),db:Session=Depends(get_db)):
