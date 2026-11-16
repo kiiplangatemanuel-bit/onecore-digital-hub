@@ -41,7 +41,7 @@ function Partners() {
             </div>
           ))}
         </div>
-        <Button className="mt-10" asChild><Link to="/support">Start a partnership conversation</Link></Button>
+        <div className="mt-10 flex flex-wrap gap-3"><Button asChild><Link to="/partners/register">Apply to become a partner</Link></Button><Button variant="outline" asChild><Link to="/partners/login">Partner sign in</Link></Button><Button variant="ghost" asChild><Link to="/support">Contact partnerships</Link></Button></div>
       </Section>
     </SiteLayout>
   );
