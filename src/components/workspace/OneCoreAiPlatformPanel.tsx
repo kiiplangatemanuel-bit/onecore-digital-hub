@@ -20,7 +20,7 @@ export function OneCoreAiPlatformPanel() {
   const [agentInstructions, setAgentInstructions] = useState("");
   const [agentTask, setAgentTask] = useState("");
   const [agentId, setAgentId] = useState("");
-  const [agentModules, setAgentModules] = useState<string[]>(["crm","support"]);
+  const [agentModules, setAgentModules] = useState<string[]>(["crm","support","workflows"]);
   const [agentContext, setAgentContext] = useState("{}");
   const [biModules, setBiModules] = useState<string[]>([]);
   const [biQuestion, setBiQuestion] = useState("");
@@ -163,11 +163,11 @@ export function OneCoreAiPlatformPanel() {
     </section>
 
     {feature("ai_agents") && <section className="rounded-xl border bg-card p-5">
-      <h3 className="font-semibold">AI Agents</h3><p className="text-sm text-muted-foreground">Create scoped agents and generate auditable task proposals for human review.</p>
+      <h3 className="font-semibold">AI Agents</h3><p className="text-sm text-muted-foreground">Create scoped agents for OneCore modules. Agents can create CRM activities, support tickets and start existing module approval workflows; execution is limited to approved actions.</p>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <input value={agentName} onChange={(e)=>setAgentName(e.target.value)} placeholder="Agent name" className="h-10 rounded-md border bg-background px-3" />
         <input value={agentInstructions} onChange={(e)=>setAgentInstructions(e.target.value)} placeholder="Agent instructions (at least 10 characters)" className="h-10 rounded-md border bg-background px-3" />
-        <div className="flex flex-wrap gap-3 text-sm md:col-span-2">{[["crm","CRM"],["support","Support tickets"]].map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={agentModules.includes(key)} onChange={(e)=>setAgentModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
+        <div className="flex flex-wrap gap-3 text-sm md:col-span-2">{[["crm","CRM"],["support","Support tickets"],["workflows","Approval workflows"],["inventory","Inventory"],["procurement","Procurement"],["pos","POS"],["billing","Billing"],["finance","Finance"],["hr","HR"],["documents","Documents"],["school","School"],["hospital","Hospital"],["pharmacy","Pharmacy"],["laboratory","Laboratory"],["sacco","SACCO"],["property","Property"],["hotel","Hotel"],["restaurant","Restaurant"],["industry","Industry"],["reports","Reports"]].map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={agentModules.includes(key)} onChange={(e)=>setAgentModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
       </div>
       <Button className="mt-3" disabled={busy || agentName.length<2 || agentInstructions.length<10 || agentModules.length===0} onClick={()=>createAgent.mutate()}>Create agent</Button>
       <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
