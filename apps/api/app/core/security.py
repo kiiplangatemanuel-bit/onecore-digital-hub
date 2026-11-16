@@ -316,7 +316,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
         "notices.read", "notices.create", "notices.publish", "audit.read",
-        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage",
+        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage",
     },
     "security_admin": {
         "dashboard.read", "identity.users.read", "identity.roles.read",
