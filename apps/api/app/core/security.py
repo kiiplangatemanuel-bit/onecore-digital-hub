@@ -331,7 +331,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "integrations.read", "integrations.manage",
     },
     "maintenance_admin": {
-        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read", "feature_flags.read",
+        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read",
     },
     "incident_commander": {
         "dashboard.read", "incidents.read", "incidents.manage", "status.read",
