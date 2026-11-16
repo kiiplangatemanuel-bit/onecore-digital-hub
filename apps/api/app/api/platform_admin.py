@@ -133,6 +133,8 @@ def set_user_platform_permission_override(
         raise HTTPException(409, "You cannot override your own Root Superadmin permissions")
     if target.platform_role == "root_superadmin":
         raise HTTPException(409, "Root Superadmin permissions are immutable")
+    if target.platform_role not in PLATFORM_ROLE_CODES:
+        raise HTTPException(409, "Assign an approved platform administrator role before setting individual overrides")
     override = db.query(PlatformPermissionOverride).filter_by(
         user_id=target.id, permission=permission
     ).with_for_update().first()
