@@ -16,6 +16,7 @@ from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan table
 from app.core import platform_commerce_models  # noqa: F401 - register subscription and document tables
 from app.core import platform_control_models  # noqa: F401 - register platform feature flags
 from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
+from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
 
 config = context.config
 logger = logging.getLogger("alembic.env")
