@@ -280,9 +280,11 @@ def get_platform_organization(
     entitlements = db.query(TenantEntitlement).filter_by(
         organization_id=org.id
     ).order_by(TenantEntitlement.entitlement_key.asc()).all()
+    audit_events = db.query(AuditEvent).filter(
+        AuditEvent.organization_id == org.id
+    ).order_by(AuditEvent.created_at.desc()).limit(100).all()
     products = db.query(PlatformProduct).order_by(PlatformProduct.name.asc()).all()
     modules = db.query(PlatformModule).order_by(PlatformModule.name.asc()).all()
-    module_catalog = {item.module_key: item for item in modules}
     product_catalog = {item.id: item for item in products}
     latest_subscription = subscriptions[0] if subscriptions else None
     plan = plans.get(latest_subscription.plan_id) if latest_subscription else None
