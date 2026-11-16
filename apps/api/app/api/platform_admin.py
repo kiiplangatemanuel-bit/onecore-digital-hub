@@ -186,7 +186,7 @@ class UserStatusIn(BaseModel):
 
 @router.patch("/users/{user_id}/status")
 def set_user_status(user_id: int, payload: UserStatusIn,
-                    user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                    user: User = Depends(require_platform_permission("identity.users.manage")), db: Session = Depends(get_db)):
     row = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "User not found")
@@ -208,7 +208,7 @@ def set_user_status(user_id: int, payload: UserStatusIn,
 @router.get("/audit")
 def platform_audit(q: str = Query(default="", max_length=120),
                    limit: int = Query(default=200, ge=1, le=500),
-                   user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                   user: User = Depends(require_platform_permission("audit.read")), db: Session = Depends(get_db)):
     query = db.query(AuditEvent)
     if q.strip():
         term = f"%{q.strip()}%"
