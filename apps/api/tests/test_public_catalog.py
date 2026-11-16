@@ -45,3 +45,20 @@ def test_public_catalog_only_returns_explicitly_published_active_products():
 def test_public_catalog_route_is_registered():
     from app.main import app
     assert "/api/v1/catalog/products" in app.openapi()["paths"]
+
+
+
+def test_public_catalog_limit_applies_after_publication_filter():
+    engine = create_engine("sqlite://")
+    PlatformProduct.__table__.create(engine)
+    with Session(engine) as db:
+        db.add_all([
+            PlatformProduct(product_key="hidden-first", name="A Hidden", status="active",
+                            metadata_json={"public_listing": False}),
+            PlatformProduct(product_key="public-second", name="B Public", status="active",
+                            metadata_json={"public_listing": True, "public_description": "Visible"}),
+        ])
+        db.commit()
+        result = list_public_products(db, limit=1)
+        assert [item["slug"] for item in result] == ["public-second"]
+    engine.dispose()
