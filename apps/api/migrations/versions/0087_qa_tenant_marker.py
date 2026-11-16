@@ -6,8 +6,8 @@ Revises: 0086_platform_operations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0087_qa_tenant_marker"
-down_revision = "0086_platform_operations"
+revision = "0089_qa_tenant_marker"
+down_revision = "0088_seed_product_module_entitlements"
 branch_labels = None
 depends_on = None
 
