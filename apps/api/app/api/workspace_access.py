@@ -15,6 +15,7 @@ from app.core.platform_commerce_models import OrganizationSubscription, Subscrip
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import ALL_TENANT_MODULES, ROLE_PERMISSIONS, branch_scope_ids, has_effective_permission
+from app.core.tenancy import _has_active_module_entitlement
 
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace access"])
 
@@ -81,7 +82,10 @@ def _require_org_admin(membership):
 def list_organization_modules(membership=Depends(active_membership), db: Session = Depends(get_db)):
     _require_org_admin(membership)
     subscription, plan = _active_subscription(db, membership.organization_id)
-    entitled = _entitled_modules(plan.entitlements if plan else None)
+    entitled = {
+        module for module in ALL_TENANT_MODULES
+        if _has_active_module_entitlement(db, membership.organization_id, module)
+    }
     enabled = _organization_module_activation(db, membership.organization_id, entitled)
     return {
         "subscription_status": subscription.status if subscription else "no_active_subscription",
@@ -101,13 +105,14 @@ def replace_organization_modules(payload: ModuleActivationIn, membership=Depends
     if any(not value for value in normalized) or len(normalized) != len(set(normalized)):
         raise HTTPException(422, "Module keys must be non-empty and unique")
     subscription, plan = _active_subscription(db, membership.organization_id)
-    entitled = _entitled_modules(plan.entitlements if plan else None)
+    entitled = {
+        module for module in ALL_TENANT_MODULES
+        if _has_active_module_entitlement(db, membership.organization_id, module)
+    }
     requested = set(normalized)
     unsupported = requested - entitled
     if unsupported:
         raise HTTPException(403, f"Modules are not included in the active subscription: {', '.join(sorted(unsupported))}")
-    if not subscription or not plan:
-        raise HTTPException(403, "An active subscription is required before activating organization modules")
     # Serialize first-write and update operations per organization.
     db.query(Organization).filter_by(id=membership.organization_id).with_for_update().first()
     row = db.query(Record).filter_by(
@@ -139,7 +144,10 @@ def workspace_access(
 ):
     role = (membership.role or "").lower()
     subscription, plan = _active_subscription(db, membership.organization_id)
-    entitlements = _entitled_modules(plan.entitlements if plan else None)
+    entitlements = {
+        module for module in ALL_TENANT_MODULES
+        if _has_active_module_entitlement(db, membership.organization_id, module)
+    }
     enabled_modules = _organization_module_activation(db, membership.organization_id, entitlements)
     allowed_modules = {
         module for module in ALL_TENANT_MODULES
