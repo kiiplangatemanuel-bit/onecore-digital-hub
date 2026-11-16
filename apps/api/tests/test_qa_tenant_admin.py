@@ -43,3 +43,98 @@ def test_qa_provisioning_is_fixed_slug_and_never_changes_credentials():
     assert "auth_version" not in source
     assert "is_test_tenant = true" in source
     assert "platform.qa_tenant_created" in source
+
+
+def test_qa_tenant_model_has_explicit_test_marker():
+    from app.core.models import Organization
+
+    assert "is_test_tenant" in Organization.__table__.c
+    assert Organization.__table__.c.is_test_tenant.nullable is False
+
+
+def test_qa_cleanup_orders_tenant_children_before_parents_and_tracks_external_dependents():
+    from sqlalchemy import Column, ForeignKey, Integer, MetaData, String, create_engine
+    from sqlalchemy.orm import Session
+    from app.api.qa_tenants import _tenant_delete_order
+
+    engine = create_engine("sqlite://")
+    metadata = MetaData()
+    organizations = __import__("sqlalchemy").Table(
+        "organizations", metadata, Column("id", Integer, primary_key=True)
+    )
+    parent = __import__("sqlalchemy").Table(
+        "qa_parent", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("organization_id", Integer, ForeignKey("organizations.id")),
+    )
+    __import__("sqlalchemy").Table(
+        "qa_child", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("organization_id", Integer, ForeignKey("organizations.id")),
+        Column("parent_id", Integer, ForeignKey("qa_parent.id")),
+    )
+    tickets = __import__("sqlalchemy").Table(
+        "support_tickets", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("organization_id", Integer, ForeignKey("organizations.id")),
+    )
+    __import__("sqlalchemy").Table(
+        "support_attachments", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("ticket_id", Integer, ForeignKey("support_tickets.id")),
+        Column("object_key", String(100)),
+    )
+    metadata.create_all(engine)
+
+    with Session(engine) as db:
+        schema, ordered, dependents = _tenant_delete_order(db)
+        assert schema is None
+        assert ordered.index("qa_child") < ordered.index("qa_parent")
+        assert dependents["support_attachments"] == ("ticket_id", "support_tickets", "id")
+    engine.dispose()
+
+
+def test_qa_cleanup_fails_closed_on_unreviewed_unscoped_child_table():
+    from fastapi import HTTPException
+    from sqlalchemy import Column, ForeignKey, Integer, MetaData, create_engine
+    from sqlalchemy.orm import Session
+    from app.api.qa_tenants import _tenant_delete_order
+
+    engine = create_engine("sqlite://")
+    metadata = MetaData()
+    __import__("sqlalchemy").Table(
+        "organizations", metadata, Column("id", Integer, primary_key=True)
+    )
+    __import__("sqlalchemy").Table(
+        "tenant_parent", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("organization_id", Integer, ForeignKey("organizations.id")),
+    )
+    __import__("sqlalchemy").Table(
+        "unreviewed_child", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("parent_id", Integer, ForeignKey("tenant_parent.id")),
+    )
+    metadata.create_all(engine)
+
+    with Session(engine) as db:
+        try:
+            _tenant_delete_order(db)
+            assert False, "Unreviewed dependent table must block deletion"
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            assert "unreviewed dependent table" in exc.detail
+    engine.dispose()
+
+
+def test_qa_tenant_delete_route_is_authenticated_not_root_only():
+    from app.main import app
+    from app.core.security import current_user
+
+    route = next(
+        route for route in app.routes
+        if getattr(route, "path", None) == "/api/v1/admin/platform/qa-tenants/{organization_id}"
+    )
+    assert "DELETE" in route.methods
+    dependencies = {dependency.call for dependency in route.dependant.dependencies}
+    assert current_user in dependencies
