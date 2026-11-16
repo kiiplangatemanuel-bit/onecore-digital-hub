@@ -1061,7 +1061,7 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
         return {"enabled": bool(override.enabled), "limit": override.limit_value, "source": override.source}
     subscription = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status == "active",
+        OrganizationSubscription.status.in_(("active", "trialing")),
     ).order_by(OrganizationSubscription.created_at.desc()).first()
     if not subscription:
         return {"enabled": False, "limit": None, "source": "no_active_subscription"}
@@ -1086,6 +1086,14 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
     if module_values == "*":
         from app.core.authorization import ALL_TENANT_MODULES
         raw = entitlement_key in ALL_TENANT_MODULES
+    product_values = entitlements.get("products", entitlements.get("product_keys", []))
+    catalog_module = db.query(PlatformModule).filter_by(module_key=entitlement_key).first()
+    parent_product = db.get(PlatformProduct, catalog_module.product_id) if catalog_module else None
+    if parent_product:
+        if product_values == "*" or (isinstance(product_values, list) and parent_product.product_key in product_values):
+            raw = True
+        elif isinstance(product_values, dict) and product_values.get(parent_product.product_key) is True:
+            raw = True
     if isinstance(raw, bool):
         return {"enabled": raw, "limit": None, "source": "plan"}
     if isinstance(raw, dict):
