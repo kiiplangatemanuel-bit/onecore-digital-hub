@@ -94,7 +94,7 @@ export function describeApiError(err: unknown): string {
   return "Something went wrong. Please try again.";
 }
 export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
-export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
+export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };\nexport type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
 const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
@@ -129,7 +129,7 @@ export const api = {
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
-  listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),
+  listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),\n  listPublicProducts: (signal?: AbortSignal) => rootRequest<PublicProduct[]>("/api/v1/catalog/products", signal),
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
