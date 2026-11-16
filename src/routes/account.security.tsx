@@ -98,7 +98,7 @@ function AccountSecurity() {
               <div className="flex items-center gap-3"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">Multi-factor authentication</h2></div>
               {mfa.isPending ? <p className="mt-3 text-sm text-muted-foreground">Checking MFA status…</p> : mfa.isError ? <p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(mfa.error)}</p> : <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <div><p className="text-sm">{mfa.data.enabled ? "MFA is enabled" : "MFA is not enabled"}</p><p className="mt-1 text-xs text-muted-foreground">{mfa.data.recovery_codes_remaining} unused recovery codes remain.</p></div>
-                <Button variant="outline" asChild><Link to="/mfa-setup">{mfa.data.enabled ? "MFA settings" : "Set up MFA"}</Link></Button>
+                {!mfa.data.enabled && <Button variant="outline" asChild><Link to="/mfa-setup">Set up MFA</Link></Button>}
               </div>}
             </section>
             <section className="mt-6 rounded-xl border bg-card p-5">
@@ -126,7 +126,7 @@ function AccountSecurity() {
                       </article>;
                     })}
                   </div>
-                  {sessions.data.sessions.some(session => !session.current && !session.revoked_at && !session.invalidated_by_auth_version && new Date(session.expires_at).getTime() > Date.now()) && <Button className="mt-4" variant="outline" onClick={() => void revokeOthers()} disabled={busySession==="others"}><LogOut className="mr-2 size-4"/>{busySession==="others" ? "Revoking…" : "Sign out all other devices"}</Button>}
+                  {!sessions.data.legacy_session && sessions.data.sessions.some(session => !session.current && !session.revoked_at && !session.invalidated_by_auth_version && new Date(session.expires_at).getTime() > Date.now()) && <Button className="mt-4" variant="outline" onClick={() => void revokeOthers()} disabled={busySession==="others"}><LogOut className="mr-2 size-4"/>{busySession==="others" ? "Revoking…" : "Sign out all other devices"}</Button>}
                 </>}
             </section>
           </>}
