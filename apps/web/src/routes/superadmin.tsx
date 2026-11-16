@@ -255,7 +255,7 @@ function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:st
   </div>;
 }
 function UserPermissionManager({users,roles,onSave}:{users:Row[];roles:Row[];onSave:(id:number,permission:string,effect:"grant"|"revoke"|"inherit",reason:string)=>void}){
-  const eligibleUsers=users.filter(user=>String(user.platform_role??"")!=="root_superadmin");
+  const eligibleUsers=users.filter(user=>String(user.platform_role??"")!=="root_superadmin"&&roles.some(role=>String(role.code)===String(user.platform_role??"")));
   const [selectedUserId,setSelectedUserId]=useState("");
   const [permission,setPermission]=useState("");
   const [effect,setEffect]=useState<"grant"|"revoke"|"inherit">("grant");
