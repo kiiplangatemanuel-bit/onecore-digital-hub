@@ -46,6 +46,8 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "category": ticket.category, "status": ticket.status, "priority": ticket.priority,
         "contact_name": ticket.contact_name, "contact_email": ticket.contact_email,
         "organization_id": ticket.organization_id,
+        "created_by_user_id": ticket.created_by_user_id,
+        "source": "public" if ticket.created_by_user_id is None else ("organization" if ticket.organization_id is not None else "authenticated"),
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
     }
     attachments = db.query(SupportAttachment).filter_by(ticket_id=ticket.id).order_by(
@@ -541,9 +543,16 @@ def download_support_attachment_admin(
 def list_support_queue(
     status: str | None = Query(default=None, pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$"),
     limit: int = Query(default=100, ge=1, le=250),
+    source: str | None = Query(default=None, pattern=r"^(organization|authenticated|public)$"),
     user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
 ):
     query = db.query(SupportTicket)
+    if source == "organization":
+        query = query.filter(SupportTicket.organization_id.is_not(None))
+    elif source == "authenticated":
+        query = query.filter(SupportTicket.created_by_user_id.is_not(None), SupportTicket.organization_id.is_(None))
+    elif source == "public":
+        query = query.filter(SupportTicket.created_by_user_id.is_(None))
     if status:
         query = query.filter_by(status=status)
     rows = query.order_by(SupportTicket.updated_at.asc()).limit(limit).all()
