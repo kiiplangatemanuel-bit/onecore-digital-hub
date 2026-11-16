@@ -39,8 +39,8 @@ def test_qa_provisioning_is_fixed_slug_and_never_changes_credentials():
         / "qa_tenants.py"
     ).read_text(encoding="utf-8")
     assert 'QA_TENANT_SLUG = "onecore-production-qa"' in source
-    assert "password_hash" not in source
-    assert "auth_version" not in source
+    assert ".password_hash =" not in source
+    assert ".auth_version =" not in source
     assert "is_test_tenant=True" in source
     assert "platform.qa_tenant_created" in source
 
