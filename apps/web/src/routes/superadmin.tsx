@@ -123,7 +123,7 @@ export function Superadmin() {
   async function createMaintenanceWindow(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
     try{
-      await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:maintenance.timezone,starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
+      await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
       toast.success(maintenance.mode==="announcement_only"?"Maintenance notice scheduled":"Maintenance window submitted for independent approval");
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
@@ -217,7 +217,7 @@ export function Superadmin() {
             <Field label="Title" value={maintenance.title} onChange={v=>setMaintenance({...maintenance,title:v})}/>
             <label className="block text-sm">Description<textarea value={maintenance.description} onChange={e=>setMaintenance({...maintenance,description:e.target.value})} rows={3} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
             <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Mode<select value={maintenance.mode} onChange={e=>setMaintenance({...maintenance,mode:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["announcement_only","partial_restriction","read_only","api_maintenance","worker_maintenance","database_maintenance","full_restriction"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select></label><Field label="Affected service IDs (comma separated)" value={maintenance.services} onChange={v=>setMaintenance({...maintenance,services:v})}/><Field label="Starts at (local time)" type="datetime-local" value={maintenance.starts_at} onChange={v=>setMaintenance({...maintenance,starts_at:v})}/><Field label="Ends at (local time)" type="datetime-local" value={maintenance.ends_at} onChange={v=>setMaintenance({...maintenance,ends_at:v})}/></div>
-            <Field label="Timezone" value={maintenance.timezone} onChange={v=>setMaintenance({...maintenance,timezone:v})}/>
+            <p className="text-xs text-muted-foreground">Start and end times are interpreted in this device timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC"}.</p>
             <Field label="Reason" value={maintenance.reason} onChange={v=>setMaintenance({...maintenance,reason:v})}/>
             <Button type="submit" disabled={!maintenance.title||!maintenance.starts_at||!maintenance.ends_at}>Save maintenance window</Button>
           </form>}
