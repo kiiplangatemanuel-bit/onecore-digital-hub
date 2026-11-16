@@ -294,9 +294,9 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     org=db.get(Organization,row.organization_id)
     if not org or not org.is_active:
         raise HTTPException(404,"Organization not found")
-    # Invited self-registration creates the membership before email verification
-    # and consumes the token. After verification/sign-in, confirm that exact
-    # membership instead of rejecting the legitimate invite as already used.
+    # Invited self-registration provisions the tenant membership before email
+    # verification but leaves the invitation pending. The verified user confirms
+    # the matching membership here, which atomically consumes the invitation.
     if row.accepted_at:
         existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id,is_active=True).first()
         if not existing:
