@@ -18,6 +18,8 @@ import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PartnersRouteImport } from './routes/partners'
+import { Route as PartnersLoginRouteImport } from './routes/partners.login'
+import { Route as PartnersRegisterRouteImport } from './routes/partners.register'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
 import { Route as RegisterRouteImport } from './routes/register'
@@ -78,6 +80,8 @@ const PartnersRoute = PartnersRouteImport.update({
   path: '/partners',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PartnersLoginRoute = PartnersLoginRouteImport.update({ id: '/partners/login', path: '/partners/login', getParentRoute: () => rootRouteImport } as any)
+const PartnersRegisterRoute = PartnersRegisterRouteImport.update({ id: '/partners/register', path: '/partners/register', getParentRoute: () => rootRouteImport } as any)
 const PricingRoute = PricingRouteImport.update({
   id: '/pricing',
   path: '/pricing',
@@ -134,6 +138,8 @@ const DevelopersLoginRoute = DevelopersLoginRouteImport.update({ id: '/developer
 const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({ id: '/developers/register', path: '/developers/register', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
+  '/partners/login': typeof PartnersLoginRoute
+  '/partners/register': typeof PartnersRegisterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -159,6 +165,8 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/partners/login': typeof PartnersLoginRoute
+  '/partners/register': typeof PartnersRegisterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -183,6 +191,8 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/partners/login': typeof PartnersLoginRoute
+  '/partners/register': typeof PartnersRegisterRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -211,6 +221,8 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/partners/login'
+    | '/partners/register'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -236,6 +248,8 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/partners/login'
+    | '/partners/register'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -259,6 +273,8 @@ export interface FileRouteTypes {
     | '/products/$slug'
     | '/products'
   id:
+    | '/partners/login'
+    | '/partners/register'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -286,6 +302,8 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  PartnersLoginRoute: typeof PartnersLoginRoute
+  PartnersRegisterRoute: typeof PartnersRegisterRoute
   CareersLoginRoute: typeof CareersLoginRoute
   CareersRegisterRoute: typeof CareersRegisterRoute
   DevelopersLoginRoute: typeof DevelopersLoginRoute
@@ -311,6 +329,8 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/partners/login': { id: '/partners/login'; path: '/partners/login'; fullPath: '/partners/login'; preLoaderRoute: typeof PartnersLoginRouteImport; parentRoute: typeof rootRouteImport }
+    '/partners/register': { id: '/partners/register'; path: '/partners/register'; fullPath: '/partners/register'; preLoaderRoute: typeof PartnersRegisterRouteImport; parentRoute: typeof rootRouteImport }
     '/careers/login': { id: '/careers/login'; path: '/careers/login'; fullPath: '/careers/login'; preLoaderRoute: typeof CareersLoginRouteImport; parentRoute: typeof rootRouteImport }
     '/careers/register': { id: '/careers/register'; path: '/careers/register'; fullPath: '/careers/register'; preLoaderRoute: typeof CareersRegisterRouteImport; parentRoute: typeof rootRouteImport }
     '/developers/login': { id: '/developers/login'; path: '/developers/login'; fullPath: '/developers/login'; preLoaderRoute: typeof DevelopersLoginRouteImport; parentRoute: typeof rootRouteImport }
@@ -466,6 +486,8 @@ const ProductsRouteWithChildren = ProductsRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
+  PartnersLoginRoute: PartnersLoginRoute,
+  PartnersRegisterRoute: PartnersRegisterRoute,
   CareersLoginRoute: CareersLoginRoute,
   CareersRegisterRoute: CareersRegisterRoute,
   DevelopersLoginRoute: DevelopersLoginRoute,
