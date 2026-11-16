@@ -47,6 +47,8 @@ def upgrade():
         """)
         op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.onecore_ai_agent_jobs TO {role_list}")
         op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.onecore_ai_agent_jobs_id_seq TO {role_list}")
+        op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.support_tickets, public.support_messages TO {role_list}")
+        op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.support_tickets_id_seq, public.support_messages_id_seq TO {role_list}")
         op.execute(f"""
             CREATE POLICY support_org_staff_reply ON public.support_messages
             FOR INSERT TO {role_list}
