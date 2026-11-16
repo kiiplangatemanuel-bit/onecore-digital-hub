@@ -25,6 +25,7 @@ import { Route as SearchRouteImport } from './routes/search'
 import { Route as SolutionsRouteImport } from './routes/solutions'
 import { Route as StatusRouteImport } from './routes/status'
 import { Route as SupportRouteImport } from './routes/support'
+import { Route as AppSupportRouteImport } from './routes/app.support'
 import { Route as TrustRouteImport } from './routes/trust'
 import { Route as ProductsIndexRouteImport } from './routes/products.index'
 import { Route as ProductsSlugRouteImport } from './routes/products.$slug'
@@ -108,6 +109,7 @@ const StatusRoute = StatusRouteImport.update({
   path: '/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppSupportRoute = AppSupportRouteImport.update({ id: '/app/support', path: '/app/support', getParentRoute: () => rootRouteImport } as any)
 const SupportRoute = SupportRouteImport.update({
   id: '/support',
   path: '/support',
@@ -154,6 +156,8 @@ export interface FileRoutesByFullPath {
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
   '/support': typeof SupportRoute
+  '/app/support': typeof AppSupportRoute
+  '/app/support': typeof AppSupportRoute
   '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
   '/products/': typeof ProductsIndexRoute
@@ -486,6 +490,7 @@ const rootRouteChildren: RootRouteChildren = {
   SolutionsRoute: SolutionsRoute,
   StatusRoute: StatusRoute,
   SupportRoute: SupportRoute,
+  AppSupportRoute: AppSupportRoute,
   TrustRoute: TrustRoute,
 }
 export const routeTree = rootRouteImport
