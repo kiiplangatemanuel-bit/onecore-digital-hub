@@ -302,7 +302,35 @@ def _normalise_agent_proposal(raw: str, module_scope: list[str]) -> tuple[str, l
         payload = item.get("payload")
         if not module or module not in module_scope or not isinstance(payload, dict):
             continue
-        normalized.append({"operation": operation, "payload": _safe_ai_data(payload)})
+        clean = _safe_ai_data(payload)
+        if operation == "crm.create_activity":
+            if not (str(clean.get("contact_id") or "").isdigit() or str(clean.get("lead_id") or "").isdigit()):
+                continue
+            if not 2 <= len(str(clean.get("subject") or "").strip()) <= 180:
+                continue
+            if clean.get("activity_type", "task") not in {"call", "email", "meeting", "task"}:
+                continue
+        elif operation == "support.create_ticket":
+            if not 4 <= len(str(clean.get("subject") or "").strip()) <= 180:
+                continue
+            if not 10 <= len(str(clean.get("message") or "").strip()) <= 10000:
+                continue
+        elif operation == "support.add_reply":
+            if not str(clean.get("ticket_number") or "").strip() or not 2 <= len(str(clean.get("body") or "").strip()) <= 10000:
+                continue
+        elif operation == "support.update_ticket":
+            if not str(clean.get("ticket_number") or "").strip():
+                continue
+            if clean.get("status") not in {"open", "in_progress", "waiting_on_customer", "resolved", "closed"}:
+                continue
+            if clean.get("priority") is not None and clean.get("priority") not in {"low", "normal", "high", "urgent"}:
+                continue
+        elif operation == "workflow.start":
+            if not isinstance(clean.get("definition_id"), int) or clean.get("definition_id") <= 0:
+                continue
+            if not str(clean.get("module_key") or "").strip() or not 1 <= len(str(clean.get("title") or "").strip()) <= 180:
+                continue
+        normalized.append({"operation": operation, "payload": clean})
     return summary, normalized
 
 
