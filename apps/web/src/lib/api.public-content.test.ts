@@ -81,4 +81,23 @@ describe("public API content client", () => {
     await api.listPublicPortalContent("docs", "guide", controller.signal);
     expect((vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit).signal).toBe(controller.signal);
   });
+  it("creates a guest support request without leaking signed-in tenant headers", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      ticket_number: "OCS-123456789ABC", status: "open", access_token: "z".repeat(48),
+    }), { status: 201 }));
+    await expect(api.createSupportRequest({
+      name: "Visitor", email: "visitor@example.test", topic: "Technical issue", message: "The public portal is not loading.",
+    })).resolves.toMatchObject({ ticket_number: "OCS-123456789ABC", status: "open" });
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.onecore.test/api/v1/support/public/tickets");
+    expect(init.method).toBe("POST");
+    const headers = new Headers(init.headers);
+    expect(headers.has("Authorization")).toBe(false);
+    expect(headers.has("X-Organization-ID")).toBe(false);
+    expect(headers.has("X-Branch-ID")).toBe(false);
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      subject: "Technical issue", category: "technical", contact_email: "visitor@example.test",
+    });
+  });
+
 });
