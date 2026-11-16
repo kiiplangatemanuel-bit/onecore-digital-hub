@@ -144,7 +144,7 @@ def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return True
         if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
             return True
-        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
+        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
             return True
         return False
     membership = db.query(Membership.id).filter_by(
