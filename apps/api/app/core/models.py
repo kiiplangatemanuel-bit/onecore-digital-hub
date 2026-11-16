@@ -41,6 +41,12 @@ class Membership(Base):
     role: Mapped[str] = mapped_column(String(50), default="org_admin")
     branch_scope: Mapped[str] = mapped_column(String(500), default="*")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    notification_preferences: Mapped[dict] = mapped_column(
+        JSON,
+        default=lambda: {"email": True, "sms": False, "whatsapp": False},
+        server_default=text("""'{"email": true, "sms": false, "whatsapp": false}'"""),
+        nullable=False,
+    )
 
 class Record(Base):
     __tablename__ = "records"
