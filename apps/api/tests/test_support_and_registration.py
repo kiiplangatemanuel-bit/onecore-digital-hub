@@ -194,7 +194,7 @@ def test_applicant_registration_route_is_public_and_registered():
     assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/ApplicantRegistrationIn")
 
 
-def test_invited_registration_creates_inactive_tenant_member_and_consumes_token(monkeypatch):
+def test_invited_registration_creates_inactive_member_and_keeps_invitation_pending(monkeypatch):
     import hashlib
     import app.api.auth_workflows as workflows
     from app.core.models import Branch
