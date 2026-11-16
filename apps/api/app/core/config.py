@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     integration_mpesa_enabled: bool = False
     mpesa_base_url: str = ""
+    # Production Daraja calls stay blocked until sandbox/UAT and business go-live approval.
+    mpesa_allow_live_transactions: bool = False
     mpesa_consumer_key: str = ""
     mpesa_consumer_secret: str = ""
     mpesa_shortcode: str = ""
@@ -42,6 +44,18 @@ class Settings(BaseSettings):
     mpesa_security_credential: str = ""
     mpesa_b2c_result_url: str = ""
     mpesa_b2c_timeout_url: str = ""
+    # Dedicated callbacks for additional Daraja products; routes are enabled as each workflow ships.
+    mpesa_c2b_validation_url: str = ""
+    mpesa_c2b_confirmation_url: str = ""
+    mpesa_b2b_result_url: str = ""
+    mpesa_b2b_timeout_url: str = ""
+    mpesa_transaction_status_result_url: str = ""
+    mpesa_transaction_status_timeout_url: str = ""
+    mpesa_account_balance_result_url: str = ""
+    mpesa_account_balance_timeout_url: str = ""
+    mpesa_reversal_result_url: str = ""
+    mpesa_reversal_timeout_url: str = ""
+    mpesa_bill_manager_callback_url: str = ""
 
     integration_etims_enabled: bool = False
     etims_base_url: str = ""
