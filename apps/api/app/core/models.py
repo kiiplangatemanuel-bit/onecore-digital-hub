@@ -1829,3 +1829,40 @@ class MembershipPermissionOverride(Base):
     __table_args__ = (
         Index("uq_membership_permission_override", "organization_id", "membership_id", "permission_key", unique=True),
     )
+
+
+class WorkflowNotificationDelivery(Base):
+    """Encrypted tenant-scoped SMS/WhatsApp delivery and provider receipt state."""
+    __tablename__ = "workflow_notification_deliveries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    branch_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    callback_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    payload_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    provider_message_id: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    provider_status: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "recipient_user_id", "channel", "event_key",
+            name="uq_workflow_delivery_org_recipient_channel_event",
+        ),
+        CheckConstraint("channel IN ('sms', 'whatsapp')", name="ck_workflow_delivery_channel"),
+        CheckConstraint(
+            "status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'cancelled')",
+            name="ck_workflow_delivery_status",
+        ),
+        Index("ix_workflow_delivery_due", "status", "next_attempt_at", "id"),
+        Index("ix_workflow_delivery_org_status", "organization_id", "status"),
+    )
