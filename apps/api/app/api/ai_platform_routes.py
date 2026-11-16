@@ -1,8 +1,8 @@
-"""Organisation-scoped OneCore AI product controls and workflows.
+"""Organisation-scoped OneCore AI product controls, support and safe agent execution.
 
-All AI provider credentials remain server-side environment secrets. Agent runs
-produce proposals and require a human approval record; this API never executes
-financial, clinical, payroll or other write actions directly.
+Provider credentials remain server-side. Agents require maker-checker approval
+and execute only allow-listed CRM/support actions or existing module workflows.
+Financial, clinical, payroll and access-control mutations are not supported.
 """
 from datetime import datetime, timezone, timedelta
 from typing import Literal
