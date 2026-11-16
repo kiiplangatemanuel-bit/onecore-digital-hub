@@ -282,6 +282,8 @@ def provision_platform_organization(
     owner_account = db.query(User).filter(func.lower(User.email) == owner_email).first()
     if owner_account and not owner_account.is_active:
         raise HTTPException(409, "The proposed owner account is inactive; reactivate or verify it before onboarding")
+    if owner_account and owner_account.platform_role == "root_superadmin":
+        raise HTTPException(409, "The Root Superadmin account cannot be assigned as a tenant owner")
     owner = owner_account
     now = datetime.now(timezone.utc)
     org = Organization(
@@ -495,6 +497,15 @@ def create_platform_organization_invitation(
     if not org:
         raise HTTPException(404, "Active organization not found")
     email = str(payload.email).strip().lower()
+    invited_account = db.query(User).filter(func.lower(User.email) == email).first()
+    if invited_account and invited_account.platform_role == "root_superadmin":
+        raise HTTPException(409, "The Root Superadmin account cannot be invited into a tenant role")
+    if invited_account and not invited_account.is_active:
+        raise HTTPException(409, "The invited account is inactive; reactivate or verify it before inviting")
+    if invited_account and db.query(Membership).filter_by(
+        organization_id=organization_id, user_id=invited_account.id, is_active=True
+    ).first():
+        raise HTTPException(409, "This account is already an active member of the organization")
     scope = _platform_branch_scope(db, organization_id, payload.branch_scope)
     pending = db.query(OrganizationInvitation).filter_by(
         organization_id=organization_id, email=email, accepted_at=None, revoked_at=None
