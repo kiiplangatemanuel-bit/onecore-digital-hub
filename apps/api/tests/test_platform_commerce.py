@@ -619,3 +619,51 @@ def test_platform_identity_lifecycle_routes_are_registered():
     assert "/api/v1/admin/platform/organizations/{organization_id}/branches" in paths
     assert "/api/v1/admin/platform/organizations/{organization_id}/invitations" in paths
     assert "/api/v1/admin/platform/users/{user_id}/sessions/revoke-all" in paths
+
+
+def test_platform_provisioning_rejects_existing_inactive_owner_account():
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        inactive_owner = User(email="inactive-owner@example.com", password_hash="unused", is_active=False)
+        db.add_all([root, inactive_owner])
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            provision_platform_organization(
+                OrganizationProvisionIn(
+                    name="Blocked Tenant", slug="blocked-tenant",
+                    owner_email="inactive-owner@example.com", reason="Approved onboarding",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 409
+        assert db.query(Organization).filter_by(slug="blocked-tenant").count() == 0
+    engine.dispose()
+
+
+def test_platform_invitation_rejects_branch_from_another_tenant():
+    from app.api.platform_admin import PlatformInvitationIn, create_platform_organization_invitation
+    from app.core.models import Branch
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        org_a = Organization(name="Tenant A", slug="tenant-a")
+        org_b = Organization(name="Tenant B", slug="tenant-b")
+        db.add_all([root, org_a, org_b])
+        db.flush()
+        db.add(Branch(id="branch-b", organization_id=org_b.id, code="B1", name="Branch B"))
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            create_platform_organization_invitation(
+                org_a.id,
+                PlatformInvitationIn(
+                    email="staff@example.com", role="branch_admin",
+                    branch_scope="branch-b", reason="Cross-tenant scope attempt",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 422
+    engine.dispose()
