@@ -1,6 +1,7 @@
 """Restricted OneCore platform administration APIs."""
 from datetime import datetime, timezone
 from decimal import Decimal
+from uuid import uuid4
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,6 +13,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
+from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
 from app.core.security import (require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
@@ -480,3 +482,216 @@ def update_platform_feature_flag(
     db.commit()
     db.refresh(row)
     return _feature_flag(row)
+
+
+class MaintenanceWindowIn(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    description: str = Field(default="", max_length=10000)
+    mode: Literal["announcement_only", "partial_restriction", "read_only", "api_maintenance", "worker_maintenance", "database_maintenance", "full_restriction"] = "announcement_only"
+    scope: dict = Field(default_factory=dict)
+    timezone: str = Field(default="Africa/Nairobi", min_length=3, max_length=80)
+    starts_at: datetime
+    ends_at: datetime
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Maintenance end must be later than its start")
+        allowed_scope = {"services", "modules", "tenants", "branches", "environments", "user_groups"}
+        if set(self.scope) - allowed_scope:
+            raise ValueError("Unsupported maintenance scope field")
+        for key, values in self.scope.items():
+            if not isinstance(values, list) or any(not isinstance(value, (str, int)) for value in values):
+                raise ValueError(f"{key} must be a list of identifiers")
+        if self.mode != "announcement_only" and not any(self.scope.values()):
+            raise ValueError("Restrictive maintenance requires an explicit non-empty scope")
+        return self
+
+
+class IncidentCreateIn(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    summary: str = Field(min_length=3, max_length=10000)
+    severity: Literal["SEV-1", "SEV-2", "SEV-3", "SEV-4"] = "SEV-3"
+    impact: str = Field(default="", max_length=10000)
+    affected_services: list[str] = Field(default_factory=list, max_length=50)
+    event_note: str = Field(min_length=3, max_length=2000)
+
+
+class IncidentUpdateIn(BaseModel):
+    status: Literal["open", "investigating", "mitigated", "resolved", "closed"] | None = None
+    severity: Literal["SEV-1", "SEV-2", "SEV-3", "SEV-4"] | None = None
+    impact: str | None = Field(default=None, max_length=10000)
+    incident_commander_id: int | None = None
+    technical_owner_id: int | None = None
+    communications_owner_id: int | None = None
+    root_cause: str | None = Field(default=None, max_length=10000)
+    resolution: str | None = Field(default=None, max_length=10000)
+    corrective_actions: list[str] | None = Field(default=None, max_length=100)
+    event_note: str = Field(min_length=3, max_length=2000)
+
+
+def _maintenance(row):
+    return {
+        "id": row.id, "title": row.title, "description": row.description,
+        "mode": row.mode, "status": row.status, "scope": row.scope or {},
+        "timezone": row.timezone, "starts_at": row.starts_at.isoformat(),
+        "ends_at": row.ends_at.isoformat(), "requires_approval": row.requires_approval,
+        "approved_by_user_id": row.approved_by_user_id,
+        "created_by_user_id": row.created_by_user_id, "reason": row.reason,
+        "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
+    }
+
+
+def _incident(row):
+    return {
+        "id": row.id, "incident_key": row.incident_key, "title": row.title,
+        "summary": row.summary, "severity": row.severity, "status": row.status,
+        "impact": row.impact, "affected_services": row.affected_services or [],
+        "incident_commander_id": row.incident_commander_id,
+        "technical_owner_id": row.technical_owner_id,
+        "communications_owner_id": row.communications_owner_id,
+        "timeline": row.timeline or [], "root_cause": row.root_cause,
+        "resolution": row.resolution, "corrective_actions": row.corrective_actions or [],
+        "created_by_user_id": row.created_by_user_id,
+        "opened_at": row.opened_at.isoformat(),
+        "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None,
+        "updated_at": row.updated_at.isoformat(),
+    }
+
+
+@router.get("/maintenance-windows")
+def list_platform_maintenance_windows(
+    user: User = Depends(require_platform_permission("maintenance.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformMaintenanceWindow).order_by(PlatformMaintenanceWindow.starts_at.desc()).limit(500).all()
+    return [_maintenance(row) for row in rows]
+
+
+@router.post("/maintenance-windows", status_code=201)
+def create_platform_maintenance_window(
+    payload: MaintenanceWindowIn,
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    high_impact = payload.mode != "announcement_only"
+    row = PlatformMaintenanceWindow(
+        title=payload.title.strip(), description=payload.description,
+        mode=payload.mode, status="pending_approval" if high_impact else "scheduled",
+        scope=payload.scope, timezone=payload.timezone,
+        starts_at=payload.starts_at, ends_at=payload.ends_at,
+        requires_approval=high_impact, created_by_user_id=user.id,
+        reason=payload.reason.strip(),
+    )
+    db.add(row)
+    _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", "pending",
+           f"mode={payload.mode};scope={payload.scope};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.post("/maintenance-windows/{window_id}/approve")
+def approve_platform_maintenance_window(
+    window_id: int,
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status != "pending_approval":
+        raise HTTPException(409, "Maintenance window is not awaiting approval")
+    if row.created_by_user_id == user.id:
+        raise HTTPException(403, "A different authorized administrator must approve this maintenance action")
+    row.status = "scheduled"
+    row.approved_by_user_id = user.id
+    _audit(db, user, None, "platform.maintenance_window_approved", "maintenance_window", row.id,
+           f"creator={row.created_by_user_id};mode={row.mode}")
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.post("/maintenance-windows/{window_id}/cancel")
+def cancel_platform_maintenance_window(
+    window_id: int,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Maintenance window is already closed")
+    row.status = "cancelled"
+    _audit(db, user, None, "platform.maintenance_window_cancelled", "maintenance_window", row.id, reason.strip())
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.get("/incidents")
+def list_platform_incidents(
+    status: str = Query(default="all", pattern="^(all|open|investigating|mitigated|resolved|closed)$"),
+    user: User = Depends(require_platform_permission("incidents.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(PlatformIncident)
+    if status != "all":
+        query = query.filter_by(status=status)
+    rows = query.order_by(PlatformIncident.opened_at.desc()).limit(500).all()
+    return [_incident(row) for row in rows]
+
+
+@router.post("/incidents", status_code=201)
+def create_platform_incident(
+    payload: IncidentCreateIn,
+    user: User = Depends(require_platform_permission("incidents.manage")),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    incident_key = f"INC-{now:%Y%m%d}-{uuid4().hex[:8].upper()}"
+    row = PlatformIncident(
+        incident_key=incident_key, title=payload.title.strip(), summary=payload.summary.strip(),
+        severity=payload.severity, status="open", impact=payload.impact,
+        affected_services=payload.affected_services,
+        timeline=[{"at": now.isoformat(), "actor_user_id": user.id, "note": payload.event_note.strip()}],
+        created_by_user_id=user.id, opened_at=now,
+    )
+    db.add(row)
+    _audit(db, user, None, "platform.incident_created", "incident", incident_key,
+           f"severity={payload.severity};services={payload.affected_services}")
+    db.commit()
+    db.refresh(row)
+    return _incident(row)
+
+
+@router.patch("/incidents/{incident_id}")
+def update_platform_incident(
+    incident_id: int,
+    payload: IncidentUpdateIn,
+    user: User = Depends(require_platform_permission("incidents.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformIncident).filter_by(id=incident_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Incident not found")
+    changes = payload.model_dump(exclude={"event_note"}, exclude_unset=True)
+    for key, value in changes.items():
+        setattr(row, key, value)
+    if payload.status in {"resolved", "closed"} and row.resolved_at is None:
+        row.resolved_at = datetime.now(timezone.utc)
+    if payload.status in {"open", "investigating", "mitigated"}:
+        row.resolved_at = None
+    timeline = list(row.timeline or [])
+    timeline.append({"at": datetime.now(timezone.utc).isoformat(), "actor_user_id": user.id,
+                     "note": payload.event_note.strip(), "changes": changes})
+    row.timeline = timeline
+    _audit(db, user, None, "platform.incident_updated", "incident", row.incident_key,
+           f"status={row.status};severity={row.severity};event={payload.event_note.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _incident(row)
