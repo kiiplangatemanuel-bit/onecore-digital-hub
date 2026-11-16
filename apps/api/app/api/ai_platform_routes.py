@@ -871,7 +871,7 @@ def publish_org_support_reply(ticket_number: str, payload: SupportPublishIn,
     draft = db.query(Record).filter_by(
         id=payload.answer_id, organization_id=membership.organization_id,
         module_key="onecore_ai", record_type="ai_support_answer",
-    ).first()
+    ).with_for_update().first()
     if not ticket or not draft or (draft.data or {}).get("ticket_id") != ticket_number:
         raise HTTPException(404, "Support ticket or AI draft not found")
     if (draft.data or {}).get("status") != "draft":
