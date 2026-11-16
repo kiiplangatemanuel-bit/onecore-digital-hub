@@ -12,7 +12,10 @@ def list_public_products(db: Session, limit: int = 100):
     """Return only explicitly published active products and a strict metadata allow-list."""
     rows = (
         db.query(PlatformProduct)
-        .filter(PlatformProduct.status == "active")
+        .filter(
+            PlatformProduct.status == "active",
+            PlatformProduct.metadata_json["public_listing"].as_boolean().is_(True),
+        )
         .order_by(PlatformProduct.name)
         .limit(limit)
         .all()
