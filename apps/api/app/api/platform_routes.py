@@ -237,6 +237,8 @@ def _validated_branch_scope(db, organization_id: int, scope: str, status_code: i
 
 @router.post("/invitations", status_code=201)
 def create_invitation(payload:InvitationIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403,"Only an organization administrator can invite staff")
     require_permission(membership,"manage")
     email=str(payload.email).lower()
     scope=_validated_branch_scope(db,membership.organization_id,payload.branch_scope)
@@ -271,6 +273,8 @@ def create_invitation(payload:InvitationIn,membership=Depends(active_membership)
 
 @router.get("/invitations")
 def list_invitations(membership=Depends(active_membership),db:Session=Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403,"Only an organization administrator can view staff invitations")
     require_permission(membership,"manage")
     rows=db.query(OrganizationInvitation).filter_by(organization_id=membership.organization_id).order_by(OrganizationInvitation.id.desc()).all()
     return [{"id":x.id,"email":x.email,"role":x.role,"branch_scope":x.branch_scope,
@@ -325,6 +329,8 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
 
 @router.delete("/invitations/{invitation_id}",status_code=204)
 def revoke_invitation(invitation_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403,"Only an organization administrator can revoke staff invitations")
     require_permission(membership,"manage")
     row=db.query(OrganizationInvitation).filter_by(id=invitation_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Invitation not found")
