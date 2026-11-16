@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CheckCircle2, LifeBuoy, ShieldAlert, Receipt, Activity, MessageCircle, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { ApiPendingNotice, PageHero, Section } from "@/components/site/blocks";
 import { Field, TextareaField, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { api, describeApiError, isApiConfigured } from "@/lib/api";
+import { api, describeApiError, getAccessToken, isApiConfigured } from "@/lib/api";
 import { supportSchema } from "@/lib/validation";
 import { pageHead, type StaticPath } from "@/lib/site";
 
@@ -35,6 +35,11 @@ const controlClass = "h-10 w-full rounded-md border border-input bg-background p
 const textAreaClass = "min-h-28 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function Support() {
+  const token = getAccessToken();
+  const session = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
+  useEffect(() => {
+    if (token && session.isSuccess) window.location.replace("/app/support");
+  }, [token, session.isSuccess]);
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
@@ -81,6 +86,8 @@ function Support() {
     if (reply.trim().length < 2) return toast.error("Your reply must contain at least 2 characters.");
     replyMutation.mutate({ number: ticketNumber.trim(), token: accessToken.trim(), message: reply.trim() });
   };
+
+  if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your organization support centre…</div></SiteLayout>;
 
   return (
     <SiteLayout>

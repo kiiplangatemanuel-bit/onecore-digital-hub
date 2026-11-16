@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, describeApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 type Row = Record<string, any>;
-type Props = { tab: "products"|"modules"|"globalConfig"|"entitlements"; can: (permission:string)=>boolean };
+type Props = { tab: "products"|"modules"|"globalConfig"|"entitlements"; can: (permission:string)=>boolean; initialOrgId?: string };
 const input = "mt-1 h-10 w-full rounded-md border bg-background px-3";
 const area = "mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs";
 function Field({label,value,onChange,type="text",required=true,disabled=false}:{label:string;value:string;onChange:(v:string)=>void;type?:string;required?:boolean;disabled?:boolean}) {
@@ -14,7 +14,7 @@ function Field({label,value,onChange,type="text",required=true,disabled=false}:{
 function Panel({title,rows,loading,error,columns,edit}:{title:string;rows:Row[];loading:boolean;error:unknown;columns:string[];edit?:(row:Row)=>void}) {
   return <section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{title}</h2>{loading?<p className="mt-3 text-sm text-muted-foreground">Loading…</p>:error?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(error)}</p>:!rows.length?<p className="mt-3 text-sm text-muted-foreground">No records found.</p>:<div className="mt-3 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm"><thead><tr>{columns.map(k=><th key={k} className="p-2 capitalize">{k.replaceAll("_"," ")}</th>)}{edit&&<th className="p-2">Action</th>}</tr></thead><tbody>{rows.map(row=><tr key={String(row.id??row.config_key)} className="border-t">{columns.map(k=><td key={k} className="max-w-[240px] truncate p-2">{typeof row[k]==="object"?JSON.stringify(row[k]):String(row[k]??"—")}</td>)}{edit&&<td className="p-2"><Button size="sm" variant="outline" onClick={()=>edit(row)}>Edit</Button></td>}</tr>)}</tbody></table></div>}</section>;
 }
-export function CatalogControls({tab,can}:Props) {
+export function CatalogControls({tab,can,initialOrgId}:Props) {
  const qc=useQueryClient();
  const products=useQuery({queryKey:["superadmin-products"],queryFn:()=>apiRequest<Row[]>("/admin/platform/products"),enabled:tab==="products"||tab==="modules"||tab==="entitlements",retry:false});
  const modules=useQuery({queryKey:["superadmin-modules"],queryFn:()=>apiRequest<Row[]>("/admin/platform/modules"),enabled:tab==="modules"||tab==="entitlements",retry:false});
@@ -23,7 +23,8 @@ export function CatalogControls({tab,can}:Props) {
  const [module,setModule]=useState({id:"",product_id:"",module_key:"",name:"",description:"",status:"draft",version:"1.0.0",dependencies:"[]",metadata:"{}"});
  const [cfg,setCfg]=useState({key:"",value:"{}",reason:"Approved platform configuration change"});
  const [historyKey,setHistoryKey]=useState("");
- const [orgId,setOrgId]=useState("");
+ const [orgId,setOrgId]=useState(initialOrgId??"");
+ useEffect(()=>{if(initialOrgId)setOrgId(initialOrgId);},[initialOrgId]);
  const [ent,setEnt]=useState({key:"",enabled:true,limit:"",source:"manual",reason:"Approved customer entitlement change",starts:"",expires:""});
  const history=useQuery({queryKey:["superadmin-global-config-history",historyKey],queryFn:()=>apiRequest<Row[]>(`/admin/platform/global-config/${encodeURIComponent(historyKey)}/history`),enabled:tab==="globalConfig"&&!!historyKey,retry:false});
  const tenant=useQuery({queryKey:["superadmin-tenant-entitlements",orgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${orgId}/entitlements`),enabled:tab==="entitlements"&&!!orgId,retry:false});
