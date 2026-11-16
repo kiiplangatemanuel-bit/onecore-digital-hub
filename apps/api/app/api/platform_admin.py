@@ -997,7 +997,7 @@ def list_tenant_entitlements(organization_id: int, user: User = Depends(require_
                     plan_values[module_row.module_key] = True
     elif isinstance(product_values, dict):
         for product_key, enabled in product_values.items():
-            if enabled is True:
+            if enabled is True or (isinstance(enabled, dict) and bool(enabled.get("enabled", True))):
                 product_row = db.query(PlatformProduct).filter_by(product_key=product_key).first()
                 if product_row:
                     plan_values[product_row.product_key] = True
@@ -1092,8 +1092,10 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
     if parent_product:
         if product_values == "*" or (isinstance(product_values, list) and parent_product.product_key in product_values):
             raw = True
-        elif isinstance(product_values, dict) and product_values.get(parent_product.product_key) is True:
-            raw = True
+        elif isinstance(product_values, dict):
+            product_value = product_values.get(parent_product.product_key, False)
+            if product_value is True or (isinstance(product_value, dict) and bool(product_value.get("enabled", True))):
+                raw = True
     if isinstance(raw, bool):
         return {"enabled": raw, "limit": None, "source": "plan"}
     if isinstance(raw, dict):
