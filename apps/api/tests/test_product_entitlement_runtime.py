@@ -27,7 +27,7 @@ class FakeQuery:
         if self.model is PlatformModule:
             return self.db.module
         if self.model is TenantEntitlement:
-            return self.db.override
+            return self.db.overrides.get(self.filters.get("entitlement_key"), self.db.override)
         if self.model is Record:
             return self.db.activation
         return None
@@ -39,10 +39,11 @@ class FakeQuery:
 
 
 class FakeDB:
-    def __init__(self, *, module=None, product=None, override=None, subscriptions=None, plan=None, activation=None):
+    def __init__(self, *, module=None, product=None, override=None, overrides=None, subscriptions=None, plan=None, activation=None):
         self.module = module or SimpleNamespace(id=10, product_id=20, status="active")
-        self.product = product or SimpleNamespace(id=20, status="active")
+        self.product = product or SimpleNamespace(id=20, product_key="onecore-school", status="active")
         self.override = override
+        self.overrides = overrides or {}
         self.subscriptions = subscriptions or []
         self.plan = plan
         self.activation = activation
@@ -116,3 +117,19 @@ def test_active_plan_license_grants_only_licensed_modules():
     )
     assert _has_active_module_entitlement(db, 7, "school") is True
     assert _has_active_module_entitlement(db, 7, "hospital") is False
+
+
+
+def test_product_contract_override_grants_all_modules_in_that_product():
+    db = FakeDB(overrides={
+        "onecore-school": SimpleNamespace(enabled=True, starts_at=None, expires_at=None)
+    })
+    assert _has_active_module_entitlement(db, 7, "school") is True
+
+
+def test_module_deny_takes_precedence_over_parent_product_grant():
+    db = FakeDB(overrides={
+        "onecore-school": SimpleNamespace(enabled=True, starts_at=None, expires_at=None),
+        "school": SimpleNamespace(enabled=False, starts_at=None, expires_at=None),
+    })
+    assert _has_active_module_entitlement(db, 7, "school") is False
