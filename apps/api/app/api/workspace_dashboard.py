@@ -53,10 +53,22 @@ def workspace_dashboard(
     # Match the same effective entitlement calculation used by workspace access
     # and the API boundary. Tenant contract overrides must work even when no
     # subscription plan is attached (e.g. manually granted QA/customer access).
-    modules = {
+    entitled_modules = {
         module for module in ALL_TENANT_MODULES
         if _has_active_module_entitlement(db, organization_id, module)
-        and has_effective_permission(db, membership, module, "read")
+    }
+    # Keep dashboard visibility in lockstep with /workspace/access: explicit
+    # organization module activation narrows (but never expands) entitlements.
+    activation = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_type="module_activation", branch_id=None,
+    ).first()
+    if activation is not None:
+        configured = (activation.data or {}).get("enabled_modules", [])
+        entitled_modules &= set(configured) if isinstance(configured, list) else set()
+    modules = {
+        module for module in entitled_modules
+        if has_effective_permission(db, membership, module, "read")
     }
     kpis = []
 
