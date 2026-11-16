@@ -1,4 +1,9 @@
-from app.api.ai_platform_routes import FEATURES, _plan_has_feature, _safe_ai_data
+from types import SimpleNamespace
+
+from app.api.ai_platform_routes import (
+    FEATURES, AgentRunIn, ApprovalIn, _normalise_agent_proposal,
+    _plan_has_feature, _safe_ai_data, _worker_token_valid,
+)
 
 
 def test_onecore_ai_feature_catalog_is_complete():
@@ -25,13 +30,39 @@ def test_ai_context_redacts_personal_identifiers_and_secrets():
         "api_secret": "do-not-send",
         "items": [{"sku": "SKU-1", "quantity": 4, "password_hash": "secret"}],
     })
-    assert cleaned == {
-        "revenue": 1000,
-        "items": [{"sku": "SKU-1", "quantity": 4}],
-    }
+    assert cleaned == {"revenue": 1000, "items": [{"sku": "SKU-1", "quantity": 4}]}
 
 
-def test_onecore_ai_agent_run_contract_requires_explicit_approval():
-    from app.api.ai_platform_routes import AgentRunIn, ApprovalIn
+def test_agent_proposal_only_accepts_allowlisted_actions_within_agent_scope():
+    raw = '{"summary":"Follow up","actions":[' \
+          '{"operation":"crm.create_activity","payload":{"lead_id":42,"subject":"Call prospect"}},' \
+          '{"operation":"support.update_ticket","payload":{"ticket_number":"OCS-1","status":"resolved"}},' \
+          '{"operation":"finance.transfer_funds","payload":{"amount":1000}}]}'
+    summary, actions = _normalise_agent_proposal(raw, ["crm"])
+    assert summary == "Follow up"
+    assert len(actions) == 1
+    assert actions[0]["operation"] == "crm.create_activity"
+
+
+def test_agent_proposal_rejects_actions_outside_scope_and_malformed_json():
+    _, actions = _normalise_agent_proposal(
+        '{"summary":"x","actions":[{"operation":"support.create_ticket","payload":{"subject":"Help"}}]}',
+        ["crm"],
+    )
+    assert actions == []
+    _, malformed = _normalise_agent_proposal("not json", ["crm", "support"])
+    assert malformed == []
+
+
+def test_ai_worker_requires_matching_server_side_token(monkeypatch):
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-secret")
+    assert _worker_token_valid(SimpleNamespace(headers={"x-onecore-ai-worker-token": "test-worker-secret"}))
+    assert not _worker_token_valid(SimpleNamespace(headers={"x-onecore-ai-worker-token": "wrong"}))
+    monkeypatch.delenv("ONECORE_AI_WORKER_TOKEN")
+    assert not _worker_token_valid(SimpleNamespace(headers={"x-onecore-ai-worker-token": "test-worker-secret"}))
+
+
+def test_agent_contract_requires_explicit_approval():
     assert AgentRunIn(task="Prepare a stock reorder proposal").task.startswith("Prepare")
     assert ApprovalIn(decision="approve").decision == "approve"
+    assert ApprovalIn(decision="reject").decision == "reject"
