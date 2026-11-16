@@ -9,6 +9,7 @@ import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { aiUpload } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
+import { OneCoreAiPlatformPanel } from "@/components/workspace/OneCoreAiPlatformPanel";
 
 type CapabilityMap = Record<string, boolean>;
 type AiStatus = { configured: boolean; primary_model: string | null; fallback_available: boolean; capabilities: CapabilityMap; languages: string[]; notice?: string | null };
@@ -107,6 +108,7 @@ function AiWorkspace() {
     <PageHero eyebrow="OneCore Intelligence" title="OneCore AI" intro="Your organization-aware assistant for analysis, writing, explanations, coding support and document analysis.">
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
+    <Section><OneCoreAiPlatformPanel /></Section>
     <Section>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
