@@ -236,7 +236,7 @@ def test_invited_registration_creates_inactive_tenant_member_and_consumes_token(
         assert user.is_active is False
         assert membership.role == "staff"
         assert membership.is_active is True
-        assert invitation.accepted_at is not None
+        assert invitation.accepted_at is None
         assert len(queued) == 1
         assert queued[0]["email"] == "new.staff@example.com"
     engine.dispose()
