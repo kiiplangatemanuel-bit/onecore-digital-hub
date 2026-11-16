@@ -12,7 +12,7 @@ import hmac
 import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -67,7 +67,7 @@ class SupportTicketCreateAIIn(BaseModel):
     category: str = Field(default="general", pattern=r"^(general|billing|technical|account|security|integration|other)$")
     message: str = Field(min_length=10, max_length=10000)
     contact_name: str | None = Field(default=None, max_length=180)
-    contact_email: str | None = Field(default=None, max_length=320)
+    contact_email: EmailStr | None = None
     contact_phone: str | None = Field(default=None, max_length=32)
 
 
@@ -715,7 +715,7 @@ def create_org_ai_support_ticket(payload: SupportTicketCreateAIIn,
         ticket_number="OCS-" + __import__("uuid").uuid4().hex[:12].upper(),
         subject=payload.subject.strip(), category=payload.category, status="open",
         contact_name=(payload.contact_name or user.full_name or user.email)[:180],
-        contact_email=(payload.contact_email or user.email).lower()[:320],
+        contact_email=str(payload.contact_email or user.email).lower()[:320],
         contact_phone=(payload.contact_phone or user.phone or "")[:32],
         organization_id=membership.organization_id, created_by_user_id=user.id,
     )
