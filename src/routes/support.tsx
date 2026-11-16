@@ -33,6 +33,11 @@ const helpCards: { icon: typeof LifeBuoy; t: string; b: string; to: StaticPath; 
 const topics = ["General enquiry", "New project or quote", "Technical issue", "Billing", "Integrations", "Security report", "Partnerships", "Careers"];
 
 function Support() {
+  const token = getAccessToken();
+  const session = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
+  useEffect(() => {
+    if (token && session.isSuccess) window.location.replace("/app/support");
+  }, [token, session.isSuccess]);
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
@@ -49,6 +54,8 @@ function Support() {
     setErrors({});
     mutation.mutate(parsed.data);
   };
+
+  if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your organization support centre…</div></SiteLayout>;
 
   return (
     <SiteLayout>
