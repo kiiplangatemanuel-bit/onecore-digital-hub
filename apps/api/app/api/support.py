@@ -544,7 +544,7 @@ def list_support_queue(
     status: str | None = Query(default=None, pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$"),
     limit: int = Query(default=100, ge=1, le=250),
     source: str | None = Query(default=None, pattern=r"^(organization|authenticated|public)$"),
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
 ):
     query = db.query(SupportTicket)
     if source == "organization":
@@ -562,7 +562,7 @@ def list_support_queue(
 @router.get("/admin/tickets/{ticket_number}")
 def read_support_ticket_admin(
     ticket_number: str,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -573,7 +573,7 @@ def read_support_ticket_admin(
 @router.post("/admin/tickets/{ticket_number}/messages", status_code=201)
 def reply_as_support(
     ticket_number: str, payload: SupportMessageIn,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -591,7 +591,7 @@ def reply_as_support(
 @router.patch("/admin/tickets/{ticket_number}")
 def update_support_ticket(
     ticket_number: str, payload: SupportStatusIn,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
