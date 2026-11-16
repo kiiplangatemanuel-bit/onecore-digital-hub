@@ -467,6 +467,10 @@ def test_root_superadmin_provisioning_invites_owner_without_exposing_token_diges
 
 def test_platform_session_invalidation_increments_auth_version_and_audits_reason():
     from app.api.platform_admin import UserSessionRevokeIn, revoke_all_user_sessions
+    from app.api.user_sessions import list_user_sessions
+    from app.core.identity_models import UserSession
+    from app.core.security import create_access_token, current_user
+    from uuid import uuid4
 
     engine = _db()
     with Session(engine) as db:
@@ -474,6 +478,18 @@ def test_platform_session_invalidation_increments_auth_version_and_audits_reason
         customer = User(email="customer@example.com", password_hash="unused", auth_version=12)
         db.add_all([root, customer])
         db.commit()
+        expires = datetime.now(timezone.utc) + timedelta(hours=1)
+        tracked = UserSession(
+            id=str(uuid4()), user_id=customer.id, auth_version=customer.auth_version,
+            auth_method="password", mfa_verified=False, device_name="Customer laptop",
+            user_agent="Test browser", created_at=datetime.now(timezone.utc),
+            last_seen_at=datetime.now(timezone.utc), expires_at=expires,
+        )
+        db.add(tracked)
+        db.commit()
+        token = create_access_token(
+            customer.id, customer.auth_version, session_id=tracked.id, expires_at=expires
+        )
         result = revoke_all_user_sessions(
             customer.id,
             UserSessionRevokeIn(reason="Suspected compromised device"),
@@ -487,6 +503,12 @@ def test_platform_session_invalidation_increments_auth_version_and_audits_reason
         assert result["sessions_invalidated"] is True
         assert customer.auth_version == 13
         assert "Suspected compromised device" in event.detail
+        with pytest.raises(HTTPException) as invalidated:
+            current_user(token=token, db=db)
+        assert invalidated.value.status_code == 401
+        db.info["onecore_session_id"] = tracked.id
+        inventory = list_user_sessions(user=customer, db=db)
+        assert inventory["sessions"][0]["invalidated_by_auth_version"] is True
         with pytest.raises(HTTPException) as denied:
             revoke_all_user_sessions(
                 root.id,
