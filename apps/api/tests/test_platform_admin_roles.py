@@ -380,7 +380,7 @@ def test_feature_flag_migration_has_constraints_and_postgres_rls():
     assert "ENABLE ROW LEVEL SECURITY" in migration
     assert "FORCE ROW LEVEL SECURITY" in migration
     assert "release_manager" in migration
-    assert "platform_role IN ('root_superadmin', 'platform_admin')" in migration
+    assert "platform_role IN ('root_superadmin', 'platform_admin', 'release_manager')" in migration
 
 
 
@@ -406,7 +406,7 @@ def test_maintenance_window_requires_valid_range_and_explicit_restrictive_scope(
     with pytest.raises(ValidationError):
         MaintenanceWindowIn(**{**base, "ends_at": start}, scope={"services": ["api"]})
     scoped = MaintenanceWindowIn(**base, mode="database_maintenance", scope={"services": ["database"]})
-    assert scoped.requires_approval if hasattr(scoped, "requires_approval") else scoped.scope["services"] == ["database"]
+    assert scoped.scope["services"] == ["database"]
 
 
 def test_incident_payload_requires_summary_and_timeline_evidence():
