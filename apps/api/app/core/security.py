@@ -305,3 +305,58 @@ def require_platform_roles(*additional_roles: str):
         return user
 
     return dependency
+
+
+# Platform permissions are independent from organization membership permissions.
+# The map is deliberately allow-list based: unknown permissions and roles deny by default.
+PLATFORM_ROLE_PERMISSIONS = {
+    "root_superadmin": {"*"},
+    "platform_admin": {
+        "dashboard.read", "identity.users.read", "identity.users.manage",
+        "identity.roles.read", "organizations.read", "organizations.manage",
+        "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
+        "notices.read", "notices.create", "notices.publish", "audit.read",
+        "integrations.read", "operations.read", "analytics.read",
+    },
+    "security_admin": {
+        "dashboard.read", "identity.users.read", "identity.roles.read",
+        "identity.users.manage", "security.read", "security.manage", "audit.read",
+    },
+    "cms_admin": {
+        "dashboard.read", "notices.read", "notices.create", "notices.publish",
+    },
+    "support_admin": {"dashboard.read", "support.read", "support.manage"},
+    "developer_api_admin": {
+        "dashboard.read", "developers.read", "developers.manage",
+        "integrations.read", "integrations.manage",
+    },
+    "maintenance_admin": {
+        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read",
+    },
+    "incident_commander": {
+        "dashboard.read", "incidents.read", "incidents.manage", "status.read",
+    },
+    "release_manager": {
+        "dashboard.read", "releases.read", "releases.manage", "services.read",
+    },
+    "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
+    "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
+}
+
+
+def platform_permissions_for_role(platform_role: str) -> set[str]:
+    """Return the explicit allow-list for a platform role; unknown roles get no access."""
+    return set(PLATFORM_ROLE_PERMISSIONS.get(str(platform_role or "").strip().lower(), set()))
+
+
+def require_platform_permission(permission: str):
+    """Backend permission guard. Root is all-powerful; other roles use explicit grants."""
+    required = str(permission or "").strip().lower()
+
+    def dependency(user: User = Depends(current_user)) -> User:
+        grants = platform_permissions_for_role(user.platform_role)
+        if "*" not in grants and required not in grants:
+            raise HTTPException(status_code=403, detail="Insufficient platform permission")
+        return user
+
+    return dependency
