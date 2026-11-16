@@ -138,3 +138,32 @@ def test_qa_tenant_delete_route_is_authenticated_not_root_only():
     assert "DELETE" in route.methods
     dependencies = {dependency.call for dependency in route.dependant.dependencies}
     assert current_user in dependencies
+
+
+
+def test_qa_cleanup_fails_closed_on_unreviewed_direct_organization_child():
+    from fastapi import HTTPException
+    from sqlalchemy import Column, ForeignKey, Integer, MetaData, create_engine
+    from sqlalchemy.orm import Session
+    from app.api.qa_tenants import _tenant_delete_order
+
+    engine = create_engine("sqlite://")
+    metadata = MetaData()
+    __import__("sqlalchemy").Table(
+        "organizations", metadata, Column("id", Integer, primary_key=True)
+    )
+    __import__("sqlalchemy").Table(
+        "unscoped_org_child", metadata,
+        Column("id", Integer, primary_key=True),
+        Column("org_ref", Integer, ForeignKey("organizations.id")),
+    )
+    metadata.create_all(engine)
+
+    with Session(engine) as db:
+        try:
+            _tenant_delete_order(db)
+            assert False, "Unreviewed direct organization dependency must block deletion"
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            assert "unreviewed dependent table" in exc.detail
+    engine.dispose()
