@@ -368,6 +368,18 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
             "notice": "This is a proposal only. No OneCore records or external systems have been changed."}
 
 
+@router.get("/agent-runs")
+def list_agent_runs(membership=Depends(active_membership), user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    _require_ai_permission(db, membership, "read")
+    _require_feature(db, membership, "ai_agents")
+    rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key="onecore_ai",
+        record_type="ai_agent_run", branch_id=None,
+    ).order_by(Record.id.desc()).limit(100).all()
+    return [{"id": row.id, **(row.data or {})} for row in rows]
+
+
 @router.post("/agent-runs/{run_id}/approval")
 def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active_membership),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
