@@ -13,6 +13,8 @@ from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.tenancy import _has_active_module_entitlement
 
 
 def _db():
@@ -56,9 +58,12 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         db.add_all([admin, platform_admin, org]); db.flush()
         membership = Membership(user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True)
         db.add(membership)
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School Management", status="active")
         plan = SubscriptionPlan(code="starter", name="Starter", amount=Decimal("2500.00"),
-                                currency="KES", interval="monthly", entitlements={"seats": 5}, is_active=True)
-        db.add(plan); db.commit()
+                                currency="KES", interval="monthly", entitlements={"seats": 5, "modules": ["school"]}, is_active=True)
+        db.add_all([module, plan]); db.commit()
         subscription = start_subscription(SubscriptionStartIn(plan_id=plan.id), membership, admin, db)
         assert subscription["status"] == "pending_payment"
         payload = SubscriptionPaymentIn(method="mpesa", external_reference="QAB123XYZ",
@@ -69,6 +74,7 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert replay["idempotent_replay"] is True
         row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
         assert row.status == "pending_payment"
+        assert _has_active_module_entitlement(db, org.id, "school") is False
         assert row.amount == Decimal("2500.00")
         assert row.currency == "KES"
         reviewed = review_subscription_payment(created["id"], PaymentReviewIn(decision="verified", note="Matched"),
@@ -76,6 +82,7 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert reviewed["payment_status"] == "verified"
         assert reviewed["subscription_status"] == "active"
         assert row.starts_at is not None and row.ends_at is not None
+        assert _has_active_module_entitlement(db, org.id, "school") is True
         first_end = row.ends_at
         renewal_payload = SubscriptionPaymentIn(method="mpesa", external_reference="QAB123XYZ2",
                                                 idempotency_key="subscription-pay-0002")
@@ -84,6 +91,10 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
                                               platform_admin, db)
         assert renewed["subscription_status"] == "active"
         assert row.ends_at > first_end
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+        row.ends_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        db.commit()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
         assert db.query(AuditEvent).filter(AuditEvent.action.like("subscription.%")).count() >= 2
     engine.dispose()
 
@@ -248,3 +259,17 @@ def test_document_upload_scans_hashes_versions_and_writes_private_object(monkeyp
         ).count() == 1
 
     engine.dispose()
+
+
+
+def test_product_catalogue_migration_seeds_runtime_rows_and_select_rls():
+    from pathlib import Path
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0088_seed_product_module_entitlements.py"
+    source = migration.read_text()
+    assert 'revision = "0088_seed_product_module_entitlements"' in source
+    assert 'down_revision = "0087_platform_catalog_entitlements"' in source
+    assert '("school", "School Management", "onecore-school")' in source
+    assert "platform_products_tenant_catalog_read" in source
+    assert "platform_modules_tenant_catalog_read" in source
+    assert "tenant_entitlements_own_tenant_read" in source
+    assert "USING (true)" in source
