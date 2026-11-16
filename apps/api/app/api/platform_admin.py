@@ -284,40 +284,26 @@ def get_platform_organization(
     latest_subscription = subscriptions[0] if subscriptions else None
     plan = plans.get(latest_subscription.plan_id) if latest_subscription else None
     plan_entitlements = dict(plan.entitlements or {}) if plan else {}
-    now = datetime.now(timezone.utc)
-    overrides = {item.entitlement_key: item for item in entitlements}
-    effective_entitlements = []
-    for key in sorted(set(plan_entitlements) | set(overrides)):
-        override = overrides.get(key)
-        valid_override = bool(override and override.enabled and
-            (override.starts_at is None or override.starts_at <= now) and
-            (override.expires_at is None or override.expires_at > now))
-        enabled = valid_override if override else bool(plan_entitlements.get(key))
-        effective_entitlements.append({
-            "key": key, "enabled": enabled,
-            "limit": override.limit_value if override else None,
-            "source": override.source if override else ("plan" if plan else "none"),
-            "reason": override.reason if override else "",
-        })
-    audit_events = db.query(AuditEvent).filter_by(
-        organization_id=org.id
-    ).order_by(AuditEvent.created_at.desc()).limit(100).all()
+    entitlement_keys = set(plan_entitlements)
+    entitlement_keys.update(item.entitlement_key for item in entitlements)
+    entitlement_keys.update(item.module_key for item in modules)
+    effective_map = {key: tenant_entitlement_state(db, org.id, key) for key in sorted(entitlement_keys)}
+    effective_entitlements = [
+        {"key": key, "enabled": state["enabled"], "limit": state.get("limit"),
+         "source": state["source"]}
+        for key, state in effective_map.items()
+    ]
     module_rows = []
     for item in modules:
         product = product_catalog.get(item.product_id)
-        entitlement_key = item.module_key
-        entitlement = overrides.get(entitlement_key)
-        plan_enabled = bool(plan_entitlements.get(entitlement_key, False))
-        active_override = bool(entitlement and entitlement.enabled and
-            (entitlement.starts_at is None or entitlement.starts_at <= now) and
-            (entitlement.expires_at is None or entitlement.expires_at > now))
+        state = effective_map.get(item.module_key) or tenant_entitlement_state(db, org.id, item.module_key)
         module_rows.append({
             "module_key": item.module_key, "name": item.name,
             "product_key": product.product_key if product else None,
             "product_name": product.name if product else None,
             "catalog_status": item.status,
-            "enabled": active_override if entitlement else plan_enabled,
-            "source": entitlement.source if entitlement else ("plan" if plan_enabled else "not_entitled"),
+            "enabled": bool(state["enabled"]) and item.status in ("active", "beta"),
+            "source": state["source"],
         })
     return {
         **_org(org, sum(1 for membership, _ in memberships if membership.is_active)),
