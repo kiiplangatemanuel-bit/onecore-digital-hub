@@ -667,3 +667,45 @@ def test_platform_invitation_rejects_branch_from_another_tenant():
             )
         assert denied.value.status_code == 422
     engine.dispose()
+
+
+def test_platform_provisioning_cannot_assign_root_superadmin_as_tenant_owner():
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        db.add(root)
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            provision_platform_organization(
+                OrganizationProvisionIn(
+                    name="Root Tenant", slug="root-tenant", owner_email="root@example.com",
+                    reason="Should be rejected",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 409
+        assert db.query(Organization).filter_by(slug="root-tenant").count() == 0
+    engine.dispose()
+
+
+def test_platform_invitation_cannot_grant_tenant_role_to_root_superadmin():
+    from app.api.platform_admin import PlatformInvitationIn, create_platform_organization_invitation
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        org = Organization(name="Tenant", slug="tenant")
+        db.add_all([root, org])
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            create_platform_organization_invitation(
+                org.id,
+                PlatformInvitationIn(
+                    email="root@example.com", role="org_admin", reason="Should be rejected",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 409
+    engine.dispose()
