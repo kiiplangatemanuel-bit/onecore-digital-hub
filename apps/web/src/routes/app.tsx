@@ -40,6 +40,7 @@ const workspaceModules = [
   { slug:"workflows", title:"Approval Workflows", description:"Assigned approvals, maker/checker controls, approval chains and overdue tasks.", icon:Workflow },
   { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
   { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
+  { slug:"website", title:"Website & Digital Presence", description:"Build your branded public website, manage pages and connect your own domain.", icon:Settings },
 ];
 
 function Workspace() {
