@@ -1,6 +1,6 @@
 import asyncio
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -353,6 +353,15 @@ def test_all_registered_product_api_families_resolve_to_entitlement_modules():
         "/api/v1/property/leases": "property",
         "/api/v1/hotel/folios/1": "hotel",
         "/api/v1/restaurant/orders/1": "restaurant",
+        "/api/v1/industry/work-orders": "industry",
+        "/api/v1/hr/employees": "hr",
+        "/api/v1/payroll/runs": "hr",
+        "/api/v1/workflows/definitions": "workflows",
+        "/api/v1/ai/assistants": "ai",
+        "/api/v1/developer/api-keys": "developer",
+        "/api/v1/documents/files": "documents",
+        "/api/v1/reports/summary": "reports",
+        "/api/v1/records/school/students": "school",
         "/api/v1/industry/manufacturing/work-orders": "industry",
         "/api/v1/hr/employees": "hr",
         "/api/v1/payroll/runs": "hr",
@@ -366,3 +375,29 @@ def test_all_registered_product_api_families_resolve_to_entitlement_modules():
     }
     for path, module in expected.items():
         assert module_for_request_path(path) == module, path
+
+
+
+def test_product_level_plan_entitlement_grants_all_catalogued_child_modules():
+    engine = _db()
+    with Session(engine) as db:
+        actor = User(email="product-plan@example.test", full_name="Admin", password_hash="unused")
+        org = Organization(name="Product Plan Tenant", slug="product-plan-tenant")
+        db.add_all([actor, org]); db.flush()
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School", status="active")
+        plan = SubscriptionPlan(code="product-plan", name="Product Plan", amount=Decimal("100"),
+                                currency="KES", interval="monthly",
+                                entitlements={"products": ["onecore-school"]}, is_active=True)
+        db.add_all([module, plan]); db.flush()
+        subscription = OrganizationSubscription(
+            organization_id=org.id, plan_id=plan.id, status="active", amount=Decimal("100"),
+            currency="KES", billing_interval="monthly",
+            starts_at=datetime.now(timezone.utc), ends_at=datetime.now(timezone.utc) + timedelta(days=365),
+            created_by=actor.id,
+        )
+        db.add(subscription); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+        assert _has_active_module_entitlement(db, org.id, "hospital") is False
+    engine.dispose()

@@ -41,3 +41,12 @@ The existing administrator login, MFA routes and authentication implementation a
 - Production readiness checks now include all four platform catalogue/configuration/entitlement tables. PostgreSQL-specific catalog tests assert forced RLS and the runtime read policies.
 - Regression tests cover actual OneCore API prefix-to-module classification and subscription activation/renewal/expiry behavior.
 - CI reruns have been requested for the latest head; results must be checked before considering these changes verified.
+
+
+## Follow-up UI and subscription verification coverage
+- Superadmin `CatalogControls` exposes create/edit forms for products and modules, validates JSON metadata/dependencies before submission, and now locks product/module keys while editing because those keys are referenced by tenant contracts and API route authorization.
+- Global configuration UI supports publishing a new version, reading version history and rolling back by publishing a new immutable version.
+- Tenant entitlement UI supports organization lookup, effective plan/override review, product/module grant or deny, source, optional limit, validity window and audit reason.
+- Backend subscription tests cover pending-payment denial, verified activation, verified renewal without shortening an unexpired term, and expiry denial. Added a product-level plan entitlement test proving a product licence grants its catalogue modules but not unrelated modules.
+- Route-classification regression coverage exercises the actual API module families so direct requests resolve to a server-side module entitlement check.
+- These tests are committed but not yet executed: latest backend and frontend GitHub Actions jobs still terminate before runner allocation (runner_id=0; zero steps). PostgreSQL upgrade/downgrade and RLS execution therefore remain unverified.
