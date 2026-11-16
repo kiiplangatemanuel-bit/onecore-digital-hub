@@ -5,13 +5,13 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
 from app.core.identity_models import IdentityEmailDelivery, UserSession
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
@@ -44,8 +44,11 @@ class InvitedRegistrationIn(BaseModel):
 @router.post("/register-invited", status_code=202)
 def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(get_db)):
     """Create an inactive account and tenant membership from a verified invitation."""
+    invitation_hash = _token_hash(payload.token)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"), {"token_hash": invitation_hash})
     invitation = db.query(OrganizationInvitation).filter_by(
-        token_hash=_token_hash(payload.token)
+        token_hash=invitation_hash
     ).with_for_update().first()
     now = datetime.now(timezone.utc)
     if not invitation or invitation.accepted_at or invitation.revoked_at:
@@ -66,9 +69,24 @@ def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(
     try:
         db.add(user)
         db.flush()
-        set_verified_user_context(db, user.id)
+        # The invitation creator is the trusted actor authorizing membership insertion.
+        # RLS verifies that actor remains an active organization administrator.
+        set_verified_user_context(db, invitation.created_by)
+        if invitation.branch_scope != "*":
+            expected_ids = {part.strip() for part in invitation.branch_scope.split(",")}
+            allowed_ids = {row[0] for row in db.query(Branch.id).filter(
+                Branch.organization_id == invitation.organization_id,
+                Branch.is_active.is_(True),
+                Branch.id.in_(expected_ids),
+            ).all()}
+            if allowed_ids != expected_ids:
+                raise HTTPException(409, "The invitation references a branch that is no longer active.")
+        if invitation.role == "org_admin":
+            raise HTTPException(403, "Organization administrator access must be provisioned by an authorized platform administrator.")
         db.add(Membership(user_id=user.id, organization_id=invitation.organization_id,
             role=invitation.role, branch_scope=invitation.branch_scope, is_active=True))
+        db.flush()
+        set_verified_user_context(db, user.id)
         invitation.accepted_at = now
         verification_hash = _token_hash(raw_token)
         db.add(EmailVerification(user_id=user.id, token_hash=verification_hash, expires_at=verification_expires))
