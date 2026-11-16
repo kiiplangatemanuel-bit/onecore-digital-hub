@@ -32,7 +32,7 @@ PUBLIC_TYPES = {
 PERSONAL_TYPES = {
     ("status", "alert_subscription"), ("status", "notification_preference"),
     ("trust", "security_report"), ("careers", "applicant_profile"), ("careers", "application"),
-    ("events", "registration"), ("events", "booking"), ("community", "profile"),
+    ("events", "registration"), ("events", "booking"), ("community", "profile"),\n    ("partners", "partner_profile"),
 }
 ALLOWED_TYPES = {
     "status": {"alert_subscription", "notification_preference", "incident"},
@@ -98,7 +98,7 @@ STATUS_TRANSITIONS = {
         "registered": {"waitlisted", "cancelled", "attended"},
         "waitlisted": {"registered", "cancelled", "attended"},
     },
-    ("events", "booking"): {"booked": {"cancelled", "attended"}},
+    ("events", "booking"): {"booked": {"cancelled", "attended"}},\n    ("partners", "partner_profile"): {"submitted": {"under_review", "rejected"}, "under_review": {"approved", "rejected"}, "approved": {"suspended"}, "suspended": {"approved"}},
     ("partners", "lead"): {
         "new": {"qualified", "rejected"}, "qualified": {"contacted", "rejected"},
         "contacted": {"converted", "rejected"},
@@ -496,7 +496,7 @@ def update_portal_record(
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
     if payload.status is not None:
-        if row.record_type in {"security_report", "application"} and row.owner_user_id == user.id:
+        if row.record_type in {"security_report", "application", "partner_profile"} and row.owner_user_id == user.id:
             raise HTTPException(403, "Submitted records are reviewed by authorized staff; owners cannot change case status")
         if row.owner_user_id != user.id and not _can_manage(row, user, db):
             raise HTTPException(403, "Insufficient portal permissions")
