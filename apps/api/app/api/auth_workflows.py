@@ -4,13 +4,14 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, EmailVerification, Membership, Organization, PasswordResetToken, PortalAuthorizationCode, User
+from app.core.models import AuditEvent, EmailVerification, Membership, Organization, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
 from app.core.identity_models import IdentityEmailDelivery, UserSession
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
@@ -18,6 +19,16 @@ from app.services.identity_email import queue_password_reset_email, queue_verifi
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
+
+
+class PartnerRegistrationIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    organization_name: str = Field(min_length=2, max_length=180)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    partner_type: str = Field(pattern=r"^(referral|reseller|implementation|integration|technology)$")
+    website: str | None = Field(default=None, max_length=2048)
+    overview: str = Field(min_length=30, max_length=4000)
 
 
 def _token_hash(token: str) -> str:
@@ -64,6 +75,70 @@ def register_applicant(payload: ApplicantRegistrationIn, db: Session = Depends(g
     return {
         "status": "verification_required",
         "message": "Check your email to verify your applicant account before signing in.",
+    }
+
+
+
+@router.post("/register-partner", status_code=202)
+def register_partner(payload: PartnerRegistrationIn, db: Session = Depends(get_db)):
+    """Create a standalone partner identity and private application pending review."""
+    email = str(payload.email).strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")
+    token = secrets.token_urlsafe(36)
+    user = User(
+        email=email, full_name=payload.full_name.strip(), phone="",
+        password_hash=hash_password(payload.password), is_active=False,
+        platform_role="customer",
+    )
+    try:
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        application = PortalWorkflowRecord(
+            portal_key="partners",
+            record_type="partner_profile",
+            organization_id=None,
+            owner_user_id=user.id,
+            visibility="private",
+            status="submitted",
+            payload={
+                "contact_name": payload.full_name.strip(),
+                "organization_name": payload.organization_name.strip(),
+                "email": email,
+                "partner_type": payload.partner_type,
+                "website": payload.website.strip() if payload.website else "",
+                "overview": payload.overview.strip(),
+            },
+        )
+        db.add(application)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        token_hash = _token_hash(token)
+        db.add(EmailVerification(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+        queue_verification_email(
+            db, user_id=user.id, email=email, full_name=user.full_name,
+            token=token, token_hash=token_hash, expires_at=expires_at,
+        )
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            action="partners.application.submitted",
+            resource_type="portal_workflow_record",
+            resource_id="pending",
+            detail="Partner application submitted for review.",
+        ))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists.")
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
+    return {
+        "status": "verification_required",
+        "message": "Verify your email to activate your partner applicant account. Your partnership application will then be reviewed.",
     }
 
 
