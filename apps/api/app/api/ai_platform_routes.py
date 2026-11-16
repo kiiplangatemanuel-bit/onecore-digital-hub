@@ -7,16 +7,19 @@ financial, clinical, payroll or other write actions directly.
 from datetime import datetime, timezone
 from typing import Literal
 import logging
+import json
+import hmac
+import os
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User, Organization
+from app.core.models import (AuditEvent, Record, User, Organization, Membership, CRMActivity, CRMContact, CRMLead, SupportTicket, SupportMessage, OneCoreAIAgentJob)
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
-from app.core.security import current_user, require_platform_admin
+from app.core.security import current_user, require_platform_admin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission
 from app.api.ai_routes import _configured_providers, _provider_chat, _enforce_org_ai_budget
@@ -57,6 +60,24 @@ class AgentRunIn(BaseModel):
 class ApprovalIn(BaseModel):
     decision: Literal["approve", "reject"]
     comment: str = Field(default="", max_length=1000)
+
+
+class SupportTicketCreateAIIn(BaseModel):
+    subject: str = Field(min_length=4, max_length=180)
+    category: str = Field(default="general", pattern=r"^(general|billing|technical|account|security|integration|other)$")
+    message: str = Field(min_length=10, max_length=10000)
+    contact_name: str | None = Field(default=None, max_length=180)
+    contact_email: str | None = Field(default=None, max_length=320)
+    contact_phone: str | None = Field(default=None, max_length=32)
+
+
+class SupportPublishIn(BaseModel):
+    answer_id: int = Field(gt=0)
+
+
+class SupportTicketUpdateAIIn(BaseModel):
+    status: Literal["open", "in_progress", "waiting_on_customer", "resolved", "closed"]
+    priority: Literal["low", "normal", "high", "urgent"] | None = None
 
 
 class AnalysisIn(BaseModel):
