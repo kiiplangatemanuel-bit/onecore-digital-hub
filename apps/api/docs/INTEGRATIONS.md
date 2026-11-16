@@ -55,3 +55,25 @@ Production endpoint catalogue supplied for the OneCore Daraja account:
 | Bill Manager | `POST /v1/billmanager-invoice/v1/billmanager-invoice/{operation}` |
 
 Do not put Daraja credentials in the frontend, source control, logs or chat. Keep the consumer key/secret, shortcode, passkey, B2C initiator and Safaricom-encrypted security credential in Render secrets. Keep production and sandbox credentials separate. Live transactions must remain disabled until sandbox acceptance evidence and business authorization are recorded.
+
+
+### Production Render environment checklist
+
+The API currently reads the existing settings below:
+
+- `INTEGRATION_MPESA_ENABLED`
+- `MPESA_BASE_URL`
+- `MPESA_ALLOW_LIVE_TRANSACTIONS` (must remain false until explicit production acceptance)
+- `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`
+- `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_TRANSACTION_TYPE`
+- `MPESA_CALLBACK_URL`
+- `MPESA_INITIATOR_NAME`, `MPESA_SECURITY_CREDENTIAL`
+- `MPESA_B2C_RESULT_URL`, `MPESA_B2C_TIMEOUT_URL`
+
+The configuration schema and sample environment file also reserve dedicated callback settings for C2B, B2B, transaction-status, account-balance, reversal and Bill Manager. These callback variables are preparatory: configure them only after the corresponding API routes have been implemented and deployed. Do not register callback URLs with Safaricom before their HTTPS endpoints return the required response contract.
+
+Production must use production Daraja credentials and the official `https://api.safaricom.co.ke` base URL. Never reuse sandbox consumer credentials, shortcode, passkey, initiator or security credential. B2C/B2B/transaction-status/balance/reversal operations require a Safaricom API initiator and the matching encrypted security credential and operator permissions. Keep these values secret in Render.
+
+Set explicit HTTP timeouts and ensure the backend service is on a paid always-on instance suitable for receiving provider callbacks; do not use a sleeping/free web service for production payment callbacks. Confirm the public callback URLs are reachable over HTTPS, with no login redirect, browser challenge or IP restriction that blocks Safaricom.
+
+Safaricom documents Transaction Status as asynchronous and as a secondary reconciliation path when callbacks are missing. A successful HTTP acceptance response is not proof that the underlying M-Pesa transaction completed; correlate the later result callback to the stored intent and update ledgers only after a validated final result.
