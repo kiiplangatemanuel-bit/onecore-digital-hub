@@ -300,6 +300,23 @@ const modules: Record<string, ModuleConfig> = {
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
   ]},
   // Dedicated route supplies the editable role matrix and member override controls.
+  "customer-admin": { title:"Organization Administration", description:"Manage organization members, staff invitations, branches and custom domains.", resources:[
+    resource("members","Organization Members","/api/v1/members",undefined,undefined,[
+      {label:"Update member access",method:"PATCH",path:"/api/v1/members/{id}",body:json({role:"staff",branch_scope:"*",is_active:true})}
+    ]),
+    resource("invitations","Staff Invitations","/api/v1/invitations","/api/v1/invitations",{email:"new.staff@example.com",role:"staff",branch_scope:"*"},[
+      {label:"Revoke invitation",method:"DELETE",path:"/api/v1/invitations/{id}"}
+    ]),
+    resource("branches","Organization Branches","/api/v1/branches","/api/v1/branches",{code:"QA-BRANCH",name:"QA Branch",address:""},[
+      {label:"Update branch",method:"PUT",path:"/api/v1/branches/{id}",body:json({code:"QA-BRANCH",name:"QA Branch",address:""})},
+      {label:"Deactivate branch",method:"DELETE",path:"/api/v1/branches/{id}"}
+    ]),
+    resource("domains","Custom Domains","/api/v1/domains","/api/v1/domains",{hostname:"example.com"},[
+      {label:"Verify DNS ownership",path:"/api/v1/domains/{id}/verify"},
+      {label:"Set as primary domain",path:"/api/v1/domains/{id}/primary"},
+      {label:"Remove domain",method:"DELETE",path:"/api/v1/domains/{id}"}
+    ])
+  ]},
   permissions: { title: "Permissions", description: "Organization role permissions and individual member overrides.", resources: [] },
 };
  
