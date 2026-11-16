@@ -52,7 +52,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const role = profile.data?.platform_role ?? "";
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
   const privileged = privilegedRoles.includes(role);
-  const canOpenAdmin = ["root_superadmin","platform_admin","cms_admin"].includes(role);
+  const canOpenAdmin = role === "root_superadmin";
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;
@@ -65,7 +65,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
-      if (canOpenAdmin) window.location.assign("/admin");
+      if (canOpenAdmin) window.location.assign("/superadmin");
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
       return;
     }
@@ -113,7 +113,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           ) : profile.isError ? (
             <p className="mt-3 text-destructive">{describeApiError(profile.error)}</p>
           ) : adminMode && canOpenAdmin ? (
-            <a href="/admin" className="mt-3 block font-semibold text-primary underline">Continue to platform administration →</a>
+            <a href="/superadmin" className="mt-3 block font-semibold text-primary underline">Continue to Superadmin dashboard →</a>
           ) : developerMode && developerAccess.isPending ? (
             <p className="mt-3 text-muted-foreground">Checking developer access…</p>
           ) : developerMode && developerAllowed ? (

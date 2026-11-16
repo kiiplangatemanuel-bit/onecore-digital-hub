@@ -299,6 +299,7 @@ def _validate_initial_linked_relationship(db, membership, source, domain, kind):
         ("services", "contracts"): (("quotations", "quotation_id"),),
         ("services", "contract_amendments"): (("contracts", "contract_id"),),
     }.get((domain, kind), ())
+    for resource_type, field in relationships:
         _linked_record(db, membership, source, domain, resource_type, field)
     if domain == "restaurant" and kind == "menu":
         product_id = (source.data or {}).get("pos_product_id")
