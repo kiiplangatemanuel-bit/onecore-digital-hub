@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { apiRequest, describeApiError } from "@/lib/api";
+import { api, apiRequest, describeApiError } from "@/lib/api";
 
 type Feature = { key: string; name: string; subscribed: boolean; enabled: boolean };
 type FeatureResponse = {
@@ -20,7 +20,6 @@ export function OneCoreAiPlatformPanel() {
   const [agentInstructions, setAgentInstructions] = useState("");
   const [agentTask, setAgentTask] = useState("");
   const [agentId, setAgentId] = useState("");
-  const [pendingRunId, setPendingRunId] = useState<number | null>(null);
   const [biModules, setBiModules] = useState<string[]>([]);
   const [biQuestion, setBiQuestion] = useState("");
   const [biData, setBiData] = useState('[{"period":"Q1","revenue":120000},{"period":"Q2","revenue":145000}]');
@@ -33,6 +32,12 @@ export function OneCoreAiPlatformPanel() {
   const features = useQuery({
     queryKey: ["ai-platform-features"],
     queryFn: () => apiRequest<FeatureResponse>("/ai-platform/features"),
+    retry: false,
+  });
+  const me = useQuery({ queryKey: ["current-user"], queryFn: api.me, retry: false });
+  const agentRuns = useQuery({
+    queryKey: ["ai-platform-agent-runs"],
+    queryFn: () => apiRequest<Array<{id:number;agent_name:string;task:string;proposal:string;status:string;created_by:number;created_at:string}>>("/ai-platform/agent-runs"),
     retry: false,
   });
   const agents = useQuery({
@@ -50,6 +55,7 @@ export function OneCoreAiPlatformPanel() {
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ["ai-platform-features"] });
     await client.invalidateQueries({ queryKey: ["ai-platform-agents"] });
+    await client.invalidateQueries({ queryKey: ["ai-platform-agent-runs"] });
   };
   const saveSettings = useMutation({
     mutationFn: () => apiRequest("/ai-platform/organization-settings", {
@@ -72,13 +78,6 @@ export function OneCoreAiPlatformPanel() {
       method: "POST", body: { task: agentTask, context: {} },
     }),
     onSuccess: (result) => { setPendingRunId(result.id); setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); },
-    onError: (error) => toast.error(describeApiError(error)),
-  });
-  const decideRun = useMutation({
-    mutationFn: (decision: "approve" | "reject") => apiRequest("/ai-platform/agent-runs/" + pendingRunId + "/approval", {
-      method: "POST", body: { decision, comment: "Reviewed by organisation administrator" },
-    }),
-    onSuccess: (_, decision) => { setOutput((current) => current + "\\n\\nApproval recorded: " + decision + ". No module action was executed."); setPendingRunId(null); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const analyze = useMutation({
@@ -107,7 +106,7 @@ export function OneCoreAiPlatformPanel() {
   if (features.isError) return <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(features.error)}</div>;
   const subscribed = features.data.subscribed;
   const feature = (key: string) => features.data.features.some((x) => x.key === key && x.enabled);
-  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || decideRun.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending;
+  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending;
 
   return <div className="space-y-5">
     <section className="rounded-xl border bg-card p-5">
@@ -142,8 +141,10 @@ export function OneCoreAiPlatformPanel() {
         <input value={agentTask} onChange={(e)=>setAgentTask(e.target.value)} placeholder="Task to plan" className="h-10 rounded-md border bg-background px-3" />
         <Button disabled={busy || !agentId || agentTask.length<5} onClick={()=>runAgent.mutate()}>Generate proposal</Button>
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">Agent proposals do not modify module records or call external services. Approval records the decision; a separate execution worker is still required.</p>
-      {pendingRunId !== null && <div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>decideRun.mutate("approve")}>Approve proposal</Button><Button variant="outline" disabled={busy} onClick={()=>decideRun.mutate("reject")}>Reject proposal</Button></div>}
+      <p className="mt-2 text-xs text-muted-foreground">Agent proposals do not modify module records or call external services. A different organisation administrator must review a proposal; approval is recorded but execution still requires a separate worker.</p>
+      <div className="mt-4 space-y-2">{agentRuns.data?.map((run)=><div key={run.id} className="rounded-lg border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium text-sm">{run.agent_name || "AI agent"} · #{run.id}</p><span className="text-xs text-muted-foreground">{run.status}</span></div><p className="mt-1 text-sm">{run.task}</p><details className="mt-2"><summary className="cursor-pointer text-xs font-medium text-primary">View proposal</summary><pre className="mt-2 whitespace-pre-wrap text-xs">{run.proposal}</pre></details>
+        {run.status === "pending_approval" && Number(run.created_by) !== Number(me.data?.id) && <div className="mt-3 flex gap-2"><Button size="sm" disabled={busy} onClick={async()=>{try{await apiRequest("/ai-platform/agent-runs/"+run.id+"/approval",{method:"POST",body:{decision:"approve",comment:"Reviewed by organisation administrator"}});toast.success("Agent proposal approved");await refresh();}catch(error){toast.error(describeApiError(error));}}}>Approve</Button><Button size="sm" variant="outline" disabled={busy} onClick={async()=>{try{await apiRequest("/ai-platform/agent-runs/"+run.id+"/approval",{method:"POST",body:{decision:"reject",comment:"Reviewed by organisation administrator"}});toast.success("Agent proposal rejected");await refresh();}catch(error){toast.error(describeApiError(error));}}}>Reject</Button></div>}
+      </div>)}</div>
     </section>}
 
     {feature("ai_business_intelligence") && <section className="rounded-xl border bg-card p-5">
