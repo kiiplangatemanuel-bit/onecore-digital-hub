@@ -77,7 +77,7 @@ export function OneCoreAiPlatformPanel() {
     mutationFn: () => apiRequest<{id:number;proposal:string;status:string}>("/ai-platform/agents/" + agentId + "/runs", {
       method: "POST", body: { task: agentTask, context: {} },
     }),
-    onSuccess: (result) => { setPendingRunId(result.id); setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); },
+    onSuccess: async (result) => { setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); await client.invalidateQueries({ queryKey: ["ai-platform-agent-runs"] }); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const analyze = useMutation({
