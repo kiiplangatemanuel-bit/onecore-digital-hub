@@ -327,6 +327,10 @@ def provision_platform_organization(
     }
 
 
+class UserSessionRevokeIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 @router.post("/users/{user_id}/sessions/revoke-all")
 def revoke_all_user_sessions(
     user_id: int,
@@ -349,10 +353,6 @@ def revoke_all_user_sessions(
     )
     db.commit()
     return {"user_id": target.id, "sessions_invalidated": True, "auth_version": target.auth_version}
-
-
-class UserSessionRevokeIn(BaseModel):
-    reason: str = Field(min_length=3, max_length=500)
 
 
 class OrganizationStatusIn(BaseModel):
