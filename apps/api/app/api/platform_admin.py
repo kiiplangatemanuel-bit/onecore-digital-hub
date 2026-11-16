@@ -65,7 +65,7 @@ def _user(row, membership_count=0):
 @router.get("/roles")
 def list_platform_roles(user: User = Depends(require_platform_permission("identity.roles.read"))):
     """Return the supported privileged roles without exposing tenant membership roles."""
-    return PLATFORM_ROLE_CATALOG
+    return [{**role, "permissions": sorted(platform_permissions_for_role(role["code"]))} for role in PLATFORM_ROLE_CATALOG]
 
 
 @router.get("/permissions/me")
