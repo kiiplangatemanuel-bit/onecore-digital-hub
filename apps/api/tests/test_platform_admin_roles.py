@@ -300,3 +300,15 @@ def test_permission_override_migration_is_chained_to_current_merge_head():
     assert 'down_revision = "0083_merge_workflow_sacco"' in migration
     assert "uq_platform_permission_override_user_permission" in migration
     assert "ck_platform_permission_override_effect" in migration
+
+
+
+def test_permission_override_migration_enforces_root_only_postgres_rls():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0084_platform_permission_overrides.py").read_text()
+    assert "ENABLE ROW LEVEL SECURITY" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "platform_permission_override_read" in migration
+    assert "platform_permission_override_root_write" in migration
+    assert "actor.platform_role = 'root_superadmin'" in migration
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE" in migration
