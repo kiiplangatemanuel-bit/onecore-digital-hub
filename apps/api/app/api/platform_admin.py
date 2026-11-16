@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import require_platform_admin, require_root_superadmin
+from app.core.security import (require_platform_admin, require_root_superadmin, require_platform_permission, platform_permissions_for_role)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -23,12 +23,12 @@ PLATFORM_ROLE_CATALOG = [
     {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
     {"code": "security_admin", "name": "Security Admin", "scope": "Trust and security portal review workflows and security governance.", "assignable": True},
     {"code": "cms_admin", "name": "CMS Admin", "scope": "Platform notices, announcements and two-person publishing workflows.", "assignable": True},
-    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration; assignment is disabled until the existing support RLS policy authorizes this role.", "assignable": False},
-    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Platform-wide developer and integration governance; dedicated global admin APIs are not yet enabled.", "assignable": False},
-    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows and service operations; dedicated admin APIs are not yet enabled.", "assignable": False},
-    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination and response; dedicated admin APIs are not yet enabled.", "assignable": False},
-    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination and approvals; dedicated admin APIs are not yet enabled.", "assignable": False},
-    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Platform analytics; global data access is not enabled by the current database security policies.", "assignable": False},
+    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration within support-specific authorization boundaries.", "assignable": True},
+    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Developer verification, API governance and integration administration.", "assignable": True},
+    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows and service operations.", "assignable": True},
+    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination, escalation and response.", "assignable": True},
+    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination, approvals and rollout governance.", "assignable": True},
+    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Privacy-preserving platform analytics and reporting.", "assignable": True},
     {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment portal workflow administration.", "assignable": True},
 ]
 PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
@@ -36,7 +36,9 @@ PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 
 class PlatformRoleIn(BaseModel):
     platform_role: Literal[
-        "platform_admin", "security_admin", "cms_admin", "recruitment_admin",
+        "platform_admin", "security_admin", "cms_admin", "support_admin",
+        "developer_api_admin", "maintenance_admin", "incident_commander",
+        "release_manager", "analytics_admin", "recruitment_admin",
     ]
     reason: str = Field(min_length=3, max_length=500)
 
@@ -61,9 +63,17 @@ def _user(row, membership_count=0):
 
 
 @router.get("/roles")
-def list_platform_roles(user: User = Depends(require_platform_admin)):
+def list_platform_roles(user: User = Depends(require_platform_permission("identity.roles.read"))):
     """Return the supported privileged roles without exposing tenant membership roles."""
     return PLATFORM_ROLE_CATALOG
+
+
+@router.get("/permissions/me")
+def get_my_platform_permissions(user: User = Depends(require_platform_permission("dashboard.read"))):
+    """Return the authenticated administrator role and its effective allow-list."""
+    permissions = sorted(platform_permissions_for_role(user.platform_role))
+    return {"platform_role": user.platform_role, "permissions": permissions, "root": "*" in permissions}
+
 
 
 @router.patch("/users/{user_id}/role")
@@ -96,7 +106,7 @@ def set_platform_user_role(
 
 
 @router.get("/overview")
-def platform_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def platform_overview(user: User = Depends(require_platform_permission("dashboard.read")), db: Session = Depends(get_db)):
     return {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
@@ -151,7 +161,7 @@ def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
 @router.get("/users")
 def list_platform_users(q: str = Query(default="", max_length=120),
                         active: bool | None = None, limit: int = Query(default=100, ge=1, le=500),
-                        user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                        user: User = Depends(require_platform_permission("identity.users.read")), db: Session = Depends(get_db)):
     query = db.query(User)
     if q.strip():
         term = f"%{q.strip()}%"
