@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { ApiPendingNotice, PageHero, Section } from "@/components/site/blocks";
 import { Field, TextareaField, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { api, describeApiError, isApiConfigured } from "@/lib/api";
+import { api, describeApiError, isApiConfigured, type PublicSupportTicket } from "@/lib/api";
 import { supportSchema } from "@/lib/validation";
 import { pageHead, type StaticPath } from "@/lib/site";
 
@@ -36,6 +36,18 @@ function Support() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
+  const [guestTicket, setGuestTicket] = useState<PublicSupportTicket | null>(null);
+  const [guestAccessToken, setGuestAccessToken] = useState("");
+  const lookupMutation = useMutation({
+    mutationFn: ({ ticketNumber, accessToken }: { ticketNumber: string; accessToken: string }) => api.getPublicSupportTicket(ticketNumber, accessToken),
+    onSuccess: (ticket, variables) => { setGuestTicket(ticket); setGuestAccessToken(variables.accessToken); },
+    onError: (e) => toast.error(describeApiError(e)),
+  });
+  const replyMutation = useMutation({
+    mutationFn: ({ ticketNumber, accessToken, body }: { ticketNumber: string; accessToken: string; body: string }) => api.replyPublicSupportTicket(ticketNumber, accessToken, body),
+    onSuccess: (ticket) => { setGuestTicket(ticket); toast.success("Your reply was sent."); },
+    onError: (e) => toast.error(describeApiError(e)),
+  });
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -106,6 +118,81 @@ function Support() {
               </Button>
             </form>
           )}
+        </div>
+      </Section>
+      <Section eyebrow="Guest ticket access" title="Already contacted support?" intro="Look up a request submitted without signing in. You need the ticket reference and the private access key shown when the request was created.">
+        <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
+          <form
+            className="space-y-4 rounded-xl border bg-card p-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              const ticketNumber = String(fd.get("ticketNumber") ?? "").trim();
+              const accessToken = String(fd.get("accessToken") ?? "").trim();
+              if (!ticketNumber || accessToken.length < 32) {
+                toast.error("Enter your ticket reference and the complete private access key.");
+                return;
+              }
+              lookupMutation.mutate({ ticketNumber, accessToken });
+            }}
+          >
+            <h2 className="text-lg font-semibold">Find your ticket</h2>
+            <Field id="ticketNumber" label="Ticket reference" placeholder="OCS-XXXXXXXXXXXX" autoComplete="off" />
+            <Field id="accessToken" label="Private access key" type="password" placeholder="Paste the access key saved after submission" autoComplete="off" />
+            <p className="text-xs leading-5 text-muted-foreground">The access key is a private credential. Do not share it with anyone. It is kept only in this page's memory while you view and reply to the ticket.</p>
+            <Button type="submit" className="w-full" disabled={!configured || lookupMutation.isPending}>
+              {lookupMutation.isPending ? "Looking up…" : "Retrieve ticket"}
+            </Button>
+            {lookupMutation.isError && <p role="alert" className="text-sm text-destructive">{describeApiError(lookupMutation.error)}</p>}
+          </form>
+          <div className="min-w-0 rounded-xl border bg-card p-6">
+            {!guestTicket ? (
+              <div className="flex h-full min-h-40 flex-col justify-center">
+                <h2 className="font-semibold">Your conversation will appear here</h2>
+                <p className="mt-2 text-sm text-muted-foreground">Enter your ticket reference and access key to view replies from the OneCore support team and continue the conversation.</p>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-sm">{guestTicket.ticket_number}</p>
+                    <h2 className="mt-1 text-lg font-semibold">{guestTicket.subject}</h2>
+                    <p className="mt-1 text-xs capitalize text-muted-foreground">{guestTicket.status.replaceAll("_", " ")} · {guestTicket.priority}</p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { setGuestTicket(null); setGuestAccessToken(""); lookupMutation.reset(); replyMutation.reset(); }}>Close ticket view</Button>
+                </div>
+                <div className="max-h-96 space-y-3 overflow-y-auto rounded-lg bg-muted/30 p-3">
+                  {guestTicket.messages.map((message) => (
+                    <article key={message.id} className="rounded-lg border bg-background p-3">
+                      <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="font-medium">{message.is_staff ? "OneCore Support" : message.author_name}</span>
+                        <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
+                      </div>
+                      <p className="mt-2 whitespace-pre-wrap text-sm leading-6">{message.body}</p>
+                    </article>
+                  ))}
+                </div>
+                {["resolved", "closed"].includes(guestTicket.status) ? (
+                  <p className="rounded-lg border p-3 text-sm text-muted-foreground">This ticket is closed. Please submit a new support request if you need further assistance.</p>
+                ) : (
+                  <form className="space-y-3" onSubmit={(e) => {
+                    e.preventDefault();
+                    const fd = new FormData(e.currentTarget);
+                    const body = String(fd.get("reply") ?? "").trim();
+                    if (!body) return;
+                    replyMutation.mutate({ ticketNumber: guestTicket.ticket_number, accessToken: guestAccessToken, body });
+                    e.currentTarget.reset();
+                  }}>
+                    <TextareaField id="reply" label="Your reply" rows={4} />
+                    <Button type="submit" className="w-full" disabled={replyMutation.isPending}>
+                      {replyMutation.isPending ? "Sending reply…" : "Send reply"}
+                    </Button>
+                    {replyMutation.isError && <p role="alert" className="text-sm text-destructive">{describeApiError(replyMutation.error)}</p>}
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </Section>
     </SiteLayout>
