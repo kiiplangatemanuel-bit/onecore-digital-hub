@@ -63,6 +63,7 @@ export function Superadmin() {
   });
   const aiAnomalies=Array.isArray(aiOverview.data?.anomalies)?aiOverview.data.anomalies as Row[]:[];
   const aiJobs=aiOverview.data?.agent_jobs as Row|undefined;
+  const aiActivity=aiOverview.data?.platform_activity as Row|undefined;
   const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||aiOverview.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-ai-overview"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
@@ -180,6 +181,11 @@ export function Superadmin() {
              <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Queued agent jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.queued??0)}</p></div>
              <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Failed jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.failed??0)}</p></div>
              <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Stale running jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.stale??0)}</p></div>
+           </div>
+           <div className="grid gap-3 sm:grid-cols-3">
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Platform audit events (24h)</p><p className="mt-2 text-2xl font-semibold">{String(aiActivity?.audit_events_24h??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Security failures (24h)</p><p className="mt-2 text-2xl font-semibold">{String(aiActivity?.security_failures_24h??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Open support tickets</p><p className="mt-2 text-2xl font-semibold">{String(aiActivity?.open_support_tickets??0)}</p></div>
            </div>
            <section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Detected anomalies</h3>
              {aiAnomalies.length===0?<p className="mt-2 text-sm text-muted-foreground">No anomalies detected by current usage and worker-health rules.</p>:
