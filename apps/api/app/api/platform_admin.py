@@ -187,11 +187,17 @@ def set_platform_user_role(
     if row.platform_role == payload.platform_role:
         return _user(row)
     previous_role = row.platform_role or "none"
+    # Permission exceptions are role-contextual. Carrying them across a role
+    # change can silently preserve grants that the new role is not meant to have.
+    # Clear every override atomically with the role change and record the count.
+    cleared_overrides = db.query(PlatformPermissionOverride).filter_by(
+        user_id=row.id
+    ).delete(synchronize_session=False)
     row.platform_role = payload.platform_role
     row.auth_version = (row.auth_version or 0) + 1
     _audit(
         db, user, None, "platform.user_role_changed", "user", row.id,
-        f"from={previous_role};to={payload.platform_role};reason={payload.reason.strip()}",
+        f"from={previous_role};to={payload.platform_role};cleared_permission_overrides={cleared_overrides};reason={payload.reason.strip()}",
     )
     db.commit()
     db.refresh(row)
