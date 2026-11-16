@@ -544,7 +544,7 @@ def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active
     row = db.query(Record).filter_by(
         id=run_id, organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_agent_run", branch_id=None,
-    ).first()
+    ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Agent run not found")
     data = row.data or {}
@@ -866,6 +866,7 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     ).order_by(OneCoreAIAgentJob.id.asc()).with_for_update(skip_locked=True).first()
     if not job:
         return {"processed": False}
+    job_id = job.id
     job.status = "running"
     job.locked_at = now
     job.attempts = int(job.attempts or 0) + 1
@@ -910,11 +911,15 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
         return {"processed": True, "job_id": job.id, "status": "completed", "actions": len(results)}
     except Exception as exc:
         db.rollback()
-        failed = db.query(OneCoreAIAgentJob).filter_by(id=job.id).with_for_update().first()
+        failed = db.query(OneCoreAIAgentJob).filter_by(id=job_id).with_for_update().first()
         if failed:
             failed.status = "failed"
             failed.completed_at = datetime.now(timezone.utc)
             failed.last_error = str(getattr(exc, "detail", "Execution failed"))[:500]
+            actor = db.get(User, failed.actor_user_id)
+            if actor:
+                set_verified_user_context(db, actor.id)
+                set_verified_organization_context(db, failed.organization_id)
             run = db.query(Record).filter_by(
                 id=failed.agent_run_id, organization_id=failed.organization_id,
                 module_key="onecore_ai", record_type="ai_agent_run",
@@ -926,10 +931,10 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
                 run.data = data
             db.commit()
         if isinstance(exc, HTTPException):
-            log.warning("AI agent job %s failed with HTTP %s", job.id, exc.status_code)
+            log.warning("AI agent job %s failed with HTTP %s", job_id, exc.status_code)
         else:
-            log.exception("AI agent job %s failed", job.id)
-        return {"processed": True, "job_id": job.id, "status": "failed"}
+            log.exception("AI agent job %s failed", job_id)
+        return {"processed": True, "job_id": job_id, "status": "failed"}
 
 
 @router.post("/providers/test")
