@@ -21,7 +21,7 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
-def _session_view(row: UserSession, current_session_id: str | None) -> dict:
+def _session_view(row: UserSession, current_session_id: str | None, auth_version: int) -> dict:
     return {
         "id": row.id,
         "device_name": row.device_name,
@@ -33,6 +33,7 @@ def _session_view(row: UserSession, current_session_id: str | None) -> dict:
         "expires_at": _utc(row.expires_at).isoformat(),
         "revoked_at": _utc(row.revoked_at).isoformat() if row.revoked_at else None,
         "revoked_reason": row.revoked_reason,
+        "invalidated_by_auth_version": row.auth_version != auth_version,
         "current": row.id == current_session_id,
     }
 
@@ -44,7 +45,7 @@ def list_user_sessions(user: User = Depends(current_user), db: Session = Depends
         UserSession.created_at.desc()
     ).limit(50).all()
     return {
-        "sessions": [_session_view(row, current_session_id) for row in rows],
+        "sessions": [_session_view(row, current_session_id, int(user.auth_version or 0)) for row in rows],
         "current_session_id": current_session_id,
         "legacy_session": current_session_id is None,
     }
