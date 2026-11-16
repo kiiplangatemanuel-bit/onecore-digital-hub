@@ -133,3 +133,32 @@ def test_module_deny_takes_precedence_over_parent_product_grant():
         "school": SimpleNamespace(enabled=False, starts_at=None, expires_at=None),
     })
     assert _has_active_module_entitlement(db, 7, "school") is False
+
+
+
+def test_real_product_api_prefixes_resolve_to_entitlement_modules():
+    from app.core.authorization import module_for_request_path
+    paths = {
+        "/api/v1/crm/contacts": "crm",
+        "/api/v1/accounting/journals": "finance",
+        "/api/v1/inventory/products": "inventory",
+        "/api/v1/procurement/orders": "procurement",
+        "/api/v1/pos/sales": "pos",
+        "/api/v1/school/classes": "school",
+        "/api/v1/healthcare/admissions": "hospital",
+        "/api/v1/pharmacy-lab/dispenses": "pharmacy",
+        "/api/v1/lab/results": "laboratory",
+        "/api/v1/sacco/loans": "sacco",
+        "/api/v1/property/leases": "property",
+        "/api/v1/hotel/folios": "hotel",
+        "/api/v1/restaurant/orders": "restaurant",
+        "/api/v1/industry/records": "industry",
+        "/api/v1/hr/employees": "hr",
+        "/api/v1/workflows/tasks": "workflows",
+        "/api/v1/ai/sessions": "ai",
+        "/api/v1/developer/v1/organization": "developer",
+        "/api/v1/files": "documents",
+        "/api/v1/reports/summary": "reports",
+    }
+    for path, expected in paths.items():
+        assert module_for_request_path(path) == expected, path
