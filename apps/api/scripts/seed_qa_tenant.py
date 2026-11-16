@@ -83,8 +83,6 @@ def seed_qa_tenant(organization_id: int, actor_user_id: int, reason: str, apply:
         if membership is None or membership.role != "org_admin":
             raise RuntimeError("Seed actor must be an active organization administrator.")
 
-        set_verified_user_context(db, actor.id)
-        set_verified_organization_context(db, org.id)
         set_verified_branch_scope(db, membership.branch_scope)
 
         catalog = (
