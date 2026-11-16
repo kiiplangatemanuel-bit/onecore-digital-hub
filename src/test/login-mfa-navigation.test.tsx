@@ -65,6 +65,24 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
+  it("renders developer sign-in and requests the explicit developer audience", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <LoginForm developerMode />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "Developer sign in" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "developer@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => expect(api.login).toHaveBeenCalledWith({
+      email: "developer@example.test",
+      password: "correct-password",
+      audience: "developer",
+    }));
+  });
+
   it("does not send administrator MFA sessions to the customer workspace", async () => {
     vi.spyOn(api, "me").mockResolvedValue({
       id: 1,
