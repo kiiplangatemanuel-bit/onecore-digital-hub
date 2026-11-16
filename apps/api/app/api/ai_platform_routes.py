@@ -365,6 +365,23 @@ def _worker_token_valid(request):
     return bool(expected) and hmac.compare_digest(expected, supplied)
 
 
+def _record_provider_failure(db, membership, user, provider, feature, exc):
+    db.add(Record(
+        organization_id=membership.organization_id, module_key="onecore_ai",
+        record_type="ai_provider_failure", created_by=user.id,
+        data={"provider": provider.get("name", "unknown"), "feature": feature,
+              "error_type": type(exc).__name__, "created_at": _now()},
+    ))
+
+
+def _redact_support_text(value: str) -> str:
+    import re
+    text = str(value or "")[:4000]
+    text = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", "[email redacted]", text, flags=re.I)
+    text = re.sub(r"(?<!\w)(?:\+?\d[\d ()-]{7,}\d)(?!\w)", "[phone redacted]", text)
+    return text
+
+
 def _provider_or_503():
     providers = _configured_providers()
     if not providers:
@@ -501,8 +518,10 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
             proposal, usage = _provider_chat(provider, messages)
             break
         except Exception as exc:
+            _record_provider_failure(db, membership, user, provider, "ai_agents", exc)
             log.warning("AI agent provider failed (%s)", type(exc).__name__)
     if proposal is None:
+        db.commit()
         raise HTTPException(502, "AI providers are temporarily unavailable")
     proposal_summary, proposed_actions = _normalise_agent_proposal(
         proposal, list(definition.get("module_scope") or [])
@@ -621,8 +640,10 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
             answer, usage = _provider_chat(provider, messages)
             break
         except Exception as exc:
+            _record_provider_failure(db, membership, user, provider, "ai_business_intelligence", exc)
             log.warning("BI provider failed (%s)", type(exc).__name__)
     if answer is None:
+        db.commit()
         raise HTTPException(502, "AI providers are temporarily unavailable")
     row = Record(organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_bi_analysis", created_by=user.id, data={
@@ -653,6 +674,7 @@ def support_answer(payload: SupportAnswerIn, membership=Depends(active_membershi
             answer, usage = _provider_chat(provider, messages)
             break
         except Exception as exc:
+            _record_provider_failure(db, membership, user, provider, "ai_customer_support", exc)
             log.warning("Support AI provider failed (%s)", type(exc).__name__)
     if answer is None:
         raise HTTPException(502, "AI providers are temporarily unavailable")
@@ -720,9 +742,9 @@ def draft_org_support_reply(ticket_number: str, membership=Depends(active_member
     _enforce_org_ai_budget(db, membership)
     prompt = [
         {"role": "system", "content": "You are OneCore Customer Support AI for this organisation. Draft a concise, helpful reply based only on the ticket conversation. Do not claim that the ticket has been resolved or changed. Avoid requesting passwords, payment card data or national identifiers. Return a customer-ready draft that must be reviewed by an organisation administrator."},
-        {"role": "user", "content": "Ticket subject: " + ticket.subject[:180] +
+        {"role": "user", "content": "Ticket subject: " + _redact_support_text(ticket.subject) +
          "\\nConversation:\\n" + "\\n".join(
-             ("Staff: " if item.is_staff else "Customer: ") + item.body[:3000]
+             ("Staff: " if item.is_staff else "Customer: ") + _redact_support_text(item.body)
              for item in messages
          )[:10000]},
     ]
@@ -734,8 +756,10 @@ def draft_org_support_reply(ticket_number: str, membership=Depends(active_member
             provider = candidate
             break
         except Exception as exc:
+            _record_provider_failure(db, membership, user, candidate, "ai_customer_support", exc)
             log.warning("Support AI draft provider failed (%s)", type(exc).__name__)
     if answer is None or provider is None:
+        db.commit()
         raise HTTPException(502, "AI providers are temporarily unavailable")
     row = Record(organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_support_answer", created_by=user.id, data={
@@ -826,8 +850,10 @@ def generate_document(payload: DocumentGenerateIn, membership=Depends(active_mem
             document, usage = _provider_chat(provider, messages)
             break
         except Exception as exc:
+            _record_provider_failure(db, membership, user, provider, "ai_document_intelligence", exc)
             log.warning("Document AI provider failed (%s)", type(exc).__name__)
     if document is None:
+        db.commit()
         raise HTTPException(502, "AI providers are temporarily unavailable")
     row = Record(organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_generated_document", created_by=user.id, data={
