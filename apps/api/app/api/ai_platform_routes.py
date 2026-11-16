@@ -19,7 +19,7 @@ from app.core.platform_commerce_models import OrganizationSubscription, Subscrip
 from app.core.security import current_user, require_platform_admin
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission
-from app.api.ai_routes import _configured_providers, _provider_chat
+from app.api.ai_routes import _configured_providers, _provider_chat, _enforce_org_ai_budget
 
 router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-platform"])
 log = logging.getLogger("onecore.ai.platform")
@@ -179,6 +179,17 @@ def _org_settings(db, organization_id):
     return row, (row.data or {}) if row else {}
 
 
+def _record_ai_usage(db, membership, user, provider, usage):
+    db.add(Record(
+        organization_id=membership.organization_id, module_key="onecore_ai",
+        record_type="ai_usage", created_by=user.id,
+        data={"user_id": user.id, "provider": provider["name"], "model": provider["model"],
+              "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+              "completion_tokens": int(usage.get("completion_tokens") or 0),
+              "total_tokens": int(usage.get("total_tokens") or 0), "created_at": _now()},
+    ))
+
+
 def _provider_or_503():
     providers = _configured_providers()
     if not providers:
@@ -293,6 +304,7 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
     ).first()
     if not agent or (agent.data or {}).get("status") != "active":
         raise HTTPException(404, "AI agent not found")
+    _enforce_org_ai_budget(db, membership)
     providers = _provider_or_503()
     definition = agent.data or {}
     context = str(payload.context)[:12000]
@@ -325,6 +337,7 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
             "approval_required": True, "created_at": _now(), "created_by": user.id,
         })
     db.add(row); db.flush()
+    _record_ai_usage(db, membership, user, provider, usage)
     _audit(db, membership, user, "onecore_ai.agent.proposal_created", row.id,
            f"agent={agent.id}; status=pending_approval")
     db.commit()
@@ -390,6 +403,7 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
         } for row in rows if can_access_branch(membership, row.branch_id))
     if not analysis_data:
         raise HTTPException(422, "Supply report data or select at least one connected module")
+    _enforce_org_ai_budget(db, membership)
     providers = _provider_or_503()
     import json
     messages = [
@@ -410,7 +424,8 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
             "question": payload.question, "answer": answer, "branch_id": payload.branch_id, "source_modules": payload.module_keys, "source_record_count": len(analysis_data),
             "created_at": _now(), "provider_usage": usage,
         })
-    db.add(row); _audit(db, membership, user, "onecore_ai.bi.analysis_completed", "new",
+    db.add(row); _record_ai_usage(db, membership, user, provider, usage)
+    _audit(db, membership, user, "onecore_ai.bi.analysis_completed", "new",
                         f"branch={payload.branch_id or 'all-authorised'}")
     db.commit()
     return {"analysis": answer, "created_at": row.data["created_at"]}
@@ -421,6 +436,7 @@ def support_answer(payload: SupportAnswerIn, membership=Depends(active_membershi
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     _require_feature(db, membership, "ai_customer_support")
+    _enforce_org_ai_budget(db, membership)
     providers = _provider_or_503()
     messages = [
         {"role": "system", "content": "You are OneCore Customer Support AI. Answer using only the supplied support knowledge. If the answer is uncertain, say so and recommend escalation to a human support agent. Never claim a ticket was created, updated or resolved."},
@@ -440,7 +456,8 @@ def support_answer(payload: SupportAnswerIn, membership=Depends(active_membershi
             "question": payload.question, "answer": answer, "ticket_id": payload.ticket_id,
             "created_at": _now(), "escalation_recommended": "human" in answer.lower(),
         })
-    db.add(row); _audit(db, membership, user, "onecore_ai.support.answer_generated", "new", payload.ticket_id or "")
+    db.add(row); _record_ai_usage(db, membership, user, provider, usage)
+    _audit(db, membership, user, "onecore_ai.support.answer_generated", "new", payload.ticket_id or "")
     db.commit()
     return {"answer": answer, "ticket_id": payload.ticket_id, "human_review_available": True}
 
@@ -471,6 +488,7 @@ def generate_document(payload: DocumentGenerateIn, membership=Depends(active_mem
             "provider_usage": usage,
         })
     db.add(row); db.flush()
+    _record_ai_usage(db, membership, user, provider, usage)
     _audit(db, membership, user, "onecore_ai.document.generated", row.id, payload.document_type)
     db.commit()
     return {"id": row.id, **row.data}
