@@ -63,8 +63,10 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
 
 
 def _org(row, members=0):
-    return {"id": row.id, "name": row.name, "slug": row.slug, "industry": row.industry,
-            "country": row.country, "currency": row.currency, "is_active": row.is_active,
+    return {"id": row.id, "name": row.name, "slug": row.slug, "owner_user_id": row.owner_user_id,
+            "industry": row.industry, "country": row.country, "currency": row.currency,
+            "timezone": row.timezone, "is_active": row.is_active,
+            "is_test_tenant": row.is_test_tenant,
             "created_at": row.created_at.isoformat(), "member_count": members}
 
 
