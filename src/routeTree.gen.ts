@@ -157,7 +157,6 @@ export interface FileRoutesByFullPath {
   '/status': typeof StatusRoute
   '/support': typeof SupportRoute
   '/app/support': typeof AppSupportRoute
-  '/app/support': typeof AppSupportRoute
   '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
   '/products/': typeof ProductsIndexRoute
