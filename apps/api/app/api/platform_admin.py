@@ -698,8 +698,8 @@ def update_platform_incident(
         owner_id = changes.get(owner_field)
         if owner_id is not None:
             owner = db.query(User).filter_by(id=owner_id, is_active=True).first()
-            if not owner:
-                raise HTTPException(422, f"{owner_field} must reference an active user")
+            if not owner or owner.platform_role not in PLATFORM_ROLE_CODES:
+                raise HTTPException(422, f"{owner_field} must reference an active platform administrator")
             if owner_field == "incident_commander_id" and owner.platform_role not in {"root_superadmin", "platform_admin", "incident_commander"}:
                 raise HTTPException(422, "Incident commander must have an incident command role")
     for key, value in changes.items():
