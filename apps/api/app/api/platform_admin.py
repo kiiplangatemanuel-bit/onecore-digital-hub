@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import (require_platform_admin, require_root_superadmin, require_platform_permission, platform_permissions_for_role)
+from app.core.security import (require_platform_admin, require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -69,10 +70,90 @@ def list_platform_roles(user: User = Depends(require_platform_permission("identi
 
 
 @router.get("/permissions/me")
-def get_my_platform_permissions(user: User = Depends(require_platform_permission("dashboard.read"))):
+def get_my_platform_permissions(
+    user: User = Depends(require_platform_permission("dashboard.read")),
+    db: Session = Depends(get_db),
+):
     """Return the authenticated administrator role and its effective allow-list."""
-    permissions = sorted(platform_permissions_for_role(user.platform_role))
+    permissions = sorted(platform_permissions_for_user(user, db))
     return {"platform_role": user.platform_role, "permissions": permissions, "root": "*" in permissions}
+
+
+@router.get("/users/{user_id}/permissions")
+def get_user_platform_permissions(
+    user_id: int,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only inspection of role defaults and individual permission overrides."""
+    target = db.query(User).filter_by(id=user_id).first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    overrides = db.query(PlatformPermissionOverride).filter_by(user_id=user_id).order_by(
+        PlatformPermissionOverride.permission
+    ).all()
+    return {
+        "user_id": target.id,
+        "platform_role": target.platform_role,
+        "role_permissions": sorted(platform_permissions_for_role(target.platform_role)),
+        "effective_permissions": sorted(platform_permissions_for_user(target, db)),
+        "overrides": [
+            {"permission": item.permission, "effect": item.effect, "reason": item.reason,
+             "granted_by_user_id": item.granted_by_user_id,
+             "updated_at": item.updated_at.isoformat()}
+            for item in overrides
+        ],
+    }
+
+
+@router.put("/users/{user_id}/permissions")
+def set_user_platform_permission_override(
+    user_id: int,
+    payload: PlatformPermissionOverrideIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only grant, revoke or inherit a permission, with reason and audit evidence."""
+    permission = payload.permission.strip().lower()
+    if permission not in PLATFORM_PERMISSION_CATALOG:
+        raise HTTPException(422, "Unknown platform permission")
+    target = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(409, "You cannot override your own Root Superadmin permissions")
+    if target.platform_role == "root_superadmin":
+        raise HTTPException(409, "Root Superadmin permissions are immutable")
+    override = db.query(PlatformPermissionOverride).filter_by(
+        user_id=target.id, permission=permission
+    ).with_for_update().first()
+    previous = override.effect if override else "inherit"
+    if payload.effect == "inherit":
+        if override:
+            db.delete(override)
+    elif override:
+        override.effect = payload.effect
+        override.reason = payload.reason.strip()
+        override.granted_by_user_id = user.id
+    else:
+        db.add(PlatformPermissionOverride(
+            user_id=target.id, permission=permission, effect=payload.effect,
+            reason=payload.reason.strip(), granted_by_user_id=user.id,
+        ))
+    target.auth_version = (target.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_permission_override_changed", "user", target.id,
+        f"permission={permission};from={previous};to={payload.effect};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(target)
+    return {
+        "user_id": target.id,
+        "permission": permission,
+        "effect": payload.effect,
+        "effective_permissions": sorted(platform_permissions_for_user(target, db)),
+        "auth_version": target.auth_version,
+    }
 
 
 
