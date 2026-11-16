@@ -9,12 +9,12 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags";
+type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"featureFlags",label:"Feature flags"},{id:"audit",label:"Audit log"}
+  {id:"notices",label:"Notices"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"}
 ];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
@@ -30,13 +30,15 @@ export function Superadmin() {
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
   const [featureFlag,setFeatureFlag]=useState({flag_key:"",name:"",description:"",scope_type:"global",scope_id:"",is_enabled:false,rollout_percentage:"100",conditions:"{}",reason:"Approved controlled feature rollout"});
+  const [maintenance,setMaintenance]=useState({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
+  const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&!!me.data?.platform_role,retry:false});
   const role=me.data?.platform_role??"";
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
-  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read"};
+  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read",maintenance:"maintenance.read",incidents:"incidents.read"};
   const visibleTabs=tabs.filter(item=>can(tabPermissions[item.id]));
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
@@ -49,8 +51,10 @@ export function Superadmin() {
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
   const featureFlags=useQuery({queryKey:["superadmin-feature-flags"],queryFn:()=>apiRequest<Row[]>("/admin/platform/feature-flags"),enabled:!!token&&tab==="featureFlags",retry:false});
-  const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const maintenanceWindows=useQuery({queryKey:["superadmin-maintenance"],queryFn:()=>apiRequest<Row[]>("/admin/platform/maintenance-windows"),enabled:!!token&&tab==="maintenance",retry:false});
+  const incidents=useQuery({queryKey:["superadmin-incidents"],queryFn:()=>apiRequest<Row[]>("/admin/platform/incidents"),enabled:!!token&&tab==="incidents",retry:false});
+  const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
@@ -116,6 +120,38 @@ export function Superadmin() {
     }catch(error){toast.error(describeApiError(error));}
   }
 
+  async function createMaintenanceWindow(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    try{
+      await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:maintenance.timezone,starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
+      toast.success(maintenance.mode==="announcement_only"?"Maintenance notice scheduled":"Maintenance window submitted for independent approval");
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function approveMaintenanceWindow(id:number){
+    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/approve`,{method:"POST"});toast.success("Maintenance window approved and scheduled");await refresh();}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function cancelMaintenanceWindow(id:number){
+    if(!window.confirm("Cancel this maintenance window?"))return;
+    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/cancel?reason=${encodeURIComponent(reason.trim()||"Maintenance cancelled by authorized administrator")}`,{method:"POST"});toast.success("Maintenance window cancelled");await refresh();}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function createIncident(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    try{
+      await apiRequest("/admin/platform/incidents",{method:"POST",body:{title:incident.title,summary:incident.summary,severity:incident.severity,impact:incident.impact,affected_services:incident.affected_services.split(",").map(v=>v.trim()).filter(Boolean),event_note:incident.event_note}});
+      toast.success("Incident registered");
+      setIncident({...incident,title:"",summary:"",impact:"",affected_services:""});
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function updateIncidentStatus(row:Row,status:"investigating"|"mitigated"|"resolved"|"closed"){
+    const event_note=reason.trim()||`Incident status changed to ${status}`;
+    try{await apiRequest(`/admin/platform/incidents/${Number(row.id)}`,{method:"PATCH",body:{status,event_note}});toast.success(`Incident moved to ${status}`);await refresh();}
+    catch(error){toast.error(describeApiError(error));}
+  }
+
   return <SiteLayout>
     <PageHero eyebrow="Restricted administration" title="OneCore platform control" intro="Platform-wide governance, customer lifecycle, subscription billing, payments and audit. This route is deliberately absent from public navigation." />
     <Section>
@@ -170,6 +206,32 @@ export function Superadmin() {
             <label className="block text-sm">Conditions JSON (optional countries/plans)<textarea rows={3} value={featureFlag.conditions} onChange={e=>setFeatureFlag({...featureFlag,conditions:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={featureFlag.is_enabled} onChange={e=>setFeatureFlag({...featureFlag,is_enabled:e.target.checked})}/> Enable after save</label>
             <Button type="submit" disabled={!featureFlag.flag_key||!featureFlag.name||Number(featureFlag.rollout_percentage)<0||Number(featureFlag.rollout_percentage)>100}>Save feature flag</Button>
+          </form>}
+        </div>}
+
+        {tab==="maintenance"&&<div className="space-y-5">
+          <DataPanel title="Scheduled maintenance windows" query={maintenanceWindows} columns={["id","title","mode","status","scope","timezone","starts_at","ends_at","created_by_user_id","approved_by_user_id"]} action={can("maintenance.manage")?(row)=><div className="flex gap-2">{row.status==="pending_approval"&&Number(row.created_by_user_id)!==Number(me.data?.id)&&<Button size="sm" onClick={()=>approveMaintenanceWindow(Number(row.id))}>Approve</Button>}{!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>cancelMaintenanceWindow(Number(row.id))}>Cancel</Button>}</div>:undefined}/>
+          {can("maintenance.manage")&&<form onSubmit={createMaintenanceWindow} className="space-y-3 rounded-xl border bg-card p-5">
+            <h2 className="font-semibold">Schedule maintenance or service notice</h2>
+            <p className="text-sm text-muted-foreground">Announcement-only windows do not restrict services. Restrictive modes remain pending until a different authorized administrator approves them. This record does not itself switch traffic or stop workers.</p>
+            <Field label="Title" value={maintenance.title} onChange={v=>setMaintenance({...maintenance,title:v})}/>
+            <label className="block text-sm">Description<textarea value={maintenance.description} onChange={e=>setMaintenance({...maintenance,description:e.target.value})} rows={3} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
+            <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Mode<select value={maintenance.mode} onChange={e=>setMaintenance({...maintenance,mode:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["announcement_only","partial_restriction","read_only","api_maintenance","worker_maintenance","database_maintenance","full_restriction"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select></label><Field label="Affected service IDs (comma separated)" value={maintenance.services} onChange={v=>setMaintenance({...maintenance,services:v})}/><Field label="Starts at (local time)" type="datetime-local" value={maintenance.starts_at} onChange={v=>setMaintenance({...maintenance,starts_at:v})}/><Field label="Ends at (local time)" type="datetime-local" value={maintenance.ends_at} onChange={v=>setMaintenance({...maintenance,ends_at:v})}/></div>
+            <Field label="Timezone" value={maintenance.timezone} onChange={v=>setMaintenance({...maintenance,timezone:v})}/>
+            <Field label="Reason" value={maintenance.reason} onChange={v=>setMaintenance({...maintenance,reason:v})}/>
+            <Button type="submit" disabled={!maintenance.title||!maintenance.starts_at||!maintenance.ends_at}>Save maintenance window</Button>
+          </form>}
+        </div>}
+        {tab==="incidents"&&<div className="space-y-5">
+          <DataPanel title="Platform incidents" query={incidents} columns={["incident_key","title","severity","status","affected_services","incident_commander_id","opened_at","resolved_at"]} action={can("incidents.manage")?(row)=><div className="flex flex-wrap gap-2">{row.status==="open"&&<Button size="sm" onClick={()=>updateIncidentStatus(row,"investigating")}>Investigate</Button>}{row.status==="investigating"&&<Button size="sm" onClick={()=>updateIncidentStatus(row,"mitigated")}>Mitigate</Button>}{["open","investigating","mitigated"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>updateIncidentStatus(row,"resolved")}>Resolve</Button>}</div>:undefined}/>
+          {can("incidents.manage")&&<form onSubmit={createIncident} className="space-y-3 rounded-xl border bg-card p-5">
+            <h2 className="font-semibold">Register a platform incident</h2>
+            <div className="grid gap-3 sm:grid-cols-2"><Field label="Incident title" value={incident.title} onChange={v=>setIncident({...incident,title:v})}/><label className="block text-sm">Severity<select value={incident.severity} onChange={e=>setIncident({...incident,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["SEV-1","SEV-2","SEV-3","SEV-4"].map(v=><option key={v}>{v}</option>)}</select></label></div>
+            <label className="block text-sm">Summary<textarea required minLength={3} value={incident.summary} onChange={e=>setIncident({...incident,summary:e.target.value})} rows={3} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
+            <label className="block text-sm">Impact<textarea value={incident.impact} onChange={e=>setIncident({...incident,impact:e.target.value})} rows={2} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
+            <Field label="Affected service IDs (comma separated)" value={incident.affected_services} onChange={v=>setIncident({...incident,affected_services:v})}/>
+            <Field label="Initial timeline event" value={incident.event_note} onChange={v=>setIncident({...incident,event_note:v})}/>
+            <Button type="submit" disabled={!incident.title||incident.summary.length<3||incident.event_note.length<3}>Create incident</Button>
           </form>}
         </div>}
         {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
