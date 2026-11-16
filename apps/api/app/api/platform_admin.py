@@ -908,6 +908,38 @@ def _incident(row):
     }
 
 
+@router.get("/public-maintenance-notices")
+def list_public_maintenance_notices(db: Session = Depends(get_db)):
+    """Public-safe notices for scheduled or active, approved maintenance windows."""
+    now = datetime.now(timezone.utc)
+    rows = (
+        db.query(PlatformMaintenanceWindow)
+        .filter(
+            PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
+            PlatformMaintenanceWindow.ends_at > now,
+        )
+        .order_by(PlatformMaintenanceWindow.starts_at.asc())
+        .limit(50)
+        .all()
+    )
+    notices = []
+    for row in rows:
+        scope = row.scope if isinstance(row.scope, dict) else {}
+        services = scope.get("services", [])
+        notices.append({
+            "id": row.id,
+            "title": row.title,
+            "description": row.description,
+            "mode": row.mode,
+            "status": row.status,
+            "services": [str(value)[:120] for value in services[:30]] if isinstance(services, list) else [],
+            "timezone": row.timezone,
+            "starts_at": row.starts_at.isoformat(),
+            "ends_at": row.ends_at.isoformat(),
+        })
+    return notices
+
+
 @router.get("/maintenance-windows")
 def list_platform_maintenance_windows(
     user: User = Depends(require_platform_permission("maintenance.read")),
