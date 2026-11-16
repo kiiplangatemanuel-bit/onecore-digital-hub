@@ -667,6 +667,148 @@ def support_answer(payload: SupportAnswerIn, membership=Depends(active_membershi
     return {"answer": answer, "ticket_id": payload.ticket_id, "human_review_available": True}
 
 
+@router.get("/support/tickets")
+def list_org_ai_support_tickets(membership=Depends(active_membership), user: User=Depends(current_user),
+                                db: Session=Depends(get_db)):
+    _require_ai_permission(db, membership, "read")
+    _require_feature(db, membership, "ai_customer_support")
+    rows = db.query(SupportTicket).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(SupportTicket.updated_at.desc()).limit(100).all()
+    return [{"ticket_number": row.ticket_number, "subject": row.subject,
+             "status": row.status, "priority": row.priority,
+             "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat()}
+            for row in rows]
+
+
+@router.post("/support/tickets", status_code=201)
+def create_org_ai_support_ticket(payload: SupportTicketCreateAIIn,
+                                 membership=Depends(active_membership), user: User=Depends(current_user),
+                                 db: Session=Depends(get_db)):
+    _require_ai_permission(db, membership, "create")
+    _require_feature(db, membership, "ai_customer_support")
+    ticket = SupportTicket(
+        ticket_number="OCS-" + __import__("uuid").uuid4().hex[:12].upper(),
+        subject=payload.subject.strip(), category=payload.category, status="open",
+        contact_name=(payload.contact_name or user.full_name or user.email)[:180],
+        contact_email=(payload.contact_email or user.email).lower()[:320],
+        contact_phone=(payload.contact_phone or user.phone or "")[:32],
+        organization_id=membership.organization_id, created_by_user_id=user.id,
+    )
+    db.add(ticket); db.flush()
+    db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
+        author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False))
+    _audit(db, membership, user, "onecore_ai.support.ticket_created", ticket.ticket_number, "AI-enabled support intake")
+    db.commit()
+    return {"ticket_number": ticket.ticket_number, "status": ticket.status,
+            "notice": "Support ticket created in your organisation workspace"}
+
+
+@router.post("/support/tickets/{ticket_number}/draft-reply")
+def draft_org_support_reply(ticket_number: str, membership=Depends(active_membership),
+                            user: User=Depends(current_user), db: Session=Depends(get_db)):
+    _require_ai_permission(db, membership, "read")
+    _require_feature(db, membership, "ai_customer_support")
+    ticket = db.query(SupportTicket).filter_by(
+        ticket_number=ticket_number, organization_id=membership.organization_id
+    ).first()
+    if not ticket:
+        raise HTTPException(404, "Organisation support ticket not found")
+    messages = db.query(SupportMessage).filter_by(ticket_id=ticket.id).order_by(
+        SupportMessage.created_at.asc()
+    ).limit(30).all()
+    _enforce_org_ai_budget(db, membership)
+    prompt = [
+        {"role": "system", "content": "You are OneCore Customer Support AI for this organisation. Draft a concise, helpful reply based only on the ticket conversation. Do not claim that the ticket has been resolved or changed. Avoid requesting passwords, payment card data or national identifiers. Return a customer-ready draft that must be reviewed by an organisation administrator."},
+        {"role": "user", "content": "Ticket subject: " + ticket.subject[:180] +
+         "\\nConversation:\\n" + "\\n".join(
+             ("Staff: " if item.is_staff else "Customer: ") + item.body[:3000]
+             for item in messages
+         )[:10000]},
+    ]
+    answer = None
+    provider = None
+    for candidate in _provider_or_503():
+        try:
+            answer, usage = _provider_chat(candidate, prompt)
+            provider = candidate
+            break
+        except Exception as exc:
+            log.warning("Support AI draft provider failed (%s)", type(exc).__name__)
+    if answer is None or provider is None:
+        raise HTTPException(502, "AI providers are temporarily unavailable")
+    row = Record(organization_id=membership.organization_id, module_key="onecore_ai",
+        record_type="ai_support_answer", created_by=user.id, data={
+            "question": ticket.subject, "answer": answer, "ticket_id": ticket.ticket_number,
+            "created_at": _now(), "status": "draft", "provider": provider["name"],
+        })
+    db.add(row); _record_ai_usage(db, membership, user, provider, usage)
+    _audit(db, membership, user, "onecore_ai.support.reply_drafted", ticket.ticket_number,
+           f"draft_id_pending;provider={provider['name']}")
+    db.commit()
+    return {"answer_id": row.id, "ticket_number": ticket.ticket_number,
+            "draft": answer, "status": "draft_requires_review"}
+
+
+@router.post("/support/tickets/{ticket_number}/publish-reply")
+def publish_org_support_reply(ticket_number: str, payload: SupportPublishIn,
+                              membership=Depends(active_membership), user: User=Depends(current_user),
+                              db: Session=Depends(get_db)):
+    _require_ai_permission(db, membership, "manage")
+    _require_feature(db, membership, "ai_customer_support")
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organisation administrator can publish AI support replies")
+    ticket = db.query(SupportTicket).filter_by(
+        ticket_number=ticket_number, organization_id=membership.organization_id
+    ).with_for_update().first()
+    draft = db.query(Record).filter_by(
+        id=payload.answer_id, organization_id=membership.organization_id,
+        module_key="onecore_ai", record_type="ai_support_answer",
+    ).first()
+    if not ticket or not draft or (draft.data or {}).get("ticket_id") != ticket_number:
+        raise HTTPException(404, "Support ticket or AI draft not found")
+    if (draft.data or {}).get("status") != "draft":
+        raise HTTPException(409, "This AI support draft has already been published")
+    answer = str((draft.data or {}).get("answer") or "").strip()
+    if not answer:
+        raise HTTPException(422, "AI support draft is empty")
+    db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
+        author_name=user.full_name or "OneCore AI Support", body=answer[:10000], is_staff=True))
+    if ticket.status == "open":
+        ticket.status = "in_progress"
+    ticket.updated_at = datetime.now(timezone.utc)
+    draft_data = dict(draft.data or {})
+    draft_data.update({"status": "published", "published_at": _now(), "published_by": user.id})
+    draft.data = draft_data
+    _audit(db, membership, user, "onecore_ai.support.reply_published", ticket_number,
+           f"draft_id={draft.id}")
+    db.commit()
+    return {"ticket_number": ticket_number, "status": ticket.status, "published": True}
+
+
+@router.patch("/support/tickets/{ticket_number}")
+def update_org_support_ticket(ticket_number: str, payload: SupportTicketUpdateAIIn,
+                              membership=Depends(active_membership), user: User=Depends(current_user),
+                              db: Session=Depends(get_db)):
+    _require_ai_permission(db, membership, "manage")
+    _require_feature(db, membership, "ai_customer_support")
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organisation administrator can update or resolve support tickets")
+    ticket = db.query(SupportTicket).filter_by(
+        ticket_number=ticket_number, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not ticket:
+        raise HTTPException(404, "Organisation support ticket not found")
+    ticket.status = payload.status
+    if payload.priority is not None:
+        ticket.priority = payload.priority
+    ticket.updated_at = datetime.now(timezone.utc)
+    _audit(db, membership, user, "onecore_ai.support.ticket_updated", ticket_number,
+           f"status={ticket.status};priority={ticket.priority}")
+    db.commit()
+    return {"ticket_number": ticket_number, "status": ticket.status, "priority": ticket.priority}
+
+
 @router.post("/documents/generate")
 def generate_document(payload: DocumentGenerateIn, membership=Depends(active_membership),
                       user: User = Depends(current_user), db: Session = Depends(get_db)):
