@@ -25,6 +25,7 @@ import { Route as SearchRouteImport } from './routes/search'
 import { Route as SolutionsRouteImport } from './routes/solutions'
 import { Route as StatusRouteImport } from './routes/status'
 import { Route as SupportRouteImport } from './routes/support'
+import { Route as AppRouteImport } from './routes/app'
 import { Route as AppSupportRouteImport } from './routes/app.support'
 import { Route as AppOrganizationAdminRouteImport } from './routes/app.organization-admin'
 import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
@@ -111,6 +112,7 @@ const StatusRoute = StatusRouteImport.update({
   path: '/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppRoute = AppRouteImport.update({ id: '/app', path: '/app', getParentRoute: () => rootRouteImport } as any)
 const AppSupportRoute = AppSupportRouteImport.update({ id: '/app/support', path: '/app/support', getParentRoute: () => rootRouteImport } as any)
 const AppOrganizationAdminRoute = AppOrganizationAdminRouteImport.update({ id: '/app/organization-admin', path: '/app/organization-admin', getParentRoute: () => rootRouteImport } as any)
 const AcceptInvitationRoute = AcceptInvitationRouteImport.update({ id: '/accept-invitation', path: '/accept-invitation', getParentRoute: () => rootRouteImport } as any)
@@ -140,6 +142,7 @@ const DevelopersLoginRoute = DevelopersLoginRouteImport.update({ id: '/developer
 const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({ id: '/developers/register', path: '/developers/register', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
+  '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/careers/login': typeof CareersLoginRoute
@@ -168,6 +171,7 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/careers/login': typeof CareersLoginRoute
@@ -195,6 +199,7 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
   '/careers/login': typeof CareersLoginRoute
@@ -227,6 +232,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/accept-invitation'
+    | '/app'
     | '/app/organization-admin'
     | '/careers/login'
     | '/careers/register'
@@ -310,6 +316,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AppRoute: typeof AppRoute
   AcceptInvitationRoute: typeof AcceptInvitationRoute
   AppOrganizationAdminRoute: typeof AppOrganizationAdminRoute
   CareersLoginRoute: typeof CareersLoginRoute
@@ -343,6 +350,8 @@ declare module '@tanstack/react-router' {
     '/developers/login': { id: '/developers/login'; path: '/developers/login'; fullPath: '/developers/login'; preLoaderRoute: typeof DevelopersLoginRouteImport; parentRoute: typeof rootRouteImport }
     '/developers/register': { id: '/developers/register'; path: '/developers/register'; fullPath: '/developers/register'; preLoaderRoute: typeof DevelopersRegisterRouteImport; parentRoute: typeof rootRouteImport }
     '/accept-invitation': { id: '/accept-invitation'; path: '/accept-invitation'; fullPath: '/accept-invitation'; preLoaderRoute: typeof AcceptInvitationRouteImport; parentRoute: typeof rootRouteImport }
+    '/app': { id: '/app'; path: '/app'; fullPath: '/app'; preLoaderRoute: typeof AppRouteImport; parentRoute: typeof rootRouteImport }
+    '/app/support': { id: '/app/support'; path: '/app/support'; fullPath: '/app/support'; preLoaderRoute: typeof AppSupportRouteImport; parentRoute: typeof rootRouteImport }
     '/app/organization-admin': { id: '/app/organization-admin'; path: '/app/organization-admin'; fullPath: '/app/organization-admin'; preLoaderRoute: typeof AppOrganizationAdminRouteImport; parentRoute: typeof rootRouteImport }
     '/': {
       id: '/'
@@ -495,6 +504,7 @@ const ProductsRouteWithChildren = ProductsRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
+  AppRoute: AppRoute,
   AcceptInvitationRoute: AcceptInvitationRoute,
   AppOrganizationAdminRoute: AppOrganizationAdminRoute,
   CareersLoginRoute: CareersLoginRoute,
