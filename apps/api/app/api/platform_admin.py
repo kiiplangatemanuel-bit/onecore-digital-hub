@@ -107,18 +107,22 @@ def set_platform_user_role(
 
 @router.get("/overview")
 def platform_overview(user: User = Depends(require_platform_permission("dashboard.read")), db: Session = Depends(get_db)):
-    return {
+    permissions = platform_permissions_for_role(user.platform_role)
+    result = {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
         "organizations": db.query(func.count(Organization.id)).scalar() or 0,
         "active_organizations": db.query(func.count(Organization.id)).filter_by(is_active=True).scalar() or 0,
         "memberships": db.query(func.count(Membership.id)).filter_by(is_active=True).scalar() or 0,
-        "pending_subscription_payments": db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0,
-        "active_subscriptions": db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0,
         "recent_audit_events": db.query(func.count(AuditEvent.id)).filter(
             AuditEvent.created_at >= datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         ).scalar() or 0,
     }
+    # Financial metrics are returned only to roles explicitly granted subscription access.
+    if "*" in permissions or "subscriptions.read" in permissions or "payments.read" in permissions:
+        result["pending_subscription_payments"] = db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0
+        result["active_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0
+    return result
 
 
 @router.get("/organizations")
