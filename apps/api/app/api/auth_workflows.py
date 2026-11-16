@@ -112,6 +112,7 @@ def register_partner(payload: PartnerRegistrationIn, db: Session = Depends(get_d
             },
         )
         db.add(application)
+        db.flush()
         expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
         token_hash = _token_hash(token)
         db.add(EmailVerification(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
@@ -123,7 +124,7 @@ def register_partner(payload: PartnerRegistrationIn, db: Session = Depends(get_d
             actor_user_id=user.id,
             action="partners.application.submitted",
             resource_type="portal_workflow_record",
-            resource_id="pending",
+            resource_id=str(application.id),
             detail="Partner application submitted for review.",
         ))
         db.commit()
