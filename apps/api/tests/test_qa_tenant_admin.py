@@ -6,10 +6,10 @@ def test_qa_tenant_migration_is_a_single_head_successor():
         Path(__file__).parents[1]
         / "migrations"
         / "versions"
-        / "0087_qa_tenant_marker.py"
+        / "0089_qa_tenant_marker.py"
     ).read_text(encoding="utf-8")
     assert 'revision = "0087_qa_tenant_marker"' in migration
-    assert 'down_revision = "0086_platform_operations"' in migration
+    assert 'down_revision = "0088_seed_product_module_entitlements"' in migration
     assert 'sa.Column("is_test_tenant", sa.Boolean(), nullable=False, server_default=sa.false())' in migration
     assert "ix_organizations_is_test_tenant" in migration
 
