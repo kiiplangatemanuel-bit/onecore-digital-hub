@@ -19,7 +19,7 @@ function Login() {
   return <LoginForm />;
 }
 
-export function LoginForm({ adminMode = false, developerMode = false, applicantMode = false }: { adminMode?: boolean; developerMode?: boolean; applicantMode?: boolean }) {
+export function LoginForm({ adminMode = false, developerMode = false, applicantMode = false, partnerMode = false }: { adminMode?: boolean; developerMode?: boolean; applicantMode?: boolean; partnerMode?: boolean }) {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
@@ -62,6 +62,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   },[developerOrganizations.data]);
   const developerAccess = useQuery({ queryKey:["developer-login-access",developerOrg], queryFn:api.workspaceAccess, enabled:developerMode && signedIn && !!developerOrg, retry:false });
   const developerAllowed = developerAccess.data?.modules.includes("developer") === true;
+  const partnerApplications = useQuery({ queryKey: ["partner-login-applications"], queryFn: api.myPartnerApplications, enabled: partnerMode && signedIn && profile.isSuccess && !privileged, retry: false });
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
@@ -75,6 +76,12 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       return;
     }
     if (applicantMode) { window.location.assign("/careers/portal"); return; }
+    if (partnerMode) {
+      if (partnerApplications.isPending) return;
+      if (partnerApplications.data?.length) window.location.assign("/partners/portal");
+      else { api.logout(); setAccessMessage("No partner application is linked to this account. Apply to become a OneCore partner first."); }
+      return;
+    }
     if (developerMode) {
       if (developerOrganizations.isPending || developerAccess.isPending) return;
       if (developerAllowed) window.location.assign("/app/developer");
@@ -82,11 +89,11 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       return;
     }
     window.location.assign("/app");
-  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed]);
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,partnerMode,partnerApplications.isPending,partnerApplications.data]);
 
   return (
-    <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : "Access your OneCore customer workspace."}
-      footer={adminMode ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></> : developerMode ? <>New developer? <a href="/developers/register" className="font-medium text-primary hover:underline">Create a developer account</a></> : applicantMode ? <>New applicant? <a href="/careers/register" className="font-medium text-primary hover:underline">Create an applicant account</a></> : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
+    <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to review your partnership application and account status." : "Access your OneCore customer workspace."}
+      footer={adminMode ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></> : developerMode ? <>New developer? <a href="/developers/register" className="font-medium text-primary hover:underline">Create a developer account</a></> : applicantMode ? <>New applicant? <a href="/careers/register" className="font-medium text-primary hover:underline">Create an applicant account</a></> : partnerMode ? <>New partner? <a href="/partners/register" className="font-medium text-primary hover:underline">Apply to become a partner</a></> : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
       {!configured && <ApiPendingNotice feature="Sign-in" />}
       {accessMessage && <div role="alert" className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{accessMessage}{!adminMode && !developerMode && <a href="/admin/login" className="ml-1 font-semibold underline">Administrator sign in</a>}</div>}
       {(login.isError || challenge.isError) && (

@@ -140,6 +140,9 @@ export const api = {
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
+  registerPartner: (body: { full_name: string; organization_name: string; email: string; password: string; partner_type: string; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { ...body, full_name: body.full_name.trim(), organization_name: body.organization_name.trim(), email: body.email.trim().toLowerCase(), website: body.website?.trim() || null, overview: body.overview.trim() } }),
+  myPartnerApplications: () => apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string }>>("/portals/partners/records?record_type=partner_profile"),
+
   listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),
   listPublicProducts: (signal?: AbortSignal) => rootRequest<PublicProduct[]>("/api/v1/catalog/products", signal),
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),

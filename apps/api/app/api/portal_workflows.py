@@ -33,6 +33,7 @@ PERSONAL_TYPES = {
     ("status", "alert_subscription"), ("status", "notification_preference"),
     ("trust", "security_report"), ("careers", "applicant_profile"), ("careers", "application"),
     ("events", "registration"), ("events", "booking"), ("community", "profile"),
+    ("partners", "partner_profile"),
 }
 ALLOWED_TYPES = {
     "status": {"alert_subscription", "notification_preference", "incident"},
@@ -99,6 +100,7 @@ STATUS_TRANSITIONS = {
         "waitlisted": {"registered", "cancelled", "attended"},
     },
     ("events", "booking"): {"booked": {"cancelled", "attended"}},
+    ("partners", "partner_profile"): {"submitted": {"under_review", "rejected"}, "under_review": {"approved", "rejected"}, "approved": {"suspended"}, "suspended": {"approved"}},
     ("partners", "lead"): {
         "new": {"qualified", "rejected"}, "qualified": {"contacted", "rejected"},
         "contacted": {"converted", "rejected"},
@@ -142,6 +144,8 @@ def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return True
         if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
             return True
+        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
+            return True
         return False
     membership = db.query(Membership.id).filter_by(
         user_id=user.id, organization_id=row.organization_id, is_active=True
@@ -160,6 +164,8 @@ def _can_manage(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
         if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+            return True
+        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
             return True
         return False
     membership = db.query(Membership).filter_by(
@@ -355,6 +361,8 @@ def list_portal_records(
         pass
     elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
         pass
+    elif portal == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
+        pass
     elif (portal, record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}:
         query = query.filter_by(owner_user_id=user.id)
     else:
@@ -438,6 +446,7 @@ def create_portal_record(
         ("careers", "application"): "submitted",
         ("events", "registration"): "registered",
         ("events", "booking"): "booked",
+        ("partners", "partner_profile"): "submitted",
         ("partners", "lead"): "new",
         ("partners", "referral"): "submitted",
         ("status", "alert_subscription"): "active",
@@ -496,7 +505,7 @@ def update_portal_record(
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
     if payload.status is not None:
-        if row.record_type in {"security_report", "application"} and row.owner_user_id == user.id:
+        if row.record_type in {"security_report", "application", "partner_profile"} and row.owner_user_id == user.id:
             raise HTTPException(403, "Submitted records are reviewed by authorized staff; owners cannot change case status")
         if row.owner_user_id != user.id and not _can_manage(row, user, db):
             raise HTTPException(403, "Insufficient portal permissions")

@@ -4,8 +4,8 @@ import { KeyRound, Webhook, Braces, GitBranch, ShieldCheck, Gauge } from "lucide
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { api, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
-import { pageHead, SITE_URL } from "@/lib/site";
+import { api, describeApiError, getApiBaseUrl, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
+import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/developers")({
   head: () =>
@@ -34,7 +34,7 @@ function Developers() {
       <PageHero eyebrow="Developers" title="Build on OneCore." intro="Connect your applications to OneCore payments, statutory integrations and platform services through one versioned API.">
         <div className="max-w-xl rounded-lg border border-ink-border bg-ink-raised/70 p-4 font-mono text-sm">
           <span className="text-ink-muted">Base URL</span>
-          <p className="mt-1 break-all text-ink-foreground">{SITE_URL}/api/v1/</p>
+          <p className="mt-1 break-all text-ink-foreground">{getApiBaseUrl() ? `${getApiBaseUrl()}/api/v1/` : "API endpoint not configured"}</p>
         </div>
       </PageHero>
       <Section eyebrow="Conventions" title="How the API works">
