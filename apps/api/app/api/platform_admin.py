@@ -12,7 +12,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import (require_platform_admin, require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
+from app.core.security import (require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -209,7 +209,7 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
 @router.get("/organizations")
 def list_platform_organizations(q: str = Query(default="", max_length=120),
                                 active: bool | None = None, limit: int = Query(default=100, ge=1, le=500),
-                                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                                user: User = Depends(require_platform_permission("organizations.read")), db: Session = Depends(get_db)):
     query = db.query(Organization)
     if q.strip():
         term = f"%{q.strip()}%"
@@ -230,7 +230,7 @@ class OrganizationStatusIn(BaseModel):
 
 @router.patch("/organizations/{organization_id}/status")
 def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
-                             user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                             user: User = Depends(require_platform_permission("organizations.manage")), db: Session = Depends(get_db)):
     row = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Organization not found")
@@ -303,7 +303,7 @@ def platform_audit(q: str = Query(default="", max_length=120),
 
 @router.get("/subscriptions")
 def list_platform_subscriptions(status: str = Query(default="all"),
-                                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                                user: User = Depends(require_platform_permission("subscriptions.read")), db: Session = Depends(get_db)):
     query = db.query(OrganizationSubscription)
     if status != "all":
         query = query.filter_by(status=status)
