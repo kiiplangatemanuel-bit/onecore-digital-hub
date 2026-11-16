@@ -37,11 +37,12 @@ def test_agent_proposal_only_accepts_allowlisted_actions_within_agent_scope():
     raw = '{"summary":"Follow up","actions":[' \
           '{"operation":"crm.create_activity","payload":{"lead_id":42,"subject":"Call prospect"}},' \
           '{"operation":"support.update_ticket","payload":{"ticket_number":"OCS-1","status":"resolved"}},' \
-          '{"operation":"finance.transfer_funds","payload":{"amount":1000}}]}'
-    summary, actions = _normalise_agent_proposal(raw, ["crm"])
+          '{"operation":"finance.transfer_funds","payload":{"amount":1000}},' \
+          '{"operation":"workflow.start","payload":{"definition_id":12,"module_key":"procurement","title":"Approve purchase request"}}]}'
+    summary, actions = _normalise_agent_proposal(raw, ["crm", "workflows"])
     assert summary == "Follow up"
-    assert len(actions) == 1
-    assert actions[0]["operation"] == "crm.create_activity"
+    assert len(actions) == 2
+    assert {item["operation"] for item in actions} == {"crm.create_activity", "workflow.start"}
 
 
 def test_agent_proposal_rejects_actions_outside_scope_and_malformed_json():
