@@ -167,3 +167,37 @@ def test_qa_cleanup_fails_closed_on_unreviewed_direct_organization_child():
             assert exc.status_code == 409
             assert "unreviewed dependent table" in exc.detail
     engine.dispose()
+
+
+
+def test_qa_tenant_receives_only_active_catalogue_product_and_module_entitlements():
+    from app.api.qa_tenants import _active_qa_entitlement_keys
+    from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter(self, *args):
+            return self
+
+        def join(self, *args):
+            return self
+
+        def all(self):
+            return self.rows
+
+    class FakeDB:
+        def query(self, column):
+            if column is PlatformProduct.product_key:
+                return Query([("onecore-business-suite",), ("onecore-school",)])
+            if column is PlatformModule.module_key:
+                return Query([("crm",), ("school",)])
+            raise AssertionError("Unexpected catalogue query")
+
+    assert _active_qa_entitlement_keys(FakeDB()) == [
+        "crm",
+        "onecore-business-suite",
+        "onecore-school",
+        "school",
+    ]
