@@ -247,3 +247,39 @@ def test_invited_registration_route_is_registered():
     operation = app.openapi()["paths"]["/api/v1/auth/register-invited"]["post"]
     assert "requestBody" in operation
     assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/InvitedRegistrationIn")
+
+
+def test_verified_invited_user_can_finalize_existing_membership(monkeypatch):
+    import hashlib
+    from app.api.platform_routes import accept_invitation, AcceptInvitationIn
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        OrganizationInvitation.__table__, AuditEvent.__table__,
+    ])
+    raw_invitation = "verified-invitation-token-long-enough"
+    with Session(engine) as db:
+        owner = User(email="admin@example.com", full_name="Org Admin", password_hash="hash", is_active=True)
+        invited = User(email="verified.staff@example.com", full_name="Verified Staff", password_hash="hash", is_active=True)
+        db.add_all([owner, invited])
+        db.flush()
+        organization = Organization(name="Verified Org", slug="verified-org", owner_user_id=owner.id, is_active=True)
+        db.add(organization)
+        db.flush()
+        db.add_all([
+            Membership(user_id=owner.id, organization_id=organization.id, role="org_admin", branch_scope="*", is_active=True),
+            Membership(user_id=invited.id, organization_id=organization.id, role="staff", branch_scope="*", is_active=True),
+        ])
+        invitation = OrganizationInvitation(
+            organization_id=organization.id, email=invited.email, role="staff", branch_scope="*",
+            token_hash=hashlib.sha256(raw_invitation.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=7), created_by=owner.id,
+        )
+        db.add(invitation)
+        db.commit()
+        result = accept_invitation(AcceptInvitationIn(token=raw_invitation), invited, db)
+        db.refresh(invitation)
+        assert result["organization_id"] == organization.id
+        assert result["role"] == "staff"
+        assert invitation.accepted_at is not None
+    engine.dispose()
