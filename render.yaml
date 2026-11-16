@@ -77,6 +77,30 @@ services:
         sync: false
       - key: ONECORE_AI_WORKER_TOKEN
         generateValue: true
+      - key: INTEGRATION_AI_ENABLED
+        value: "false"
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: INTEGRATION_AI_FALLBACK_ENABLED
+        value: "false"
+      - key: AI_FALLBACK_BASE_URL
+        sync: false
+      - key: AI_FALLBACK_API_KEY
+        sync: false
+      - key: AI_FALLBACK_MODEL
+        sync: false
+      - key: INTEGRATION_AI_TERTIARY_ENABLED
+        value: "false"
+      - key: AI_TERTIARY_BASE_URL
+        sync: false
+      - key: AI_TERTIARY_API_KEY
+        sync: false
+      - key: AI_TERTIARY_MODEL
+        sync: false
 
   - type: worker
     name: onecore-email-worker
