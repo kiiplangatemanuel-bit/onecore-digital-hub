@@ -96,23 +96,11 @@ async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body), cache: "no-store",
   }));
 }
-async function guestSupportRequest<T>(path: string, accessToken: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const base = getApiBaseUrl();
-  if (!base) throw new ApiNotConfiguredError();
-  const token = accessToken.trim();
-  if (token.length < 32) throw new ApiError("Enter the private access key issued when the ticket was created.", 401);
-  const headers: Record<string, string> = { Accept: "application/json", "X-Support-Access-Token": token };
-  const req: RequestInit = { method: init.method ?? "GET", headers, cache: "no-store" };
-  if (init.body !== undefined) { headers["Content-Type"] = "application/json"; req.body = JSON.stringify(init.body); }
-  return parseResponse<T>(await fetch(`${base}${path}`, req));
-}
 export function describeApiError(err: unknown): string {
   if (err instanceof ApiNotConfiguredError || err instanceof ApiError) return err.message;
   if (err instanceof TypeError) return "We couldn't reach the OneCore service. Check your connection and try again.";
   return "Something went wrong. Please try again.";
 }
-export type GuestSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
-export type GuestSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; attachments: Array<{id:number;file_name:string;content_type:string;size_bytes:number;status:string}>; messages: GuestSupportMessage[] };
 export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
 export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
@@ -201,10 +189,6 @@ export const api = {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
   }),
-  lookupGuestSupportTicket: (ticketNumber: string, accessToken: string) =>
-    guestSupportRequest<GuestSupportTicket>(`/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}`, accessToken),
-  replyGuestSupportTicket: (ticketNumber: string, accessToken: string, message: string) =>
-    guestSupportRequest<GuestSupportTicket>(`/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}/messages`, accessToken, { method: "POST", body: { body: message.trim() } }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
