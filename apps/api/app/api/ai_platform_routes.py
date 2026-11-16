@@ -560,6 +560,8 @@ def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     _require_ai_permission(db, membership, "manage")
     _require_feature(db, membership, "ai_agents")
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organisation administrator can approve agent execution")
     row = db.query(Record).filter_by(
         id=run_id, organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_agent_run", branch_id=None,
