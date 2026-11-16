@@ -261,6 +261,7 @@ export interface FileRouteTypes {
     | '/solutions'
     | '/status'
     | '/support'
+    | '/app/support'
     | '/trust'
     | '/products/$slug'
     | '/products'
@@ -312,6 +313,7 @@ export interface RootRouteChildren {
   SolutionsRoute: typeof SolutionsRoute
   StatusRoute: typeof StatusRoute
   SupportRoute: typeof SupportRoute
+  AppSupportRoute: typeof AppSupportRoute
   TrustRoute: typeof TrustRoute
 }
 
