@@ -25,7 +25,7 @@ Organisation administrators can enable or disable subscribed capabilities, set a
 3. Approval creates a durable `onecore_ai_agent_jobs` row. Approval is not execution.
 4. The dedicated Render worker polls the API using a shared generated service token. It has no database credentials.
 5. The API revalidates the approving user's active membership, organisation status, AI entitlement, feature toggle and module permissions immediately before execution.
-6. Supported actions are currently `crm.create_activity`, `support.create_ticket`, `support.add_reply` and `support.update_ticket`. Related CRM records must belong to the same organisation and allowed branch.
+6. Supported actions are currently `crm.create_activity`, `support.create_ticket`, `support.add_reply`, `support.update_ticket` and `workflow.start`. The workflow adapter starts an existing, active OneCore approval workflow and checks the target module entitlement/permission, definition scope, branch scope and assigned approvers. CRM records must belong to the same organisation and allowed branch. Agents may only target modules included in their own configured scope.
 7. Each job is processed transactionally and audited. Jobs are idempotently claimed with row locks; failures are terminal and visible for administrator review. No arbitrary SQL, arbitrary HTTP calls, financial transfers, payroll actions, clinical actions or access-control changes are supported.
 
 ## Customer Support AI
