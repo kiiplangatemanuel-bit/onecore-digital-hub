@@ -826,7 +826,7 @@ def draft_org_support_reply(ticket_number: str, membership=Depends(active_member
     prompt = [
         {"role": "system", "content": "You are OneCore Customer Support AI for this organisation. Draft a concise, helpful reply based only on the ticket conversation. Do not claim that the ticket has been resolved or changed. Avoid requesting passwords, payment card data or national identifiers. Return a customer-ready draft that must be reviewed by an organisation administrator."},
         {"role": "user", "content": "Ticket subject: " + _redact_support_text(ticket.subject) +
-         "\\nConversation:\\n" + "\\n".join(
+         "\nConversation:\n" + "\n".join(
              ("Staff: " if item.is_staff else "Customer: ") + _redact_support_text(item.body)
              for item in messages
          )[:10000]},
