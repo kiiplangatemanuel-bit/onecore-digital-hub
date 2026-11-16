@@ -342,6 +342,22 @@ class PlanIn(BaseModel):
     entitlements: dict = Field(default_factory=dict)
     is_active: bool = True
 
+    @model_validator(mode="after")
+    def validate_entitlements(self):
+        for key, value in self.entitlements.items():
+            if not isinstance(key, str) or not key.strip() or len(key) > 140:
+                raise ValueError("Invalid entitlement key")
+            if isinstance(value, dict):
+                if set(value) - {"enabled", "limit"}:
+                    raise ValueError("Unsupported entitlement property")
+                if "enabled" in value and not isinstance(value["enabled"], bool):
+                    raise ValueError("Entitlement enabled must be boolean")
+                if "limit" in value and (not isinstance(value["limit"], int) or isinstance(value["limit"], bool) or value["limit"] < 0):
+                    raise ValueError("Entitlement limit must be a non-negative integer")
+            elif not isinstance(value, bool):
+                raise ValueError("Entitlements must be booleans or enabled/limit objects")
+        return self
+
 
 def _plan(row):
     return {"id": row.id, "code": row.code, "name": row.name, "description": row.description,
