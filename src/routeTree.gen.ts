@@ -228,10 +228,6 @@ export interface FileRouteTypes {
   fullPaths:
     | '/accept-invitation'
     | '/app/organization-admin'
-    | '/accept-invitation'
-    | '/app/organization-admin'
-    | '/accept-invitation'
-    | '/app/organization-admin'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -258,6 +254,8 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/accept-invitation'
+    | '/app/organization-admin'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -282,6 +280,8 @@ export interface FileRouteTypes {
     | '/products/$slug'
     | '/products'
   id:
+    | '/accept-invitation'
+    | '/app/organization-admin'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -303,6 +303,7 @@ export interface FileRouteTypes {
     | '/solutions'
     | '/status'
     | '/support'
+    | '/app/support'
     | '/trust'
     | '/products/$slug'
     | '/products/'
