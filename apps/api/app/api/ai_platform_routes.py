@@ -234,6 +234,137 @@ def _record_ai_usage(db, membership, user, provider, usage):
     ))
 
 
+def _normalise_agent_proposal(raw: str, module_scope: list[str]) -> tuple[str, list[dict]]:
+    """Parse only the small, explicitly supported action vocabulary."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return raw[:12000], []
+    if not isinstance(value, dict):
+        return raw[:12000], []
+    summary = str(value.get("summary") or "AI agent proposed actions for review")[:4000]
+    actions = value.get("actions")
+    if not isinstance(actions, list):
+        return summary, []
+    allowed = {
+        "crm.create_activity": "crm",
+        "support.create_ticket": "support",
+        "support.add_reply": "support",
+        "support.update_ticket": "support",
+    }
+    normalized = []
+    for item in actions[:10]:
+        if not isinstance(item, dict):
+            continue
+        operation = str(item.get("operation") or "")
+        module = allowed.get(operation)
+        payload = item.get("payload")
+        if not module or module not in module_scope or not isinstance(payload, dict):
+            continue
+        normalized.append({"operation": operation, "payload": _safe_ai_data(payload)})
+    return summary, normalized
+
+
+def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
+    operation = action.get("operation")
+    payload = action.get("payload") or {}
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid action payload")
+    if operation == "crm.create_activity":
+        _require_feature(db, membership, "ai_agents")
+        if not has_effective_permission(db, membership, "crm", "create"):
+            raise HTTPException(403, "CRM create permission is no longer active")
+        if not _has_active_module_entitlement(db, membership.organization_id, "crm"):
+            raise HTTPException(403, "CRM subscription is no longer active")
+        contact_id = payload.get("contact_id")
+        lead_id = payload.get("lead_id")
+        if not contact_id and not lead_id:
+            raise HTTPException(422, "CRM activity must reference an existing contact or lead")
+        contact = db.query(CRMContact).filter_by(id=int(contact_id), organization_id=membership.organization_id).first() if contact_id else None
+        lead = db.query(CRMLead).filter_by(id=int(lead_id), organization_id=membership.organization_id).first() if lead_id else None
+        if (contact_id and not contact) or (lead_id and not lead):
+            raise HTTPException(404, "CRM contact or lead is outside this organisation")
+        related_branch = getattr(contact or lead, "branch_id", None)
+        if not can_access_branch(membership, related_branch):
+            raise HTTPException(403, "CRM record is outside your branch scope")
+        activity_type = str(payload.get("activity_type") or "task")
+        if activity_type not in {"call", "email", "meeting", "task"}:
+            raise HTTPException(422, "Unsupported CRM activity type")
+        subject = str(payload.get("subject") or "").strip()
+        if not 2 <= len(subject) <= 180:
+            raise HTTPException(422, "CRM activity subject must contain 2 to 180 characters")
+        due_at = None
+        if payload.get("due_at"):
+            due_at = datetime.fromisoformat(str(payload["due_at"]).replace("Z", "+00:00"))
+        row = CRMActivity(organization_id=membership.organization_id, contact_id=contact.id if contact else None,
+            lead_id=lead.id if lead else None, activity_type=activity_type, subject=subject,
+            notes=str(payload.get("notes") or "")[:4000], due_at=due_at, created_by=user.id)
+        db.add(row); db.flush()
+        return {"operation": operation, "record_id": row.id, "status": "created"}
+    if operation == "support.create_ticket":
+        _require_feature(db, membership, "ai_customer_support")
+        if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
+            raise HTTPException(403, "OneCore AI subscription is no longer active")
+        subject = str(payload.get("subject") or "").strip()
+        message = str(payload.get("message") or "").strip()
+        if len(subject) < 4 or len(subject) > 180 or len(message) < 10 or len(message) > 10000:
+            raise HTTPException(422, "Support ticket content is invalid")
+        ticket = SupportTicket(
+            ticket_number="OCS-" + __import__("uuid").uuid4().hex[:12].upper(),
+            subject=subject, category=str(payload.get("category") or "general"),
+            contact_name=user.full_name or user.email, contact_email=user.email,
+            contact_phone=user.phone or "", organization_id=membership.organization_id,
+            created_by_user_id=user.id,
+        )
+        db.add(ticket); db.flush()
+        db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
+            author_name=ticket.contact_name, body=message, is_staff=False))
+        return {"operation": operation, "ticket_number": ticket.ticket_number, "status": "created"}
+    if operation in {"support.add_reply", "support.update_ticket"}:
+        _require_feature(db, membership, "ai_customer_support")
+        if membership.role != "org_admin":
+            raise HTTPException(403, "Only an organisation administrator can publish support replies or change ticket status")
+        ticket_number = str(payload.get("ticket_number") or "")
+        ticket = db.query(SupportTicket).filter_by(
+            ticket_number=ticket_number, organization_id=membership.organization_id
+        ).with_for_update().first()
+        if not ticket:
+            raise HTTPException(404, "Organisation support ticket not found")
+        if operation == "support.add_reply":
+            body = str(payload.get("body") or "").strip()
+            if not 2 <= len(body) <= 10000:
+                raise HTTPException(422, "Support reply must contain 2 to 10000 characters")
+            db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
+                author_name=(user.full_name or "OneCore AI Support"), body=body, is_staff=True))
+            if ticket.status == "open":
+                ticket.status = "in_progress"
+            ticket.updated_at = datetime.now(timezone.utc)
+            return {"operation": operation, "ticket_number": ticket.ticket_number, "status": "reply_added"}
+        new_status = str(payload.get("status") or "")
+        if new_status not in {"open", "in_progress", "waiting_on_customer", "resolved", "closed"}:
+            raise HTTPException(422, "Unsupported support ticket status")
+        ticket.status = new_status
+        priority = payload.get("priority")
+        if priority is not None:
+            if priority not in {"low", "normal", "high", "urgent"}:
+                raise HTTPException(422, "Unsupported support ticket priority")
+            ticket.priority = priority
+        ticket.updated_at = datetime.now(timezone.utc)
+        return {"operation": operation, "ticket_number": ticket.ticket_number, "status": new_status}
+    raise HTTPException(422, "Agent action is not in the approved execution allow-list")
+
+
+def _worker_token_valid(request):
+    expected = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
+    supplied = request.headers.get("x-onecore-ai-worker-token", "")
+    return bool(expected) and hmac.compare_digest(expected, supplied)
+
+
 def _provider_or_503():
     providers = _configured_providers()
     if not providers:
