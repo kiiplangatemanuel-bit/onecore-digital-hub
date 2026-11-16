@@ -75,6 +75,32 @@ services:
         sync: false
       - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
         sync: false
+      - key: ONECORE_AI_WORKER_TOKEN
+        generateValue: true
+      - key: INTEGRATION_AI_ENABLED
+        value: "false"
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: INTEGRATION_AI_FALLBACK_ENABLED
+        value: "false"
+      - key: AI_FALLBACK_BASE_URL
+        sync: false
+      - key: AI_FALLBACK_API_KEY
+        sync: false
+      - key: AI_FALLBACK_MODEL
+        sync: false
+      - key: INTEGRATION_AI_TERTIARY_ENABLED
+        value: "false"
+      - key: AI_TERTIARY_BASE_URL
+        sync: false
+      - key: AI_TERTIARY_API_KEY
+        sync: false
+      - key: AI_TERTIARY_MODEL
+        sync: false
 
   - type: worker
     name: onecore-email-worker
@@ -154,3 +180,32 @@ services:
         value: onecore-digital-hub.onrender.com,onecore.co.ke,www.onecore.co.ke,onecore-digital-hub.vercel.app
       - key: FORCE_HTTPS
         value: "true"
+
+  - type: worker
+    name: onecore-ai-agent-worker
+    runtime: docker
+    plan: starter
+    region: ohio
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    dockerCommand: python -m app.workers.onecore_ai_agent_worker
+    maxShutdownDelaySeconds: 300
+    buildFilter:
+      paths:
+        - apps/api/**
+        - render.yaml
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ONECORE_AI_WORKER_TOKEN
+        fromService:
+          type: web
+          name: onecore-digital-hub
+          envVarKey: ONECORE_AI_WORKER_TOKEN
+      - key: ONECORE_AI_WORKER_API_URL
+        value: https://onecore-digital-hub.onrender.com

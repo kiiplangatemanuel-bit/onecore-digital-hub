@@ -78,6 +78,12 @@ def _plan_includes_module(entitlements: dict | None, module: str, product_key: s
         if module_value is True or (isinstance(module_value, dict) and bool(module_value.get("enabled", True))):
             return True
     products = values.get("products", values.get("product_keys", []))
+    if module == "ai" and (
+        products == "*" or
+        (isinstance(products, list) and "onecore-business-suite" in products) or
+        (isinstance(products, dict) and products.get("onecore-business-suite") is True)
+    ):
+        return True
     if product_key and (products == "*" or (isinstance(products, list) and product_key in products)):
         return True
     if product_key and isinstance(products, dict):
@@ -115,6 +121,12 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
         product_override = _active_override(db, organization_id, product_key, now)
         if product_override is not None:
             return product_override
+    # Preserve historical business-suite licensing and explicit overrides for
+    # tenants created before AI became its own product.
+    if module == "ai":
+        legacy_override = _active_override(db, organization_id, "onecore-business-suite", now)
+        if legacy_override is not None:
+            return legacy_override
 
     rows = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -9,12 +9,12 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
+type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"ai";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
+  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"},{id:"ai",label:"OneCore AI"}
 ];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
@@ -31,6 +31,8 @@ export function Superadmin() {
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
   const [organizationSearch,setOrganizationSearch]=useState("");
   const [selectedOrganizationId,setSelectedOrganizationId]=useState<number|null>(null);
+  const [aiQuestion,setAiQuestion]=useState("");
+  const [aiAnswer,setAiAnswer]=useState("");
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
@@ -47,8 +49,23 @@ export function Superadmin() {
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const aiOverview=useQuery({queryKey:["superadmin-ai-overview"],queryFn:()=>apiRequest<Row>("/ai-platform/admin/overview"),enabled:!!token&&tab==="ai"&&isRootSuperadmin,retry:false});
+  const aiUsageRows={...aiOverview,data:Array.isArray(aiOverview.data?.organizations)?aiOverview.data.organizations as Row[]:[]};
+  const aiAssistant=useMutation({
+    mutationFn:()=>apiRequest<{answer:string}>("/ai-platform/admin/assistant",{method:"POST",body:{question:aiQuestion}}),
+    onSuccess:(result)=>setAiAnswer(result.answer),
+    onError:(error)=>toast.error(describeApiError(error)),
+  });
+  const aiProviderTest=useMutation({
+    mutationFn:()=>apiRequest<{providers:Array<{name:string;model:string;status:string;error_type?:string}>}>("/ai-platform/providers/test",{method:"POST"}),
+    onSuccess:(result)=>{toast.success("AI provider connectivity test completed");setAiAnswer(result.providers.map(p=>p.name+" ("+p.model+"): "+p.status+(p.error_type?" — "+p.error_type:"")).join("\\n"));},
+    onError:(error)=>toast.error(describeApiError(error)),
+  });
+  const aiAnomalies=Array.isArray(aiOverview.data?.anomalies)?aiOverview.data.anomalies as Row[]:[];
+  const aiJobs=aiOverview.data?.agent_jobs as Row|undefined;
+  const aiActivity=aiOverview.data?.platform_activity as Row|undefined;
+  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||aiOverview.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-ai-overview"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
@@ -97,7 +114,7 @@ export function Superadmin() {
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform database · privileged operations are audited</p><Button variant="outline" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
-        <nav className="grid grid-cols-2 gap-2 rounded-2xl border bg-card p-3 shadow-sm sm:grid-cols-3 xl:grid-cols-9" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"flex min-h-11 items-center justify-center rounded-xl border px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"border-primary bg-primary text-primary-foreground shadow-sm":"bg-background text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}</nav>
+        <nav className="grid grid-cols-2 gap-2 rounded-2xl border bg-card p-3 shadow-sm sm:grid-cols-3 xl:grid-cols-10" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"flex min-h-11 items-center justify-center rounded-xl border px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"border-primary bg-primary text-primary-foreground shadow-sm":"bg-background text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}</nav>
         {tab==="overview"&&<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>
@@ -152,6 +169,36 @@ export function Superadmin() {
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
         {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={(row)=>row.status==="draft"?(Number(row.created_by)===Number(me.data?.id)?<span className="text-xs text-muted-foreground">Awaiting a second approver</span>:<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Approve and publish</Button>):undefined}/><form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice draft</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Save notice draft</Button></form></div>}
         {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
+         {tab==="ai"&&<div className="space-y-5">
+           {aiOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(aiOverview.error)}</div>:
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Provider status</p><p className="mt-2 text-2xl font-semibold">{aiOverview.data?.provider_configured ? "Configured" : "Not configured"}</p></div>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Providers</p><p className="mt-2 text-2xl font-semibold">{String(aiOverview.data?.provider_count ?? "—")}</p></div>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">AI requests</p><p className="mt-2 text-2xl font-semibold">{String(aiOverview.data?.requests ?? "—")}</p></div>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Tokens</p><p className="mt-2 text-2xl font-semibold">{Number(aiOverview.data?.tokens ?? 0).toLocaleString()}</p></div>
+            </div>}
+           <div className="grid gap-3 sm:grid-cols-3">
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Queued agent jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.queued??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Failed jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.failed??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Stale running jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.stale??0)}</p></div>
+           </div>
+           <div className="grid gap-3 sm:grid-cols-3">
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Platform audit events (24h)</p><p className="mt-2 text-2xl font-semibold">{String(aiActivity?.audit_events_24h??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Security failures (24h)</p><p className="mt-2 text-2xl font-semibold">{String(aiActivity?.security_failures_24h??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Open support tickets</p><p className="mt-2 text-2xl font-semibold">{String(aiActivity?.open_support_tickets??0)}</p></div>
+           </div>
+           <section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Detected anomalies</h3>
+             {aiAnomalies.length===0?<p className="mt-2 text-sm text-muted-foreground">No anomalies detected by current usage and worker-health rules.</p>:
+              <div className="mt-3 space-y-2">{aiAnomalies.map((item,index)=><div key={index} className="rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><strong className="text-sm">{String(item.type)}</strong><span className="text-xs">{String(item.severity)}</span></div><p className="mt-1 text-sm text-muted-foreground">{String(item.recommendation||"Review platform activity")}</p></div>)}</div>}
+           </section>
+           <DataPanel title="Organisation AI usage" query={aiUsageRows as never} columns={["organization_id","requests","tokens"]}/>
+           <section className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Superadmin AI assistant</h3><p className="text-sm text-muted-foreground">Ask for operational analysis using aggregate AI usage, provider status and worker-health signals. The assistant cannot change platform settings.</p>
+             <textarea value={aiQuestion} onChange={e=>setAiQuestion(e.target.value)} rows={3} placeholder="What operational risks should I investigate?" className="w-full rounded-md border bg-background p-3"/>
+             <div className="flex flex-wrap gap-2"><Button disabled={aiAssistant.isPending||aiQuestion.trim().length<5} onClick={()=>aiAssistant.mutate()}>Ask OneCore AI</Button><Button variant="outline" disabled={aiProviderTest.isPending} onClick={()=>aiProviderTest.mutate()}>Test providers</Button><Button variant="outline" onClick={()=>void aiOverview.refetch()}><RefreshCw className="mr-2 size-4"/> Refresh monitoring</Button></div>
+             {aiAnswer&&<pre className="whitespace-pre-wrap rounded-lg bg-muted/40 p-3 text-sm">{aiAnswer}</pre>}
+           </section>
+           <p className="text-xs text-muted-foreground">Provider credentials remain server-side in Render. Provider tests report connectivity only; no secrets are displayed. AI recommendations never automatically alter platform settings.</p>
+         </div>}
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>

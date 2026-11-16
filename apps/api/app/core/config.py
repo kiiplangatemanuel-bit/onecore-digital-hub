@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     ai_fallback_base_url: str = ""
     ai_fallback_api_key: str = ""
     ai_fallback_model: str = ""
+    integration_ai_tertiary_enabled: bool = False
+    ai_tertiary_base_url: str = ""
+    ai_tertiary_api_key: str = ""
+    ai_tertiary_model: str = ""
 
     integration_object_storage_enabled: bool = False
     s3_endpoint_url: str = ""
