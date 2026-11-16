@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -394,6 +395,10 @@ class PlatformFeatureFlagIn(BaseModel):
             raise ValueError("Global flags must have an empty scope_id")
         if self.scope_type != "global" and not self.scope_id.strip():
             raise ValueError("Scoped flags require a scope_id")
+        if self.starts_at and self.starts_at.tzinfo is None:
+            raise ValueError("starts_at must include a timezone offset")
+        if self.expires_at and self.expires_at.tzinfo is None:
+            raise ValueError("expires_at must include a timezone offset")
         if self.starts_at and self.expires_at and self.expires_at <= self.starts_at:
             raise ValueError("expires_at must be later than starts_at")
         unknown = set(self.conditions) - {"countries", "plans"}
@@ -496,14 +501,20 @@ class MaintenanceWindowIn(BaseModel):
 
     @model_validator(mode="after")
     def validate_window(self):
+        if self.starts_at.tzinfo is None or self.ends_at.tzinfo is None:
+            raise ValueError("Maintenance timestamps must include timezone offsets")
         if self.ends_at <= self.starts_at:
             raise ValueError("Maintenance end must be later than its start")
+        try:
+            ZoneInfo(self.timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("timezone must be a valid IANA timezone") from exc
         allowed_scope = {"services", "modules", "tenants", "branches", "environments", "user_groups"}
         if set(self.scope) - allowed_scope:
             raise ValueError("Unsupported maintenance scope field")
         for key, values in self.scope.items():
-            if not isinstance(values, list) or any(not isinstance(value, (str, int)) for value in values):
-                raise ValueError(f"{key} must be a list of identifiers")
+            if not isinstance(values, list) or any(not isinstance(value, int) and (not isinstance(value, str) or not value.strip()) for value in values):
+                raise ValueError(f"{key} must be a list of non-empty identifiers")
         if self.mode != "announcement_only" and not any(self.scope.values()):
             raise ValueError("Restrictive maintenance requires an explicit non-empty scope")
         return self
