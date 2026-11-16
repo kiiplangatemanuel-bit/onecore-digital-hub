@@ -90,7 +90,7 @@ def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(
             role=invitation.role, branch_scope=invitation.branch_scope, is_active=True))
         db.flush()
         set_verified_user_context(db, user.id)
-        invitation.accepted_at = now
+        # Keep the invitation pending until the new user verifies email and signs in.
         verification_hash = _token_hash(raw_token)
         db.add(EmailVerification(user_id=user.id, token_hash=verification_hash, expires_at=verification_expires))
         queue_verification_email(db, user_id=user.id, email=email, full_name=user.full_name,
