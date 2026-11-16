@@ -24,7 +24,65 @@ def upgrade():
     )
     op.create_index("ix_platform_permission_override_user", "platform_permission_overrides", ["user_id"])
 
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("ALTER TABLE public.platform_permission_overrides ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_permission_overrides FORCE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY platform_permission_override_read
+            ON public.platform_permission_overrides
+            FOR SELECT
+            USING (
+                user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                OR EXISTS (
+                    SELECT 1 FROM public.users actor
+                    WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND actor.platform_role = 'root_superadmin'
+                      AND actor.is_active = true
+                )
+            )
+        """)
+        op.execute("""
+            CREATE POLICY platform_permission_override_root_write
+            ON public.platform_permission_overrides
+            FOR ALL
+            USING (
+                EXISTS (
+                    SELECT 1 FROM public.users actor
+                    WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND actor.platform_role = 'root_superadmin'
+                      AND actor.is_active = true
+                )
+            )
+            WITH CHECK (
+                EXISTS (
+                    SELECT 1 FROM public.users actor
+                    WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND actor.platform_role = 'root_superadmin'
+                      AND actor.is_active = true
+                )
+            )
+        """)
+        op.execute("""
+            DO $permission_grants$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN
+                    GRANT SELECT, INSERT, UPDATE, DELETE
+                        ON TABLE public.platform_permission_overrides TO onecore_api;
+                    GRANT USAGE, SELECT
+                        ON SEQUENCE public.platform_permission_overrides_id_seq TO onecore_api;
+                END IF;
+            END
+            $permission_grants$
+        """)
+
 
 def downgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS platform_permission_override_root_write ON public.platform_permission_overrides")
+        op.execute("DROP POLICY IF EXISTS platform_permission_override_read ON public.platform_permission_overrides")
+        op.execute("ALTER TABLE public.platform_permission_overrides NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.platform_permission_overrides DISABLE ROW LEVEL SECURITY")
     op.drop_index("ix_platform_permission_override_user", table_name="platform_permission_overrides")
     op.drop_table("platform_permission_overrides")
