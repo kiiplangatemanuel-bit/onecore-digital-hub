@@ -144,6 +144,45 @@ def queue_verification_email(
     )
 
 
+def queue_organization_invitation_email(
+    db,
+    *,
+    user_id: int,
+    email: str,
+    full_name: str,
+    organization_name: str,
+    token: str,
+    token_hash: str,
+    expires_at: datetime,
+) -> IdentityEmailDelivery:
+    """Queue an encrypted, single-use organization invitation email."""
+    invite_url = (
+        settings.public_site_url.rstrip("/")
+        + "/accept-invitation?token="
+        + quote(token, safe="")
+    )
+    body = (
+        f"Hello {full_name or 'there'},\\n\\n"
+        f"You have been invited to join {organization_name} on OneCore. "
+        "The invitation expires in seven days. Open the secure link below, "
+        "then sign in using this invited email address to accept your role:\\n\\n"
+        f"{invite_url}\\n\\n"
+        "If you were not expecting this invitation, you can ignore this email."
+    )
+    # Reuse the existing encrypted transactional outbox delivery class and worker.
+    # The event key is tied to the invitation token digest for idempotency.
+    return _enqueue(
+        db,
+        user_id=user_id,
+        purpose="workflow_assignment",
+        token_hash=token_hash,
+        recipient_email=email,
+        subject=f"You are invited to {organization_name} on OneCore",
+        body=body,
+        expires_at=expires_at,
+    )
+
+
 def queue_password_reset_email(
     db,
     *,
