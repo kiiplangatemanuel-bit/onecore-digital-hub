@@ -28,6 +28,9 @@ export function OneCoreAiPlatformPanel() {
   const [documentSource, setDocumentSource] = useState("");
   const [supportQuestion, setSupportQuestion] = useState("");
   const [supportContext, setSupportContext] = useState("");
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketMessage, setTicketMessage] = useState("");
+  const [ticketDrafts, setTicketDrafts] = useState<Record<string, number>>({});
   const [output, setOutput] = useState("");
   const features = useQuery({
     queryKey: ["ai-platform-features"],
@@ -38,6 +41,12 @@ export function OneCoreAiPlatformPanel() {
   const agentRuns = useQuery({
     queryKey: ["ai-platform-agent-runs"],
     queryFn: () => apiRequest<Array<{id:number;agent_name:string;task:string;proposal:string;status:string;created_by:number;created_at:string}>>("/ai-platform/agent-runs"),
+    retry: false,
+  });
+  const supportTickets = useQuery({
+    queryKey: ["ai-platform-support-tickets"],
+    queryFn: () => apiRequest<Array<{ticket_number:string;subject:string;status:string;priority:string}>>("/ai-platform/support/tickets"),
+    enabled: !!features.data?.features.some((x)=>x.key==="ai_customer_support"&&x.enabled),
     retry: false,
   });
   const agents = useQuery({
@@ -94,6 +103,28 @@ export function OneCoreAiPlatformPanel() {
     onSuccess: (result) => setOutput(result.content),
     onError: (error) => toast.error(describeApiError(error)),
   });
+  const createSupportTicket = useMutation({
+    mutationFn: () => apiRequest<{ticket_number:string}>("/ai-platform/support/tickets", {
+      method: "POST", body: { subject: ticketSubject, message: ticketMessage },
+    }),
+    onSuccess: async (result) => { setTicketSubject(""); setTicketMessage(""); toast.success("Support ticket created: "+result.ticket_number); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const draftTicketReply = useMutation({
+    mutationFn: (ticketNumber:string) => apiRequest<{answer_id:number;draft:string}>("/ai-platform/support/tickets/"+ticketNumber+"/draft-reply",{method:"POST"}),
+    onSuccess: async (result) => { setTicketDrafts((current)=>({...current,[String(result.answer_id)]:result.answer_id})); setOutput(result.draft); toast.success("AI reply drafted; organisation administrator review is required"); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const publishTicketReply = useMutation({
+    mutationFn: ({ticketNumber,answerId}:{ticketNumber:string;answerId:number}) => apiRequest("/ai-platform/support/tickets/"+ticketNumber+"/publish-reply",{method:"POST",body:{answer_id:answerId}}),
+    onSuccess: async () => { toast.success("Reviewed AI reply published"); setTicketDrafts({}); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const resolveTicket = useMutation({
+    mutationFn: (ticketNumber:string) => apiRequest("/ai-platform/support/tickets/"+ticketNumber,{method:"PATCH",body:{status:"resolved"}}),
+    onSuccess: async () => { toast.success("Support ticket resolved"); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
   const answerSupport = useMutation({
     mutationFn: () => apiRequest<{answer:string}>("/ai-platform/support/answer", {
       method: "POST", body: { question: supportQuestion, knowledge_context: supportContext },
@@ -106,7 +137,7 @@ export function OneCoreAiPlatformPanel() {
   if (features.isError) return <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(features.error)}</div>;
   const subscribed = features.data.subscribed;
   const feature = (key: string) => features.data.features.some((x) => x.key === key && x.enabled);
-  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending;
+  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending || createSupportTicket.isPending || draftTicketReply.isPending || publishTicketReply.isPending || resolveTicket.isPending;
 
   return <div className="space-y-5">
     <section className="rounded-xl border bg-card p-5">
@@ -167,9 +198,29 @@ export function OneCoreAiPlatformPanel() {
 
     {feature("ai_customer_support") && <section className="rounded-xl border bg-card p-5">
       <h3 className="font-semibold">Customer Support AI</h3>
-      <input value={supportQuestion} onChange={(e)=>setSupportQuestion(e.target.value)} placeholder="Customer question" className="mt-3 h-10 w-full rounded-md border bg-background px-3" />
-      <textarea value={supportContext} onChange={(e)=>setSupportContext(e.target.value)} rows={3} placeholder="Approved support knowledge base content" className="mt-3 w-full rounded-md border bg-background p-3" />
-      <Button className="mt-3" disabled={busy || supportQuestion.length<3} onClick={()=>answerSupport.mutate()}>Draft support answer</Button>
+      <p className="mt-1 text-sm text-muted-foreground">Create organisation support tickets, draft AI replies, publish reviewed responses and resolve tickets.</p>
+      <div className="mt-3 grid gap-2">
+        <input value={ticketSubject} onChange={(e)=>setTicketSubject(e.target.value)} placeholder="New ticket subject" className="h-10 w-full rounded-md border bg-background px-3" />
+        <textarea value={ticketMessage} onChange={(e)=>setTicketMessage(e.target.value)} rows={3} placeholder="Describe the support issue" className="w-full rounded-md border bg-background p-3" />
+        <Button disabled={busy || ticketSubject.trim().length<4 || ticketMessage.trim().length<10} onClick={()=>createSupportTicket.mutate()}>Create support ticket</Button>
+      </div>
+      <div className="mt-5 space-y-2">
+        {supportTickets.data?.map((ticket)=><div key={ticket.ticket_number} className="rounded-lg border p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium text-sm">{ticket.subject}</p><span className="text-xs text-muted-foreground">{ticket.status} · {ticket.priority}</span></div>
+          <p className="mt-1 text-xs text-muted-foreground">{ticket.ticket_number}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy} onClick={()=>draftTicketReply.mutate(ticket.ticket_number)}>Draft AI reply</Button>
+            {ticket.status!=="resolved"&&ticket.status!=="closed"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>resolveTicket.mutate(ticket.ticket_number)}>Resolve</Button>}
+            {Object.entries(ticketDrafts).map(([id])=><Button key={id} size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:Number(id)})}>Publish reviewed reply #{id}</Button>)}
+          </div>
+        </div>)}
+        {supportTickets.data?.length===0&&<p className="text-sm text-muted-foreground">No organisation support tickets yet.</p>}
+      </div>
+      <details className="mt-4"><summary className="cursor-pointer text-sm font-medium">Ask AI using approved support knowledge</summary>
+        <input value={supportQuestion} onChange={(e)=>setSupportQuestion(e.target.value)} placeholder="Customer question" className="mt-3 h-10 w-full rounded-md border bg-background px-3" />
+        <textarea value={supportContext} onChange={(e)=>setSupportContext(e.target.value)} rows={3} placeholder="Approved support knowledge base content" className="mt-3 w-full rounded-md border bg-background p-3" />
+        <Button className="mt-3" disabled={busy || supportQuestion.length<3} onClick={()=>answerSupport.mutate()}>Draft support answer</Button>
+      </details>
     </section>}
 
     {output && <section className="rounded-xl border bg-muted/40 p-5"><div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">AI result</h3><Button variant="outline" size="sm" onClick={()=>setOutput("")}>Clear</Button></div><pre className="whitespace-pre-wrap break-words text-sm">{output}</pre></section>}
