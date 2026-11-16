@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administrati
 
 # Platform roles are application-level privileges, separate from tenant membership roles.
 # Only Root Superadmin can assign enabled roles. MFA is enforced by the existing security.py policy;
-# this role registry adds no database schema or migration changes.
+# permission overrides are persisted in the identity schema and are separately audited.
 PLATFORM_ROLE_CATALOG = [
     {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap.", "assignable": False},
     {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
@@ -43,6 +43,11 @@ class PlatformRoleIn(BaseModel):
     ]
     reason: str = Field(min_length=3, max_length=500)
 
+
+class PlatformPermissionOverrideIn(BaseModel):
+    permission: str = Field(min_length=3, max_length=120)
+    effect: Literal["grant", "revoke", "inherit"]
+    reason: str = Field(min_length=3, max_length=500)
 
 
 def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
