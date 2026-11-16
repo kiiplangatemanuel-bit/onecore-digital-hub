@@ -78,7 +78,7 @@ def upgrade():
          "metadata": {"managed_by": "onecore_catalog_seed"}}
         for key, name, category in PRODUCTS
     ])
-    product_ids = dict(bind.execute(sa.select(products.c.id, products.c.product_key)).all())
+    product_ids = {product_key: product_id for product_id, product_key in bind.execute(sa.select(products.c.id, products.c.product_key)).all()}
     op.bulk_insert(modules, [
         {"product_id": product_ids[product_key], "module_key": key, "name": name,
          "description": name, "status": "active", "version": "1.0.0",
