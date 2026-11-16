@@ -1,6 +1,6 @@
 import asyncio
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -385,7 +385,7 @@ def test_product_level_plan_entitlement_grants_all_catalogued_child_modules():
         subscription = OrganizationSubscription(
             organization_id=org.id, plan_id=plan.id, status="active", amount=Decimal("100"),
             currency="KES", billing_interval="monthly",
-            starts_at=datetime.now(timezone.utc), ends_at=datetime.now(timezone.utc).replace(year=datetime.now(timezone.utc).year + 1),
+            starts_at=datetime.now(timezone.utc), ends_at=datetime.now(timezone.utc) + timedelta(days=365),
             created_by=actor.id,
         )
         db.add(subscription); db.flush()
