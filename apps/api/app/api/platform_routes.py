@@ -287,7 +287,8 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     # The invitation token is the only public selector. RLS exposes only this
     # exact invitation row; tenant reads/writes use the recorded inviter context.
     from sqlalchemy import text
-    db.execute(text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"), {"token_hash":digest})
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"), {"token_hash":digest})
     row=db.query(OrganizationInvitation).filter_by(token_hash=digest).with_for_update().first()
     if not row or row.revoked_at:
         raise HTTPException(404,"Invitation is invalid or no longer active")
