@@ -71,9 +71,12 @@ def test_root_role_change_is_audited_and_invalidates_existing_tokens():
     from app.api.platform_admin import set_platform_user_role
     from app.core.database import Base
     from app.core.models import AuditEvent, User
+    from app.core.identity_models import PlatformPermissionOverride
 
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, AuditEvent.__table__])
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, AuditEvent.__table__, PlatformPermissionOverride.__table__,
+    ])
     try:
         with Session(engine) as db:
             root = User(
@@ -88,6 +91,11 @@ def test_root_role_change_is_audited_and_invalidates_existing_tokens():
             db.commit()
             db.refresh(root)
             db.refresh(target)
+            db.add(PlatformPermissionOverride(
+                user_id=target.id, permission="integrations.manage", effect="grant",
+                reason="Temporary integration access", granted_by_user_id=root.id,
+            ))
+            db.commit()
 
             result = set_platform_user_role(
                 target.id,
@@ -103,6 +111,8 @@ def test_root_role_change_is_audited_and_invalidates_existing_tokens():
             assert event.actor_user_id == root.id
             assert event.resource_id == str(target.id)
             assert "Approved recruitment assignment" in event.detail
+            assert "cleared_permission_overrides=1" in event.detail
+            assert db.query(PlatformPermissionOverride).filter_by(user_id=target.id).count() == 0
     finally:
         engine.dispose()
 
