@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -185,7 +185,7 @@ export function Superadmin() {
              {aiAnomalies.length===0?<p className="mt-2 text-sm text-muted-foreground">No anomalies detected by current usage and worker-health rules.</p>:
               <div className="mt-3 space-y-2">{aiAnomalies.map((item,index)=><div key={index} className="rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><strong className="text-sm">{String(item.type)}</strong><span className="text-xs">{String(item.severity)}</span></div><p className="mt-1 text-sm text-muted-foreground">{String(item.recommendation||"Review platform activity")}</p></div>)}</div>}
            </section>
-           <DataPanel title="Organisation AI usage" query={aiUsageRows} columns={["organization_id","requests","tokens"]}/>
+           <DataPanel title="Organisation AI usage" query={aiUsageRows as never} columns={["organization_id","requests","tokens"]}/>
            <section className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Superadmin AI assistant</h3><p className="text-sm text-muted-foreground">Ask for operational analysis using aggregate AI usage, provider status and worker-health signals. The assistant cannot change platform settings.</p>
              <textarea value={aiQuestion} onChange={e=>setAiQuestion(e.target.value)} rows={3} placeholder="What operational risks should I investigate?" className="w-full rounded-md border bg-background p-3"/>
              <div className="flex flex-wrap gap-2"><Button disabled={aiAssistant.isPending||aiQuestion.trim().length<5} onClick={()=>aiAssistant.mutate()}>Ask OneCore AI</Button><Button variant="outline" disabled={aiProviderTest.isPending} onClick={()=>aiProviderTest.mutate()}>Test providers</Button><Button variant="outline" onClick={()=>void aiOverview.refetch()}><RefreshCw className="mr-2 size-4"/> Refresh monitoring</Button></div>
