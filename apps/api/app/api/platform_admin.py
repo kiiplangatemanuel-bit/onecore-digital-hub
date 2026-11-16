@@ -1012,6 +1012,19 @@ def list_tenant_entitlements(organization_id: int, user: User = Depends(require_
     for key in sorted(keys):
         override = next((row for row in overrides if row.entitlement_key == key), None)
         state = tenant_entitlement_state(db, organization_id, key)
+        catalog_module = db.query(PlatformModule).filter_by(module_key=key).first()
+        if catalog_module is not None:
+            # Match the exact runtime decision used by business API authorization,
+            # including parent-product contract grants and product/module kill switches.
+            from app.core.tenancy import _has_active_module_entitlement
+            state["enabled"] = _has_active_module_entitlement(db, organization_id, key)
+            module_override = next((item for item in overrides if item.entitlement_key == key), None)
+            product = db.get(PlatformProduct, catalog_module.product_id)
+            product_override = next((item for item in overrides if product and item.entitlement_key == product.product_key), None)
+            if module_override:
+                state["source"] = module_override.source
+            elif product_override:
+                state["source"] = f"product:{product_override.source}"
         result.append({"entitlement_key": key, "enabled": state["enabled"],
                        "limit_value": override.limit_value if override else state.get("limit"),
                        "source": state["source"],
