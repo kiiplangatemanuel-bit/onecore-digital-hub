@@ -240,3 +240,10 @@ def test_invited_registration_creates_inactive_tenant_member_and_consumes_token(
         assert len(queued) == 1
         assert queued[0]["email"] == "new.staff@example.com"
     engine.dispose()
+
+
+def test_invited_registration_route_is_registered():
+    from app.main import app
+    operation = app.openapi()["paths"]["/api/v1/auth/register-invited"]["post"]
+    assert "requestBody" in operation
+    assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/InvitedRegistrationIn")
