@@ -13,7 +13,7 @@ from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
-from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, TenantEntitlement
 from app.core.tenancy import _has_active_module_entitlement
 
 
@@ -273,3 +273,64 @@ def test_product_catalogue_migration_seeds_runtime_rows_and_select_rls():
     assert "platform_modules_tenant_catalog_read" in source
     assert "tenant_entitlements_own_tenant_read" in source
     assert "USING (true)" in source
+
+
+
+def test_runtime_entitlement_precedence_product_grant_module_deny_and_lifecycle_kill_switch():
+    engine = _db()
+    with Session(engine) as db:
+        actor = User(email="licensing-admin@example.test", password_hash="unused")
+        org = Organization(name="Licensed Tenant", slug="licensed-tenant")
+        db.add_all([actor, org]); db.flush()
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School", status="active")
+        db.add(module); db.flush()
+        product_grant = TenantEntitlement(
+            organization_id=org.id, entitlement_key="onecore-school", enabled=True,
+            source="contract", reason="Contract grant", created_by_user_id=actor.id,
+        )
+        db.add(product_grant); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+
+        module_deny = TenantEntitlement(
+            organization_id=org.id, entitlement_key="school", enabled=False,
+            source="manual", reason="Module suspended", created_by_user_id=actor.id,
+        )
+        db.add(module_deny); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+
+        db.delete(module_deny); db.flush()
+        product.status = "disabled"
+        db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+    engine.dispose()
+
+
+def test_runtime_entitlement_does_not_grant_pending_or_expired_subscription():
+    from datetime import timedelta
+    from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
+    engine = _db()
+    with Session(engine) as db:
+        actor = User(email="subscription-admin@example.test", password_hash="unused")
+        org = Organization(name="Pending Tenant", slug="pending-tenant")
+        db.add_all([actor, org]); db.flush()
+        product = PlatformProduct(product_key="onecore-school", name="School", status="active")
+        db.add(product); db.flush()
+        module = PlatformModule(product_id=product.id, module_key="school", name="School", status="active")
+        plan = SubscriptionPlan(code="school-plan", name="School Plan", amount=Decimal("10"),
+                                currency="KES", interval="monthly", entitlements={"modules": ["school"]},
+                                is_active=True)
+        db.add_all([module, plan]); db.flush()
+        pending = OrganizationSubscription(
+            organization_id=org.id, plan_id=plan.id, status="pending_payment",
+            amount=Decimal("10"), currency="KES", billing_interval="monthly", created_by=actor.id,
+        )
+        db.add(pending); db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+        pending.status = "active"
+        pending.starts_at = datetime.now(timezone.utc) - timedelta(days=60)
+        pending.ends_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.flush()
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+    engine.dispose()
