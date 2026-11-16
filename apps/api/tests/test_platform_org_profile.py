@@ -54,3 +54,83 @@ def test_superadmin_read_only_organization_profile_is_scoped_to_requested_tenant
             assert not hasattr(profile, "update")
     finally:
         engine.dispose()
+
+
+def test_public_maintenance_feed_exposes_approved_scheduled_and_active_windows_only():
+    from datetime import datetime, timedelta, timezone
+    from app.api.platform_admin import list_public_maintenance_notices
+    from app.core.platform_operations_models import PlatformMaintenanceWindow
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[User.__table__, PlatformMaintenanceWindow.__table__])
+    try:
+        with Session(engine) as db:
+            actor = User(email="maintenance-author@example.test", full_name="Author", password_hash="x")
+            db.add(actor)
+            db.flush()
+            now = datetime.now(timezone.utc)
+            db.add_all([
+                PlatformMaintenanceWindow(title="Scheduled notice", description="Planned work",
+                    mode="announcement_only", status="scheduled", scope={"services":["workspace"]},
+                    timezone="Africa/Nairobi", starts_at=now+timedelta(hours=2),
+                    ends_at=now+timedelta(hours=3), created_by_user_id=actor.id, reason="Planned"),
+                PlatformMaintenanceWindow(title="Active notice", description="In progress",
+                    mode="read_only", status="active", scope={}, timezone="Africa/Nairobi",
+                    starts_at=now-timedelta(minutes=5), ends_at=now+timedelta(minutes=30),
+                    created_by_user_id=actor.id, reason="Approved"),
+                PlatformMaintenanceWindow(title="Unapproved", description="Awaiting approval",
+                    mode="read_only", status="pending_approval", scope={}, timezone="Africa/Nairobi",
+                    starts_at=now, ends_at=now+timedelta(hours=1),
+                    created_by_user_id=actor.id, reason="Pending"),
+                PlatformMaintenanceWindow(title="Finished", description="Ended",
+                    mode="announcement_only", status="completed", scope={}, timezone="Africa/Nairobi",
+                    starts_at=now-timedelta(hours=3), ends_at=now-timedelta(hours=2),
+                    created_by_user_id=actor.id, reason="Done"),
+            ])
+            db.commit()
+            result = list_public_maintenance_notices(db=db)
+            assert {row["title"] for row in result} == {"Scheduled notice", "Active notice"}
+    finally:
+        engine.dispose()
+
+
+def test_authenticated_ticket_creation_binds_account_and_tenant_membership():
+    from fastapi import HTTPException
+    import pytest
+    from app.api.support import create_authenticated_ticket
+    from app.core.models import SupportAttachment, SupportMessage, SupportTicket
+    from app.core.schemas import SupportTicketCreateIn
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportAttachment.__table__, AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            user = User(email="support-owner@example.test", full_name="Support Owner", password_hash="x")
+            other = User(email="other-support@example.test", full_name="Other", password_hash="x")
+            org = Organization(name="Support Tenant", slug="support-tenant-test")
+            db.add_all([user, other, org])
+            db.flush()
+            db.add(Membership(user_id=user.id, organization_id=org.id, role="staff", is_active=True))
+            db.commit()
+            payload = SupportTicketCreateIn(
+                subject="Workspace cannot load", category="technical",
+                message="The organization workspace fails to load after login.",
+                contact_name=user.full_name, contact_email=user.email, organization_id=org.id,
+            )
+            result = create_authenticated_ticket(payload, user=user, db=db)
+            assert result["created_by_user_id"] == user.id
+            assert result["organization_id"] == org.id
+            assert result["messages"][0]["body"] == payload.message
+            wrong_email = payload.model_copy(update={"contact_email": other.email})
+            with pytest.raises(HTTPException) as denied:
+                create_authenticated_ticket(wrong_email, user=user, db=db)
+            assert denied.value.status_code == 422
+            wrong_tenant = payload.model_copy(update={"organization_id": 99999})
+            with pytest.raises(HTTPException) as tenant_denied:
+                create_authenticated_ticket(wrong_tenant, user=user, db=db)
+            assert tenant_denied.value.status_code == 403
+    finally:
+        engine.dispose()
