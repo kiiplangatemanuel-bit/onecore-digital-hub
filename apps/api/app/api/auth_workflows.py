@@ -175,6 +175,10 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
             user_id=user.id, organization_id=organization.id,
             role="org_admin", branch_scope="*", is_active=True,
         ))
+        # The audit_events INSERT RLS policy verifies this user's active
+        # organization membership. Flush it before adding the audit event so
+        # the policy can see the membership row in this transaction.
+        db.flush()
         verification_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
         verification_token_hash = _token_hash(token)
         db.add(EmailVerification(
