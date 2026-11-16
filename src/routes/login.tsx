@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
@@ -20,12 +20,12 @@ function Login() {
 }
 
 export function LoginForm({ adminMode = false, developerMode = false, applicantMode = false, partnerMode = false }: { adminMode?: boolean; developerMode?: boolean; applicantMode?: boolean; partnerMode?: boolean }) {
-  const configured = isApiConfigured();
+  const configured = isApiConfigured();\n  const queryClient = useQueryClient();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
-  const login = useMutation({ mutationFn: api.login });
+  const login = useMutation({ mutationFn: api.login, onSuccess: () => { queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
@@ -78,7 +78,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (developerMode) {
       if (developerOrganizations.isPending || developerAccess.isPending) return;
       if (developerAllowed) window.location.assign("/app/developer");
-      else { api.logout(); setAccessMessage("Developer API access is not enabled for this organization. Ask your organization administrator to grant the Developer module, or contact OneCore."); }
+      else { setAccessMessage("Your developer account is verified and signed in. Developer API access is pending approval; your account remains active. Contact OneCore to request the Developer module."); }
       return;
     }
     window.location.assign("/app");
