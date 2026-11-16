@@ -82,7 +82,7 @@ def _enforce_org_ai_budget(db, membership):
     row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=MODULE,
         record_type="ai_org_settings", branch_id=None,
-    ).first()
+    ).with_for_update().first()
     budget = (row.data or {}).get("monthly_budget_tokens") if row else None
     if budget is None:
         return
