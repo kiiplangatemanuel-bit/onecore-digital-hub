@@ -7,18 +7,25 @@
 - Credential/secret-like keys are rejected from global configuration values; secrets belong in the secrets manager.
 - Tenant entitlement overrides with enabled state, optional numeric limits, manual/contract source, reason and optional effective dates.
 - Effective entitlement resolver combines the active subscription plan with tenant override records. Tenant override takes precedence; expired/future overrides are denied; inactive tenants, inactive plans and out-of-term subscriptions are denied.
-- Reusable FastAPI `require_tenant_entitlement(key)` dependency for business endpoints that include a verified `organization_id` or `org_id` path parameter.
+- Runtime enforcement is integrated into the shared `active_membership` dependency: every mapped business API request is checked server-side against the effective module entitlement and membership permissions, so hiding a sidebar item is not the security boundary.
 - Role permission catalogue extended for products, modules, global configuration and tenant entitlements.
 - PostgreSQL RLS and grants on all four new tables.
-- Migration `0087_platform_catalog_entitlements` follows `0086_platform_operations`.
+- Migration `0087_platform_catalog_entitlements` follows `0086_platform_operations`; migration `0088_seed_product_module_entitlements` seeds the real OneCore product/module catalogue and adds tenant-safe PostgreSQL read policies for entitlement evaluation.
 - Backend tests cover payload validation, plan/override precedence, expired entitlements and immutable config versions.
 - Superadmin frontend gains permission-filtered navigation and read views for products, modules, current global configuration and tenant entitlement lookup.
 
-## Required integration before claiming complete enforcement
-- Product/module lifecycle mutations need dependency-aware disable/deprecation checks and controlled rollout integration.
-- Each product business API must adopt `require_tenant_entitlement` using its trusted tenant route context; the new resolver alone does not automatically gate all existing product APIs.
-- UI write forms for product/module creation, configuration version publishing/rollback and tenant override management need to be completed.
-- Full module assignment from a plan and subscription activation/renewal must be tested end-to-end.
+## Runtime enforcement now connected
+- The shared `active_membership` dependency resolves every mapped business API path to its OneCore module and rejects direct API calls when the tenant is not entitled or the member lacks permission.
+- Tenant override precedence is module override, then parent-product override, then active/trialing subscription-plan entitlement. Explicit denies, future/expired overrides, inactive plans, expired subscriptions and disabled catalogue entries fail closed.
+- Product/module catalogue lifecycle is checked on every protected request. A disabled parent product blocks all its modules; disabled/draft modules are blocked even if a tenant override exists.
+- Organization module activation is an additional opt-in, not a substitute for a licence. Workspace module listing, activation and access responses now use the same effective entitlement resolver.
+- Superadmin entitlement writes accept only real OneCore product keys or module keys; product overrides apply to all modules under that product, while a module-specific override takes precedence.
+- PostgreSQL RLS permits tenant runtime reads of catalogue lifecycle state and only the current tenant's entitlement overrides; write access remains platform-admin controlled.
+
+## Remaining before production sign-off
+- Add dependency-aware rollout/impact confirmation to product/module lifecycle write UI and finish the Superadmin create/edit/publish/history/rollback forms.
+- Verify all non-membership machine-to-machine routes and signed callbacks against the same product entitlement policy, without breaking provider callbacks or developer API-key authentication.
+- Test plan activation, renewal, grace periods and subscription changes end-to-end.
 - PostgreSQL migration upgrade/downgrade and all affected API/frontend suites must pass on CI runners.
 
 ## Safety
