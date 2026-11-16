@@ -554,15 +554,27 @@ def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active
         raise HTTPException(403, "A different organisation administrator must review this agent proposal")
     data.update({"status": "approved" if payload.decision == "approve" else "rejected",
                  "approval_comment": payload.comment, "approved_by": user.id,
-                 "approved_at": _now(), "execution_status": "awaiting_executor"
-                 if payload.decision == "approve" else "not_executed"})
+                 "approved_at": _now(), "execution_status": "queued"
+                 if payload.decision == "approve" and data.get("actions") else
+                 ("no_actions" if payload.decision == "approve" else "not_executed")})
     row.data = data
+    job_id = None
+    if payload.decision == "approve" and data.get("actions"):
+        job = OneCoreAIAgentJob(
+            organization_id=membership.organization_id, agent_run_id=row.id,
+            actor_user_id=user.id, actions=data["actions"], status="queued",
+            available_at=datetime.now(timezone.utc),
+        )
+        db.add(job); db.flush()
+        job_id = job.id
+        data["job_id"] = job_id
+        row.data = data
     _audit(db, membership, user, "onecore_ai.agent_run." + payload.decision, row.id,
-           "Approval decision recorded; no tool execution is performed by this endpoint")
+           f"decision={payload.decision}; job_id={job_id or 'none'}")
     db.commit()
-    return {"id": row.id, **data,
-            "notice": "Approval recorded. An execution worker and module-specific action adapters must be enabled before any action can run."
-            if payload.decision == "approve" else "Proposal rejected; no action was executed."}
+    return {"id": row.id, **data, "job_id": job_id,
+            "notice": "Approval recorded and actions queued for permission revalidation and execution."
+            if job_id else ("Proposal approved but contained no executable allow-listed actions." if payload.decision == "approve" else "Proposal rejected; no action was executed.")}
 
 
 @router.post("/bi/analyze")
