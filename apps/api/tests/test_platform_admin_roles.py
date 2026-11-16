@@ -172,3 +172,109 @@ def test_platform_permission_guard_does_not_treat_platform_admin_as_root():
     with pytest.raises(HTTPException) as denied:
         manage_roles(user=platform_admin)
     assert denied.value.status_code == 403
+
+
+
+def test_persisted_permission_overrides_are_enforced_and_audited():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import set_user_platform_permission_override, PlatformPermissionOverrideIn
+    from app.core.database import Base
+    from app.core.identity_models import PlatformPermissionOverride
+    from app.core.models import AuditEvent, User
+    from app.core.security import platform_permissions_for_user
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, AuditEvent.__table__, PlatformPermissionOverride.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            root = User(email="root-override@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            cms = User(email="cms-override@example.test", full_name="CMS", password_hash="x", platform_role="cms_admin", auth_version=2)
+            db.add_all([root, cms])
+            db.commit()
+            db.refresh(root)
+            db.refresh(cms)
+
+            guard = require_platform_permission("audit.read")
+            with pytest.raises(HTTPException) as denied:
+                guard(user=cms, db=db)
+            assert denied.value.status_code == 403
+
+            grant = set_user_platform_permission_override(
+                cms.id,
+                PlatformPermissionOverrideIn(permission="audit.read", effect="grant", reason="Temporary audit investigation access"),
+                user=root, db=db,
+            )
+            db.refresh(cms)
+            assert "audit.read" in platform_permissions_for_user(cms, db)
+            assert cms.auth_version == 3
+            assert grant["effect"] == "grant"
+            assert guard(user=cms, db=db) is cms
+
+            set_user_platform_permission_override(
+                cms.id,
+                PlatformPermissionOverrideIn(permission="notices.publish", effect="revoke", reason="Separate publishing duties"),
+                user=root, db=db,
+            )
+            db.refresh(cms)
+            assert "notices.publish" not in platform_permissions_for_user(cms, db)
+
+            set_user_platform_permission_override(
+                cms.id,
+                PlatformPermissionOverrideIn(permission="audit.read", effect="inherit", reason="Temporary access ended"),
+                user=root, db=db,
+            )
+            db.refresh(cms)
+            assert "audit.read" not in platform_permissions_for_user(cms, db)
+            events = db.query(AuditEvent).filter_by(action="platform.user_permission_override_changed").all()
+            assert len(events) == 3
+            assert all(event.actor_user_id == root.id for event in events)
+            assert all("reason=" in event.detail for event in events)
+            assert db.query(PlatformPermissionOverride).filter_by(user_id=cms.id, permission="audit.read").count() == 0
+    finally:
+        engine.dispose()
+
+
+def test_permission_override_rejects_unknown_permissions_and_root_targets():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import set_user_platform_permission_override, PlatformPermissionOverrideIn
+    from app.core.database import Base
+    from app.core.identity_models import PlatformPermissionOverride
+    from app.core.models import AuditEvent, User
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, AuditEvent.__table__, PlatformPermissionOverride.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            root = User(email="root-guard@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            target = User(email="target-guard@example.test", full_name="Target", password_hash="x", platform_role="cms_admin")
+            db.add_all([root, target])
+            db.commit()
+            with pytest.raises(HTTPException) as unknown:
+                set_user_platform_permission_override(
+                    target.id, PlatformPermissionOverrideIn(permission="*",
+                    effect="grant", reason="Invalid wildcard"), user=root, db=db,
+                )
+            assert unknown.value.status_code == 422
+            with pytest.raises(HTTPException) as self_override:
+                set_user_platform_permission_override(
+                    root.id, PlatformPermissionOverrideIn(permission="audit.read",
+                    effect="revoke", reason="No self override"), user=root, db=db,
+                )
+            assert self_override.value.status_code == 409
+    finally:
+        engine.dispose()
+
+
+def test_permission_override_migration_is_chained_to_current_merge_head():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0084_platform_permission_overrides.py").read_text()
+    assert 'revision = "0084_platform_permission_overrides"' in migration
+    assert 'down_revision = "0083_merge_workflow_sacco"' in migration
+    assert "uq_platform_permission_override_user_permission" in migration
+    assert "ck_platform_permission_override_effect" in migration
