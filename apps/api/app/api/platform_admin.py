@@ -982,6 +982,27 @@ def list_tenant_entitlements(organization_id: int, user: User = Depends(require_
         plan_values.update({key: True for key in module_values if isinstance(key, str)})
     elif isinstance(module_values, dict):
         plan_values.update({str(key): value for key, value in module_values.items()})
+    product_values = raw_plan_values.get("products", raw_plan_values.get("product_keys", []))
+    if product_values == "*":
+        for product_row in db.query(PlatformProduct).all():
+            plan_values[product_row.product_key] = True
+            for module_row in db.query(PlatformModule).filter_by(product_id=product_row.id).all():
+                plan_values[module_row.module_key] = True
+    elif isinstance(product_values, list):
+        for product_key in product_values:
+            product_row = db.query(PlatformProduct).filter_by(product_key=product_key).first()
+            if product_row:
+                plan_values[product_row.product_key] = True
+                for module_row in db.query(PlatformModule).filter_by(product_id=product_row.id).all():
+                    plan_values[module_row.module_key] = True
+    elif isinstance(product_values, dict):
+        for product_key, enabled in product_values.items():
+            if enabled is True:
+                product_row = db.query(PlatformProduct).filter_by(product_key=product_key).first()
+                if product_row:
+                    plan_values[product_row.product_key] = True
+                    for module_row in db.query(PlatformModule).filter_by(product_id=product_row.id).all():
+                        plan_values[module_row.module_key] = True
     keys = set(plan_values) | {row.entitlement_key for row in overrides}
     result = []
     for key in sorted(keys):
