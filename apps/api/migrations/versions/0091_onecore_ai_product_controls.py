@@ -24,45 +24,71 @@ FEATURES = (
 
 def upgrade():
     bind = op.get_bind()
-    bind.execute(sa.text("""
-        INSERT INTO platform_products
-          (product_key, name, description, category, status, current_version, metadata)
-        VALUES
-          ('onecore-ai', 'OneCore AI',
-           'Integrated organisation-aware artificial intelligence, analytics, agents and document intelligence.',
-           'artificial-intelligence', 'active', '1.0.0',
-           '{"managed_by":"onecore_ai_product","subscription_controlled":true}'::json)
-        ON CONFLICT (product_key) DO UPDATE
-          SET name = EXCLUDED.name, description = EXCLUDED.description,
-              category = EXCLUDED.category, status = 'active'
-    """))
+    products = sa.table(
+        "platform_products",
+        sa.column("id", sa.Integer),
+        sa.column("product_key", sa.String),
+        sa.column("name", sa.String),
+        sa.column("description", sa.Text),
+        sa.column("category", sa.String),
+        sa.column("status", sa.String),
+        sa.column("current_version", sa.String),
+        sa.column("metadata", sa.JSON),
+    )
+    modules = sa.table(
+        "platform_modules",
+        sa.column("product_id", sa.Integer),
+        sa.column("module_key", sa.String),
+        sa.column("name", sa.String),
+        sa.column("description", sa.Text),
+        sa.column("status", sa.String),
+        sa.column("version", sa.String),
+        sa.column("dependencies", sa.JSON),
+        sa.column("metadata", sa.JSON),
+    )
+    op.bulk_insert(products, [{
+        "product_key": "onecore-ai",
+        "name": "OneCore AI",
+        "description": "Integrated organisation-aware artificial intelligence, analytics, agents and document intelligence.",
+        "category": "artificial-intelligence",
+        "status": "active",
+        "current_version": "1.0.0",
+        "metadata": {"managed_by": "onecore_ai_product", "subscription_controlled": True},
+    }])
+    product_id = bind.execute(
+        sa.select(products.c.id).where(products.c.product_key == "onecore-ai")
+    ).scalar_one()
+
     # Move the existing AI module entry point under its own product. Existing
-    # plans naming module key "ai" remain compatible with tenancy enforcement.
-    bind.execute(sa.text("""
-        UPDATE platform_modules
-           SET product_id = (SELECT id FROM platform_products WHERE product_key='onecore-ai'),
-               name = 'OneCore AI Platform',
-               description = 'Subscription-controlled AI product and shared AI gateway',
-               status = 'active'
-         WHERE module_key = 'ai'
-    """))
-    for key, name in FEATURES:
-        bind.execute(sa.text("""
-            INSERT INTO platform_modules
-              (product_id, module_key, name, description, status, version, dependencies, metadata)
-            SELECT id, :key, :name, :description, 'active', '1.0.0', '["ai"]'::json,
-                   '{"managed_by":"onecore_ai_product","feature_entitlement":true}'::json
-              FROM platform_products WHERE product_key='onecore-ai'
-            ON CONFLICT (module_key) DO UPDATE
-              SET product_id=EXCLUDED.product_id, name=EXCLUDED.name,
-                  description=EXCLUDED.description, status='active'
-        """), {"key": key, "name": name, "description": name + " capability"})
+    # plans explicitly naming module key "ai" remain compatible with tenancy enforcement.
+    bind.execute(
+        sa.update(modules).where(modules.c.module_key == "ai").values(
+            product_id=product_id,
+            name="OneCore AI Platform",
+            description="Subscription-controlled AI product and shared AI gateway",
+            status="active",
+        )
+    )
+    existing = set(bind.execute(
+        sa.select(modules.c.module_key).where(modules.c.module_key.in_([key for key, _ in FEATURES]))
+    ).scalars().all())
+    op.bulk_insert(modules, [{
+        "product_id": product_id,
+        "module_key": key,
+        "name": name,
+        "description": name + " capability",
+        "status": "active",
+        "version": "1.0.0",
+        "dependencies": ["ai"],
+        "metadata": {"managed_by": "onecore_ai_product", "feature_entitlement": True},
+    } for key, name in FEATURES if key not in existing])
 
 
 def downgrade():
     bind = op.get_bind()
-    bind.execute(sa.text("DELETE FROM platform_modules WHERE module_key IN :keys").bindparams(
-        sa.bindparam("keys", expanding=True)),
-        {"keys": [key for key, _ in FEATURES]})
+    modules = sa.table("platform_modules", sa.column("module_key", sa.String))
+    bind.execute(sa.delete(modules).where(
+        modules.c.module_key.in_([key for key, _ in FEATURES])
+    ))
     # Keep the OneCore AI product and the existing "ai" module: a live
     # subscription or tenant override may reference them.
