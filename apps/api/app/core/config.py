@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     integration_mpesa_enabled: bool = False
     mpesa_base_url: str = ""
+    # Production Daraja calls stay blocked until sandbox/UAT and business go-live approval.
+    mpesa_allow_live_transactions: bool = False
     mpesa_consumer_key: str = ""
     mpesa_consumer_secret: str = ""
     mpesa_shortcode: str = ""
