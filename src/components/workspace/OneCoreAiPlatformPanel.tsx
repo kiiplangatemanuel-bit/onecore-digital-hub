@@ -68,10 +68,10 @@ export function OneCoreAiPlatformPanel() {
     onError: (error) => toast.error(describeApiError(error)),
   });
   const runAgent = useMutation({
-    mutationFn: () => apiRequest<{proposal:string;status:string}>("/ai-platform/agents/" + agentId + "/runs", {
+    mutationFn: () => apiRequest<{id:number;proposal:string;status:string}>("/ai-platform/agents/" + agentId + "/runs", {
       method: "POST", body: { task: agentTask, context: {} },
     }),
-    onSuccess: (result) => { setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); },
+    onSuccess: (result) => { setPendingRunId(result.id); setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const decideRun = useMutation({
