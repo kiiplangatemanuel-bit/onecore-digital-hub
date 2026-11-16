@@ -10,7 +10,7 @@ import type { FileRoutesByTo } from "@/routeTree.gen";
 /** Static (non-parameterised) public paths known to the router. */
 export type StaticPath = Exclude<keyof FileRoutesByTo, `${string}$${string}`>;
 
-export const SITE_URL = "https://onecore.co.ke";
+export const SITE_URL = "https://onecore-digital-hub.vercel.app";
 export const COMPANY = "OneCore Technologies Ltd";
 
 export type NavLink = { label: string; to: StaticPath; description?: string };
