@@ -74,7 +74,15 @@ function Support() {
               <CheckCircle2 className="size-10 text-success" />
               <p className="mt-4 text-lg font-semibold">Request received</p>
               <p className="mt-1 text-sm text-muted-foreground">Our team will reply to the email you provided.</p>
-              {mutation.data?.ticket_number && <p className="mt-3 rounded-lg bg-secondary px-4 py-2 text-sm font-medium">Reference: {mutation.data.ticket_number}</p>}
+              {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
+                <p className="text-sm font-semibold">Your ticket reference</p>
+                <p className="font-mono text-sm">{mutation.data.ticket_number}</p>
+                {mutation.data.access_token && <>
+                  <p className="text-sm font-semibold">Your private access key</p>
+                  <p className="break-all rounded-md bg-background p-3 font-mono text-xs">{mutation.data.access_token}</p>
+                  <p className="text-xs leading-5 text-muted-foreground">Save this access key somewhere safe. It is shown only once and is required to retrieve this guest ticket or send a reply. Anyone with the key can access the ticket.</p>
+                </>}
+              </div>}
               <Button variant="outline" className="mt-6" onClick={() => mutation.reset()}>Send another</Button>
             </div>
           ) : (
