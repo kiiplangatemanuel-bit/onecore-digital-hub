@@ -29,7 +29,7 @@ Commit audited: 9e0c3d3c988f98f14d5455bf87a34032c60d7665.
 | Notices | draft and second-person publication workflow | Partial: targeted scheduling, localization, withdrawal/expiry, delivery analytics and complete channel delivery need verification |
 | Audit | platform audit list and audit writes for current admin mutations | Partial: tamper-evidence, retention, export, before/after detail, access controls and broader event coverage need verification |
 | Custom domains and notices | domain and notice models/routes exist elsewhere in platform APIs | Partial: complete Superadmin review/activation/SSL lifecycle and target/approval UI need verification |
-| Tenant/branch controls | tenant and branch RLS foundation; Superadmin organization-scoped branch and invitation APIs; PostgreSQL catalog confirms forced RLS on organizations, memberships, branches and invitations | Partial: run current-commit PostgreSQL behavioral tenant/branch tests and verify all workers/callbacks/cross-tenant paths |
+| Tenant/branch controls | Superadmin organization-scoped branch and invitation APIs; PostgreSQL catalog confirms forced RLS on 57 branch-owned tables and tenant policies on identity/tenant tables | Partial/blocker: production Alembic is 0073, so migration 0076 branch-scope restrictive policy is absent on all 57 branch-owned tables; run behavioral PostgreSQL tests and deploy reviewed migrations before production acceptance |
 
 ### Section 1 implementation increment (PR #77)
 - Added Root Superadmin tenant provisioning, initial owner assignment/invitation and optional initial branch.
@@ -38,7 +38,7 @@ Commit audited: 9e0c3d3c988f98f14d5455bf87a34032c60d7665.
 - Added stale-session indication in the account-owned device inventory.
 - Added regression tests for provisioning, invitation token hashing/scoping, branch lifecycle, session invalidation and route registration.
 - Production account lookup confirmed the configured Root Superadmin identity is active and its MFA factor is enabled; no credentials or authentication configuration were changed.
-- Production database remains at Alembic revision 0073_subscription_price_snapshot. PostgreSQL catalog inspection found forced RLS and policies on users, organizations, memberships, branches, organization_invitations and user_sessions. Current-commit CI/test execution is still outstanding; do not mark Section 1 Complete until backend, frontend, PostgreSQL and login/MFA regression workflows pass.
+- Production database remains at Alembic revision 0073_subscription_price_snapshot. PostgreSQL catalog inspection found ENABLE/FORCE RLS on the 57 tables carrying branch_id, but **0 of 57** have the restrictive `onecore_branch_scope_restrictive` policy because migration 0076 is not deployed. The user_sessions table remains owner-only. Current-commit backend/frontend CI jobs failed before any job step/log was produced, so no tests ran. Do not mark Section 1 Complete until CI executes successfully, branch-scope migration is applied through an approved production migration window, and login/MFA regression tests pass.
 
 ### Explicitly incomplete or not yet evidenced as end-to-end Superadmin workflows
 - Product and module catalogue, lifecycle, dependencies, versions and tenant entitlements.
