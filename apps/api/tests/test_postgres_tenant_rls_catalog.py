@@ -103,3 +103,36 @@ def test_supabase_data_api_roles_exist_in_postgres_ci():
             WHERE rolname IN ('anon', 'authenticated')
         """)).scalars().all())
     assert roles == {"anon", "authenticated"}
+
+
+
+def test_platform_catalog_runtime_reads_and_admin_writes_have_rls_policies():
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+                   EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname='public'
+              AND c.relname IN ('platform_products','platform_modules','platform_global_configs','tenant_entitlements')
+        """)).mappings().all()
+        assert {row["relname"] for row in rows} == {
+            "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements"
+        }
+        assert all(row["relrowsecurity"] and row["relforcerowsecurity"] and row["has_policy"] for row in rows)
+        policies = set(connection.execute(text("""
+            SELECT polname FROM pg_policy
+            WHERE polrelid IN (
+                'public.platform_products'::regclass,
+                'public.platform_modules'::regclass,
+                'public.tenant_entitlements'::regclass
+            )
+        """)).scalars().all())
+        assert "platform_products_tenant_catalog_read" in policies
+        assert "platform_modules_tenant_catalog_read" in policies
+        assert "tenant_entitlements_own_tenant_read" in policies
+        assert connection.execute(text(
+            "SELECT has_table_privilege('onecore_api','public.platform_products','SELECT')"
+        )).scalar_one() is True
+        assert connection.execute(text(
+            "SELECT has_table_privilege('onecore_api','public.tenant_entitlements','SELECT')"
+        )).scalar_one() is True
