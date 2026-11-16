@@ -73,13 +73,17 @@ def _plan_includes_module(entitlements: dict | None, module: str, product_key: s
     modules = values.get("modules", values.get("module_keys", []))
     if modules == "*" or (isinstance(modules, list) and module in modules):
         return True
-    if isinstance(modules, dict) and modules.get(module) is True:
-        return True
+    if isinstance(modules, dict):
+        module_value = modules.get(module, False)
+        if module_value is True or (isinstance(module_value, dict) and bool(module_value.get("enabled", True))):
+            return True
     products = values.get("products", values.get("product_keys", []))
     if product_key and (products == "*" or (isinstance(products, list) and product_key in products)):
         return True
-    if product_key and isinstance(products, dict) and products.get(product_key) is True:
-        return True
+    if product_key and isinstance(products, dict):
+        product_value = products.get(product_key, False)
+        if product_value is True or (isinstance(product_value, dict) and bool(product_value.get("enabled", True))):
+            return True
     # Backwards-compatible plans may name an individual product or module key.
     direct = values.get(module, values.get(product_key, False) if product_key else False)
     if direct is True:
