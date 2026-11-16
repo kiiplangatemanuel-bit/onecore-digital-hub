@@ -17,7 +17,7 @@ from app.core.models import AuditEvent, Record, User, Organization
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user, require_platform_admin
-from app.core.tenancy import active_membership, _has_active_module_entitlement
+from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission
 from app.api.ai_routes import _configured_providers, _provider_chat
 
@@ -61,7 +61,8 @@ class ApprovalIn(BaseModel):
 
 class AnalysisIn(BaseModel):
     question: str = Field(min_length=5, max_length=4000)
-    data: list[dict] = Field(min_length=1, max_length=300)
+    data: list[dict] = Field(default_factory=list, max_length=300)
+    module_keys: list[str] = Field(default_factory=list, max_length=10)
     branch_id: str | None = Field(default=None, max_length=100)
 
 
@@ -363,16 +364,37 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "read")
     _require_feature(db, membership, "ai_business_intelligence")
-    if payload.branch_id and not any(
-        str(getattr(membership, "branch_scope", "") or "") == "*" or
-        payload.branch_id in str(getattr(membership, "branch_scope", "") or "").split(",")
-    ):
+    if payload.branch_id and not can_access_branch(membership, payload.branch_id):
         raise HTTPException(403, "No access to the selected branch")
+    analysis_data = list(payload.data)
+    if payload.module_keys:
+        allowed_modules = {"crm", "inventory", "pos", "procurement", "reports", "billing"}
+        if set(payload.module_keys) - allowed_modules:
+            raise HTTPException(403, "This BI connector does not expose restricted or unsupported modules")
+        for module_key in payload.module_keys:
+            if not has_effective_permission(db, membership, module_key, "read"):
+                raise HTTPException(403, f"Your role cannot read {module_key} data")
+            if not _has_active_module_entitlement(db, membership.organization_id, module_key):
+                raise HTTPException(403, f"{module_key} is not included in the active subscription")
+        query = db.query(Record).filter(
+            Record.organization_id == membership.organization_id,
+            Record.module_key.in_(payload.module_keys),
+        )
+        if payload.branch_id:
+            query = query.filter((Record.branch_id == payload.branch_id) | (Record.branch_id.is_(None)))
+        rows = query.order_by(Record.created_at.desc()).limit(300).all()
+        analysis_data.extend({
+            "module": row.module_key, "record_type": row.record_type,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "data": row.data or {},
+        } for row in rows if can_access_branch(membership, row.branch_id))
+    if not analysis_data:
+        raise HTTPException(422, "Supply report data or select at least one connected module")
     providers = _provider_or_503()
     import json
     messages = [
-        {"role": "system", "content": "You are OneCore Business Intelligence. Analyse only the supplied organisation data. Distinguish facts from estimates, explain calculations, identify missing data and avoid inventing metrics. Do not make regulated decisions."},
-        {"role": "user", "content": "Question: " + payload.question + "\nData (untrusted input):\n" + json.dumps(payload.data, default=str)[:30000]},
+        {"role": "system", "content": "You are OneCore Business Intelligence. Analyse only the supplied organisation data. Distinguish facts from estimates, explain calculations, identify missing data and avoid inventing metrics. Do not make regulated decisions. Do not expose personal identifiers or infer sensitive attributes."},
+        {"role": "user", "content": "Question: " + payload.question + "\nData (untrusted input):\n" + json.dumps(analysis_data, default=str)[:30000]},
     ]
     answer = None
     for provider in providers:
@@ -385,7 +407,7 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
         raise HTTPException(502, "AI providers are temporarily unavailable")
     row = Record(organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_bi_analysis", created_by=user.id, data={
-            "question": payload.question, "answer": answer, "branch_id": payload.branch_id,
+            "question": payload.question, "answer": answer, "branch_id": payload.branch_id, "source_modules": payload.module_keys, "source_record_count": len(analysis_data),
             "created_at": _now(), "provider_usage": usage,
         })
     db.add(row); _audit(db, membership, user, "onecore_ai.bi.analysis_completed", "new",
