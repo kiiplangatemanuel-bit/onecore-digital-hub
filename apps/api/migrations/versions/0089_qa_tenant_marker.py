@@ -1,7 +1,7 @@
 """Mark explicitly provisioned QA tenants for restricted lifecycle controls.
 
-Revision ID: 0087_qa_tenant_marker
-Revises: 0086_platform_operations
+Revision ID: 0089_qa_tenant_marker
+Revises: 0088_seed_product_module_entitlements
 """
 from alembic import op
 import sqlalchemy as sa
