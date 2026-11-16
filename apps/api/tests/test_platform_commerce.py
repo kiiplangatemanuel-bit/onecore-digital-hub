@@ -401,3 +401,98 @@ def test_product_level_plan_entitlement_grants_all_catalogued_child_modules():
         assert _has_active_module_entitlement(db, org.id, "school") is True
         assert _has_active_module_entitlement(db, org.id, "hospital") is False
     engine.dispose()
+
+
+def test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch():
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+    from app.core.models import Branch
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        owner = User(email="owner@example.com", password_hash="unused")
+        db.add_all([root, owner])
+        db.commit()
+        payload = OrganizationProvisionIn(
+            name="Provisioned Tenant", slug="provisioned-tenant",
+            owner_email="owner@example.com", industry="education",
+            initial_branch_code="HQ", initial_branch_name="Head Office",
+            reason="Approved customer onboarding",
+        )
+        result = provision_platform_organization(payload, user=root, db=db)
+        org = db.query(Organization).filter_by(slug="provisioned-tenant").one()
+        membership = db.query(Membership).filter_by(
+            organization_id=org.id, user_id=owner.id
+        ).one()
+        branch = db.query(Branch).filter_by(organization_id=org.id).one()
+        assert result["owner_status"] == "assigned"
+        assert result["invitation_token"] is None
+        assert org.owner_user_id == owner.id
+        assert membership.role == "org_admin" and membership.branch_scope == "*"
+        assert branch.code == "HQ" and branch.is_active is True
+        assert db.query(AuditEvent).filter_by(
+            action="platform.organization_provisioned", organization_id=org.id
+        ).count() == 1
+    engine.dispose()
+
+
+def test_root_superadmin_provisioning_invites_owner_without_exposing_token_digest():
+    import hashlib
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+    from app.core.models import OrganizationInvitation
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        db.add(root)
+        db.commit()
+        result = provision_platform_organization(
+            OrganizationProvisionIn(
+                name="New Tenant", slug="new-tenant", owner_email="new-owner@example.com",
+                reason="Approved customer onboarding",
+            ),
+            user=root, db=db,
+        )
+        invitation = db.query(OrganizationInvitation).one()
+        assert result["owner_status"] == "invitation_pending"
+        assert result["invitation_token"]
+        assert invitation.token_hash == hashlib.sha256(
+            result["invitation_token"].encode("utf-8")
+        ).hexdigest()
+        assert result["invitation_token"] != invitation.token_hash
+        assert invitation.role == "org_admin"
+        assert invitation.expires_at > datetime.now(timezone.utc)
+    engine.dispose()
+
+
+def test_platform_session_invalidation_increments_auth_version_and_audits_reason():
+    from app.api.platform_admin import UserSessionRevokeIn, revoke_all_user_sessions
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        customer = User(email="customer@example.com", password_hash="unused", auth_version=12)
+        db.add_all([root, customer])
+        db.commit()
+        result = revoke_all_user_sessions(
+            customer.id,
+            UserSessionRevokeIn(reason="Suspected compromised device"),
+            user=root,
+            db=db,
+        )
+        db.refresh(customer)
+        event = db.query(AuditEvent).filter_by(
+            action="platform.user_sessions_invalidated"
+        ).one()
+        assert result["sessions_invalidated"] is True
+        assert customer.auth_version == 13
+        assert "Suspected compromised device" in event.detail
+        with pytest.raises(HTTPException) as denied:
+            revoke_all_user_sessions(
+                root.id,
+                UserSessionRevokeIn(reason="Protect root account"),
+                user=root,
+                db=db,
+            )
+        assert denied.value.status_code == 403
+    engine.dispose()
