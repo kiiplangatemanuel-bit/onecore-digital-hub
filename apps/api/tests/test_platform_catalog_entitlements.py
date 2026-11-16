@@ -44,7 +44,7 @@ def test_effective_tenant_entitlement_plan_then_override_then_expiry():
             org = Organization(name="Tenant", slug="tenant-entitlement-test", owner_user_id=None)
             db.add_all([actor, org]); db.flush()
             plan = SubscriptionPlan(code="entitlement-test", name="Test", amount=0, currency="KES",
-                                    interval="monthly", entitlements={"hospital.billing": True}, is_active=True)
+                                    interval="monthly", entitlements={"hospital.billing": True, "modules": ["school"]}, is_active=True)
             db.add(plan); db.flush()
             subscription = OrganizationSubscription(
                 organization_id=org.id, plan_id=plan.id, status="active", amount=0, currency="KES",
@@ -53,6 +53,7 @@ def test_effective_tenant_entitlement_plan_then_override_then_expiry():
             )
             db.add(subscription); db.flush()
             assert tenant_entitlement_state(db, org.id, "hospital.billing")["enabled"] is True
+            assert tenant_entitlement_state(db, org.id, "school")["enabled"] is True
             override = TenantEntitlement(
                 organization_id=org.id, entitlement_key="hospital.billing", enabled=False,
                 source="manual", reason="Suspended by review", created_by_user_id=actor.id,
