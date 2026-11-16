@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from app.api.ai_platform_routes import (
     FEATURES, AgentRunIn, ApprovalIn, _normalise_agent_proposal,
-    _plan_has_feature, _safe_ai_data, _worker_token_valid,
+    _plan_has_feature, _safe_ai_data, _worker_token_valid, _retrieve_ai_knowledge,
 )
 
 
@@ -67,3 +67,33 @@ def test_agent_contract_requires_explicit_approval():
     assert AgentRunIn(task="Prepare a stock reorder proposal").task.startswith("Prepare")
     assert ApprovalIn(decision="approve").decision == "approve"
     assert ApprovalIn(decision="reject").decision == "reject"
+
+
+def test_organisation_knowledge_retrieval_is_module_scoped_and_uses_relevant_entries():
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+        def filter_by(self, **kwargs):
+            assert kwargs["organization_id"] == 7
+            return self
+        def order_by(self, *_args):
+            return self
+        def limit(self, _count):
+            return self
+        def all(self):
+            return self.rows
+
+    class DB:
+        def query(self, _model):
+            return Query([
+                SimpleNamespace(id=1, data={"status":"active","title":"CRM follow-up policy",
+                    "module_key":"crm","tags":["sales"],"content":"Call new leads within two working days."}),
+                SimpleNamespace(id=2, data={"status":"active","title":"Support escalation",
+                    "module_key":"support","tags":["helpdesk"],"content":"Escalate unresolved tickets to support lead."}),
+                SimpleNamespace(id=3, data={"status":"archived","title":"Old CRM procedure",
+                    "module_key":"crm","tags":[],"content":"Do not use this obsolete procedure."}),
+            ])
+
+    results = _retrieve_ai_knowledge(DB(), 7, "How should CRM leads be followed up?", ["crm"])
+    assert len(results) == 1
+    assert results[0]["title"] == "CRM follow-up policy"
