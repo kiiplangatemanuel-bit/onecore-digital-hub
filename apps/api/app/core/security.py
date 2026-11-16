@@ -316,7 +316,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
         "notices.read", "notices.create", "notices.publish", "audit.read",
-        "integrations.read", "operations.read", "analytics.read",
+        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage",
     },
     "security_admin": {
         "dashboard.read", "identity.users.read", "identity.roles.read",
@@ -331,13 +331,13 @@ PLATFORM_ROLE_PERMISSIONS = {
         "integrations.read", "integrations.manage",
     },
     "maintenance_admin": {
-        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read",
+        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read", "feature_flags.read",
     },
     "incident_commander": {
         "dashboard.read", "incidents.read", "incidents.manage", "status.read",
     },
     "release_manager": {
-        "dashboard.read", "releases.read", "releases.manage", "services.read",
+        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage",
     },
     "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
     "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
