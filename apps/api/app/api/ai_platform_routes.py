@@ -1042,21 +1042,3 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
         "generated_at": _now(),
     }
 
-def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
-    rows = db.query(Record).filter_by(module_key="onecore_ai", record_type="ai_usage").all()
-    by_org = {}
-    for row in rows:
-        data = row.data or {}
-        key = str(row.organization_id)
-        entry = by_org.setdefault(key, {"organization_id": row.organization_id, "requests": 0, "tokens": 0})
-        entry["requests"] += 1
-        entry["tokens"] += int(data.get("total_tokens") or 0)
-    return {
-        "provider_configured": bool(_configured_providers()),
-        "provider_count": len(_configured_providers()),
-        "organizations_with_usage": len(by_org),
-        "requests": sum(x["requests"] for x in by_org.values()),
-        "tokens": sum(x["tokens"] for x in by_org.values()),
-        "organizations": sorted(by_org.values(), key=lambda x: x["tokens"], reverse=True)[:100],
-        "generated_at": _now(),
-    }
