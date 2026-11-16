@@ -253,7 +253,7 @@ def test_authenticated_ticket_submission_is_bound_to_active_tenant_membership():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        SupportTicket.__table__, SupportMessage.__table__, AuditEvent.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportAttachment.__table__, AuditEvent.__table__,
     ])
     try:
         with Session(engine) as db:
