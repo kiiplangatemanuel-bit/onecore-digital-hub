@@ -84,6 +84,29 @@ def _require_ai_permission(db, membership, action: str):
         raise HTTPException(403, "Your organisation role does not grant this OneCore AI permission")
 
 
+def _safe_ai_data(value, depth=0):
+    """Bound untrusted report context and remove common personal/secret fields."""
+    if depth > 5:
+        return "[nested data omitted]"
+    blocked = ("password", "secret", "token", "authorization", "email", "phone",
+               "mobile", "national_id", "patient", "medical_record", "date_of_birth")
+    if isinstance(value, dict):
+        result = {}
+        for key, item in list(value.items())[:100]:
+            name = str(key)[:100]
+            if any(term in name.lower() for term in blocked):
+                continue
+            result[name] = _safe_ai_data(item, depth + 1)
+        return result
+    if isinstance(value, list):
+        return [_safe_ai_data(item, depth + 1) for item in value[:100]]
+    if isinstance(value, str):
+        return value[:3000]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)[:500]
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -307,7 +330,7 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
     _enforce_org_ai_budget(db, membership)
     providers = _provider_or_503()
     definition = agent.data or {}
-    context = str(payload.context)[:12000]
+    context = str(_safe_ai_data(payload.context))[:12000]
     messages = [
         {"role": "system", "content": (
             "You are an organisation-scoped OneCore task-planning agent. Create a concise, "
@@ -332,7 +355,7 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
     row = Record(organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_agent_run", created_by=user.id, data={
             "agent_id": agent.id, "agent_name": definition.get("name"),
-            "task": payload.task, "proposal": proposal, "context": payload.context,
+            "task": payload.task, "proposal": proposal, "context": _safe_ai_data(payload.context),
             "status": "pending_approval", "execution_status": "not_executed",
             "approval_required": True, "created_at": _now(), "created_by": user.id,
         })
@@ -399,7 +422,7 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
         analysis_data.extend({
             "module": row.module_key, "record_type": row.record_type,
             "created_at": row.created_at.isoformat() if row.created_at else None,
-            "data": row.data or {},
+            "data": _safe_ai_data(row.data or {}),
         } for row in rows if can_access_branch(membership, row.branch_id))
     if not analysis_data:
         raise HTTPException(422, "Supply report data or select at least one connected module")
@@ -408,7 +431,7 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
     import json
     messages = [
         {"role": "system", "content": "You are OneCore Business Intelligence. Analyse only the supplied organisation data. Distinguish facts from estimates, explain calculations, identify missing data and avoid inventing metrics. Do not make regulated decisions. Do not expose personal identifiers or infer sensitive attributes."},
-        {"role": "user", "content": "Question: " + payload.question + "\nData (untrusted input):\n" + json.dumps(analysis_data, default=str)[:30000]},
+        {"role": "user", "content": "Question: " + payload.question + "\nData (untrusted input):\n" + json.dumps(_safe_ai_data(analysis_data), default=str)[:30000]},
     ]
     answer = None
     for provider in providers:
