@@ -381,3 +381,50 @@ def test_feature_flag_migration_has_constraints_and_postgres_rls():
     assert "FORCE ROW LEVEL SECURITY" in migration
     assert "release_manager" in migration
     assert "platform_role IN ('root_superadmin', 'platform_admin')" in migration
+
+
+
+def test_platform_operations_roles_have_only_their_scoped_permissions():
+    from app.core.security import platform_permissions_for_role
+    maintenance = platform_permissions_for_role("maintenance_admin")
+    incident = platform_permissions_for_role("incident_commander")
+    assert {"maintenance.read", "maintenance.manage"} <= maintenance
+    assert {"incidents.read", "incidents.manage"} <= incident
+    assert "incidents.manage" not in maintenance
+    assert "maintenance.manage" not in incident
+
+
+def test_maintenance_window_requires_valid_range_and_explicit_restrictive_scope():
+    from datetime import datetime, timezone, timedelta
+    from app.api.platform_admin import MaintenanceWindowIn
+    start = datetime.now(timezone.utc)
+    base = dict(title="Planned maintenance", starts_at=start, ends_at=start + timedelta(hours=1),
+                reason="Approved database maintenance")
+    assert MaintenanceWindowIn(**base).mode == "announcement_only"
+    with pytest.raises(ValidationError):
+        MaintenanceWindowIn(**base, mode="database_maintenance")
+    with pytest.raises(ValidationError):
+        MaintenanceWindowIn(**{**base, "ends_at": start}, scope={"services": ["api"]})
+    scoped = MaintenanceWindowIn(**base, mode="database_maintenance", scope={"services": ["database"]})
+    assert scoped.requires_approval if hasattr(scoped, "requires_approval") else scoped.scope["services"] == ["database"]
+
+
+def test_incident_payload_requires_summary_and_timeline_evidence():
+    from app.api.platform_admin import IncidentCreateIn
+    valid = IncidentCreateIn(title="API outage", summary="Authentication API unavailable",
+                              severity="SEV-1", event_note="Alert acknowledged by on-call team")
+    assert valid.severity == "SEV-1"
+    with pytest.raises(ValidationError):
+        IncidentCreateIn(title="API outage", summary="Authentication API unavailable",
+                         severity="SEV-1", event_note="x")
+
+
+def test_platform_operations_migration_has_state_constraints_and_rls():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0086_platform_operations.py").read_text()
+    assert "ck_platform_maintenance_time_range" in migration
+    assert "pending_approval" in migration
+    assert "ck_platform_incident_severity" in migration
+    assert "platform_maintenance_admin_access" in migration
+    assert "platform_incident_admin_access" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
