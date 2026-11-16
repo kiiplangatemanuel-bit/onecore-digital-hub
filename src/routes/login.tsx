@@ -20,7 +20,8 @@ function Login() {
 }
 
 export function LoginForm({ adminMode = false, developerMode = false, applicantMode = false, partnerMode = false }: { adminMode?: boolean; developerMode?: boolean; applicantMode?: boolean; partnerMode?: boolean }) {
-  const configured = isApiConfigured();\n  const queryClient = useQueryClient();
+  const configured = isApiConfigured();
+  const queryClient = useQueryClient();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
@@ -74,7 +75,8 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       setAccessMessage("Platform administrator accounts cannot sign in through the customer workplace page. Use Administrator sign in.");
       return;
     }
-    if (applicantMode) { window.location.assign("/careers/portal"); return; }\n    if (partnerMode) { window.location.assign("/partners/portal"); return; }
+    if (applicantMode) { window.location.assign("/careers/portal"); return; }
+    if (partnerMode) { window.location.assign("/partners/portal"); return; }
     if (developerMode) {
       if (developerOrganizations.isPending || developerAccess.isPending) return;
       if (developerAllowed) window.location.assign("/app/developer");
@@ -132,7 +134,8 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a> · <a href="/admin/login" className="underline">Administrator sign in</a></p>}
-          {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}\n          {partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/partners/register" className="underline">Apply for partner account</a></p>}
+          {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
+          {partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/partners/register" className="underline">Apply for partner account</a></p>}
           {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>}
         </form>
       )}
