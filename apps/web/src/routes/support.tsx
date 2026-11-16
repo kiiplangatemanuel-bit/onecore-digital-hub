@@ -153,11 +153,11 @@ function Support() {
               {!configured && <ApiPendingNotice feature="Guest ticket lookup and replies" />}
               <div className="space-y-1.5">
                 <Label htmlFor="guest-ticket-number">Ticket reference</Label>
-                <input id="guest-ticket-number" autoComplete="off" required value={ticketNumber} onChange={(e) => setTicketNumber(e.target.value)} placeholder="OCS-XXXXXXXXXXXX" className={controlClass} />
+                <input id="guest-ticket-number" autoComplete="off" required value={ticketNumber} onChange={(e) => setTicketNumber(e.target.value)} placeholder="OCS-XXXXXXXXXXXX" disabled={!!guestTicket} className={controlClass} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="guest-ticket-key">Private access key</Label>
-                <input id="guest-ticket-key" type="password" autoComplete="off" required minLength={32} value={accessToken} onChange={(e) => setAccessToken(e.target.value)} placeholder="Paste your one-time access key" className={controlClass} />
+                <input id="guest-ticket-key" type="password" autoComplete="off" required minLength={32} value={accessToken} onChange={(e) => setAccessToken(e.target.value)} placeholder="Paste your one-time access key" disabled={!!guestTicket} className={controlClass} />
                 <p className="text-xs text-muted-foreground">The key is sent only in the X-Support-Access-Token request header. It is not saved in browser storage.</p>
               </div>
               <Button type="submit" variant="outline" className="w-full" disabled={!configured || lookupMutation.isPending}>
@@ -198,6 +198,13 @@ function Support() {
                     </Button>
                   </form>
                 )}
+                <Button type="button" variant="outline" className="w-full" onClick={() => {
+                  lookupMutation.reset();
+                  replyMutation.reset();
+                  setTicketNumber("");
+                  setAccessToken("");
+                  setReply("");
+                }}>Look up another ticket</Button>
               </div>
             )}
           </div>
