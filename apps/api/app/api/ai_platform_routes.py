@@ -261,7 +261,7 @@ def update_organization_settings(payload: OrganizationSettingsIn,
 @router.get("/agents")
 def list_agents(membership=Depends(active_membership), user: User = Depends(current_user),
                 db: Session = Depends(get_db)):
-    require_permission(membership, "read")
+    _require_ai_permission(db, membership, "read")
     _require_feature(db, membership, "ai_agents")
     rows = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="onecore_ai",
@@ -273,7 +273,7 @@ def list_agents(membership=Depends(active_membership), user: User = Depends(curr
 @router.post("/agents", status_code=201)
 def create_agent(payload: AgentIn, membership=Depends(active_membership),
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "manage")
+    _require_ai_permission(db, membership, "manage")
     _require_feature(db, membership, "ai_agents")
     allowed_modules = {"crm", "billing", "finance", "hr", "inventory", "procurement",
                        "pos", "documents", "reports", "workflows", "school", "hospital",
@@ -348,7 +348,7 @@ def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_memb
 @router.post("/agent-runs/{run_id}/approval")
 def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active_membership),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "manage")
+    _require_ai_permission(db, membership, "manage")
     _require_feature(db, membership, "ai_agents")
     row = db.query(Record).filter_by(
         id=run_id, organization_id=membership.organization_id, module_key="onecore_ai",
@@ -375,7 +375,7 @@ def decide_agent_run(run_id: int, payload: ApprovalIn, membership=Depends(active
 @router.post("/bi/analyze")
 def analyze_business_data(payload: AnalysisIn, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "read")
+    _require_ai_permission(db, membership, "read")
     _require_feature(db, membership, "ai_business_intelligence")
     if payload.branch_id and not can_access_branch(membership, payload.branch_id):
         raise HTTPException(403, "No access to the selected branch")
@@ -434,7 +434,7 @@ def analyze_business_data(payload: AnalysisIn, membership=Depends(active_members
 @router.post("/support/answer")
 def support_answer(payload: SupportAnswerIn, membership=Depends(active_membership),
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "read")
+    _require_ai_permission(db, membership, "read")
     _require_feature(db, membership, "ai_customer_support")
     _enforce_org_ai_budget(db, membership)
     providers = _provider_or_503()
@@ -465,7 +465,7 @@ def support_answer(payload: SupportAnswerIn, membership=Depends(active_membershi
 @router.post("/documents/generate")
 def generate_document(payload: DocumentGenerateIn, membership=Depends(active_membership),
                       user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "create")
+    _require_ai_permission(db, membership, "create")
     _require_feature(db, membership, "ai_document_intelligence")
     providers = _provider_or_503()
     messages = [
@@ -497,7 +497,7 @@ def generate_document(payload: DocumentGenerateIn, membership=Depends(active_mem
 @router.get("/providers")
 def provider_status(membership=Depends(active_membership), user: User = Depends(current_user),
                     db: Session = Depends(get_db)):
-    require_permission(membership, "read")
+    _require_ai_permission(db, membership, "read")
     _require_feature(db, membership, "ai_api_integrations")
     providers = _configured_providers()
     return {"configured": bool(providers), "providers": [
