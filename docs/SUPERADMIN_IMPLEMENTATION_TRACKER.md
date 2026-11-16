@@ -23,13 +23,22 @@ Commit audited: 9e0c3d3c988f98f14d5455bf87a34032c60d7665.
 | Superadmin login | apps/web/src/routes/admin.login.tsx uses LoginForm adminMode; shared login.tsx handles MFA challenge and administrator identity check | Preserve; regression tests required |
 | MFA and privileged session enforcement | apps/api/app/core/security.py; apps/api/tests/test_mfa.py; privileged-role MFA policy | Existing foundation; production enrollment/configuration and regression evidence must remain verified |
 | Platform dashboard | GET /api/v1/admin/platform/overview; apps/web/src/routes/superadmin.tsx | Partial: basic counts only; no full operational health, revenue, adoption, incident and approval aggregation |
-| Users and organizations | list/search/filter and activate/suspend endpoints; audit and auth-version invalidation for user suspension | Partial: verification, invitation lifecycle, account/device/session review and detailed tenant onboarding controls remain |
-| Platform roles | role catalogue, MFA policy and root-only role assignment | Partial: only a subset is assignable; several listed roles explicitly have no dedicated admin APIs; no complete persisted permission matrix/individual platform overrides |
+| Users and organizations | list/search/filter and activate/suspend; root-only tenant provisioning with initial owner or one-time invitation; invitation list/create/revoke; branch list/create/deactivate/reactivate; audited all-session invalidation by auth-version | Partial: secure email delivery/retry, full account verification lifecycle, interactive browser E2E and production-like UAT remain |
+| Platform roles | role catalogue, mandatory MFA, persisted per-user grant/revoke overrides, root-only assignment, audit and auth-version invalidation; role changes clear role-contextual overrides | Partial: full API-wide authorization matrix and regression evidence remain required |
 | Subscriptions and plans | plans, subscriptions, pending payment review and related UI/API | Partial: full licensing, renewals, trials, grace periods, usage metering, refunds and commercial exceptions need end-to-end evidence |
 | Notices | draft and second-person publication workflow | Partial: targeted scheduling, localization, withdrawal/expiry, delivery analytics and complete channel delivery need verification |
 | Audit | platform audit list and audit writes for current admin mutations | Partial: tamper-evidence, retention, export, before/after detail, access controls and broader event coverage need verification |
 | Custom domains and notices | domain and notice models/routes exist elsewhere in platform APIs | Partial: complete Superadmin review/activation/SSL lifecycle and target/approval UI need verification |
-| Tenant/branch controls | tenant and branch RLS foundation and tests exist | Partial: verify every Superadmin-facing API, background worker and cross-tenant data access path |
+| Tenant/branch controls | tenant and branch RLS foundation; Superadmin organization-scoped branch and invitation APIs; PostgreSQL catalog confirms forced RLS on organizations, memberships, branches and invitations | Partial: run current-commit PostgreSQL behavioral tenant/branch tests and verify all workers/callbacks/cross-tenant paths |
+
+### Section 1 implementation increment (PR #77)
+- Added Root Superadmin tenant provisioning, initial owner assignment/invitation and optional initial branch.
+- Added organization-scoped Superadmin branch and invitation lifecycle APIs and UI.
+- Added reasoned platform-wide session invalidation for non-root accounts using auth-version checks; retained owner-only session-table RLS with no admin bypass.
+- Added stale-session indication in the account-owned device inventory.
+- Added regression tests for provisioning, invitation token hashing/scoping, branch lifecycle, session invalidation and route registration.
+- Production account lookup confirmed the configured Root Superadmin identity is active and its MFA factor is enabled; no credentials or authentication configuration were changed.
+- Production database remains at Alembic revision 0073_subscription_price_snapshot. PostgreSQL catalog inspection found forced RLS and policies on users, organizations, memberships, branches, organization_invitations and user_sessions. Current-commit CI/test execution is still outstanding; do not mark Section 1 Complete until backend, frontend, PostgreSQL and login/MFA regression workflows pass.
 
 ### Explicitly incomplete or not yet evidenced as end-to-end Superadmin workflows
 - Product and module catalogue, lifecycle, dependencies, versions and tenant entitlements.
