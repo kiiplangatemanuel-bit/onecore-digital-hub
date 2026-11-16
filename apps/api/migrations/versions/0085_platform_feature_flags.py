@@ -58,6 +58,18 @@ def upgrade():
             )
         """)
         op.execute("""
+            CREATE POLICY platform_feature_flags_runtime_read
+            ON public.platform_feature_flags
+            FOR SELECT
+            USING (
+                EXISTS (
+                    SELECT 1 FROM public.users actor
+                    WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND actor.is_active = true
+                )
+            )
+        """)
+        op.execute("""
             DO $feature_flag_grants$
             BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN
@@ -72,6 +84,7 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS platform_feature_flags_runtime_read ON public.platform_feature_flags")
         op.execute("DROP POLICY IF EXISTS platform_feature_flags_admin_access ON public.platform_feature_flags")
         op.execute("ALTER TABLE public.platform_feature_flags NO FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.platform_feature_flags DISABLE ROW LEVEL SECURITY")
