@@ -19,7 +19,7 @@ from app.core.database import get_db
 from app.core.models import (AuditEvent, Record, User, Organization, Membership, CRMActivity, CRMContact, CRMLead, SupportTicket, SupportMessage, OneCoreAIAgentJob)
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
-from app.core.security import current_user, require_platform_admin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
+from app.core.security import current_user, require_platform_admin, require_root_superadmin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission
 from app.api.ai_routes import _configured_providers, _provider_chat, _enforce_org_ai_budget
@@ -1054,7 +1054,7 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/providers/test")
-def test_ai_providers(user: User=Depends(require_platform_admin), db: Session=Depends(get_db)):
+def test_ai_providers(user: User=Depends(require_root_superadmin), db: Session=Depends(get_db)):
     results = []
     for provider in _configured_providers():
         try:
@@ -1106,7 +1106,7 @@ def superadmin_ai_assistant(payload: dict, user: User=Depends(require_platform_a
 
 
 @router.get("/admin/overview")
-def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def superadmin_ai_overview(user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     rows = db.query(Record).filter_by(module_key="onecore_ai", record_type="ai_usage").all()
     by_org = {}
     for row in rows:
