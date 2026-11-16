@@ -157,12 +157,12 @@ export function Superadmin() {
          {tab==="ai"&&<div className="space-y-5">
            {aiOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(aiOverview.error)}</div>:
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <Metric label="Provider status" value={aiOverview.data?.provider_configured?"Configured":"Not configured"} detail="Render-managed provider credentials"/>
-              <Metric label="Providers" value={String(aiOverview.data?.provider_count??"—")} detail="Configured primary and fallback"/>
-              <Metric label="AI requests" value={String(aiOverview.data?.requests??"—")} detail="Recorded organisation requests"/>
-              <Metric label="Tokens" value={Number(aiOverview.data?.tokens??0).toLocaleString()} detail="Recorded token usage"/>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Provider status</p><p className="mt-2 text-2xl font-semibold">{aiOverview.data?.provider_configured ? "Configured" : "Not configured"}</p></div>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Providers</p><p className="mt-2 text-2xl font-semibold">{String(aiOverview.data?.provider_count ?? "—")}</p></div>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">AI requests</p><p className="mt-2 text-2xl font-semibold">{String(aiOverview.data?.requests ?? "—")}</p></div>
+              <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Tokens</p><p className="mt-2 text-2xl font-semibold">{Number(aiOverview.data?.tokens ?? 0).toLocaleString()}</p></div>
             </div>}
-           <DataPanel title="Organisation AI usage" query={aiOverview as never} columns={["organization_id","requests","tokens"]}/>
+           <DataPanel title="Organisation AI usage" query={aiUsageRows} columns={["organization_id","requests","tokens"]}/>
            <p className="text-xs text-muted-foreground">Aggregate monitoring only. Provider credentials remain in Render. Agent execution, provider incidents and anomaly alerts require their dedicated operational workers.</p>
            <Button variant="outline" onClick={()=>void aiOverview.refetch()}><RefreshCw className="mr-2 size-4"/> Refresh AI monitoring</Button>
          </div>}
