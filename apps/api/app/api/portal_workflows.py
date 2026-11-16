@@ -99,7 +99,8 @@ STATUS_TRANSITIONS = {
         "registered": {"waitlisted", "cancelled", "attended"},
         "waitlisted": {"registered", "cancelled", "attended"},
     },
-    ("events", "booking"): {"booked": {"cancelled", "attended"}},\n    ("partners", "partner_profile"): {"submitted": {"under_review", "rejected"}, "under_review": {"approved", "rejected"}, "approved": {"suspended"}, "suspended": {"approved"}},
+    ("events", "booking"): {"booked": {"cancelled", "attended"}},
+    ("partners", "partner_profile"): {"submitted": {"under_review", "rejected"}, "under_review": {"approved", "rejected"}, "approved": {"suspended"}, "suspended": {"approved"}},
     ("partners", "lead"): {
         "new": {"qualified", "rejected"}, "qualified": {"contacted", "rejected"},
         "contacted": {"converted", "rejected"},
