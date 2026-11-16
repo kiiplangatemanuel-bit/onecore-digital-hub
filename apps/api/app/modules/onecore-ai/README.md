@@ -4,37 +4,71 @@ OneCore AI is a subscription-controlled product inside the existing OneCore tena
 
 ## Product capabilities
 
-- **OneCore AI Assistant:** existing authenticated chat, conversation history, multilingual prompts and usage metering.
-- **Business Intelligence:** organisation-scoped analysis of report data explicitly supplied by an authorised caller.
-- **AI Agents:** organisation-scoped agent definitions and proposed task plans. Runs enter an approval record; this release does not execute module writes or external side effects.
-- **Customer Support AI:** drafts answers from approved support knowledge and supports human escalation.
-- **Document Intelligence:** generates reviewable draft documents from user instructions and source text. Existing PDF/XLSX/CSV/TXT/Markdown extraction remains available in the assistant.
-- **Superadmin AI:** platform-wide aggregate provider and usage overview, protected by the existing platform-admin guard.
-- **AI API and Integrations:** reports configured provider/model names without exposing credentials. Provider secrets remain in Render environment variables.
+- **OneCore AI Assistant:** authenticated chat, conversation history, language preferences and usage metering.
+- **Business Intelligence:** organisation-scoped analysis of authorised CRM, inventory, POS, procurement, billing and report records. It does not execute arbitrary SQL.
+- **AI Agents:** organisation-scoped agent definitions, structured proposals, maker-checker approval, a durable execution queue and allow-listed CRM/support actions.
+- **Customer Support AI:** creates organisation support tickets, drafts replies from ticket conversations, publishes reviewed AI replies and updates/resolves tickets with organisation-admin authority.
+- **Document Intelligence:** generates reviewable draft documents from user instructions and source text.
+- **Superadmin AI:** aggregate provider/usage monitoring, usage-spike and worker-health anomaly detection, provider connectivity tests and an advisory operations assistant.
+- **AI API and Integrations:** ordered primary, fallback and tertiary OpenAI-compatible providers. Provider credentials remain in Render environment secrets.
 
 ## Subscription and organisation controls
 
-Migration 0091 creates the standalone `onecore-ai` product and capability catalogue. The existing `ai` module becomes the subscription entry point for this product. Existing plans explicitly including module key `ai` remain compatible; new plans may include product key `onecore-ai` or individual capability module keys. Existing `tenant_entitlements` overrides remain the Superadmin control plane.
+Migration 0091 creates the standalone `onecore-ai` product and seven capability modules. The existing `ai` module remains the subscription entry point for compatibility with existing plans. New plans may include product key `onecore-ai` or individual capability module keys. Existing tenant entitlement overrides remain the Superadmin control plane.
 
-Organisation administrators can enable or disable subscribed capabilities, set a default language and token budget, and require approval for agent proposals. An organisation cannot enable a capability outside its active subscription. Each capability API re-checks the subscription and organisation settings server-side.
+Organisation administrators can enable or disable subscribed capabilities, set a default language and monthly token budget, and require approval for agent proposals. APIs re-check active subscriptions and role permissions server-side.
 
-## API
+## Agent execution model
+
+1. The agent creates a structured JSON proposal using only the operations in the server allow-list.
+2. The proposal creator cannot approve their own run; a different organisation administrator must approve.
+3. Approval creates a durable `onecore_ai_agent_jobs` row. Approval is not execution.
+4. The dedicated Render worker polls the API using a shared generated service token. It has no database credentials.
+5. The API revalidates the approving user's active membership, organisation status, AI entitlement, feature toggle and module permissions immediately before execution.
+6. Supported actions are currently `crm.create_activity`, `support.create_ticket`, `support.add_reply` and `support.update_ticket`. Related CRM records must belong to the same organisation and allowed branch.
+7. Each job is processed transactionally and audited. Jobs are idempotently claimed with row locks; failures are terminal and visible for administrator review. No arbitrary SQL, arbitrary HTTP calls, financial transfers, payroll actions, clinical actions or access-control changes are supported.
+
+## Customer Support AI
+
+The organisation support panel can create tickets, draft a reply from the existing ticket conversation, publish a selected draft and set ticket status/priority. Publishing AI text or resolving/closing a ticket requires an organisation administrator. The platform support queue remains separate; organisation members can only read and change tickets attached to their own organisation.
+
+## Superadmin AI operations
+
+- Aggregate usage per organisation, token counts and configured provider count.
+- Usage-spike heuristics over recent daily token usage.
+- Failed, queued and stale agent job counters.
+- Provider connectivity test with model and status only (no credential output).
+- Operations assistant uses aggregate metrics and produces recommendations only; it cannot perform platform mutations.
+
+## Provider configuration
+
+Configure these server-only Render variables on the API service:
+
+- Primary: `INTEGRATION_AI_ENABLED`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
+- Fallback: `INTEGRATION_AI_FALLBACK_ENABLED`, `AI_FALLBACK_BASE_URL`, `AI_FALLBACK_API_KEY`, `AI_FALLBACK_MODEL`.
+- Tertiary: `INTEGRATION_AI_TERTIARY_ENABLED`, `AI_TERTIARY_BASE_URL`, `AI_TERTIARY_API_KEY`, `AI_TERTIARY_MODEL`.
+
+The API and worker share `ONECORE_AI_WORKER_TOKEN`; the Render Blueprint generates it on the API and references it in the worker. The worker receives its API private host/port through the Blueprint. Never place provider keys or the worker token in frontend variables, organisation settings or source control.
+
+## Operational API
 
 - `GET /api/v1/ai-platform/features`
 - `PUT /api/v1/ai-platform/organization-settings`
 - `GET|POST /api/v1/ai-platform/agents`
 - `POST /api/v1/ai-platform/agents/{id}/runs`
+- `GET /api/v1/ai-platform/agent-runs`
 - `POST /api/v1/ai-platform/agent-runs/{id}/approval`
 - `POST /api/v1/ai-platform/bi/analyze`
-- `POST /api/v1/ai-platform/support/answer`
+- `GET|POST /api/v1/ai-platform/support/tickets`
+- `POST /api/v1/ai-platform/support/tickets/{ticket_number}/draft-reply`
+- `POST /api/v1/ai-platform/support/tickets/{ticket_number}/publish-reply`
+- `PATCH /api/v1/ai-platform/support/tickets/{ticket_number}`
 - `POST /api/v1/ai-platform/documents/generate`
 - `GET /api/v1/ai-platform/providers`
 - `GET /api/v1/ai-platform/admin/overview`
+- `POST /api/v1/ai-platform/providers/test` (platform admin)
+- `POST /api/v1/ai-platform/admin/assistant` (platform admin)
 
-## Provider configuration
+## Release checks
 
-Reuse `INTEGRATION_AI_ENABLED`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` and optional fallback environment variables. Keep provider keys in Render environment secrets; never place them in frontend variables or organisation settings.
-
-## Operational boundaries
-
-Agent runs and approvals store auditable proposals only. Approval is not execution. Real cross-module automation still needs dedicated allow-listed action adapters, durable jobs, idempotency, permission revalidation at execution time, maker/checker separation and rollback/reconciliation. BI analyses data supplied by an authorised caller; it does not run arbitrary SQL or silently read every module. Superadmin metrics are aggregate usage only. These boundaries are intentional until execution and data-governance controls are implemented and tested.
+Migration 0092 creates the durable job queue and the narrowly scoped organisation-staff reply RLS policy. Release validation must include Alembic head/upgrade checks, backend tests, frontend TypeScript/build, worker configuration validation, support-ticket RLS tests, maker-checker tests, duplicate-claim tests and a preview end-to-end run before production promotion.
