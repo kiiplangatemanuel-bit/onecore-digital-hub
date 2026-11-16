@@ -31,6 +31,8 @@ export function Superadmin() {
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
   const [organizationSearch,setOrganizationSearch]=useState("");
   const [selectedOrganizationId,setSelectedOrganizationId]=useState<number|null>(null);
+  const [aiQuestion,setAiQuestion]=useState("");
+  const [aiAnswer,setAiAnswer]=useState("");
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
@@ -49,6 +51,18 @@ export function Superadmin() {
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
   const aiOverview=useQuery({queryKey:["superadmin-ai-overview"],queryFn:()=>apiRequest<Row>("/ai-platform/admin/overview"),enabled:!!token&&tab==="ai"&&isRootSuperadmin,retry:false});
   const aiUsageRows={...aiOverview,data:Array.isArray(aiOverview.data?.organizations)?aiOverview.data.organizations as Row[]:[]};
+  const aiAssistant=useMutation({
+    mutationFn:()=>apiRequest<{answer:string}>("/ai-platform/admin/assistant",{method:"POST",body:{question:aiQuestion}}),
+    onSuccess:(result)=>setAiAnswer(result.answer),
+    onError:(error)=>toast.error(describeApiError(error)),
+  });
+  const aiProviderTest=useMutation({
+    mutationFn:()=>apiRequest<{providers:Array<{name:string;model:string;status:string;error_type?:string}>}>("/ai-platform/providers/test",{method:"POST"}),
+    onSuccess:(result)=>{toast.success("AI provider connectivity test completed");setAiAnswer(result.providers.map(p=>p.name+" ("+p.model+"): "+p.status+(p.error_type?" — "+p.error_type:"")).join("\\n"));},
+    onError:(error)=>toast.error(describeApiError(error)),
+  });
+  const aiAnomalies=Array.isArray(aiOverview.data?.anomalies)?aiOverview.data.anomalies as Row[]:[];
+  const aiJobs=aiOverview.data?.agent_jobs as Row|undefined;
   const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||aiOverview.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-ai-overview"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
@@ -162,9 +176,22 @@ export function Superadmin() {
               <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">AI requests</p><p className="mt-2 text-2xl font-semibold">{String(aiOverview.data?.requests ?? "—")}</p></div>
               <div className="rounded-xl border bg-card p-5"><p className="text-sm text-muted-foreground">Tokens</p><p className="mt-2 text-2xl font-semibold">{Number(aiOverview.data?.tokens ?? 0).toLocaleString()}</p></div>
             </div>}
+           <div className="grid gap-3 sm:grid-cols-3">
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Queued agent jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.queued??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Failed jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.failed??0)}</p></div>
+             <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">Stale running jobs</p><p className="mt-2 text-2xl font-semibold">{String(aiJobs?.stale??0)}</p></div>
+           </div>
+           <section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Detected anomalies</h3>
+             {aiAnomalies.length===0?<p className="mt-2 text-sm text-muted-foreground">No anomalies detected by current usage and worker-health rules.</p>:
+              <div className="mt-3 space-y-2">{aiAnomalies.map((item,index)=><div key={index} className="rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><strong className="text-sm">{String(item.type)}</strong><span className="text-xs">{String(item.severity)}</span></div><p className="mt-1 text-sm text-muted-foreground">{String(item.recommendation||"Review platform activity")}</p></div>)}</div>}
+           </section>
            <DataPanel title="Organisation AI usage" query={aiUsageRows} columns={["organization_id","requests","tokens"]}/>
-           <p className="text-xs text-muted-foreground">Aggregate monitoring only. Provider credentials remain in Render. Agent execution, provider incidents and anomaly alerts require their dedicated operational workers.</p>
-           <Button variant="outline" onClick={()=>void aiOverview.refetch()}><RefreshCw className="mr-2 size-4"/> Refresh AI monitoring</Button>
+           <section className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Superadmin AI assistant</h3><p className="text-sm text-muted-foreground">Ask for operational analysis using aggregate AI usage, provider status and worker-health signals. The assistant cannot change platform settings.</p>
+             <textarea value={aiQuestion} onChange={e=>setAiQuestion(e.target.value)} rows={3} placeholder="What operational risks should I investigate?" className="w-full rounded-md border bg-background p-3"/>
+             <div className="flex flex-wrap gap-2"><Button disabled={aiAssistant.isPending||aiQuestion.trim().length<5} onClick={()=>aiAssistant.mutate()}>Ask OneCore AI</Button><Button variant="outline" disabled={aiProviderTest.isPending} onClick={()=>aiProviderTest.mutate()}>Test providers</Button><Button variant="outline" onClick={()=>void aiOverview.refetch()}><RefreshCw className="mr-2 size-4"/> Refresh monitoring</Button></div>
+             {aiAnswer&&<pre className="whitespace-pre-wrap rounded-lg bg-muted/40 p-3 text-sm">{aiAnswer}</pre>}
+           </section>
+           <p className="text-xs text-muted-foreground">Provider credentials remain server-side in Render. Provider tests report connectivity only; no secrets are displayed. AI recommendations never automatically alter platform settings.</p>
          </div>}
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
