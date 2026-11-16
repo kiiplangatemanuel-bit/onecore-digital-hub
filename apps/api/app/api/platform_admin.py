@@ -262,6 +262,63 @@ def get_platform_organization(
     branches = db.query(Branch).filter_by(
         organization_id=org.id
     ).order_by(Branch.created_at.desc()).all()
+    admin_memberships = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == org.id, Membership.is_active.is_(True),
+             Membership.role.in_(("org_admin", "owner", "organization_admin"))).order_by(User.full_name.asc()).all()
+    subscriptions = db.query(OrganizationSubscription).filter_by(
+        organization_id=org.id
+    ).order_by(OrganizationSubscription.created_at.desc()).limit(20).all()
+    plan_ids = list({item.plan_id for item in subscriptions})
+    plans = {item.id: item for item in db.query(SubscriptionPlan).filter(SubscriptionPlan.id.in_(plan_ids)).all()} if plan_ids else {}
+    payments = db.query(SubscriptionPayment).filter_by(
+        organization_id=org.id
+    ).order_by(SubscriptionPayment.created_at.desc()).limit(50).all()
+    entitlements = db.query(TenantEntitlement).filter_by(
+        organization_id=org.id
+    ).order_by(TenantEntitlement.entitlement_key.asc()).all()
+    products = db.query(PlatformProduct).order_by(PlatformProduct.name.asc()).all()
+    modules = db.query(PlatformModule).order_by(PlatformModule.name.asc()).all()
+    module_catalog = {item.module_key: item for item in modules}
+    product_catalog = {item.id: item for item in products}
+    latest_subscription = subscriptions[0] if subscriptions else None
+    plan = plans.get(latest_subscription.plan_id) if latest_subscription else None
+    plan_entitlements = dict(plan.entitlements or {}) if plan else {}
+    now = datetime.now(timezone.utc)
+    overrides = {item.entitlement_key: item for item in entitlements}
+    effective_entitlements = []
+    for key in sorted(set(plan_entitlements) | set(overrides)):
+        override = overrides.get(key)
+        valid_override = bool(override and override.enabled and
+            (override.starts_at is None or override.starts_at <= now) and
+            (override.expires_at is None or override.expires_at > now))
+        enabled = valid_override if override else bool(plan_entitlements.get(key))
+        effective_entitlements.append({
+            "key": key, "enabled": enabled,
+            "limit": override.limit_value if override else None,
+            "source": override.source if override else ("plan" if plan else "none"),
+            "reason": override.reason if override else "",
+        })
+    audit_events = db.query(AuditEvent).filter_by(
+        organization_id=org.id
+    ).order_by(AuditEvent.created_at.desc()).limit(100).all()
+    module_rows = []
+    for item in modules:
+        product = product_catalog.get(item.product_id)
+        entitlement_key = item.module_key
+        entitlement = overrides.get(entitlement_key)
+        plan_enabled = bool(plan_entitlements.get(entitlement_key, False))
+        active_override = bool(entitlement and entitlement.enabled and
+            (entitlement.starts_at is None or entitlement.starts_at <= now) and
+            (entitlement.expires_at is None or entitlement.expires_at > now))
+        module_rows.append({
+            "module_key": item.module_key, "name": item.name,
+            "product_key": product.product_key if product else None,
+            "product_name": product.name if product else None,
+            "catalog_status": item.status,
+            "enabled": active_override if entitlement else plan_enabled,
+            "source": entitlement.source if entitlement else ("plan" if plan_enabled else "not_entitled"),
+        })
     return {
         **_org(org, sum(1 for membership, _ in memberships if membership.is_active)),
         "owner": (
@@ -281,6 +338,45 @@ def get_platform_organization(
             for membership, member in memberships
         ],
         "member_count_truncated": len(memberships) == 100,
+        "administrators": [
+            {"user_id": member.id, "full_name": member.full_name, "email": member.email,
+             "role": membership.role, "is_active": membership.is_active}
+            for membership, member in admin_memberships
+        ],
+        "subscription": ({
+            "id": latest_subscription.id, "status": latest_subscription.status,
+            "plan_id": latest_subscription.plan_id, "plan_name": plan.name if plan else None,
+            "amount": str(latest_subscription.amount), "currency": latest_subscription.currency,
+            "billing_interval": latest_subscription.billing_interval,
+            "starts_at": latest_subscription.starts_at.isoformat() if latest_subscription.starts_at else None,
+            "ends_at": latest_subscription.ends_at.isoformat() if latest_subscription.ends_at else None,
+            "auto_renew": latest_subscription.auto_renew,
+            "created_at": latest_subscription.created_at.isoformat(),
+            "plan_entitlements": plan_entitlements,
+        } if latest_subscription else None),
+        "payments": [
+            {"id": payment.id, "subscription_id": payment.subscription_id,
+             "amount": str(payment.amount), "currency": payment.currency,
+             "method": payment.method, "reference": payment.external_reference,
+             "status": payment.status, "verified_at": payment.verified_at.isoformat() if payment.verified_at else None,
+             "created_at": payment.created_at.isoformat()}
+            for payment in payments
+        ],
+        "modules": module_rows,
+        "entitlements": [
+            {"key": item.entitlement_key, "enabled": item.enabled,
+             "limit": item.limit_value, "source": item.source, "reason": item.reason,
+             "starts_at": item.starts_at.isoformat() if item.starts_at else None,
+             "expires_at": item.expires_at.isoformat() if item.expires_at else None}
+            for item in entitlements
+        ],
+        "effective_entitlements": effective_entitlements,
+        "activity": [
+            {"id": event.id, "actor_user_id": event.actor_user_id, "action": event.action,
+             "resource_type": event.resource_type, "resource_id": event.resource_id,
+             "detail": event.detail, "created_at": event.created_at.isoformat()}
+            for event in audit_events
+        ],
     }
 
 
