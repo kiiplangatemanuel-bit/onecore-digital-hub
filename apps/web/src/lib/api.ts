@@ -88,6 +88,14 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
 }
+async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  return parseResponse<T>(await fetch(`${base}${path}`, {
+    method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body), cache: "no-store",
+  }));
+}
 async function guestSupportRequest<T>(path: string, accessToken: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -172,6 +180,7 @@ export const api = {
   getPublicSupportTicket: async (ticketNumber: string, accessToken: string) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
+    if (accessToken.trim().length < 32) throw new ApiError("Enter the private access key issued with this ticket.", 401);
     return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}`, {
       headers: { Accept: "application/json", "X-Support-Access-Token": accessToken.trim() },
       cache: "no-store",
@@ -180,6 +189,7 @@ export const api = {
   replyPublicSupportTicket: async (ticketNumber: string, accessToken: string, body: string) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
+    if (accessToken.trim().length < 32) throw new ApiError("Enter the private access key issued with this ticket.", 401);
     return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}/messages`, {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", "X-Support-Access-Token": accessToken.trim() },
@@ -187,10 +197,10 @@ export const api = {
       cache: "no-store",
     }));
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => apiRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", { method: "POST", body: {
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/api/v1/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
-  }}),
+  }),
   lookupGuestSupportTicket: (ticketNumber: string, accessToken: string) =>
     guestSupportRequest<GuestSupportTicket>(`/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}`, accessToken),
   replyGuestSupportTicket: (ticketNumber: string, accessToken: string, message: string) =>
