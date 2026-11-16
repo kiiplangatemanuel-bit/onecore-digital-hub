@@ -201,3 +201,28 @@ def test_qa_tenant_receives_only_active_catalogue_product_and_module_entitlement
         "onecore-school",
         "school",
     ]
+
+
+
+def test_qa_seed_fixtures_cover_all_catalogue_modules_and_are_non_transactional():
+    from scripts.seed_qa_tenant import FIXTURE_TYPES, fixture_data
+
+    expected_modules = {
+        "crm", "billing", "finance", "hr", "inventory", "procurement", "pos",
+        "customer-admin", "documents", "reports", "workflows", "ai", "school",
+        "hospital", "pharmacy", "laboratory", "sacco", "property", "hotel",
+        "restaurant", "industry", "developer",
+    }
+    assert set(FIXTURE_TYPES) == expected_modules
+
+    for module in expected_modules:
+        fixture_type, payload = fixture_data(module, 1)
+        assert fixture_type
+        assert payload["qa_seed"] is True
+        assert payload["qa_seed_batch"] == "onecore-production-qa-v1"
+        assert payload["test_only"] is True
+        assert payload["sequence"] == 1
+    assert fixture_data("ai", 1)[1]["external_call"] is False
+    assert fixture_data("sacco", 1)[1]["mpesa_initiated"] is False
+    assert fixture_data("pos", 1)[1]["paid"] is False
+    assert fixture_data("developer", 1)[1]["api_key_created"] is False
