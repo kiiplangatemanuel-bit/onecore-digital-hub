@@ -279,7 +279,10 @@ def provision_platform_organization(
     if db.query(Organization).filter_by(slug=payload.slug).first():
         raise HTTPException(409, "Organization slug already exists")
     owner_email = str(payload.owner_email).strip().lower()
-    owner = db.query(User).filter(func.lower(User.email) == owner_email, User.is_active.is_(True)).first()
+    owner_account = db.query(User).filter(func.lower(User.email) == owner_email).first()
+    if owner_account and not owner_account.is_active:
+        raise HTTPException(409, "The proposed owner account is inactive; reactivate or verify it before onboarding")
+    owner = owner_account
     now = datetime.now(timezone.utc)
     org = Organization(
         name=payload.name.strip(), slug=payload.slug, owner_user_id=owner.id if owner else None,
