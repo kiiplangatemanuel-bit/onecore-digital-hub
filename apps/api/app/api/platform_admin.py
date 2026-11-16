@@ -1057,9 +1057,9 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
         return {"enabled": False, "limit": None, "source": "inactive_plan"}
     entitlements = plan.entitlements or {}
     raw = entitlements.get(entitlement_key, False)
-    if entitlement_key in entitlements.get("modules", entitlements.get("module_keys", [])) if isinstance(entitlements.get("modules", entitlements.get("module_keys", [])), list) else False:
-        raw = True
     module_values = entitlements.get("modules", entitlements.get("module_keys", []))
+    if isinstance(module_values, list) and entitlement_key in module_values:
+        raw = True
     if isinstance(module_values, dict):
         raw = module_values.get(entitlement_key, raw)
     if module_values == "*":
