@@ -6,7 +6,8 @@ OneCore AI is a subscription-controlled product inside the existing OneCore tena
 
 - **OneCore AI Assistant:** authenticated chat, conversation history, language preferences and usage metering.
 - **Business Intelligence:** organisation-scoped analysis of authorised CRM, inventory, POS, procurement, billing and report records. It does not execute arbitrary SQL.
-- **AI Agents:** organisation-scoped agent definitions, structured proposals, maker-checker approval, a durable execution queue and allow-listed CRM/support actions.
+- **AI Agents:** organisation-scoped agent definitions, structured proposals, maker-checker approval, a durable execution queue, allow-listed CRM/support/workflow actions and read-after-write verification.
+- **Organisation Knowledge Base:** administrators publish, update and archive verified procedures, product facts, policies and FAQs. Tenant-isolated retrieval grounds assistant, agent and support responses in relevant approved entries. This is retrieval-augmented generation (RAG), not a fine-tune of the underlying foundation model.
 - **Customer Support AI:** creates organisation support tickets, drafts replies from ticket conversations, publishes reviewed AI replies and updates/resolves tickets with organisation-admin authority.
 - **Document Intelligence:** generates reviewable draft documents from user instructions and source text.
 - **Superadmin AI:** aggregate provider/usage monitoring, usage-spike and worker-health anomaly detection, provider connectivity tests and an advisory operations assistant.
@@ -18,7 +19,7 @@ Migration 0091 creates the standalone `onecore-ai` product and seven capability 
 
 Organisation administrators can enable or disable subscribed capabilities, set a default language and monthly token budget, and require approval for agent proposals. APIs re-check active subscriptions and role permissions server-side.
 
-## Agent execution model
+## Knowledge and task quality model\n\nThe underlying foundation model is selected through the server-side provider configuration; OneCore does not claim to retrain that model. Organisation administrators can curate knowledge entries by module and tags. The API retrieves relevant tenant-local entries and injects them as untrusted reference material, explicitly separated from system instructions. Agent proposals are restricted to a typed allow-list and validated before review. Execution rechecks permissions and entitlements and performs read-after-write verification before reporting success.\n\nFor higher reliability, production acceptance should include a representative evaluation set per module, expected outputs, negative/unauthorised cases, and regression thresholds. Fine-tuning can be evaluated later only with consented, de-identified, high-quality training examples and a measurable improvement over the RAG baseline.\n\n## Agent execution model
 
 1. The agent creates a structured JSON proposal using only the operations in the server allow-list.
 2. The proposal creator cannot approve their own run; a different organisation administrator must approve.
@@ -50,7 +51,7 @@ Configure these server-only Render variables on the API service:
 
 The API and worker share `ONECORE_AI_WORKER_TOKEN`; the Render Blueprint generates it on the API and references it in the worker. The worker receives its API private host/port through the Blueprint. Never place provider keys or the worker token in frontend variables, organisation settings or source control.
 
-## Operational API
+## Knowledge API\n\n- `GET /api/v1/ai-platform/knowledge`\n- `POST /api/v1/ai-platform/knowledge`\n- `PATCH /api/v1/ai-platform/knowledge/{id}`\n- `DELETE /api/v1/ai-platform/knowledge/{id}` (archives the entry)\n\n## Operational API
 
 - `GET /api/v1/ai-platform/features`
 - `PUT /api/v1/ai-platform/organization-settings`
