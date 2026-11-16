@@ -117,7 +117,7 @@ export function OneCoreAiPlatformPanel() {
   });
   const publishTicketReply = useMutation({
     mutationFn: ({ticketNumber,answerId}:{ticketNumber:string;answerId:number}) => apiRequest("/ai-platform/support/tickets/"+ticketNumber+"/publish-reply",{method:"POST",body:{answer_id:answerId}}),
-    onSuccess: async () => { toast.success("Reviewed AI reply published"); setTicketDrafts((current)=>{const next={...current}; delete next[String((publishTicketReply.variables as {ticketNumber:string}|undefined)?.ticketNumber||"")]; return next;}); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    onSuccess: async (_, variables) => { toast.success("Reviewed AI reply published"); setTicketDrafts((current)=>{const next={...current}; delete next[variables.ticketNumber]; return next;}); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const resolveTicket = useMutation({
