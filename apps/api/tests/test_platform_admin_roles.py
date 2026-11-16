@@ -151,27 +151,49 @@ def test_platform_role_permissions_are_explicit_and_least_privilege():
     assert platform_permissions_for_role("unknown_role") == set()
 
 def test_platform_permission_guard_denies_ungranted_roles_and_allows_explicit_grants():
-    read_audit = require_platform_permission("audit.read")
-    root = SimpleNamespace(platform_role="root_superadmin")
-    security = SimpleNamespace(platform_role="security_admin")
-    cms = SimpleNamespace(platform_role="cms_admin")
-    customer = SimpleNamespace(platform_role="customer")
-    assert read_audit(user=root) is root
-    assert read_audit(user=security) is security
-    with pytest.raises(HTTPException) as denied:
-        read_audit(user=cms)
-    assert denied.value.status_code == 403
-    with pytest.raises(HTTPException) as customer_denied:
-        read_audit(user=customer)
-    assert customer_denied.value.status_code == 403
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.identity_models import PlatformPermissionOverride
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[PlatformPermissionOverride.__table__])
+    try:
+        with Session(engine) as db:
+            read_audit = require_platform_permission("audit.read")
+            root = SimpleNamespace(id=1, platform_role="root_superadmin")
+            security = SimpleNamespace(id=2, platform_role="security_admin")
+            cms = SimpleNamespace(id=3, platform_role="cms_admin")
+            customer = SimpleNamespace(id=4, platform_role="customer")
+            assert read_audit(user=root, db=db) is root
+            assert read_audit(user=security, db=db) is security
+            with pytest.raises(HTTPException) as denied:
+                read_audit(user=cms, db=db)
+            assert denied.value.status_code == 403
+            with pytest.raises(HTTPException) as customer_denied:
+                read_audit(user=customer, db=db)
+            assert customer_denied.value.status_code == 403
+    finally:
+        engine.dispose()
 
 
 def test_platform_permission_guard_does_not_treat_platform_admin_as_root():
-    manage_roles = require_platform_permission("identity.roles.manage")
-    platform_admin = SimpleNamespace(platform_role="platform_admin")
-    with pytest.raises(HTTPException) as denied:
-        manage_roles(user=platform_admin)
-    assert denied.value.status_code == 403
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.identity_models import PlatformPermissionOverride
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[PlatformPermissionOverride.__table__])
+    try:
+        with Session(engine) as db:
+            manage_roles = require_platform_permission("identity.roles.manage")
+            platform_admin = SimpleNamespace(id=1, platform_role="platform_admin")
+            with pytest.raises(HTTPException) as denied:
+                manage_roles(user=platform_admin, db=db)
+            assert denied.value.status_code == 403
+    finally:
+        engine.dispose()
 
 
 
