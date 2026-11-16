@@ -1,14 +1,13 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.core.database import Base
 from app.core.platform_catalog_models import PlatformProduct
 from app.api.public_catalog import list_public_products
 
 
 def test_public_catalog_only_returns_explicitly_published_active_products():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    PlatformProduct.__table__.create(engine)
     with Session(engine) as db:
         db.add_all([
             PlatformProduct(product_key="published-suite", name="Published Suite",
@@ -41,3 +40,8 @@ def test_public_catalog_only_returns_explicitly_published_active_products():
         assert "internal_cost" not in result[0]
         assert "tenant_entitlements" not in result[0]
     engine.dispose()
+
+
+def test_public_catalog_route_is_registered():
+    from app.main import app
+    assert "/api/v1/catalog/products" in app.openapi()["paths"]
