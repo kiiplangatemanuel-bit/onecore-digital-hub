@@ -9,10 +9,10 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
+type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
-  {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
+  {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
   {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
 ];
@@ -31,11 +31,15 @@ export function Superadmin() {
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
+  const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&!!me.data?.platform_role,retry:false});
   const role=me.data?.platform_role??"";
-  const isCoreAdmin=role==="root_superadmin"||role==="platform_admin";
-  const visibleTabs=isCoreAdmin?tabs:role==="cms_admin"?tabs.filter(item=>item.id==="notices"):role==="support_admin"?tabs.filter(item=>item.id==="support"):[];
-  useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab]);
-  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&isCoreAdmin,retry:false});
+  const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
+  const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
+  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read"};
+  const visibleTabs=tabs.filter(item=>can(tabPermissions[item.id]));
+  const isCoreAdmin=can("organizations.read")||can("subscriptions.read");
+  useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
+  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles"),retry:false});
   const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles",retry:false});
@@ -44,7 +48,7 @@ export function Superadmin() {
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching;
+  const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
@@ -95,16 +99,17 @@ export function Superadmin() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform database · privileged operations are audited</p><Button variant="outline" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
         <nav className="flex flex-wrap gap-2" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"rounded-lg border px-3 py-2 text-sm "+(tab===item.id?"border-primary bg-primary text-primary-foreground":"bg-card hover:bg-muted")}>{item.label}</button>)}</nav>
-        {tab==="overview"&&<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {tab==="access"&&<div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Your platform access</h2><p className="mt-2 text-sm text-muted-foreground">Role: <span className="font-mono">{role||"unknown"}</span>. Privileged access is protected by server-verified MFA.</p>{access.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading effective permissions…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<div className="mt-4 flex flex-wrap gap-2">{grants.map(permission=><span key={permission} className="rounded-md border px-2 py-1 text-xs font-mono">{permission==="*"?"All platform permissions":permission}</span>)}</div>}</div>}
+        {tab==="overview"&&<>{overview.isPending?<p className="rounded-lg border p-5 text-sm text-muted-foreground">Loading authorized platform overview…</p>:overview.isError?<p role="alert" className="rounded-lg border p-5 text-sm text-destructive">{describeApiError(overview.error)}</p>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>
-          <Metric icon={<CreditCard className="size-5"/>} label="Active subscriptions" value={overview.data.active_subscriptions}/>
-          <Metric icon={<Activity className="size-5"/>} label="Pending payment reviews" value={overview.data.pending_subscription_payments}/>
+          {overview.data.active_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Active subscriptions" value={overview.data.active_subscriptions}/>}
+          {overview.data.pending_subscription_payments!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Pending payment reviews" value={overview.data.pending_subscription_payments}/>} 
           <Metric icon={<CheckCircle2 className="size-5"/>} label="Active users" value={overview.data.active_users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Active organizations" value={overview.data.active_organizations}/>
           <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
           <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
-        </div>}
+        </div>}</>}
         {tab==="organizations"&&<DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}/>}
         {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}/></>}
         {tab==="roles"&&<div className="space-y-5">
