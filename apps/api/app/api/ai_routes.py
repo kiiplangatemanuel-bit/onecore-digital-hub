@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Record, User
 from app.core.security import current_user
-from app.core.tenancy import active_membership
+from app.core.tenancy import active_membership, _has_active_module_entitlement
 from app.core.authorization import require_permission, can_access_branch
 
 router = APIRouter(prefix="/api/v1/ai", tags=["onecore-ai"])
@@ -69,6 +69,8 @@ def _audit(db, membership, user, action, resource_id, detail):
         action=action, resource_type="onecore_ai", resource_id=str(resource_id), detail=detail[:500]))
 
 def _assert_org_ai_feature(db, membership, feature_key: str):
+    if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
+        raise HTTPException(403, "OneCore AI is not included in the organisation subscription")
     row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=MODULE,
         record_type="ai_org_settings", branch_id=None,
