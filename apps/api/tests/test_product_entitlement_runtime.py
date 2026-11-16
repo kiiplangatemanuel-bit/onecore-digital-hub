@@ -162,3 +162,12 @@ def test_real_product_api_prefixes_resolve_to_entitlement_modules():
     }
     for path, expected in paths.items():
         assert module_for_request_path(path) == expected, path
+
+
+
+def test_product_level_plan_entitlement_licenses_its_modules():
+    db = FakeDB(
+        subscriptions=[SimpleNamespace(plan_id=3, starts_at=None, ends_at=None)],
+        plan=SimpleNamespace(is_active=True, entitlements={"products": ["onecore-school"]}),
+    )
+    assert _has_active_module_entitlement(db, 7, "school") is True
