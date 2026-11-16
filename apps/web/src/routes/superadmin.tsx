@@ -127,7 +127,7 @@ export function Superadmin() {
           </div>
           <div className="rounded-lg border bg-card p-3"><p className="text-sm">Role changes require Root Superadmin approval and a reason. Changing a role increments the account authentication version, invalidating existing access tokens.</p><label className="mt-3 block text-sm">Reason for role change<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>
           <DataPanel title="Assign platform roles" query={users} columns={["id","email","full_name","platform_role","is_active"]} action={me.data?.platform_role==="root_superadmin"?(row)=><UserRoleAction row={row} roles={roles.data??[]} onSave={(value)=>changePlatformRole(Number(row.id),value)}/>:undefined}/>
-          {me.data?.platform_role==="root_superadmin"&&<DataPanel title="Individual permission overrides" query={users} columns={["id","email","full_name","platform_role"]} action={(row)=><UserPermissionAction row={row} roles={roles.data??[]} onSave={(permission,effect,why)=>changeUserPermission(Number(row.id),permission,effect,why)}/>}/>}
+          {me.data?.platform_role==="root_superadmin"&&<UserPermissionManager users={users.data??[]} roles={roles.data??[]} onSave={changeUserPermission}/>}
           {me.data?.platform_role!=="root_superadmin"&&<p className="text-sm text-muted-foreground">Role assignment is restricted to Root Superadmin. Your current platform role is read-only here.</p>}
         </div>}
         {tab==="subscriptions"&&<DataPanel title="Customer subscriptions" query={subscriptions} columns={["id","organization_id","organization","plan","status","starts_at","ends_at"]}/>}
@@ -154,27 +154,33 @@ function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:st
     <Button size="sm" variant="outline" disabled={!value||value===current} onClick={()=>onSave(value)}>Save</Button>
   </div>;
 }
-function UserPermissionAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(permission:string,effect:"grant"|"revoke"|"inherit",reason:string)=>void}){
-  const userId=Number(row.id);
-  const detail=useQuery({queryKey:["superadmin-user-permissions",userId],queryFn:()=>apiRequest<Row>(`/admin/platform/users/${userId}/permissions`),enabled:userId>0&&String(row.platform_role??"")!=="root_superadmin",retry:false});
-  const permissionOptions=Array.from(new Set(roles.flatMap(role=>Array.isArray(role.permissions)?role.permissions.map(String):[]))).sort();
+function UserPermissionManager({users,roles,onSave}:{users:Row[];roles:Row[];onSave:(id:number,permission:string,effect:"grant"|"revoke"|"inherit",reason:string)=>void}){
+  const eligibleUsers=users.filter(user=>String(user.platform_role??"")!=="root_superadmin");
+  const [selectedUserId,setSelectedUserId]=useState("");
   const [permission,setPermission]=useState("");
   const [effect,setEffect]=useState<"grant"|"revoke"|"inherit">("grant");
   const [why,setWhy]=useState("Approved individual access adjustment");
-  if(String(row.platform_role??"")==="root_superadmin")return <span className="text-xs text-muted-foreground">Root permissions are immutable</span>;
+  useEffect(()=>{if(!eligibleUsers.some(user=>String(user.id)===selectedUserId))setSelectedUserId(String(eligibleUsers[0]?.id??""));},[users,selectedUserId]);
+  const selectedUser=eligibleUsers.find(user=>String(user.id)===selectedUserId);
+  const detail=useQuery({queryKey:["superadmin-user-permissions",selectedUserId],queryFn:()=>apiRequest<Row>(`/admin/platform/users/${selectedUserId}/permissions`),enabled:!!selectedUserId,retry:false});
+  const permissionOptions=Array.from(new Set(roles.flatMap(role=>Array.isArray(role.permissions)?role.permissions.map(String):[]))).sort();
   const overrides=Array.isArray(detail.data?.overrides)?detail.data.overrides as Row[]:[];
-  return <div className="min-w-[290px] space-y-2">
-    {detail.isPending?<p className="text-xs text-muted-foreground">Loading overrides…</p>:detail.isError?<p role="alert" className="text-xs text-destructive">{describeApiError(detail.error)}</p>:<div className="flex flex-wrap gap-1">{overrides.length?overrides.map(item=><span key={String(item.permission)} className="rounded border px-2 py-1 text-[10px] font-mono">{String(item.effect)}: {String(item.permission)}</span>):<span className="text-xs text-muted-foreground">No individual overrides</span>}</div>}
-    <select aria-label={`Permission for ${String(row.email)}`} value={permission} onChange={e=>setPermission(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-xs">
-      <option value="">Select permission</option>{permissionOptions.map(item=><option key={item} value={item}>{item}</option>)}
-    </select>
-    <div className="flex gap-2">
-      <select aria-label="Override effect" value={effect} onChange={e=>setEffect(e.target.value as "grant"|"revoke"|"inherit")} className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs">
-        <option value="grant">Grant</option><option value="revoke">Revoke</option><option value="inherit">Use role default</option>
-      </select>
-      <Button size="sm" variant="outline" disabled={!permission||detail.isPending} onClick={()=>onSave(permission,effect,why)}>Apply</Button>
-    </div>
-    <input aria-label="Reason for permission override" value={why} onChange={e=>setWhy(e.target.value)} minLength={3} maxLength={500} className="h-9 w-full rounded-md border bg-background px-2 text-xs"/>
+  return <div className="space-y-4 rounded-xl border bg-card p-5">
+    <div><h2 className="font-semibold">Individual permission overrides</h2><p className="mt-1 text-sm text-muted-foreground">Root-only controls. Grant, revoke or restore a permission to the selected administrator. Every change requires a reason, is audited and invalidates existing sessions.</p></div>
+    {!eligibleUsers.length?<p className="text-sm text-muted-foreground">No non-root users are available for permission overrides.</p>:<>
+      <label className="block text-sm">Administrator<select value={selectedUserId} onChange={e=>setSelectedUserId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{eligibleUsers.map(user=><option key={String(user.id)} value={String(user.id)}>{String(user.full_name||user.email)} · {String(user.platform_role||"customer")}</option>)}</select></label>
+      {detail.isPending?<p className="text-sm text-muted-foreground">Loading effective permissions…</p>:detail.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(detail.error)}</p>:<div className="space-y-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Current individual overrides</p>
+        <div className="flex flex-wrap gap-1">{overrides.length?overrides.map(item=><span key={String(item.permission)} className="rounded border px-2 py-1 text-xs font-mono">{String(item.effect)} · {String(item.permission)}</span>):<span className="text-xs text-muted-foreground">No individual overrides; access follows the assigned role.</span>}</div>
+        <p className="text-xs text-muted-foreground">Effective permissions: {Array.isArray(detail.data?.effective_permissions)?detail.data.effective_permissions.map(String).join(", "):"—"}</p>
+      </div>}
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="block text-sm">Permission<select value={permission} onChange={e=>setPermission(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Select permission</option>{permissionOptions.map(item=><option key={item} value={item}>{item}</option>)}</select></label>
+        <label className="block text-sm">Override<select value={effect} onChange={e=>setEffect(e.target.value as "grant"|"revoke"|"inherit")} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="grant">Grant permission</option><option value="revoke">Revoke permission</option><option value="inherit">Use role default</option></select></label>
+      </div>
+      <label className="block text-sm">Reason<input value={why} onChange={e=>setWhy(e.target.value)} minLength={3} maxLength={500} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <Button disabled={!selectedUser||!permission||why.trim().length<3||detail.isPending} onClick={()=>onSave(Number(selectedUser.id),permission,effect,why.trim())}>Apply permission change</Button>
+    </>}
   </div>;
 }
 function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm">{label}</span></div><p className="mt-3 text-3xl font-semibold tabular-nums">{Number(value??0).toLocaleString()}</p></div>;}
