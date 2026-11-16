@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { BriefcaseBusiness, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,8 @@ const value = (payload: Record<string, unknown>, key: string) => payload[key] ==
 const titleOf = (vacancy: Vacancy) => value(vacancy.payload, "title") || value(vacancy.payload, "job_title") || value(vacancy.payload, "role") || "Open position";
 
 function Careers() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  if (pathname !== "/careers") return <Outlet />;
   const configured = isApiConfigured();
   const vacancies = useQuery({
     queryKey: ["careers-public-vacancies"],

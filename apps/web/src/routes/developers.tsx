@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Webhook, Braces, GitBranch, ShieldCheck, Gauge } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,8 @@ const principles = [
 ];
 
 function Developers() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  if (pathname !== "/developers") return <Outlet />;
   const configured = isApiConfigured();
   const resources = useQuery({ queryKey: ["public-developer-resources"], queryFn: async ({ signal }) => { const [guides, examples] = await Promise.all([api.listPublicPortalContent("developers", "api_guide", signal), api.listPublicPortalContent("developers", "example", signal)]); return { guides, examples }; }, enabled: configured, staleTime: 60_000, retry: 1 });
   return (

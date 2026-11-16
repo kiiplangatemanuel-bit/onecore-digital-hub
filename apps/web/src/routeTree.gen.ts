@@ -33,6 +33,8 @@ import { Route as CareersRegisterRouteImport } from './routes/careers.register'
 import { Route as DevelopersLoginRouteImport } from './routes/developers.login'
 import { Route as DevelopersRegisterRouteImport } from './routes/developers.register'
 import { Route as CareersPortalRouteImport } from './routes/careers.portal'
+import { Route as PartnersLoginRouteImport } from './routes/partners.login'
+import { Route as PartnersRegisterRouteImport } from './routes/partners.register'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -134,6 +136,8 @@ const CareersRegisterRoute = CareersRegisterRouteImport.update({ id: '/careers/r
 const DevelopersLoginRoute = DevelopersLoginRouteImport.update({ id: '/developers/login', path: '/developers/login', getParentRoute: () => rootRouteImport } as any)
 const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({ id: '/developers/register', path: '/developers/register', getParentRoute: () => rootRouteImport } as any)
 const CareersPortalRoute = CareersPortalRouteImport.update({ id: '/careers/portal', path: '/careers/portal', getParentRoute: () => rootRouteImport } as any)
+const PartnersLoginRoute = PartnersLoginRouteImport.update({ id: '/partners/login', path: '/partners/login', getParentRoute: () => rootRouteImport } as any)
+const PartnersRegisterRoute = PartnersRegisterRouteImport.update({ id: '/partners/register', path: '/partners/register', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
   '/careers/login': typeof CareersLoginRoute
@@ -141,6 +145,8 @@ export interface FileRoutesByFullPath {
   '/developers/login': typeof DevelopersLoginRoute
   '/developers/register': typeof DevelopersRegisterRoute
   '/careers/portal': typeof CareersPortalRoute
+  '/partners/login': typeof PartnersLoginRoute
+  '/partners/register': typeof PartnersRegisterRoute
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/careers': typeof CareersRoute
@@ -221,6 +227,8 @@ export interface FileRouteTypes {
     | '/developers/login'
     | '/developers/register'
     | '/careers/portal'
+    | '/partners/login'
+    | '/partners/register'
     | '/'
     | '/about'
     | '/careers'
@@ -299,6 +307,8 @@ export interface RootRouteChildren {
   DevelopersLoginRoute: typeof DevelopersLoginRoute
   DevelopersRegisterRoute: typeof DevelopersRegisterRoute
   CareersPortalRoute: typeof CareersPortalRoute
+  PartnersLoginRoute: typeof PartnersLoginRoute
+  PartnersRegisterRoute: typeof PartnersRegisterRoute
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
   CareersRoute: typeof CareersRoute
@@ -355,6 +365,8 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CareersPortalRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/partners/login': { id: '/partners/login'; path: '/partners/login'; fullPath: '/partners/login'; preLoaderRoute: typeof PartnersLoginRouteImport; parentRoute: typeof rootRouteImport }
+    '/partners/register': { id: '/partners/register'; path: '/partners/register'; fullPath: '/partners/register'; preLoaderRoute: typeof PartnersRegisterRouteImport; parentRoute: typeof rootRouteImport }
     '/': {
       id: '/'
       path: '/'
@@ -511,6 +523,8 @@ const rootRouteChildren: RootRouteChildren = {
   DevelopersLoginRoute: DevelopersLoginRoute,
   DevelopersRegisterRoute: DevelopersRegisterRoute,
   CareersPortalRoute: CareersPortalRoute,
+  PartnersLoginRoute: PartnersLoginRoute,
+  PartnersRegisterRoute: PartnersRegisterRoute,
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
   CareersRoute: CareersRoute,
