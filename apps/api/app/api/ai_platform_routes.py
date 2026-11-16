@@ -490,6 +490,7 @@ def generate_document(payload: DocumentGenerateIn, membership=Depends(active_mem
                       user: User = Depends(current_user), db: Session = Depends(get_db)):
     _require_ai_permission(db, membership, "create")
     _require_feature(db, membership, "ai_document_intelligence")
+    _enforce_org_ai_budget(db, membership)
     providers = _provider_or_503()
     messages = [
         {"role": "system", "content": "You are OneCore Document Intelligence. Draft the requested business document in the requested language. Do not invent names, dates, amounts, legal terms or facts; use clear placeholders for missing information. Label the result as a draft requiring human review."},
