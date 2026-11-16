@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Handshake, Plug, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,8 @@ const types = [
 ];
 
 function Partners() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  if (pathname !== "/partners") return <Outlet />;
   const configured = isApiConfigured();
   const opportunities = useQuery({ queryKey: ["public-partner-opportunities"], queryFn: ({ signal }) => api.listPublicPortalContent("partners", "opportunity", signal), enabled: configured, staleTime: 60_000, retry: 1 });
   return (
