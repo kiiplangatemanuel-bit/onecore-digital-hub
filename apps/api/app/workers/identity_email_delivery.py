@@ -1,12 +1,11 @@
 """Dedicated least-privilege worker for encrypted identity email delivery."""
 import logging
 import signal
-import smtplib
 import time
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from pathlib import Path
 
+import httpx
 from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import sessionmaker
 
@@ -20,40 +19,46 @@ _shutdown_requested = False
 
 
 def _handle_shutdown(signum, _frame) -> None:
-    """Stop after the current bounded batch so SMTP and DB state can settle."""
+    """Stop after the current bounded batch so API and DB state can settle."""
     global _shutdown_requested
     _shutdown_requested = True
     logger.info("Worker received signal %s; draining the current batch", signum)
+
+
 MAX_ATTEMPTS = 8
 BATCH_SIZE = 10
 STALE_SENDING_AFTER = timedelta(minutes=10)
-
-
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+RESEND_API_URL = "https://api.resend.com/emails"
 
 
 def _send_email(payload: dict[str, str], delivery_id: int) -> None:
-    if not (
-        settings.integration_email_enabled
-        and settings.email_host.strip()
-        and settings.email_from.strip()
-    ):
-        raise RuntimeError("Identity email SMTP delivery is not configured")
-    if settings.app_env.strip().lower() in {"production", "prod"} and not settings.email_use_starttls:
-        raise RuntimeError("Production identity email delivery requires STARTTLS")
-    message = EmailMessage()
-    message["Subject"] = payload["subject"]
-    message["From"] = settings.email_from
-    message["To"] = payload["recipient_email"]
-    message["X-OneCore-Delivery-ID"] = str(delivery_id)
-    message.set_content(payload["body"])
-    with smtplib.SMTP(settings.email_host, settings.email_port, timeout=20) as smtp:
-        if settings.email_use_starttls:
-            smtp.starttls()
-        if settings.email_username:
-            smtp.login(settings.email_username, settings.email_password)
-        smtp.send_message(message)
+    """Send through Resend's HTTPS API; credentials never enter logs."""
+    api_key = settings.resend_api_key.strip()
+    sender = settings.email_from.strip() or "onboarding@resend.dev"
+    if not settings.integration_email_enabled or not api_key:
+        raise RuntimeError("Identity email Resend API is not configured")
+
+    response = httpx.post(
+        RESEND_API_URL,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": f"onecore-identity-email-{delivery_id}",
+        },
+        json={
+            "from": sender,
+            "to": [payload["recipient_email"]],
+            "subject": payload["subject"],
+            "text": payload["body"],
+        },
+        timeout=20.0,
+    )
+    if response.is_error:
+        # Avoid logging response bodies: providers may echo recipient data.
+        raise RuntimeError(f"Resend API request failed with HTTP {response.status_code}")
+    result = response.json()
+    if not isinstance(result, dict) or not result.get("id"):
+        raise RuntimeError("Resend API response did not contain an email ID")
 
 
 def _worker_engine():
@@ -171,6 +176,10 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
         engine.dispose()
 
 
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def _write_heartbeat() -> None:
     try:
         Path("/tmp/identity-email-worker-heartbeat").touch()
@@ -216,5 +225,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    import logging
     main()
