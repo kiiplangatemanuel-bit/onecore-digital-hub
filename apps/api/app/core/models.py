@@ -1841,9 +1841,9 @@ class WorkflowNotificationDelivery(Base):
     """Encrypted tenant-scoped SMS/WhatsApp delivery and provider receipt state."""
     __tablename__ = "workflow_notification_deliveries"
     id: Mapped[int] = mapped_column(primary_key=True)
-    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
-    branch_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     channel: Mapped[str] = mapped_column(String(16), nullable=False)
     event_key: Mapped[str] = mapped_column(String(64), nullable=False)
     callback_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
