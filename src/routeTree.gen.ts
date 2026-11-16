@@ -181,6 +181,7 @@ export interface FileRoutesByTo {
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
   '/support': typeof SupportRoute
+  '/app/support': typeof AppSupportRoute
   '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
   '/products': typeof ProductsIndexRoute
@@ -207,6 +208,7 @@ export interface FileRoutesById {
   '/solutions': typeof SolutionsRoute
   '/status': typeof StatusRoute
   '/support': typeof SupportRoute
+  '/app/support': typeof AppSupportRoute
   '/trust': typeof TrustRoute
   '/products/$slug': typeof ProductsSlugRoute
   '/products/': typeof ProductsIndexRoute
@@ -234,6 +236,7 @@ export interface FileRouteTypes {
     | '/solutions'
     | '/status'
     | '/support'
+    | '/app/support'
     | '/trust'
     | '/products/$slug'
     | '/products/'
