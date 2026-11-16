@@ -8,7 +8,7 @@ def test_qa_tenant_migration_is_a_single_head_successor():
         / "versions"
         / "0089_qa_tenant_marker.py"
     ).read_text(encoding="utf-8")
-    assert 'revision = "0087_qa_tenant_marker"' in migration
+    assert 'revision = "0089_qa_tenant_marker"' in migration
     assert 'down_revision = "0088_seed_product_module_entitlements"' in migration
     assert 'sa.Column("is_test_tenant", sa.Boolean(), nullable=False, server_default=sa.false())' in migration
     assert "ix_organizations_is_test_tenant" in migration
@@ -38,10 +38,10 @@ def test_qa_provisioning_is_fixed_slug_and_never_changes_credentials():
         / "api"
         / "qa_tenants.py"
     ).read_text(encoding="utf-8")
-    assert 'slug = "onecore-production-qa"' in source
+    assert 'QA_TENANT_SLUG = "onecore-production-qa"' in source
     assert "password_hash" not in source
     assert "auth_version" not in source
-    assert "is_test_tenant = true" in source
+    assert "is_test_tenant=True" in source
     assert "platform.qa_tenant_created" in source
 
 
