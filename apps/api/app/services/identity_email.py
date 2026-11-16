@@ -165,7 +165,8 @@ def queue_organization_invitation_email(
         f"Hello {full_name or 'there'},\n\n"
         f"You have been invited to join {organization_name} on OneCore. "
         "The invitation expires in seven days. Open the secure link below, "
-        "then sign in using this invited email address to accept your role:\n\n"
+        "If you are new to OneCore, create your account on that page using this invited email address and verify it. "
+        "If you already have an account, sign in with this email address to accept your role:\n\n"
         f"{invite_url}\n\n"
         "If you were not expecting this invitation, you can ignore this email."
     )
