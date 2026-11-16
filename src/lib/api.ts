@@ -155,6 +155,7 @@ export const api = {
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
   }}),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };
