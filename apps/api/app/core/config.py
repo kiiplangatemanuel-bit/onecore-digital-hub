@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     bank_client_secret: str = ""
 
     integration_email_enabled: bool = False
+    resend_api_key: str = ""
     email_host: str = ""
     email_port: int = 587
     email_username: str = ""
