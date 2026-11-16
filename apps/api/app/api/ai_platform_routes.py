@@ -455,12 +455,13 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
             body = str(payload.get("body") or "").strip()
             if not 2 <= len(body) <= 10000:
                 raise HTTPException(422, "Support reply must contain 2 to 10000 characters")
-            db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
-                author_name=(user.full_name or "OneCore AI Support"), body=body, is_staff=True))
+            message = SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
+                author_name=(user.full_name or "OneCore AI Support"), body=body, is_staff=True)
+            db.add(message); db.flush()
             if ticket.status == "open":
                 ticket.status = "in_progress"
             ticket.updated_at = datetime.now(timezone.utc)
-            return {"operation": operation, "ticket_number": ticket.ticket_number, "status": "reply_added"}
+            return {"operation": operation, "ticket_number": ticket.ticket_number, "message_id": message.id, "status": "reply_added"}
         new_status = str(payload.get("status") or "")
         if new_status not in {"open", "in_progress", "waiting_on_customer", "resolved", "closed"}:
             raise HTTPException(422, "Unsupported support ticket status")
@@ -1069,6 +1070,48 @@ def provider_status(membership=Depends(active_membership), user: User = Depends(
 
 
 @router.post("/internal/worker/run-once")
+def _verify_agent_action_result(db, organization_id: int, result: dict) -> None:
+    """Read-after-write verification; a job is never marked complete on an unverified result."""
+    operation = result.get("operation")
+    if operation == "crm.create_activity":
+        row = db.query(CRMActivity).filter_by(
+            id=result.get("record_id"), organization_id=organization_id
+        ).first()
+        if not row:
+            raise RuntimeError("CRM activity could not be verified after creation")
+    elif operation == "support.create_ticket":
+        row = db.query(SupportTicket).filter_by(
+            ticket_number=result.get("ticket_number"), organization_id=organization_id
+        ).first()
+        if not row:
+            raise RuntimeError("Support ticket could not be verified after creation")
+    elif operation == "support.add_reply":
+        row = db.query(SupportMessage).filter_by(id=result.get("message_id")).first()
+        if not row:
+            raise RuntimeError("Support reply could not be verified after creation")
+        ticket = db.query(SupportTicket).filter_by(
+            id=row.ticket_id, organization_id=organization_id
+        ).first()
+        if not ticket:
+            raise RuntimeError("Support reply tenant ownership could not be verified")
+    elif operation == "support.update_ticket":
+        row = db.query(SupportTicket).filter_by(
+            ticket_number=result.get("ticket_number"), organization_id=organization_id,
+            status=result.get("status")
+        ).first()
+        if not row:
+            raise RuntimeError("Support ticket update could not be verified")
+    elif operation == "workflow.start":
+        row = db.query(Record).filter_by(
+            id=result.get("workflow_instance_id"), organization_id=organization_id,
+            module_key="workflow_engine", record_type="workflow.instance"
+        ).first()
+        if not row:
+            raise RuntimeError("Workflow instance could not be verified after creation")
+    else:
+        raise RuntimeError("No verifier is registered for this action")
+
+
 def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     """Internal authenticated worker tick; actions are re-authorised at execution time."""
     if not _worker_token_valid(request):
@@ -1110,7 +1153,9 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
             raise HTTPException(409, "Approved agent run is no longer available")
         results = []
         for action in job.actions or []:
-            results.append(_execute_agent_action(db, job, membership, actor, action))
+            action_result = _execute_agent_action(db, job, membership, actor, action)
+            _verify_agent_action_result(db, membership.organization_id, action_result)
+            results.append({**action_result, "verified": True})
         job.status = "completed"
         job.completed_at = datetime.now(timezone.utc)
         job.result = {"actions": results}
