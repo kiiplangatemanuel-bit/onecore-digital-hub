@@ -8,10 +8,10 @@ Status is based on repository evidence, not the presence of a module folder.
 |---|---|---|---|
 | Dashboard | Protected live overview API and role-aware KPIs | Partial | Revenue/adoption/health/security alerts and role-specific widgets |
 | Identity and access | 11 platform roles, backend permissions, MFA policy, Root-only overrides, audit and auth-version invalidation | Partial | Full session/device/login history and access review workflows |
-| Organizations | List and activate/suspend controls | Partial | Registration approval, provisioning, industry metadata, branches, entitlements and onboarding |
-| Products and modules | No complete central product/module registry found | Not implemented | Catalogue, dependencies, versions, availability and tenant entitlements |
-| Subscriptions and licensing | Plans, subscriptions and payment review APIs/UI | Partial | Invoices, receipts, refunds, trials, renewals, grace periods, licensing and commercial exceptions |
-| Global settings | No central versioned configuration API found | Not implemented | Typed settings, protected defaults, versioning and rollback |
+| Organizations | List and activate/suspend controls; tenant entitlement resolver and audited manual/contract override APIs with effective dates and limits | Partial | Registration approval, provisioning, branch provisioning, entitlement write UI and adoption/onboarding |
+| Products and modules | Product and module registry APIs/models, lifecycle status, version, dependencies, metadata, RLS and permission-filtered UI read views | Partial | Dependency-aware lifecycle controls, plan assignment UI and adoption enforcement across business APIs |
+| Subscriptions and licensing | Plans, subscriptions, payment review and validated boolean/limit entitlement schema | Partial | Invoices, receipts, refunds, trials, renewals, grace periods, licensing and commercial exceptions |
+| Global settings | Root-only versioned configuration API, immutable version history and rollback-as-new-version, secret-key rejection and UI read view | Partial | Typed setting schemas, frontend publish/history/rollback controls and staged approval |
 | Feature flags | Scoped records, evaluator, rollout, conditions, audit and UI | Partial | Integrate evaluator into every product/module gate; analytics and approval controls |
 | Integrations and APIs | Existing provider-specific connectors elsewhere in platform | Partial | Central registry, credential references/rotation, health, retries, callback and reconciliation console |
 | Security and privacy | MFA and RBAC foundations | Partial | Suspicious activity, device/session review, privacy requests, retention, breach and evidence workflows |
