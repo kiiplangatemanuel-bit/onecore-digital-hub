@@ -259,6 +259,9 @@ def get_platform_organization(
     ).filter(Membership.organization_id == org.id).order_by(
         Membership.is_active.desc(), User.full_name.asc()
     ).limit(100).all()
+    total_active_members = db.query(func.count(Membership.id)).filter_by(
+        organization_id=org.id, is_active=True
+    ).scalar() or 0
     branches = db.query(Branch).filter_by(
         organization_id=org.id
     ).order_by(Branch.created_at.desc()).all()
@@ -306,7 +309,7 @@ def get_platform_organization(
             "source": state["source"],
         })
     return {
-        **_org(org, sum(1 for membership, _ in memberships if membership.is_active)),
+        **_org(org, total_active_members),
         "owner": (
             {"id": owner.id, "full_name": owner.full_name, "email": owner.email,
              "is_active": owner.is_active} if owner else None
