@@ -499,6 +499,7 @@ def test_platform_session_invalidation_increments_auth_version_and_audits_reason
 
 
 def test_platform_branch_lifecycle_is_tenant_bound_and_audited():
+    from app.core.models import Branch
     from app.api.platform_admin import (
         PlatformBranchIn, PlatformBranchStatusIn,
         create_platform_organization_branch, list_platform_organization_branches,
@@ -580,12 +581,11 @@ def test_platform_invitation_is_scoped_to_organization_and_token_is_single_use_d
         )
         db.refresh(row)
         assert row.revoked_at is not None
-        with pytest.raises(HTTPException) as duplicate:
-            revoke_platform_organization_invitation(
-                org_a.id, row.id, UserSessionRevokeIn(reason="Repeat revoke"),
-                user=root, db=db,
-            )
-        assert duplicate.value.status_code == 409
+        # Repeated revocation is deliberately idempotent.
+        assert revoke_platform_organization_invitation(
+            org_a.id, row.id, UserSessionRevokeIn(reason="Repeat revoke"),
+            user=root, db=db,
+        ) is None
     engine.dispose()
 
 
