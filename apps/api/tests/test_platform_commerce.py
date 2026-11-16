@@ -334,3 +334,35 @@ def test_runtime_entitlement_does_not_grant_pending_or_expired_subscription():
         db.flush()
         assert _has_active_module_entitlement(db, org.id, "school") is False
     engine.dispose()
+
+
+
+def test_all_registered_product_api_families_resolve_to_entitlement_modules():
+    from app.core.authorization import module_for_request_path
+    expected = {
+        "/api/v1/crm/campaigns": "crm",
+        "/api/v1/accounting/journals": "finance",
+        "/api/v1/inventory/items": "inventory",
+        "/api/v1/procurement/suppliers": "procurement",
+        "/api/v1/pos/sales": "pos",
+        "/api/v1/school/exam-timetables": "school",
+        "/api/v1/healthcare/admissions": "hospital",
+        "/api/v1/pharmacy/medicines": "pharmacy",
+        "/api/v1/lab/orders": "laboratory",
+        "/api/v1/sacco/loan-applications": "sacco",
+        "/api/v1/property/leases": "property",
+        "/api/v1/hotel/folios/1": "hotel",
+        "/api/v1/restaurant/orders/1": "restaurant",
+        "/api/v1/industry/manufacturing/work-orders": "industry",
+        "/api/v1/hr/employees": "hr",
+        "/api/v1/payroll/runs": "hr",
+        "/api/v1/workflows/instances": "workflows",
+        "/api/v1/ai/assist": "ai",
+        "/api/v1/developer/api-keys": "developer",
+        "/api/v1/documents": "documents",
+        "/api/v1/reports": "reports",
+        "/api/v1/services/quotations": "billing",
+        "/api/v1/integrations/mpesa/callback": "billing",
+    }
+    for path, module in expected.items():
+        assert module_for_request_path(path) == module, path
