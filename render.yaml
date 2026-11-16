@@ -26,9 +26,9 @@ services:
       - key: ONECORE_DATABASE_RUNTIME_ROLE
         value: onecore_api
       - key: CORS_ORIGINS
-        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
+        value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: PORTAL_REDIRECT_ORIGINS
-        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
+        value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub-emanuel-kiplangat-s-projects.vercel.app
       - key: TRUSTED_HOSTS
         value: "*.onrender.com"
       - key: FORCE_HTTPS
@@ -48,7 +48,7 @@ services:
       - key: EMAIL_USE_STARTTLS
         value: "true"
       - key: PUBLIC_SITE_URL
-        value: https://onecore.co.ke
+        value: https://onecore-digital-hub.vercel.app
       - key: IDENTITY_EMAIL_ENCRYPTION_KEY
         sync: false
       - key: INTEGRATION_SMS_ENABLED
@@ -147,9 +147,9 @@ services:
       - key: PUBLIC_SITE_URL
         sync: false
       - key: CORS_ORIGINS
-        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
+        value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: PORTAL_REDIRECT_ORIGINS
-        value: https://onecore.co.ke,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
+        value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: TRUSTED_HOSTS
         value: onecore-digital-hub.onrender.com,onecore.co.ke,www.onecore.co.ke,onecore-digital-hub.vercel.app
       - key: FORCE_HTTPS
