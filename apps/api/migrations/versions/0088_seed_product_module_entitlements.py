@@ -98,7 +98,7 @@ def upgrade():
         op.execute("""
             CREATE POLICY platform_modules_tenant_catalog_read
             ON public.platform_modules FOR SELECT
-            USING (status IN ('active', 'beta', 'deprecated'))
+            USING (true)
         """)
         op.execute("""
             CREATE POLICY tenant_entitlements_own_tenant_read
