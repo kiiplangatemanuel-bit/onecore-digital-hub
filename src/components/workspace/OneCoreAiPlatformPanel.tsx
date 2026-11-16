@@ -20,6 +20,8 @@ export function OneCoreAiPlatformPanel() {
   const [agentInstructions, setAgentInstructions] = useState("");
   const [agentTask, setAgentTask] = useState("");
   const [agentId, setAgentId] = useState("");
+  const [pendingRunId, setPendingRunId] = useState<number | null>(null);
+  const [biModules, setBiModules] = useState<string[]>([]);
   const [biQuestion, setBiQuestion] = useState("");
   const [biData, setBiData] = useState('[{"period":"Q1","revenue":120000},{"period":"Q2","revenue":145000}]');
   const [documentType, setDocumentType] = useState("Business report");
@@ -72,9 +74,16 @@ export function OneCoreAiPlatformPanel() {
     onSuccess: (result) => { setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); },
     onError: (error) => toast.error(describeApiError(error)),
   });
+  const decideRun = useMutation({
+    mutationFn: (decision: "approve" | "reject") => apiRequest("/ai-platform/agent-runs/" + pendingRunId + "/approval", {
+      method: "POST", body: { decision, comment: "Reviewed by organisation administrator" },
+    }),
+    onSuccess: (_, decision) => { setOutput((current) => current + "\\n\\nApproval recorded: " + decision + ". No module action was executed."); setPendingRunId(null); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
   const analyze = useMutation({
     mutationFn: () => apiRequest<{analysis:string}>("/ai-platform/bi/analyze", {
-      method: "POST", body: { question: biQuestion, data: JSON.parse(biData) },
+      method: "POST", body: { question: biQuestion, data: JSON.parse(biData), module_keys: biModules },
     }),
     onSuccess: (result) => setOutput(result.analysis),
     onError: (error) => toast.error(describeApiError(error)),
@@ -98,7 +107,7 @@ export function OneCoreAiPlatformPanel() {
   if (features.isError) return <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(features.error)}</div>;
   const subscribed = features.data.subscribed;
   const feature = (key: string) => features.data.features.some((x) => x.key === key && x.enabled);
-  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending;
+  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || decideRun.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending;
 
   return <div className="space-y-5">
     <section className="rounded-xl border bg-card p-5">
@@ -133,12 +142,15 @@ export function OneCoreAiPlatformPanel() {
         <input value={agentTask} onChange={(e)=>setAgentTask(e.target.value)} placeholder="Task to plan" className="h-10 rounded-md border bg-background px-3" />
         <Button disabled={busy || !agentId || agentTask.length<5} onClick={()=>runAgent.mutate()}>Generate proposal</Button>
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">Agent proposals do not modify module records or call external services. Execution adapters require separate approval and deployment.</p>
+      <p className="mt-2 text-xs text-muted-foreground">Agent proposals do not modify module records or call external services. Approval records the decision; a separate execution worker is still required.</p>
+      {pendingRunId !== null && <div className="mt-3 flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>decideRun.mutate("approve")}>Approve proposal</Button><Button variant="outline" disabled={busy} onClick={()=>decideRun.mutate("reject")}>Reject proposal</Button></div>}
     </section>}
 
     {feature("ai_business_intelligence") && <section className="rounded-xl border bg-card p-5">
       <h3 className="font-semibold">Business Intelligence</h3><p className="text-sm text-muted-foreground">Analyse report data you are authorised to access.</p>
       <input value={biQuestion} onChange={(e)=>setBiQuestion(e.target.value)} placeholder="What trends or risks should I identify?" className="mt-3 h-10 w-full rounded-md border bg-background px-3" />
+      <div className="mt-3 flex flex-wrap gap-3 text-sm">{[["crm","CRM"],["inventory","Inventory"],["pos","POS"],["procurement","Procurement"],["reports","Reports"],["billing","Billing"]].map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={biModules.includes(key)} onChange={(e)=>setBiModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
+      <p className="mt-1 text-xs text-muted-foreground">Connected module records are read only and checked against your role, branch and active module subscription.</p>
       <textarea value={biData} onChange={(e)=>setBiData(e.target.value)} rows={4} className="mt-3 w-full rounded-md border bg-background p-3 font-mono text-xs" aria-label="Business data in JSON format" />
       <Button className="mt-3" disabled={busy || biQuestion.length<5} onClick={()=>analyze.mutate()}>Analyse data</Button>
     </section>}
