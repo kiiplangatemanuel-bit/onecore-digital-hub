@@ -835,10 +835,12 @@ def update_product(product_id: int, payload: ProductIn, user: User = Depends(req
     row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Product not found")
+    if row.product_key != payload.product_key:
+        raise HTTPException(409, "Product keys are immutable because subscriptions and tenant entitlements reference them")
     duplicate = db.query(PlatformProduct).filter(PlatformProduct.product_key == payload.product_key, PlatformProduct.id != product_id).first()
     if duplicate:
         raise HTTPException(409, "Product key already exists")
-    for key, value in payload.model_dump(exclude={"metadata"}).items():
+    for key, value in payload.model_dump(exclude={"metadata", "product_key"}).items():
         setattr(row, key, value)
     row.metadata_json = payload.metadata
     _audit(db, user, None, "platform.product_updated", "product", row.id, payload.product_key)
@@ -882,6 +884,8 @@ def update_module(module_id: int, payload: ModuleIn, user: User = Depends(requir
         raise HTTPException(404, "Module not found")
     if not db.query(PlatformProduct).filter_by(id=payload.product_id).first():
         raise HTTPException(404, "Parent product not found")
+    if row.module_key != payload.module_key:
+        raise HTTPException(409, "Module keys are immutable because business API routes and tenant entitlements reference them")
     duplicate = db.query(PlatformModule).filter(PlatformModule.module_key == payload.module_key, PlatformModule.id != module_id).first()
     if duplicate:
         raise HTTPException(409, "Module key already exists")
