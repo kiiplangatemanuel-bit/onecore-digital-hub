@@ -972,7 +972,16 @@ def list_tenant_entitlements(organization_id: int, user: User = Depends(require_
         OrganizationSubscription.status == "active",
     ).order_by(OrganizationSubscription.created_at.desc()).first()
     plan = db.get(SubscriptionPlan, subscription.plan_id) if subscription else None
-    plan_values = plan.entitlements if plan and plan.is_active else {}
+    raw_plan_values = plan.entitlements if plan and plan.is_active else {}
+    plan_values = {key: value for key, value in raw_plan_values.items() if key not in {"modules", "module_keys"}}
+    module_values = raw_plan_values.get("modules", raw_plan_values.get("module_keys", []))
+    if module_values == "*":
+        from app.core.authorization import ALL_TENANT_MODULES
+        plan_values.update({key: True for key in ALL_TENANT_MODULES})
+    elif isinstance(module_values, list):
+        plan_values.update({key: True for key in module_values if isinstance(key, str)})
+    elif isinstance(module_values, dict):
+        plan_values.update({str(key): value for key, value in module_values.items()})
     keys = set(plan_values) | {row.entitlement_key for row in overrides}
     result = []
     for key in sorted(keys):
