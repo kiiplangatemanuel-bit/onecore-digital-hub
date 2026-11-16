@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.platform_admin import PLATFORM_ROLE_CATALOG, PlatformRoleIn
-from app.core.security import platform_role_requires_mfa, require_root_superadmin, require_platform_roles
+from app.core.security import platform_role_requires_mfa, require_root_superadmin, require_platform_roles, platform_permissions_for_role
 
 
 def test_platform_role_catalog_contains_all_privileged_operations_roles():
@@ -18,7 +18,7 @@ def test_platform_role_catalog_contains_all_privileged_operations_roles():
     }
     assert all(role["name"] and role["scope"] for role in PLATFORM_ROLE_CATALOG)
     assignable = {role["code"] for role in PLATFORM_ROLE_CATALOG if role["assignable"]}
-    assert assignable == {"platform_admin", "security_admin", "cms_admin", "recruitment_admin"}
+    assert assignable == {role["code"] for role in PLATFORM_ROLE_CATALOG if role["code"] != "root_superadmin"}
 
 
 def test_every_platform_operations_role_requires_mfa():
@@ -40,8 +40,7 @@ def test_role_assignment_payload_rejects_root_role_and_requires_reason():
     ).platform_role == "security_admin"
     with pytest.raises(ValidationError):
         PlatformRoleIn(platform_role="root_superadmin", reason="Not assignable")
-    with pytest.raises(ValidationError):
-        PlatformRoleIn(platform_role="support_admin", reason="Not enabled by current RLS")
+    assert PlatformRoleIn(platform_role="support_admin", reason="Support workflow access approved").platform_role == "support_admin"
     with pytest.raises(ValidationError):
         PlatformRoleIn(platform_role="support_admin", reason="x")
 
@@ -131,3 +130,22 @@ def test_root_role_assignment_cannot_change_self_or_another_root():
             assert root_change.value.status_code == 409
     finally:
         engine.dispose()
+
+
+def test_platform_role_permissions_are_explicit_and_least_privilege():
+    grants = {role: platform_permissions_for_role(role) for role in (
+        "root_superadmin", "platform_admin", "security_admin", "cms_admin",
+        "support_admin", "developer_api_admin", "maintenance_admin",
+        "incident_commander", "release_manager", "analytics_admin", "recruitment_admin",
+    )}
+    assert grants["root_superadmin"] == {"*"}
+    assert "identity.roles.manage" not in grants["security_admin"]
+    assert "notices.publish" in grants["cms_admin"]
+    assert "support.manage" in grants["support_admin"]
+    assert "integrations.manage" in grants["developer_api_admin"]
+    assert "maintenance.manage" in grants["maintenance_admin"]
+    assert "incidents.manage" in grants["incident_commander"]
+    assert "releases.manage" in grants["release_manager"]
+    assert "analytics.read" in grants["analytics_admin"]
+    assert "careers.manage" in grants["recruitment_admin"]
+    assert platform_permissions_for_role("unknown_role") == set()
