@@ -606,6 +606,7 @@ def create_platform_maintenance_window(
 @router.post("/maintenance-windows/{window_id}/approve")
 def approve_platform_maintenance_window(
     window_id: int,
+    reason: str = Query(min_length=3, max_length=500),
     user: User = Depends(require_platform_permission("maintenance.manage")),
     db: Session = Depends(get_db),
 ):
@@ -619,7 +620,7 @@ def approve_platform_maintenance_window(
     row.status = "scheduled"
     row.approved_by_user_id = user.id
     _audit(db, user, None, "platform.maintenance_window_approved", "maintenance_window", row.id,
-           f"creator={row.created_by_user_id};mode={row.mode}")
+           f"creator={row.created_by_user_id};mode={row.mode};reason={reason.strip()}")
     db.commit()
     db.refresh(row)
     return _maintenance(row)
