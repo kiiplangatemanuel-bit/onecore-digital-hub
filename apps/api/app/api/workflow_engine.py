@@ -5,16 +5,17 @@ no parallel database, identity store, or MFA flow is introduced.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Any
+import re
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Membership, Record, User
+from app.core.models import AuditEvent, Branch, Membership, Record, User, WorkflowNotificationDelivery
 from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
-from app.services.workflow_notifications import queue_workflow_notifications
+from app.services.workflow_notifications import _channel_ready, queue_workflow_notifications
 
 router = APIRouter(prefix="/api/v1/workflows", tags=["workflow-engine"])
 DEFINITION_TYPE = "workflow.definition"
@@ -714,3 +715,95 @@ def mark_workflow_notification_read(
     item = _view(row)
     item["is_read"] = True
     return item
+
+
+@router.get("/notifications/preferences")
+def get_notification_preferences(membership=Depends(active_membership)):
+    """Return channel choices for the signed-in user's current organization membership."""
+    preferences = membership.notification_preferences or {}
+    return {
+        "email": bool(preferences.get("email", True)),
+        "sms": bool(preferences.get("sms", False)),
+        "whatsapp": bool(preferences.get("whatsapp", False)),
+        "sms_available": _channel_ready("sms"),
+        "whatsapp_available": _channel_ready("whatsapp"),
+    }
+
+
+@router.put("/notifications/preferences")
+def update_notification_preferences(
+    payload: dict[str, Any] = Body(...),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Allow users to opt in/out of optional SMS and WhatsApp workflow messages."""
+    allowed = {"email", "sms", "whatsapp"}
+    if set(payload) - allowed or any(type(value) is not bool for value in payload.values()):
+        raise HTTPException(422, "Notification preferences accept boolean email, sms and whatsapp fields only")
+    for channel in ("sms", "whatsapp"):
+        if payload.get(channel) is True:
+            if not re.fullmatch(r"^\+[1-9][0-9]{7,14}$", str(user.phone or "").strip()):
+                raise HTTPException(422, "Set your phone number in E.164 format before enabling SMS or WhatsApp")
+            if not _channel_ready(channel):
+                raise HTTPException(409, f"{channel.upper()} delivery is not configured for this organization yet")
+    current = membership.notification_preferences or {}
+    updated = {
+        "email": bool(current.get("email", True)),
+        "sms": bool(current.get("sms", False)),
+        "whatsapp": bool(current.get("whatsapp", False)),
+    }
+    updated.update(payload)
+    membership.notification_preferences = updated
+    db.add(membership)
+    db.commit()
+    db.refresh(membership)
+    return updated
+
+
+@router.get("/notifications/deliveries")
+def list_workflow_notification_deliveries(
+    status: str | None = None,
+    channel: str | None = None,
+    limit: int = 50,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Admin-only delivery receipt and retry monitor; never returns message payloads."""
+    require_permission(membership, "manage")
+    allowed_statuses = {"pending", "sending", "accepted", "delivered", "failed", "cancelled"}
+    if status is not None and status not in allowed_statuses:
+        raise HTTPException(422, "Unsupported workflow delivery status")
+    if channel is not None and channel not in {"sms", "whatsapp"}:
+        raise HTTPException(422, "Unsupported workflow delivery channel")
+    limit = max(1, min(int(limit), 100))
+    query = db.query(WorkflowNotificationDelivery).filter(
+        WorkflowNotificationDelivery.organization_id == membership.organization_id
+    )
+    if status:
+        query = query.filter(WorkflowNotificationDelivery.status == status)
+    if channel:
+        query = query.filter(WorkflowNotificationDelivery.channel == channel)
+    rows = query.order_by(
+        WorkflowNotificationDelivery.created_at.desc(),
+        WorkflowNotificationDelivery.id.desc(),
+    ).limit(limit).all()
+    return [
+        {
+            "id": row.id,
+            "branch_id": row.branch_id,
+            "recipient_user_id": row.recipient_user_id,
+            "channel": row.channel,
+            "status": row.status,
+            "attempts": row.attempts,
+            "next_attempt_at": row.next_attempt_at,
+            "expires_at": row.expires_at,
+            "provider_message_id": row.provider_message_id,
+            "provider_status": row.provider_status,
+            "provider_updated_at": row.provider_updated_at,
+            "delivered_at": row.delivered_at,
+            "last_error": row.last_error,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]

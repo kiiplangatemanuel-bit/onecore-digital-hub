@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     public_site_url: str = ""
 
     integration_sms_enabled: bool = False
+    sms_provider: str = "generic_rest"
     sms_base_url: str = ""
     sms_api_key: str = ""
     sms_sender_id: str = ""
@@ -78,6 +79,9 @@ class Settings(BaseSettings):
     whatsapp_base_url: str = ""
     whatsapp_token: str = ""
     whatsapp_phone_number_id: str = ""
+    whatsapp_webhook_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    workflow_notification_callback_base_url: str = ""
 
     crm_public_base_url: str = ""
     crm_delivery_callback_secret: str = ""
@@ -182,6 +186,32 @@ class Settings(BaseSettings):
             database_urls = [make_url(value) for value in (self.database_connection_url, self.alembic_connection_url)]
             if (database_urls[0].host or "").lower() != (database_urls[1].host or "").lower() or database_urls[0].database != database_urls[1].database:
                 raise ValueError("DATABASE_URL and ALEMBIC_DATABASE_URL must target the same PostgreSQL database")
+            if self.integration_sms_enabled:
+                sms_provider = self.sms_provider.strip().lower()
+                if sms_provider not in {"twilio", "generic_rest"}:
+                    raise ValueError("SMS_PROVIDER must be twilio or generic_rest")
+                if not (self.sms_base_url.startswith("https://") and self.sms_api_key.strip()
+                        and self.sms_sender_id.strip() and self.workflow_notification_callback_base_url.startswith("https://")
+                        and self.identity_email_encryption_key.strip()):
+                    raise ValueError("Enabled SMS delivery requires HTTPS endpoint, API key, sender ID, callback URL and outbox encryption key")
+                if sms_provider == "twilio":
+                    if ":" not in self.sms_api_key:
+                        raise ValueError("Twilio SMS_API_KEY must contain ACCOUNT_SID:AUTH_TOKEN")
+                    account_sid, auth_token = self.sms_api_key.split(":", 1)
+                    if (
+                        not auth_token.strip()
+                        or not self.sms_base_url.startswith("https://api.twilio.com/2010-04-01/Accounts/")
+                        or f"/Accounts/{account_sid}/Messages.json" not in self.sms_base_url
+                    ):
+                        raise ValueError("Twilio SMS endpoint must be the HTTPS Messages endpoint for the configured account SID")
+            if self.integration_whatsapp_enabled:
+                if not (self.whatsapp_base_url.startswith("https://graph.facebook.com/") and self.whatsapp_token.strip()
+                        and self.whatsapp_phone_number_id.strip()
+                        and self.whatsapp_webhook_verify_token.strip()
+                        and self.whatsapp_app_secret.strip()
+                        and self.workflow_notification_callback_base_url.startswith("https://")
+                        and self.identity_email_encryption_key.strip()):
+                    raise ValueError("Enabled WhatsApp delivery requires HTTPS Graph API base, token, phone number ID, callback URL and outbox encryption key")
             origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
             if not origins or "*" in origins or any(not origin.startswith("https://") for origin in origins):
                 raise ValueError("CORS_ORIGINS must contain explicit HTTPS origins in production")
