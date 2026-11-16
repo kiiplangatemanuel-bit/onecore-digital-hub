@@ -20,6 +20,8 @@ export function OneCoreAiPlatformPanel() {
   const [agentInstructions, setAgentInstructions] = useState("");
   const [agentTask, setAgentTask] = useState("");
   const [agentId, setAgentId] = useState("");
+  const [agentModules, setAgentModules] = useState<string[]>(["crm","support"]);
+  const [agentContext, setAgentContext] = useState("{}");
   const [biModules, setBiModules] = useState<string[]>([]);
   const [biQuestion, setBiQuestion] = useState("");
   const [biData, setBiData] = useState('[{"period":"Q1","revenue":120000},{"period":"Q2","revenue":145000}]');
@@ -78,13 +80,13 @@ export function OneCoreAiPlatformPanel() {
   const createAgent = useMutation({
     mutationFn: () => apiRequest<{id:number}>("/ai-platform/agents", { method: "POST",
       body: { name: agentName, description: "Organisation workflow assistant",
-        module_scope: ["crm", "reports"], instructions: agentInstructions } }),
+        module_scope: agentModules, instructions: agentInstructions } }),
     onSuccess: async (result) => { setAgentId(String(result.id)); setAgentName(""); setAgentInstructions(""); await refresh(); toast.success("AI agent created"); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const runAgent = useMutation({
     mutationFn: () => apiRequest<{id:number;proposal:string;status:string}>("/ai-platform/agents/" + agentId + "/runs", {
-      method: "POST", body: { task: agentTask, context: {} },
+      method: "POST", body: { task: agentTask, context: JSON.parse(agentContext) },
     }),
     onSuccess: async (result) => { setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); await client.invalidateQueries({ queryKey: ["ai-platform-agent-runs"] }); },
     onError: (error) => toast.error(describeApiError(error)),
@@ -165,11 +167,13 @@ export function OneCoreAiPlatformPanel() {
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <input value={agentName} onChange={(e)=>setAgentName(e.target.value)} placeholder="Agent name" className="h-10 rounded-md border bg-background px-3" />
         <input value={agentInstructions} onChange={(e)=>setAgentInstructions(e.target.value)} placeholder="Agent instructions (at least 10 characters)" className="h-10 rounded-md border bg-background px-3" />
+        <div className="flex flex-wrap gap-3 text-sm md:col-span-2">{[["crm","CRM"],["support","Support tickets"]].map(([key,label])=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={agentModules.includes(key)} onChange={(e)=>setAgentModules((current)=>e.target.checked?[...current,key]:current.filter((x)=>x!==key))}/>{label}</label>)}</div>
       </div>
       <Button className="mt-3" disabled={busy || agentName.length<2 || agentInstructions.length<10} onClick={()=>createAgent.mutate()}>Create agent</Button>
       <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
         <select value={agentId} onChange={(e)=>setAgentId(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="">Select an agent</option>{agents.data?.map((a)=><option key={a.id} value={a.id}>{a.name} (#{a.id})</option>)}</select>
         <input value={agentTask} onChange={(e)=>setAgentTask(e.target.value)} placeholder="Task to plan" className="h-10 rounded-md border bg-background px-3" />
+        <input value={agentContext} onChange={(e)=>setAgentContext(e.target.value)} placeholder="JSON context (CRM contact/lead IDs, ticket details)" className="h-10 rounded-md border bg-background px-3" />
         <Button disabled={busy || !agentId || agentTask.length<5} onClick={()=>runAgent.mutate()}>Generate proposal</Button>
       </div>
       <p className="mt-2 text-xs text-muted-foreground">Agent proposals do not modify module records or call external services. A different organisation administrator must review a proposal; approval is recorded but execution still requires a separate worker.</p>
