@@ -11,7 +11,7 @@ import json
 import hmac
 import os
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -710,6 +710,84 @@ def provider_status(membership=Depends(active_membership), user: User = Depends(
         {"name": item["name"], "model": item["model"], "credentials_managed_by": "Render environment"}
         for item in providers
     ], "secret_values_exposed": False}
+
+
+@router.post("/internal/worker/run-once")
+def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
+    """Internal authenticated worker tick; actions are re-authorised at execution time."""
+    if not _worker_token_valid(request):
+        raise HTTPException(404, "Not found")
+    now = datetime.now(timezone.utc)
+    job = db.query(OneCoreAIAgentJob).filter(
+        OneCoreAIAgentJob.status == "queued",
+        OneCoreAIAgentJob.available_at <= now,
+    ).order_by(OneCoreAIAgentJob.id.asc()).with_for_update(skip_locked=True).first()
+    if not job:
+        return {"processed": False}
+    job.status = "running"
+    job.locked_at = now
+    job.attempts = int(job.attempts or 0) + 1
+    db.flush()
+    try:
+        actor = db.get(User, job.actor_user_id)
+        if not actor or not actor.is_active:
+            raise HTTPException(403, "Approving user is no longer active")
+        set_verified_user_context(db, actor.id)
+        membership = db.query(Membership).filter_by(
+            user_id=actor.id, organization_id=job.organization_id, is_active=True
+        ).first()
+        if not membership or membership.role != "org_admin":
+            raise HTTPException(403, "Approving organisation administrator membership is no longer active")
+        organization = db.query(Organization).filter_by(id=job.organization_id, is_active=True).first()
+        if not organization:
+            raise HTTPException(403, "Organisation is no longer active")
+        set_verified_organization_context(db, membership.organization_id)
+        set_verified_branch_scope(db, membership.branch_scope or "")
+        _require_ai_permission(db, membership, "manage")
+        _require_feature(db, membership, "ai_agents")
+        run = db.query(Record).filter_by(
+            id=job.agent_run_id, organization_id=job.organization_id,
+            module_key="onecore_ai", record_type="ai_agent_run",
+        ).with_for_update().first()
+        if not run or (run.data or {}).get("status") != "approved":
+            raise HTTPException(409, "Approved agent run is no longer available")
+        results = []
+        for action in job.actions or []:
+            results.append(_execute_agent_action(db, job, membership, actor, action))
+        job.status = "completed"
+        job.completed_at = datetime.now(timezone.utc)
+        job.result = {"actions": results}
+        job.last_error = ""
+        run_data = dict(run.data or {})
+        run_data.update({"execution_status": "completed", "execution_results": results,
+                         "executed_at": _now(), "job_id": job.id})
+        run.data = run_data
+        _audit(db, membership, actor, "onecore_ai.agent_run.executed", run.id,
+               f"job_id={job.id};actions={len(results)}")
+        db.commit()
+        return {"processed": True, "job_id": job.id, "status": "completed", "actions": len(results)}
+    except Exception as exc:
+        db.rollback()
+        failed = db.query(OneCoreAIAgentJob).filter_by(id=job.id).with_for_update().first()
+        if failed:
+            failed.status = "failed"
+            failed.completed_at = datetime.now(timezone.utc)
+            failed.last_error = str(getattr(exc, "detail", "Execution failed"))[:500]
+            run = db.query(Record).filter_by(
+                id=failed.agent_run_id, organization_id=failed.organization_id,
+                module_key="onecore_ai", record_type="ai_agent_run",
+            ).first()
+            if run:
+                data = dict(run.data or {})
+                data.update({"execution_status": "failed", "execution_error": failed.last_error,
+                             "executed_at": _now()})
+                run.data = data
+            db.commit()
+        if isinstance(exc, HTTPException):
+            log.warning("AI agent job %s failed with HTTP %s", job.id, exc.status_code)
+        else:
+            log.exception("AI agent job %s failed", job.id)
+        return {"processed": True, "job_id": job.id, "status": "failed"}
 
 
 @router.get("/admin/overview")
