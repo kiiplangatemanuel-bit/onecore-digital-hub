@@ -115,6 +115,12 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
         product_override = _active_override(db, organization_id, product_key, now)
         if product_override is not None:
             return product_override
+    # Preserve historical business-suite licensing and explicit overrides for
+    # tenants created before AI became its own product.
+    if module == "ai":
+        legacy_override = _active_override(db, organization_id, "onecore-business-suite", now)
+        if legacy_override is not None:
+            return legacy_override
 
     rows = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
