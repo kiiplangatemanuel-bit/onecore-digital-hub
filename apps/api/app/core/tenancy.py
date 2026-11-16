@@ -39,44 +39,57 @@ def _within_entitlement_window(starts_at, expires_at, now):
     return (starts is None or starts <= now) and (expires is None or expires > now)
 
 
-def _catalog_module_available(db: Session, module: str) -> bool:
-    """A published catalogue entry can disable a module/product independently of billing."""
-    catalog_module = db.query(PlatformModule).filter_by(module_key=module).first()
-    # Existing installations may not yet have had their legacy modules imported
-    # into the catalogue. In that case the subscription entitlement remains the
-    # source of truth until the catalogue entry is created.
+def _catalog_module(db: Session, module: str):
+    """Return the module and parent product records for lifecycle enforcement."""
+    return db.query(PlatformModule).filter_by(module_key=module).first()
+
+
+def _catalog_module_available(db: Session, module: str):
+    """Return (available, product_key); missing legacy entries use plan-only licensing."""
+    catalog_module = _catalog_module(db, module)
     if catalog_module is None:
-        return True
+        return True, None
     if catalog_module.status not in {"active", "beta", "deprecated"}:
-        return False
+        return False, None
     product = db.get(PlatformProduct, catalog_module.product_id)
-    return bool(product and product.status in {"active", "beta", "deprecated"})
+    if not product or product.status not in {"active", "beta", "deprecated"}:
+        return False, None
+    return True, product.product_key
+
+
+def _active_override(db: Session, organization_id: int, key: str, now):
+    override = db.query(TenantEntitlement).filter_by(
+        organization_id=organization_id, entitlement_key=key
+    ).first()
+    if override is None:
+        return None
+    if not _within_entitlement_window(override.starts_at, override.expires_at, now):
+        return False
+    return bool(override.enabled)
 
 
 def _has_active_module_entitlement(db: Session, organization_id: int, module: str) -> bool:
-    """Enforce catalogue lifecycle, tenant override and subscription plan at the API boundary.
+    """Enforce product lifecycle, module/product overrides and subscription at the API boundary.
 
-    A tenant override (including an explicit deny) wins over the plan. When no
-    override exists, a currently active/trialing subscription and active plan
-    must license the module. The organization's module activation is an
-    additional opt-in, never a substitute for a licence.
+    A module-specific override takes precedence over its parent-product override;
+    either explicit override takes precedence over plan licensing. A disabled
+    product/module is a hard platform kill switch and cannot be overridden by a
+    tenant contract grant.
     """
     if module == "customer-admin":
         return True  # tenant administration is always available to authorized admins
-    if not _catalog_module_available(db, module):
+    available, product_key = _catalog_module_available(db, module)
+    if not available:
         return False
 
     now = datetime.now(timezone.utc)
-    override = db.query(TenantEntitlement).filter_by(
-        organization_id=organization_id, entitlement_key=module
-    ).first()
-    if override is not None:
-        if not _within_entitlement_window(override.starts_at, override.expires_at, now):
-            return False
-        if not override.enabled:
-            return False
-        # Explicit platform/contract grants are valid without a plan licence.
-        return True
+    module_override = _active_override(db, organization_id, module, now)
+    if module_override is not None:
+        return module_override
+    if product_key:
+        product_override = _active_override(db, organization_id, product_key, now)
+        if product_override is not None:
+            return product_override
 
     rows = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
