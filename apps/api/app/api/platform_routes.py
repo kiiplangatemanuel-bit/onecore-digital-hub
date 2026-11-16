@@ -292,6 +292,8 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     if not org or not org.is_active:
         raise HTTPException(404,"Organization not found")
     validated_scope=_validated_branch_scope(db,row.organization_id,row.branch_scope,status_code=409)
+    if row.role == "org_admin":
+        raise HTTPException(403,"Organization administrator access must be provisioned by an authorized platform administrator.")
     existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id).first()
     if existing and existing.is_active:
         raise HTTPException(409,"You already have active access to this organization")
