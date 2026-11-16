@@ -65,7 +65,7 @@ function Home() {
         </div>
       </section>
 
-      <Section eyebrow="Services" title="Five disciplines. One way of working." intro="Every engagement shares the same standards for security, documentation and support.">
+      <Section eyebrow="What we deliver" title="Five disciplines. One accountable technology partner." intro="From the first architecture decision to ongoing operations, OneCore brings the people, engineering and integrations together around measurable business needs.">
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
           {offerings.map((o) => (
             <Link
