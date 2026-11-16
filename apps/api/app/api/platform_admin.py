@@ -994,8 +994,8 @@ def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
     org = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
     if not org:
         raise HTTPException(404, "Organization not found")
-    module_exists = db.query(PlatformModule.id).filter_by(module_key=payload.entitlement_key).first()
-    product_exists = db.query(PlatformProduct.id).filter_by(product_key=payload.entitlement_key).first()
+    module_exists = db.query(PlatformModule).filter_by(module_key=payload.entitlement_key).first()
+    product_exists = db.query(PlatformProduct).filter_by(product_key=payload.entitlement_key).first()
     if not module_exists and not product_exists:
         raise HTTPException(422, "Entitlement key must reference an existing OneCore product or module")
     row = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=payload.entitlement_key).with_for_update().first()
