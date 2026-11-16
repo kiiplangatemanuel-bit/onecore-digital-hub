@@ -379,6 +379,7 @@ def test_feature_flag_migration_has_constraints_and_postgres_rls():
     assert "ck_platform_flag_rollout" in migration
     assert "ENABLE ROW LEVEL SECURITY" in migration
     assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "platform_feature_flags_runtime_read" in migration
     assert "release_manager" in migration
     assert "platform_role IN ('root_superadmin', 'platform_admin', 'release_manager')" in migration
 
