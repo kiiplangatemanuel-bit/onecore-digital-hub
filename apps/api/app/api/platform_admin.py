@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -386,23 +386,22 @@ class PlatformFeatureFlagIn(BaseModel):
     expires_at: datetime | None = None
     reason: str = Field(min_length=3, max_length=500)
 
-    @classmethod
-    def model_validate(cls, obj, *args, **kwargs):
-        result = super().model_validate(obj, *args, **kwargs)
-        if result.scope_type == "global" and result.scope_id:
+    @model_validator(mode="after")
+    def validate_scope_and_conditions(self):
+        if self.scope_type == "global" and self.scope_id:
             raise ValueError("Global flags must have an empty scope_id")
-        if result.scope_type != "global" and not result.scope_id.strip():
+        if self.scope_type != "global" and not self.scope_id.strip():
             raise ValueError("Scoped flags require a scope_id")
-        if result.starts_at and result.expires_at and result.expires_at <= result.starts_at:
+        if self.starts_at and self.expires_at and self.expires_at <= self.starts_at:
             raise ValueError("expires_at must be later than starts_at")
-        unknown = set(result.conditions) - {"countries", "plans"}
+        unknown = set(self.conditions) - {"countries", "plans"}
         if unknown:
             raise ValueError("Only country and subscription-plan conditions are supported")
         for key in ("countries", "plans"):
-            values = result.conditions.get(key, [])
+            values = self.conditions.get(key, [])
             if not isinstance(values, list) or any(not isinstance(value, str) or not value.strip() for value in values):
                 raise ValueError(f"{key} must be a list of non-empty strings")
-        return result
+        return self
 
 
 def _feature_flag(row):
