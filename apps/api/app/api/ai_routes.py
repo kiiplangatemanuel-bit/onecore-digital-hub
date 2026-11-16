@@ -66,6 +66,45 @@ def _audit(db, membership, user, action, resource_id, detail):
     db.add(AuditEvent(organization_id=membership.organization_id, actor_user_id=user.id,
         action=action, resource_type="onecore_ai", resource_id=str(resource_id), detail=detail[:500]))
 
+def _assert_org_ai_feature(db, membership, feature_key: str):
+    row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=MODULE,
+        record_type="ai_org_settings", branch_id=None,
+    ).first()
+    enabled = (row.data or {}).get("enabled_features") if row else None
+    if isinstance(enabled, list) and feature_key not in enabled:
+        raise HTTPException(403, "This OneCore AI capability is disabled by your organisation administrator")
+
+
+def _enforce_org_ai_budget(db, membership):
+    row = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=MODULE,
+        record_type="ai_org_settings", branch_id=None,
+    ).first()
+    budget = (row.data or {}).get("monthly_budget_tokens") if row else None
+    if budget is None:
+        return
+    now = datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    usage_rows = db.query(Record).filter_by(
+        organization_id=membership.organization_id, module_key=MODULE,
+        record_type="ai_usage",
+    ).all()
+    used = 0
+    for item in usage_rows:
+        data = item.data or {}
+        try:
+            created = datetime.fromisoformat(str(data.get("created_at", "")).replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created >= month_start:
+                used += int(data.get("total_tokens") or 0)
+        except (TypeError, ValueError):
+            continue
+    if used >= int(budget):
+        raise HTTPException(429, "The organisation's monthly OneCore AI token budget has been reached")
+
+
 def _session_query(db, membership, user_id, session_id):
     org_id = membership.organization_id
     row = db.query(Record).filter_by(id=session_id, organization_id=org_id,
@@ -78,8 +117,9 @@ def _session_query(db, membership, user_id, session_id):
     return row
 
 @router.get("/status")
-def ai_status(membership=Depends(active_membership)):
+def ai_status(membership=Depends(active_membership), db: Session=Depends(get_db)):
     require_permission(membership, "read")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
     providers = _configured_providers()
     return {"service":"onecore-ai","configured":bool(providers),"provider_count":len(providers),
         "primary_model":providers[0]["model"] if providers else None,"fallback_available":len(providers)>1,
@@ -102,6 +142,7 @@ def list_sessions(membership=Depends(active_membership), user: User=Depends(curr
 @router.get("/sessions/{session_id}")
 def get_session(session_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"read")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
     session=_session_query(db,membership,user.id,session_id)
     rows=db.query(Record).filter_by(organization_id=membership.organization_id,module_key=MODULE,record_type="ai_message").all()
     messages=[{"id":r.id,**(r.data or {})} for r in rows if (r.data or {}).get("session_id")==session_id and (r.data or {}).get("user_id")==user.id]
@@ -189,8 +230,10 @@ def analyze_file(file: UploadFile = File(...), session_id: int | None = None,
 @router.post("/chat")
 def chat(payload:ChatIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"create")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
     if payload.branch_id and not can_access_branch(membership,payload.branch_id):
         raise HTTPException(403,"No access to the selected branch")
+    _enforce_org_ai_budget(db, membership)
     providers=_configured_providers()
     if not providers:
         raise HTTPException(503,"OneCore AI is not configured. Ask your administrator to configure an approved provider.")
