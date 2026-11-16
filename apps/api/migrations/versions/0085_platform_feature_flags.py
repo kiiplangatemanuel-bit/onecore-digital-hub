@@ -45,7 +45,7 @@ def upgrade():
                     SELECT 1 FROM public.users actor
                     WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
                       AND actor.is_active = true
-                      AND actor.platform_role IN ('root_superadmin', 'platform_admin')
+                      AND actor.platform_role IN ('root_superadmin', 'platform_admin', 'release_manager')
                 )
             )
             WITH CHECK (
