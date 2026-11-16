@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct, TenantEntitlement
 from app.core.security import (
     current_user,
     require_root_superadmin,
@@ -39,6 +40,18 @@ class QATenantDeleteIn(BaseModel):
     password: str = Field(min_length=8, max_length=256)
     confirmation: str = Field(min_length=8, max_length=160)
     reason: str = Field(min_length=8, max_length=500)
+
+
+def _active_qa_entitlement_keys(db: Session) -> list[str]:
+    """Grant only products/modules that the platform catalogue currently enables."""
+    products = db.query(PlatformProduct.product_key).filter(PlatformProduct.status == "active").all()
+    modules = (
+        db.query(PlatformModule.module_key)
+        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+        .filter(PlatformModule.status == "active", PlatformProduct.status == "active")
+        .all()
+    )
+    return sorted({row[0] for row in products} | {row[0] for row in modules})
 
 
 @router.get("")
@@ -87,6 +100,9 @@ def create_qa_tenant(
         .with_for_update()
         .first()
     )
+    entitlement_keys = _active_qa_entitlement_keys(db)
+    if not entitlement_keys:
+        raise HTTPException(409, "The active product/module catalogue is empty; complete the catalogue migration before QA provisioning.")
     if existing:
         if not existing.is_test_tenant:
             raise HTTPException(status_code=409, detail="Reserved QA slug is already used by a non-QA organization.")
@@ -113,6 +129,17 @@ def create_qa_tenant(
             branch_scope="*",
             is_active=True,
         ))
+        db.add_all([
+            TenantEntitlement(
+                organization_id=org.id,
+                entitlement_key=key,
+                enabled=True,
+                source="manual",
+                reason="Root-approved production QA tenant; active catalogue modules only",
+                created_by_user_id=actor.id,
+            )
+            for key in entitlement_keys
+        ])
         db.add(AuditEvent(
             organization_id=None,
             actor_user_id=actor.id,
