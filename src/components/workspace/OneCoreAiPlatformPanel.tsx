@@ -1,0 +1,164 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { apiRequest, describeApiError } from "@/lib/api";
+
+type Feature = { key: string; name: string; subscribed: boolean; enabled: boolean };
+type FeatureResponse = {
+  product: string; subscribed: boolean; provider_configured: boolean;
+  features: Feature[];
+  settings: { default_language: string; monthly_budget_tokens: number | null; require_agent_approval: boolean };
+};
+
+export function OneCoreAiPlatformPanel() {
+  const client = useQueryClient();
+  const [enabled, setEnabled] = useState<string[]>([]);
+  const [language, setLanguage] = useState("en");
+  const [budget, setBudget] = useState("");
+  const [agentName, setAgentName] = useState("");
+  const [agentInstructions, setAgentInstructions] = useState("");
+  const [agentTask, setAgentTask] = useState("");
+  const [agentId, setAgentId] = useState("");
+  const [biQuestion, setBiQuestion] = useState("");
+  const [biData, setBiData] = useState('[{"period":"Q1","revenue":120000},{"period":"Q2","revenue":145000}]');
+  const [documentType, setDocumentType] = useState("Business report");
+  const [documentInstructions, setDocumentInstructions] = useState("");
+  const [documentSource, setDocumentSource] = useState("");
+  const [supportQuestion, setSupportQuestion] = useState("");
+  const [supportContext, setSupportContext] = useState("");
+  const [output, setOutput] = useState("");
+  const features = useQuery({
+    queryKey: ["ai-platform-features"],
+    queryFn: () => apiRequest<FeatureResponse>("/ai-platform/features"),
+    retry: false,
+  });
+  const agents = useQuery({
+    queryKey: ["ai-platform-agents"],
+    queryFn: () => apiRequest<Array<{id:number;name:string;module_scope:string[]}>>("/ai-platform/agents"),
+    retry: false,
+  });
+  useEffect(() => {
+    if (features.data) {
+      setEnabled(features.data.features.filter((x) => x.enabled).map((x) => x.key));
+      setLanguage(features.data.settings.default_language || "en");
+      setBudget(features.data.settings.monthly_budget_tokens == null ? "" : String(features.data.settings.monthly_budget_tokens));
+    }
+  }, [features.data]);
+  const refresh = async () => {
+    await client.invalidateQueries({ queryKey: ["ai-platform-features"] });
+    await client.invalidateQueries({ queryKey: ["ai-platform-agents"] });
+  };
+  const saveSettings = useMutation({
+    mutationFn: () => apiRequest("/ai-platform/organization-settings", {
+      method: "PUT",
+      body: { enabled_features: enabled, default_language: language,
+        monthly_budget_tokens: budget.trim() ? Number(budget) : null, require_agent_approval: true },
+    }),
+    onSuccess: async () => { toast.success("OneCore AI organisation settings saved"); await refresh(); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const createAgent = useMutation({
+    mutationFn: () => apiRequest<{id:number}>("/ai-platform/agents", { method: "POST",
+      body: { name: agentName, description: "Organisation workflow assistant",
+        module_scope: ["crm", "reports"], instructions: agentInstructions } }),
+    onSuccess: async (result) => { setAgentId(String(result.id)); setAgentName(""); setAgentInstructions(""); await refresh(); toast.success("AI agent created"); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const runAgent = useMutation({
+    mutationFn: () => apiRequest<{proposal:string;status:string}>("/ai-platform/agents/" + agentId + "/runs", {
+      method: "POST", body: { task: agentTask, context: {} },
+    }),
+    onSuccess: (result) => { setOutput("Agent proposal (" + result.status + ")\n\n" + result.proposal); setAgentTask(""); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const analyze = useMutation({
+    mutationFn: () => apiRequest<{analysis:string}>("/ai-platform/bi/analyze", {
+      method: "POST", body: { question: biQuestion, data: JSON.parse(biData) },
+    }),
+    onSuccess: (result) => setOutput(result.analysis),
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const generateDocument = useMutation({
+    mutationFn: () => apiRequest<{content:string}>("/ai-platform/documents/generate", {
+      method: "POST", body: { document_type: documentType, instructions: documentInstructions, source_text: documentSource, language },
+    }),
+    onSuccess: (result) => setOutput(result.content),
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const answerSupport = useMutation({
+    mutationFn: () => apiRequest<{answer:string}>("/ai-platform/support/answer", {
+      method: "POST", body: { question: supportQuestion, knowledge_context: supportContext },
+    }),
+    onSuccess: (result) => setOutput(result.answer),
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+
+  if (features.isPending) return <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">Loading OneCore AI product entitlements…</div>;
+  if (features.isError) return <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(features.error)}</div>;
+  const subscribed = features.data.subscribed;
+  const feature = (key: string) => features.data.features.some((x) => x.key === key && x.enabled);
+  const busy = saveSettings.isPending || createAgent.isPending || runAgent.isPending || analyze.isPending || generateDocument.isPending || answerSupport.isPending;
+
+  return <div className="space-y-5">
+    <section className="rounded-xl border bg-card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h2 className="text-lg font-semibold">OneCore AI product controls</h2><p className="text-sm text-muted-foreground">Subscription entitlements and organisation-level feature access.</p></div>
+        <span className={"rounded-full px-3 py-1 text-xs font-semibold " + (subscribed ? "bg-emerald-100 text-emerald-800" : "bg-muted text-muted-foreground")}>{subscribed ? "AI subscription active" : "AI subscription required"}</span>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {features.data.features.map((item) => <label key={item.key} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
+          <input type="checkbox" className="mt-1" checked={enabled.includes(item.key)} disabled={!item.subscribed || !subscribed}
+            onChange={(event) => setEnabled((current) => event.target.checked ? [...current, item.key] : current.filter((x) => x !== item.key))} />
+          <span><span className="block font-medium">{item.name}</span><span className="text-xs text-muted-foreground">{!item.subscribed ? "Not in subscription" : item.enabled ? "Enabled" : "Disabled"}</span></span>
+        </label>)}
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <label className="text-sm font-medium">Default language<select value={language} onChange={(e) => setLanguage(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="en">English</option><option value="sw">Kiswahili</option><option value="fr">French</option><option value="ar">Arabic</option><option value="so">Somali</option><option value="am">Amharic</option></select></label>
+        <label className="text-sm font-medium">Monthly token budget<input type="number" min="0" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="No organisation limit" className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
+        <div className="flex items-end"><Button disabled={!subscribed || busy} onClick={() => saveSettings.mutate()}>Save organisation controls</Button></div>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">Only organisation administrators can save these controls. Superadmin subscription entitlements remain authoritative.</p>
+    </section>
+
+    {feature("ai_agents") && <section className="rounded-xl border bg-card p-5">
+      <h3 className="font-semibold">AI Agents</h3><p className="text-sm text-muted-foreground">Create scoped agents and generate auditable task proposals for human review.</p>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <input value={agentName} onChange={(e)=>setAgentName(e.target.value)} placeholder="Agent name" className="h-10 rounded-md border bg-background px-3" />
+        <input value={agentInstructions} onChange={(e)=>setAgentInstructions(e.target.value)} placeholder="Agent instructions (at least 10 characters)" className="h-10 rounded-md border bg-background px-3" />
+      </div>
+      <Button className="mt-3" disabled={busy || agentName.length<2 || agentInstructions.length<10} onClick={()=>createAgent.mutate()}>Create agent</Button>
+      <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
+        <select value={agentId} onChange={(e)=>setAgentId(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="">Select an agent</option>{agents.data?.map((a)=><option key={a.id} value={a.id}>{a.name} (#{a.id})</option>)}</select>
+        <input value={agentTask} onChange={(e)=>setAgentTask(e.target.value)} placeholder="Task to plan" className="h-10 rounded-md border bg-background px-3" />
+        <Button disabled={busy || !agentId || agentTask.length<5} onClick={()=>runAgent.mutate()}>Generate proposal</Button>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Agent proposals do not modify module records or call external services. Execution adapters require separate approval and deployment.</p>
+    </section>}
+
+    {feature("ai_business_intelligence") && <section className="rounded-xl border bg-card p-5">
+      <h3 className="font-semibold">Business Intelligence</h3><p className="text-sm text-muted-foreground">Analyse report data you are authorised to access.</p>
+      <input value={biQuestion} onChange={(e)=>setBiQuestion(e.target.value)} placeholder="What trends or risks should I identify?" className="mt-3 h-10 w-full rounded-md border bg-background px-3" />
+      <textarea value={biData} onChange={(e)=>setBiData(e.target.value)} rows={4} className="mt-3 w-full rounded-md border bg-background p-3 font-mono text-xs" aria-label="Business data in JSON format" />
+      <Button className="mt-3" disabled={busy || biQuestion.length<5} onClick={()=>analyze.mutate()}>Analyse data</Button>
+    </section>}
+
+    {feature("ai_document_intelligence") && <section className="rounded-xl border bg-card p-5">
+      <h3 className="font-semibold">Document Intelligence</h3><div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <input value={documentType} onChange={(e)=>setDocumentType(e.target.value)} placeholder="Document type" className="h-10 rounded-md border bg-background px-3" />
+        <input value={documentInstructions} onChange={(e)=>setDocumentInstructions(e.target.value)} placeholder="Instructions for the draft" className="h-10 rounded-md border bg-background px-3" />
+      </div>
+      <textarea value={documentSource} onChange={(e)=>setDocumentSource(e.target.value)} rows={3} placeholder="Optional source text" className="mt-3 w-full rounded-md border bg-background p-3" />
+      <Button className="mt-3" disabled={busy || documentInstructions.length<5} onClick={()=>generateDocument.mutate()}>Generate draft document</Button>
+    </section>}
+
+    {feature("ai_customer_support") && <section className="rounded-xl border bg-card p-5">
+      <h3 className="font-semibold">Customer Support AI</h3>
+      <input value={supportQuestion} onChange={(e)=>setSupportQuestion(e.target.value)} placeholder="Customer question" className="mt-3 h-10 w-full rounded-md border bg-background px-3" />
+      <textarea value={supportContext} onChange={(e)=>setSupportContext(e.target.value)} rows={3} placeholder="Approved support knowledge base content" className="mt-3 w-full rounded-md border bg-background p-3" />
+      <Button className="mt-3" disabled={busy || supportQuestion.length<3} onClick={()=>answerSupport.mutate()}>Draft support answer</Button>
+    </section>}
+
+    {output && <section className="rounded-xl border bg-muted/40 p-5"><div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">AI result</h3><Button variant="outline" size="sm" onClick={()=>setOutput("")}>Clear</Button></div><pre className="whitespace-pre-wrap break-words text-sm">{output}</pre></section>}
+  </div>;
+}
