@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin, require_platform_roles
+from app.core.security import current_user, require_platform_admin, require_platform_roles, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -280,20 +280,34 @@ def list_invitations(membership=Depends(active_membership),db:Session=Depends(ge
 @router.post("/invitations/accept")
 def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     digest=hashlib.sha256(payload.token.encode()).hexdigest()
-    row=db.query(OrganizationInvitation).filter_by(token_hash=digest).first()
-    if not row or row.accepted_at or row.revoked_at:
+    # The invitation token is the only public selector. RLS exposes only this
+    # exact invitation row; tenant reads/writes use the recorded inviter context.
+    from sqlalchemy import text
+    db.execute(text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"), {"token_hash":digest})
+    row=db.query(OrganizationInvitation).filter_by(token_hash=digest).with_for_update().first()
+    if not row or row.revoked_at:
         raise HTTPException(404,"Invitation is invalid or no longer active")
-    expiry=row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
-    if expiry<=datetime.now(timezone.utc):
-        raise HTTPException(410,"Invitation has expired")
     if user.email.lower()!=row.email.lower():
         raise HTTPException(403,"Sign in with the email address that received this invitation")
+    inviter_id=row.created_by
+    set_verified_user_context(db,inviter_id)
     org=db.get(Organization,row.organization_id)
     if not org or not org.is_active:
         raise HTTPException(404,"Organization not found")
-    validated_scope=_validated_branch_scope(db,row.organization_id,row.branch_scope,status_code=409)
+    # Invited self-registration creates the membership before email verification
+    # and consumes the token. After verification/sign-in, confirm that exact
+    # membership instead of rejecting the legitimate invite as already used.
+    if row.accepted_at:
+        existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id,is_active=True).first()
+        if not existing:
+            raise HTTPException(404,"Invitation is no longer active")
+        return {"organization_id":row.organization_id,"organization_name":org.name,"role":existing.role}
+    expiry=row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expiry<=datetime.now(timezone.utc):
+        raise HTTPException(410,"Invitation has expired")
     if row.role == "org_admin":
         raise HTTPException(403,"Organization administrator access must be provisioned by an authorized platform administrator.")
+    validated_scope=_validated_branch_scope(db,row.organization_id,row.branch_scope,status_code=409)
     existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id).first()
     if existing and existing.is_active:
         raise HTTPException(409,"You already have active access to this organization")
@@ -301,7 +315,10 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
         existing.role=row.role;existing.branch_scope=validated_scope;existing.is_active=True
     else:
         db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope))
-    row.accepted_at=datetime.now(timezone.utc);db.commit()
+    row.accepted_at=datetime.now(timezone.utc)
+    db.flush()
+    set_verified_user_context(db,user.id)
+    db.commit()
     _audit(db,user.id,row.organization_id,"invitation.accepted","organization_invitation",row.id,row.email)
     return {"organization_id":row.organization_id,"organization_name":org.name,"role":row.role}
 
