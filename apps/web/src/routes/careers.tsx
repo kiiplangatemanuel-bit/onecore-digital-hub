@@ -27,6 +27,7 @@ function Careers() {
           action={<Button asChild><Link to="/support">Introduce yourself</Link></Button>}
         />
       </Section>
+      <Section eyebrow="Applicant access" title="Already have an account?"><p className="text-sm text-muted-foreground">Create an applicant account or sign in to manage your applications.</p><div className="mt-4 flex flex-wrap gap-3"><Button asChild><a href="/careers/register">Create applicant account</a></Button><Button asChild variant="outline"><a href="/careers/login">Applicant sign in</a></Button></div></Section>
     </SiteLayout>
   );
 }

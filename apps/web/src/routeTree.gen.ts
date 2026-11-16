@@ -28,6 +28,11 @@ import { Route as SupportRouteImport } from './routes/support'
 import { Route as TrustRouteImport } from './routes/trust'
 import { Route as ProductsIndexRouteImport } from './routes/products.index'
 import { Route as ProductsSlugRouteImport } from './routes/products.$slug'
+import { Route as CareersLoginRouteImport } from './routes/careers.login'
+import { Route as CareersRegisterRouteImport } from './routes/careers.register'
+import { Route as DevelopersLoginRouteImport } from './routes/developers.login'
+import { Route as DevelopersRegisterRouteImport } from './routes/developers.register'
+import { Route as CareersPortalRouteImport } from './routes/careers.portal'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -124,8 +129,18 @@ const ProductsSlugRoute = ProductsSlugRouteImport.update({
   path: '/$slug',
   getParentRoute: () => ProductsRoute,
 } as any)
+const CareersLoginRoute = CareersLoginRouteImport.update({ id: '/careers/login', path: '/careers/login', getParentRoute: () => rootRouteImport } as any)
+const CareersRegisterRoute = CareersRegisterRouteImport.update({ id: '/careers/register', path: '/careers/register', getParentRoute: () => rootRouteImport } as any)
+const DevelopersLoginRoute = DevelopersLoginRouteImport.update({ id: '/developers/login', path: '/developers/login', getParentRoute: () => rootRouteImport } as any)
+const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({ id: '/developers/register', path: '/developers/register', getParentRoute: () => rootRouteImport } as any)
+const CareersPortalRoute = CareersPortalRouteImport.update({ id: '/careers/portal', path: '/careers/portal', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
+  '/careers/login': typeof CareersLoginRoute
+  '/careers/register': typeof CareersRegisterRoute
+  '/developers/login': typeof DevelopersLoginRoute
+  '/developers/register': typeof DevelopersRegisterRoute
+  '/careers/portal': typeof CareersPortalRoute
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/careers': typeof CareersRoute
@@ -147,6 +162,11 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/careers/login': typeof CareersLoginRoute
+  '/careers/register': typeof CareersRegisterRoute
+  '/developers/login': typeof DevelopersLoginRoute
+  '/developers/register': typeof DevelopersRegisterRoute
+  '/careers/portal': typeof CareersPortalRoute
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/careers': typeof CareersRoute
@@ -167,6 +187,11 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/careers/login': typeof CareersLoginRoute
+  '/careers/register': typeof CareersRegisterRoute
+  '/developers/login': typeof DevelopersLoginRoute
+  '/developers/register': typeof DevelopersRegisterRoute
+  '/careers/portal': typeof CareersPortalRoute
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
@@ -191,6 +216,11 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/careers/login'
+    | '/careers/register'
+    | '/developers/login'
+    | '/developers/register'
+    | '/careers/portal'
     | '/'
     | '/about'
     | '/careers'
@@ -212,6 +242,11 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/careers/login'
+    | '/careers/register'
+    | '/developers/login'
+    | '/developers/register'
+    | '/careers/portal'
     | '/'
     | '/about'
     | '/careers'
@@ -231,6 +266,11 @@ export interface FileRouteTypes {
     | '/products/$slug'
     | '/products'
   id:
+    | '/careers/login'
+    | '/careers/register'
+    | '/developers/login'
+    | '/developers/register'
+    | '/careers/portal'
     | '__root__'
     | '/'
     | '/about'
@@ -254,6 +294,11 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  CareersLoginRoute: typeof CareersLoginRoute
+  CareersRegisterRoute: typeof CareersRegisterRoute
+  DevelopersLoginRoute: typeof DevelopersLoginRoute
+  DevelopersRegisterRoute: typeof DevelopersRegisterRoute
+  CareersPortalRoute: typeof CareersPortalRoute
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
   CareersRoute: typeof CareersRoute
@@ -275,6 +320,41 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/careers/login': {
+      id: '/careers/login'
+      path: '/careers/login'
+      fullPath: '/careers/login'
+      preLoaderRoute: typeof CareersLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/careers/register': {
+      id: '/careers/register'
+      path: '/careers/register'
+      fullPath: '/careers/register'
+      preLoaderRoute: typeof CareersRegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/developers/login': {
+      id: '/developers/login'
+      path: '/developers/login'
+      fullPath: '/developers/login'
+      preLoaderRoute: typeof DevelopersLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/developers/register': {
+      id: '/developers/register'
+      path: '/developers/register'
+      fullPath: '/developers/register'
+      preLoaderRoute: typeof DevelopersRegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/careers/portal': {
+      id: '/careers/portal'
+      path: '/careers/portal'
+      fullPath: '/careers/portal'
+      preLoaderRoute: typeof CareersPortalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
@@ -426,6 +506,11 @@ const ProductsRouteWithChildren = ProductsRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
+  CareersLoginRoute: CareersLoginRoute,
+  CareersRegisterRoute: CareersRegisterRoute,
+  DevelopersLoginRoute: DevelopersLoginRoute,
+  DevelopersRegisterRoute: DevelopersRegisterRoute,
+  CareersPortalRoute: CareersPortalRoute,
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
   CareersRoute: CareersRoute,

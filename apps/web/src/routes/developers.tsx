@@ -51,7 +51,8 @@ function Developers() {
           ))}
         </ol>
         <div className="mt-8 flex flex-wrap gap-3">
-          <Button asChild><Link to="/register">Create an account</Link></Button>
+          <Button asChild><a href="/developers/register">Create developer account</a></Button>
+          <Button variant="outline" asChild><a href="/developers/login">Developer sign in</a></Button>
           <Button variant="outline" asChild><Link to="/docs">Read the documentation</Link></Button>
         </div>
       </Section>
