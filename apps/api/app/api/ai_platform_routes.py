@@ -932,7 +932,116 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
         return {"processed": True, "job_id": job.id, "status": "failed"}
 
 
+@router.post("/providers/test")
+def test_ai_providers(user: User=Depends(require_platform_admin), db: Session=Depends(get_db)):
+    results = []
+    for provider in _configured_providers():
+        try:
+            _provider_chat(provider, [{"role": "user", "content": "Reply with the single word OK."}])
+            results.append({"name": provider["name"], "model": provider["model"], "status": "healthy"})
+        except Exception as exc:
+            results.append({"name": provider["name"], "model": provider["model"],
+                            "status": "unavailable", "error_type": type(exc).__name__})
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="onecore_ai.providers.tested", resource_type="ai_provider",
+        resource_id="all", detail=f"tested={len(results)}"))
+    db.commit()
+    return {"providers": results, "tested_at": _now()}
+
+
+@router.post("/admin/assistant")
+def superadmin_ai_assistant(payload: dict, user: User=Depends(require_platform_admin),
+                            db: Session=Depends(get_db)):
+    question = str(payload.get("question") or "").strip()[:2000]
+    if len(question) < 5:
+        raise HTTPException(422, "Ask a specific platform operations question")
+    overview = superadmin_ai_overview(user, db)
+    prompt = [
+        {"role": "system", "content": "You are OneCore Superadmin AI operations assistant. Use only the supplied aggregate platform metrics and detected anomalies. Explain evidence, uncertainty and safe next steps. Never claim to have changed configuration, accessed tenant content or fixed incidents. Do not expose personal data or secrets. Never recommend disabling tenant security controls."},
+        {"role": "user", "content": "Question: " + question + "\\nPlatform metrics: " + json.dumps({
+            "provider_configured": overview["provider_configured"],
+            "provider_count": overview["provider_count"],
+            "requests": overview["requests"], "tokens": overview["tokens"],
+            "organizations": overview["organizations"][:20],
+            "anomalies": overview["anomalies"],
+            "agent_jobs": overview["agent_jobs"],
+        }, default=str)[:12000]},
+    ]
+    answer = None
+    for provider in _configured_providers():
+        try:
+            answer, _usage = _provider_chat(provider, prompt)
+            break
+        except Exception as exc:
+            log.warning("Superadmin AI provider failed (%s)", type(exc).__name__)
+    if answer is None:
+        raise HTTPException(503, "No configured AI provider is currently available")
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="onecore_ai.superadmin.assistance_requested", resource_type="ai_platform",
+        resource_id="overview", detail="Aggregate operational metrics only"))
+    db.commit()
+    return {"answer": answer, "generated_at": _now(), "mutations_performed": False}
+
+
 @router.get("/admin/overview")
+def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    rows = db.query(Record).filter_by(module_key="onecore_ai", record_type="ai_usage").all()
+    by_org = {}
+    for row in rows:
+        data = row.data or {}
+        key = str(row.organization_id)
+        entry = by_org.setdefault(key, {"organization_id": row.organization_id, "requests": 0, "tokens": 0})
+        entry["requests"] += 1
+        entry["tokens"] += int(data.get("total_tokens") or 0)
+    now = datetime.now(timezone.utc)
+    since = now - __import__("datetime").timedelta(days=7)
+    recent_by_org_day = {}
+    for row in rows:
+        data = row.data or {}
+        created = data.get("created_at")
+        try:
+            stamp = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        if stamp >= since:
+            key = (str(row.organization_id), stamp.date().isoformat())
+            recent_by_org_day[key] = recent_by_org_day.get(key, 0) + int(data.get("total_tokens") or 0)
+    anomalies = []
+    for org_id in by_org:
+        daily = [value for (tenant, _day), value in recent_by_org_day.items() if tenant == org_id]
+        if len(daily) >= 2:
+            average = sum(daily[:-1]) / max(1, len(daily) - 1)
+            if daily[-1] > max(10000, average * 3):
+                anomalies.append({"type": "usage_spike", "severity": "warning",
+                    "organization_id": int(org_id), "observed_tokens": daily[-1],
+                    "baseline_daily_tokens": int(average),
+                    "recommendation": "Review recent AI activity, feature budgets and agent run approvals"})
+    failed_jobs = db.query(OneCoreAIAgentJob).filter_by(status="failed").count()
+    queued_jobs = db.query(OneCoreAIAgentJob).filter_by(status="queued").count()
+    stale_jobs = db.query(OneCoreAIAgentJob).filter(
+        OneCoreAIAgentJob.status == "running",
+        OneCoreAIAgentJob.locked_at < now - __import__("datetime").timedelta(minutes=10),
+    ).count()
+    if failed_jobs:
+        anomalies.append({"type": "agent_execution_failures", "severity": "warning",
+            "count": failed_jobs, "recommendation": "Inspect failed job error codes and tenant permission changes"})
+    if stale_jobs:
+        anomalies.append({"type": "stale_agent_jobs", "severity": "critical",
+            "count": stale_jobs, "recommendation": "Check AI worker health and safely requeue only after reviewing job state"})
+    return {
+        "provider_configured": bool(_configured_providers()),
+        "provider_count": len(_configured_providers()),
+        "organizations_with_usage": len(by_org),
+        "requests": sum(x["requests"] for x in by_org.values()),
+        "tokens": sum(x["tokens"] for x in by_org.values()),
+        "organizations": sorted(by_org.values(), key=lambda x: x["tokens"], reverse=True)[:100],
+        "anomalies": anomalies,
+        "agent_jobs": {"queued": queued_jobs, "failed": failed_jobs, "stale": stale_jobs},
+        "generated_at": _now(),
+    }
+
 def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
     rows = db.query(Record).filter_by(module_key="onecore_ai", record_type="ai_usage").all()
     by_org = {}
