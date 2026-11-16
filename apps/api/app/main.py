@@ -61,6 +61,7 @@ from app.api.hotel_accounting import router as hotel_accounting_router
 from app.api.services_billing import router as services_billing_router
 from app.api.workflow_engine import router as workflow_engine_router
 from app.api.department_operations import router as department_operations_router
+from app.api.workflow_notification_receipts import router as workflow_notification_receipts_router
 from app.api.workspace_access import router as workspace_access_router
 from app.api.workspace_permissions import router as workspace_permissions_router
 from app.api.workspace_dashboard import router as workspace_dashboard_router
@@ -186,6 +187,7 @@ app.include_router(hotel_accounting_router)
 app.include_router(services_billing_router)
 app.include_router(workflow_engine_router)
 app.include_router(department_operations_router)
+app.include_router(workflow_notification_receipts_router)
 app.include_router(workspace_access_router)
 app.include_router(workspace_permissions_router)
 app.include_router(workspace_dashboard_router)
