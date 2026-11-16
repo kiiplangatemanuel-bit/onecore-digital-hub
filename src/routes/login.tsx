@@ -83,7 +83,9 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       else { setAccessMessage("Your developer account is verified and signed in. Developer API access is pending approval; your account remains active. Contact OneCore to request the Developer module."); }
       return;
     }
-    window.location.assign("/app");
+    const requestedNext = new URLSearchParams(window.location.search).get("next");
+    const safeNext = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/app";
+    window.location.assign(safeNext);
   },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed]);
 
   return (
