@@ -243,6 +243,46 @@ def list_platform_organizations(q: str = Query(default="", max_length=120),
     return [_org(x, counts.get(x.id, 0)) for x in rows]
 
 
+@router.get("/organizations/{organization_id}")
+def get_platform_organization(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    """Return a read-only organization profile and its tenant-scoped administrative summary."""
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    owner = db.get(User, org.owner_user_id) if org.owner_user_id else None
+    memberships = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == org.id).order_by(
+        Membership.is_active.desc(), User.full_name.asc()
+    ).limit(100).all()
+    branches = db.query(Branch).filter_by(
+        organization_id=org.id
+    ).order_by(Branch.created_at.desc()).all()
+    return {
+        **_org(org, sum(1 for membership, _ in memberships if membership.is_active)),
+        "owner": (
+            {"id": owner.id, "full_name": owner.full_name, "email": owner.email,
+             "is_active": owner.is_active} if owner else None
+        ),
+        "branches": [
+            {"id": branch.id, "code": branch.code, "name": branch.name,
+             "address": branch.address, "is_active": branch.is_active,
+             "created_at": branch.created_at.isoformat()}
+            for branch in branches
+        ],
+        "members": [
+            {"id": membership.id, "user_id": member.id, "full_name": member.full_name,
+             "email": member.email, "role": membership.role,
+             "branch_scope": membership.branch_scope, "is_active": membership.is_active}
+            for membership, member in memberships
+        ],
+        "member_count_truncated": len(memberships) == 100,
+    }
+
 
 class OrganizationProvisionIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
