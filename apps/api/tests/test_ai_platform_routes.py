@@ -97,3 +97,12 @@ def test_organisation_knowledge_retrieval_is_module_scoped_and_uses_relevant_ent
     results = _retrieve_ai_knowledge(DB(), 7, "How should CRM leads be followed up?", ["crm"])
     assert len(results) == 1
     assert results[0]["title"] == "CRM follow-up policy"
+
+
+def test_agent_proposal_drops_actions_with_invalid_required_fields():
+    raw = '{"summary":"Do work","actions":[' \
+          '{"operation":"crm.create_activity","payload":{"lead_id":4,"subject":""}},' \
+          '{"operation":"support.create_ticket","payload":{"subject":"Help","message":"Short"}},' \
+          '{"operation":"support.update_ticket","payload":{"ticket_number":"OCS-2","status":"unknown"}}]}'
+    _, actions = _normalise_agent_proposal(raw, ["crm", "support"])
+    assert actions == []
