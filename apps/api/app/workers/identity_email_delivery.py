@@ -1,6 +1,7 @@
 """Dedicated least-privilege worker for encrypted identity email delivery."""
 import logging
-import signal
+import os
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,13 +17,6 @@ from app.services.identity_email import decrypt_identity_email_payload
 
 logger = logging.getLogger("onecore.identity_email_delivery")
 _shutdown_requested = False
-
-
-def _handle_shutdown(signum, _frame) -> None:
-    """Stop after the current bounded batch so API and DB state can settle."""
-    global _shutdown_requested
-    _shutdown_requested = True
-    logger.info("Worker received signal %s; draining the current batch", signum)
 
 
 MAX_ATTEMPTS = 8
@@ -187,11 +181,8 @@ def _write_heartbeat() -> None:
         logger.warning("Could not write identity email worker heartbeat")
 
 
-def main() -> None:
+def _worker_loop() -> None:
     global _shutdown_requested
-    logging.basicConfig(level=logging.INFO)
-    signal.signal(signal.SIGTERM, _handle_shutdown)
-    signal.signal(signal.SIGINT, _handle_shutdown)
     from app.workers.workflow_escalation_scheduler import run_workflow_escalation_scheduler
 
     last_escalation_scan = 0.0
@@ -222,6 +213,54 @@ def main() -> None:
         if not _shutdown_requested:
             time.sleep(10)
     logger.info("Identity email worker stopped cleanly")
+
+
+def main() -> None:
+    """Run the queue consumer with a tiny HTTP health endpoint for Render web services.
+
+    The existing Render resource is a web service, not a background worker. Binding
+    a health port keeps that service deployable while the actual queue consumer runs
+    in a managed thread. The endpoint exposes health only; no queue or delivery data.
+    """
+    global _shutdown_requested
+    import uvicorn
+    from contextlib import asynccontextmanager
+    from fastapi import FastAPI
+
+    logging.basicConfig(level=logging.INFO)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        global _shutdown_requested
+        _shutdown_requested = False
+        consumer = threading.Thread(
+            target=_worker_loop,
+            name="identity-email-consumer",
+            daemon=True,
+        )
+        consumer.start()
+        try:
+            yield
+        finally:
+            _shutdown_requested = True
+            consumer.join(timeout=45)
+            if consumer.is_alive():
+                logger.error("Identity email worker did not stop within the shutdown grace period")
+
+    app = FastAPI(title="OneCore identity email worker", lifespan=lifespan)
+
+    @app.get("/health")
+    @app.get("/ready")
+    def health():
+        return {"status": "ok", "service": "identity-email-worker"}
+
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8000")),
+        log_level=os.getenv("LOG_LEVEL", "info").lower(),
+        access_log=False,
+    )
 
 
 if __name__ == "__main__":
