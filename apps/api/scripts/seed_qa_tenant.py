@@ -66,6 +66,8 @@ def fixture_data(module_key: str, sequence: int) -> tuple[str, dict]:
 def seed_qa_tenant(organization_id: int, actor_user_id: int, reason: str, apply: bool) -> dict:
     db = SessionLocal()
     try:
+        set_verified_user_context(db, actor_user_id)
+        set_verified_organization_context(db, organization_id)
         org = db.query(Organization).filter_by(
             id=organization_id, slug=QA_SLUG, is_test_tenant=True, is_active=True
         ).with_for_update().first()
@@ -119,7 +121,8 @@ def seed_qa_tenant(organization_id: int, actor_user_id: int, reason: str, apply:
             missing = [n for n in range(1, 11) if n not in existing_sequences]
             planned[module.module_key] = len(missing)
             for sequence in missing:
-                _fixture_type, data = fixture_data(module.module_key, sequence)
+                fixture_type, data = fixture_data(module.module_key, sequence)
+                data["fixture_type"] = fixture_type
                 inserts.append(Record(
                     organization_id=org.id,
                     module_key=module.module_key,
