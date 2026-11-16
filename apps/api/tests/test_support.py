@@ -244,3 +244,52 @@ def test_clamav_response_parser_fails_closed_on_errors():
         parse_clamav_response(b"stream: ERROR" + bytes([0]))
     with pytest.raises(ValueError):
         parse_clamav_response(b"unexpected response")
+
+
+def test_authenticated_ticket_submission_is_bound_to_active_tenant_membership():
+    from fastapi import HTTPException
+    from app.api.support import create_authenticated_ticket
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Support Tenant", slug="support-tenant")
+            other = Organization(name="Other Support Tenant", slug="other-support-tenant")
+            user = User(email="support-user@example.test", full_name="Support User", password_hash="unused")
+            db.add_all([org, other, user])
+            db.flush()
+            membership = Membership(user_id=user.id, organization_id=org.id, role="staff", is_active=True)
+            db.add(membership)
+            db.commit()
+
+            payload = SupportTicketCreateIn(
+                subject="Workspace access issue", category="technical",
+                message="The authenticated workspace does not load after sign in.",
+                contact_name=user.full_name, contact_email=user.email,
+                organization_id=org.id,
+            )
+            created = create_authenticated_ticket(payload, user=user, db=db)
+            assert created["organization_id"] == org.id
+            assert created["created_by_user_id"] == user.id
+
+            foreign_payload = SupportTicketCreateIn(
+                subject="Foreign tenant issue", category="account",
+                message="This request must not be attached to another organization.",
+                contact_name=user.full_name, contact_email=user.email,
+                organization_id=other.id,
+            )
+            with pytest.raises(HTTPException) as denied:
+                create_authenticated_ticket(foreign_payload, user=user, db=db)
+            assert denied.value.status_code == 403
+
+            membership.is_active = False
+            db.commit()
+            with pytest.raises(HTTPException) as revoked:
+                create_authenticated_ticket(payload, user=user, db=db)
+            assert revoked.value.status_code == 403
+    finally:
+        engine.dispose()
