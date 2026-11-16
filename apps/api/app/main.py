@@ -24,6 +24,7 @@ from app.core.models import User
 from app.core import identity_models  # noqa: F401 - register account-owned identity tables
 from app.core import platform_control_models  # noqa: F401 - register platform feature flags
 from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
+from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
 from app.core.security import hash_password
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
