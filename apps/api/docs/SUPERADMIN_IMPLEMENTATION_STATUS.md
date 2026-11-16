@@ -9,8 +9,8 @@ Status is based on repository evidence, not the presence of a module folder.
 | Dashboard | Protected live overview API and role-aware KPIs | Partial | Revenue/adoption/health/security alerts and role-specific widgets |
 | Identity and access | 11 platform roles, backend permissions, MFA policy, Root-only overrides, audit and auth-version invalidation | Partial | Full session/device/login history and access review workflows |
 | Organizations | List and activate/suspend controls; tenant entitlement resolver and audited manual/contract override APIs with effective dates and limits | Partial | Registration approval, provisioning, branch provisioning, entitlement write UI and adoption/onboarding |
-| Products and modules | Product and module registry APIs/models, lifecycle status, version, dependencies, metadata, RLS and permission-filtered UI read views | Partial | Dependency-aware lifecycle controls, plan assignment UI and adoption enforcement across business APIs |
-| Subscriptions and licensing | Plans, subscriptions, payment review and validated boolean/limit entitlement schema | Partial | Invoices, receipts, refunds, trials, renewals, grace periods, licensing and commercial exceptions |
+| Products and modules | Product/module registry seeded from the live OneCore module catalogue; lifecycle status, version, dependencies, metadata, RLS; shared API dependency enforces module and parent-product status plus tenant/module/product overrides on mapped business routes | Partial | Non-membership machine-to-machine/callback coverage, frontend write controls and end-to-end subscription lifecycle tests |
+| Subscriptions and licensing | Plans, subscriptions, payment review and validated boolean/limit entitlement schema; tenant overrides and parent-product/module licensing are enforced by the shared business API authorization boundary | Partial | Invoices, receipts, refunds, trials, renewals, grace periods and full commercial lifecycle verification |
 | Global settings | Root-only versioned configuration API, immutable version history and rollback-as-new-version, secret-key rejection and UI read view | Partial | Typed setting schemas, frontend publish/history/rollback controls and staged approval |
 | Feature flags | Scoped records, evaluator, rollout, conditions, audit and UI | Partial | Integrate evaluator into every product/module gate; analytics and approval controls |
 | Integrations and APIs | Existing provider-specific connectors elsewhere in platform | Partial | Central registry, credential references/rotation, health, retries, callback and reconciliation console |
@@ -38,3 +38,13 @@ Status is based on repository evidence, not the presence of a module folder.
 
 ## Verification boundary
 GitHub Actions runs for this branch are currently terminating before runner allocation: the reported jobs have `runner_id=0`, no runner name and zero steps. Therefore no backend tests, PostgreSQL migration upgrade, frontend lint, build or test suite has actually executed. Do not merge or deploy this increment until both CI workflows run on a real runner and pass.
+
+
+## Product entitlement enforcement increment
+- Seeded eight OneCore products and 22 module catalogue entries through migration `0088_seed_product_module_entitlements`.
+- Integrated module entitlement enforcement into `active_membership`, which is already a required dependency across mapped business API route families. Direct API calls now receive the same licence and permission checks as workspace navigation.
+- Enforcement precedence: platform-disabled product/module blocks all access; module override wins over parent-product override; either override wins over plan entitlements; otherwise an active/trialing, in-term subscription and active plan must license the module.
+- Tenant overrides are tenant-scoped under PostgreSQL RLS; catalogue reads needed by runtime enforcement are SELECT-only.
+- Workspace module listing and activation now use the same effective entitlement resolver.
+- Added backend regression tests for explicit deny, contract grant, expiry, product/module lifecycle, plan licensing and activation checks.
+- CI is not yet a verification result: latest backend and frontend workflow attempts again failed before runner allocation (`runner_id=0`, no steps).
