@@ -68,6 +68,27 @@ def _active_override(db: Session, organization_id: int, key: str, now):
     return bool(override.enabled)
 
 
+def _plan_includes_module(entitlements: dict | None, module: str, product_key: str | None) -> bool:
+    values = entitlements or {}
+    modules = values.get("modules", values.get("module_keys", []))
+    if modules == "*" or (isinstance(modules, list) and module in modules):
+        return True
+    if isinstance(modules, dict) and modules.get(module) is True:
+        return True
+    products = values.get("products", values.get("product_keys", []))
+    if product_key and (products == "*" or (isinstance(products, list) and product_key in products)):
+        return True
+    if product_key and isinstance(products, dict) and products.get(product_key) is True:
+        return True
+    # Backwards-compatible plans may name an individual product or module key.
+    direct = values.get(module, values.get(product_key, False) if product_key else False)
+    if direct is True:
+        return True
+    if isinstance(direct, dict):
+        return bool(direct.get("enabled", True))
+    return False
+
+
 def _has_active_module_entitlement(db: Session, organization_id: int, module: str) -> bool:
     """Enforce product lifecycle, module/product overrides and subscription at the API boundary.
 
@@ -101,7 +122,7 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
         plan = db.get(SubscriptionPlan, row.plan_id)
         if not plan or not plan.is_active:
             continue
-        if module not in _subscription_modules(plan.entitlements):
+        if not _plan_includes_module(plan.entitlements, module, product_key):
             continue
         activation = db.query(Record).filter_by(
             organization_id=organization_id, module_key="customer-admin",
