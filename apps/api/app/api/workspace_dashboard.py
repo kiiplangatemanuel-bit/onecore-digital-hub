@@ -13,8 +13,8 @@ from app.core.models import (
     NoticeDismissal, POSSale, Record, SchoolLearner, SystemNotice, User,
 )
 from app.core.security import current_user
-from app.core.tenancy import active_membership
-from app.api.workspace_access import _active_subscription, _entitled_modules
+from app.core.tenancy import active_membership, _has_active_module_entitlement
+from app.api.workspace_access import _active_subscription
 
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace dashboard"])
 
@@ -50,10 +50,13 @@ def workspace_dashboard(
     now = datetime.now(timezone.utc)
     branch_ids = branch_scope_ids(membership)
     subscription, plan = _active_subscription(db, organization_id)
-    entitlements = _entitled_modules(plan.entitlements if plan else None)
+    # Match the same effective entitlement calculation used by workspace access
+    # and the API boundary. Tenant contract overrides must work even when no
+    # subscription plan is attached (e.g. manually granted QA/customer access).
     modules = {
         module for module in ALL_TENANT_MODULES
-        if module in entitlements and has_effective_permission(db, membership, module, "read")
+        if _has_active_module_entitlement(db, organization_id, module)
+        and has_effective_permission(db, membership, module, "read")
     }
     kpis = []
 
