@@ -256,6 +256,7 @@ def _normalise_agent_proposal(raw: str, module_scope: list[str]) -> tuple[str, l
         "support.create_ticket": "support",
         "support.add_reply": "support",
         "support.update_ticket": "support",
+        "workflow.start": "workflows",
     }
     normalized = []
     for item in actions[:10]:
@@ -306,6 +307,66 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
             notes=str(payload.get("notes") or "")[:4000], due_at=due_at, created_by=user.id)
         db.add(row); db.flush()
         return {"operation": operation, "record_id": row.id, "status": "created"}
+    if operation == "workflow.start":
+        _require_feature(db, membership, "ai_agents")
+        if not has_effective_permission(db, membership, "workflows", "create"):
+            raise HTTPException(403, "Workflow creation permission is no longer active")
+        if not _has_active_module_entitlement(db, membership.organization_id, "workflows"):
+            raise HTTPException(403, "Workflow module subscription is no longer active")
+        from app.api.workflow_engine import (
+            DEFINITION_TYPE, _visible_query, _validated_branch_id,
+            _resolve_step_assignees, _queue_notification,
+        )
+        definition_id = payload.get("definition_id")
+        if not isinstance(definition_id, int) or definition_id <= 0:
+            raise HTTPException(422, "workflow.start requires an active workflow definition_id")
+        definition = _visible_query(db, membership, DEFINITION_TYPE, include_org_wide=True).filter_by(id=definition_id).first()
+        if not definition or (definition.data or {}).get("status") != "active":
+            raise HTTPException(404, "Workflow definition not found")
+        module_key = str(payload.get("module_key") or "").strip()
+        if not module_key or module_key not in (definition.data or {}).get("module_keys", []):
+            raise HTTPException(403, "Workflow is not enabled for the requested module")
+        if not has_effective_permission(db, membership, module_key, "create"):
+            raise HTTPException(403, f"Your role cannot create {module_key} workflow requests")
+        if not _has_active_module_entitlement(db, membership.organization_id, module_key):
+            raise HTTPException(403, f"{module_key} module subscription is no longer active")
+        branch_id = _validated_branch_id(db, membership, payload.get("branch_id"))
+        if definition.branch_id is not None and definition.branch_id != branch_id:
+            raise HTTPException(404, "Workflow definition not found for this branch")
+        title = str(payload.get("title") or "").strip()
+        if not 1 <= len(title) <= 180:
+            raise HTTPException(422, "Workflow title must contain 1 to 180 characters")
+        steps = [
+            _resolve_step_assignees(db, membership.organization_id, branch_id, step)
+            for step in (definition.data or {}).get("steps", [])
+        ]
+        if not steps:
+            raise HTTPException(422, "Workflow definition has no approval steps")
+        first = steps[0]
+        now = datetime.now(timezone.utc)
+        data = {
+            "definition_id": definition.id, "definition_version": (definition.data or {}).get("version"),
+            "module_key": module_key, "resource_type": str(payload.get("resource_type") or "")[:100],
+            "resource_id": str(payload.get("resource_id") or "")[:100], "title": title,
+            "description": str(payload.get("description") or "")[:2000],
+            "maker_user_id": user.id, "status": "pending", "current_step": 0,
+            "steps": steps, "maker_checker": (definition.data or {}).get("maker_checker", True),
+            "history": [], "created_at": now.isoformat(),
+            "due_at": (now + timedelta(hours=first["sla_hours"])).isoformat(),
+            "assignee_user_ids": first["eligible_user_ids"],
+            "eligible_user_ids": first["eligible_user_ids"], "assignee_role": None,
+            "escalation_sent_at": None, "escalation_count": 0,
+        }
+        row = Record(organization_id=membership.organization_id, module_key="workflow_engine",
+            record_type="workflow.instance", data=data, branch_id=branch_id, created_by=user.id)
+        db.add(row); db.flush()
+        _queue_notification(db, organization_id=membership.organization_id, branch_id=branch_id,
+            created_by=user.id, notification_type="workflow_assignment",
+            title="Approval assigned: " + title,
+            message="A new approval request is awaiting review: " + title,
+            recipient_user_ids=first.get("assignee_user_ids", []),
+            recipient_role=first.get("assignee_role"), instance_id=row.id, module_key=module_key)
+        return {"operation": operation, "workflow_instance_id": row.id, "status": "pending"}
     if operation == "support.create_ticket":
         _require_feature(db, membership, "ai_customer_support")
         if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
