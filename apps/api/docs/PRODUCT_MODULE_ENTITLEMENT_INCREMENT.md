@@ -30,3 +30,14 @@
 
 ## Safety
 The existing administrator login, MFA routes and authentication implementation are not changed by this increment. Superadmin API operations remain permission guarded; global configuration is root-only at the database RLS layer. No secrets should be stored in global configuration.
+
+
+## Latest implementation increment
+- Superadmin now has create/edit forms for products and modules, including lifecycle status, version, metadata and module dependencies.
+- Global configuration now supports publishing new versions, browsing immutable history and rollback-as-a-new-version.
+- Tenant entitlement screens now assign/edit module and product overrides with enable/deny, limits, source, start/end dates and reason.
+- Product-level subscription entitlements now license the product's mapped modules; module-list and product-list plan shapes are both recognized by the runtime resolver and tenant entitlement display.
+- Verified subscription payment activation checks that the plan is still active and that payment amount/currency match the subscription snapshot. Active and past-due renewals extend from the later of the existing expiry or verification time; the resolver grants access only while the resulting term is active.
+- Production readiness checks now include all four platform catalogue/configuration/entitlement tables. PostgreSQL-specific catalog tests assert forced RLS and the runtime read policies.
+- Regression tests cover actual OneCore API prefix-to-module classification and subscription activation/renewal/expiry behavior.
+- CI reruns have been requested for the latest head; results must be checked before considering these changes verified.
