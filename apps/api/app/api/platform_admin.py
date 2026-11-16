@@ -969,7 +969,7 @@ def list_tenant_entitlements(organization_id: int, user: User = Depends(require_
     overrides = db.query(TenantEntitlement).filter_by(organization_id=organization_id).order_by(TenantEntitlement.entitlement_key).all()
     subscription = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status == "active",
+        OrganizationSubscription.status.in_(("active", "trialing")),
     ).order_by(OrganizationSubscription.created_at.desc()).first()
     plan = db.get(SubscriptionPlan, subscription.plan_id) if subscription else None
     raw_plan_values = plan.entitlements if plan and plan.is_active else {}
@@ -986,12 +986,10 @@ def list_tenant_entitlements(organization_id: int, user: User = Depends(require_
     result = []
     for key in sorted(keys):
         override = next((row for row in overrides if row.entitlement_key == key), None)
-        plan_value = plan_values.get(key, False)
-        plan_enabled = plan_value if isinstance(plan_value, bool) else bool(plan_value.get("enabled", True)) if isinstance(plan_value, dict) else False
-        effective = override.enabled if override else plan_enabled
-        result.append({"entitlement_key": key, "enabled": effective,
-                       "limit_value": override.limit_value if override else (plan_value.get("limit") if isinstance(plan_value, dict) else None),
-                       "source": override.source if override else ("plan" if key in plan_values else "none"),
+        state = tenant_entitlement_state(db, organization_id, key)
+        result.append({"entitlement_key": key, "enabled": state["enabled"],
+                       "limit_value": override.limit_value if override else state.get("limit"),
+                       "source": state["source"],
                        "override": _entitlement(override) if override else None})
     return {"organization_id": organization_id, "subscription_id": subscription.id if subscription else None,
             "plan_id": plan.id if plan else None, "entitlements": result}
@@ -1057,7 +1055,16 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
     plan = db.get(SubscriptionPlan, subscription.plan_id)
     if not plan or not plan.is_active:
         return {"enabled": False, "limit": None, "source": "inactive_plan"}
-    raw = (plan.entitlements or {}).get(entitlement_key, False)
+    entitlements = plan.entitlements or {}
+    raw = entitlements.get(entitlement_key, False)
+    if entitlement_key in entitlements.get("modules", entitlements.get("module_keys", [])) if isinstance(entitlements.get("modules", entitlements.get("module_keys", [])), list) else False:
+        raw = True
+    module_values = entitlements.get("modules", entitlements.get("module_keys", []))
+    if isinstance(module_values, dict):
+        raw = module_values.get(entitlement_key, raw)
+    if module_values == "*":
+        from app.core.authorization import ALL_TENANT_MODULES
+        raw = entitlement_key in ALL_TENANT_MODULES
     if isinstance(raw, bool):
         return {"enabled": raw, "limit": None, "source": "plan"}
     if isinstance(raw, dict):
