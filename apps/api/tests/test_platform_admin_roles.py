@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.platform_admin import PLATFORM_ROLE_CATALOG, PlatformRoleIn
-from app.core.security import platform_role_requires_mfa, require_root_superadmin, require_platform_roles, platform_permissions_for_role
+from app.core.security import platform_role_requires_mfa, require_root_superadmin, require_platform_roles, platform_permissions_for_role, require_platform_permission
 
 
 def test_platform_role_catalog_contains_all_privileged_operations_roles():
@@ -149,3 +149,26 @@ def test_platform_role_permissions_are_explicit_and_least_privilege():
     assert "analytics.read" in grants["analytics_admin"]
     assert "careers.manage" in grants["recruitment_admin"]
     assert platform_permissions_for_role("unknown_role") == set()
+
+def test_platform_permission_guard_denies_ungranted_roles_and_allows_explicit_grants():
+    read_audit = require_platform_permission("audit.read")
+    root = SimpleNamespace(platform_role="root_superadmin")
+    security = SimpleNamespace(platform_role="security_admin")
+    cms = SimpleNamespace(platform_role="cms_admin")
+    customer = SimpleNamespace(platform_role="customer")
+    assert read_audit(user=root) is root
+    assert read_audit(user=security) is security
+    with pytest.raises(HTTPException) as denied:
+        read_audit(user=cms)
+    assert denied.value.status_code == 403
+    with pytest.raises(HTTPException) as customer_denied:
+        read_audit(user=customer)
+    assert customer_denied.value.status_code == 403
+
+
+def test_platform_permission_guard_does_not_treat_platform_admin_as_root():
+    manage_roles = require_platform_permission("identity.roles.manage")
+    platform_admin = SimpleNamespace(platform_role="platform_admin")
+    with pytest.raises(HTTPException) as denied:
+        manage_roles(user=platform_admin)
+    assert denied.value.status_code == 403
