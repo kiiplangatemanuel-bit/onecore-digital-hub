@@ -338,12 +338,12 @@ def _plan(row):
 
 
 @router.get("/subscription-plans")
-def admin_list_plans(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def admin_list_plans(user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     return [_plan(x) for x in db.query(SubscriptionPlan).order_by(SubscriptionPlan.created_at.desc()).all()]
 
 
 @router.post("/subscription-plans", status_code=201)
-def create_plan(payload: PlanIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def create_plan(payload: PlanIn, user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     if db.query(SubscriptionPlan).filter_by(code=payload.code).first():
         raise HTTPException(409, "A plan with this code already exists")
     row = SubscriptionPlan(**payload.model_dump())
@@ -354,7 +354,7 @@ def create_plan(payload: PlanIn, user: User = Depends(require_platform_admin), d
 
 
 @router.patch("/subscription-plans/{plan_id}")
-def update_plan(plan_id: int, payload: PlanIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def update_plan(plan_id: int, payload: PlanIn, user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     row = db.query(SubscriptionPlan).filter_by(id=plan_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Subscription plan not found")
