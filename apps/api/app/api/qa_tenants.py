@@ -365,7 +365,9 @@ def delete_qa_tenant(
         # The user identity and its other memberships, MFA factors and sessions remain.
         db.delete(org)
         db.add(AuditEvent(
-            organization_id=None,
+            # audit_events is intentionally excluded from the tenant purge;
+            # retain the deleted tenant ID as permanent audit provenance.
+            organization_id=organization_id,
             actor_user_id=user.id,
             action="platform.qa_tenant_purged",
             resource_type="organization",
