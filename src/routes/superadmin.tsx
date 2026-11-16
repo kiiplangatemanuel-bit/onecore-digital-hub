@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Search } from "lucide-react";
+import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -9,12 +9,12 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
+type Tab = "overview"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"ai";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
+  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"},{id:"ai",label:"OneCore AI"}
 ];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
@@ -47,8 +47,9 @@ export function Superadmin() {
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const aiOverview=useQuery({queryKey:["superadmin-ai-overview"],queryFn:()=>apiRequest<Row>("/ai-platform/admin/overview"),enabled:!!token&&tab==="ai"&&isRootSuperadmin,retry:false});
+  const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||aiOverview.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-ai-overview"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
@@ -97,7 +98,7 @@ export function Superadmin() {
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform database · privileged operations are audited</p><Button variant="outline" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
-        <nav className="grid grid-cols-2 gap-2 rounded-2xl border bg-card p-3 shadow-sm sm:grid-cols-3 xl:grid-cols-9" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"flex min-h-11 items-center justify-center rounded-xl border px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"border-primary bg-primary text-primary-foreground shadow-sm":"bg-background text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}</nav>
+        <nav className="grid grid-cols-2 gap-2 rounded-2xl border bg-card p-3 shadow-sm sm:grid-cols-3 xl:grid-cols-10" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"flex min-h-11 items-center justify-center rounded-xl border px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"border-primary bg-primary text-primary-foreground shadow-sm":"bg-background text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}</nav>
         {tab==="overview"&&<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>
@@ -152,6 +153,18 @@ export function Superadmin() {
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
         {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={(row)=>row.status==="draft"?(Number(row.created_by)===Number(me.data?.id)?<span className="text-xs text-muted-foreground">Awaiting a second approver</span>:<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Approve and publish</Button>):undefined}/><form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice draft</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Save notice draft</Button></form></div>}
         {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
+         {tab==="ai"&&<div className="space-y-5">
+           {aiOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(aiOverview.error)}</div>:
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <Metric label="Provider status" value={aiOverview.data?.provider_configured?"Configured":"Not configured"} detail="Render-managed provider credentials"/>
+              <Metric label="Providers" value={String(aiOverview.data?.provider_count??"—")} detail="Configured primary and fallback"/>
+              <Metric label="AI requests" value={String(aiOverview.data?.requests??"—")} detail="Recorded organisation requests"/>
+              <Metric label="Tokens" value={Number(aiOverview.data?.tokens??0).toLocaleString()} detail="Recorded token usage"/>
+            </div>}
+           <DataPanel title="Organisation AI usage" query={aiOverview as never} columns={["organization_id","requests","tokens"]}/>
+           <p className="text-xs text-muted-foreground">Aggregate monitoring only. Provider credentials remain in Render. Agent execution, provider incidents and anomaly alerts require their dedicated operational workers.</p>
+           <Button variant="outline" onClick={()=>void aiOverview.refetch()}><RefreshCw className="mr-2 size-4"/> Refresh AI monitoring</Button>
+         </div>}
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>
