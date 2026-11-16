@@ -18,7 +18,7 @@ from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user, require_platform_admin
 from app.core.tenancy import active_membership, _has_active_module_entitlement
-from app.core.authorization import require_permission
+from app.core.authorization import has_effective_permission
 from app.api.ai_routes import _configured_providers, _provider_chat
 
 router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-platform"])
@@ -76,6 +76,11 @@ class DocumentGenerateIn(BaseModel):
     instructions: str = Field(min_length=5, max_length=6000)
     source_text: str = Field(default="", max_length=16000)
     language: str = Field(default="en", min_length=2, max_length=8)
+
+
+def _require_ai_permission(db, membership, action: str):
+    if not has_effective_permission(db, membership, "ai", action):
+        raise HTTPException(403, "Your organisation role does not grant this OneCore AI permission")
 
 
 def _now():
@@ -183,7 +188,7 @@ def _provider_or_503():
 @router.get("/features")
 def list_features(membership=Depends(active_membership), user: User = Depends(current_user),
                   db: Session = Depends(get_db)):
-    require_permission(membership, "read")
+    _require_ai_permission(db, membership, "read")
     base = _has_active_module_entitlement(db, membership.organization_id, "ai")
     row, settings = _org_settings(db, membership.organization_id)
     enabled = settings.get("enabled_features")
@@ -211,7 +216,7 @@ def list_features(membership=Depends(active_membership), user: User = Depends(cu
 def update_organization_settings(payload: OrganizationSettingsIn,
         membership=Depends(active_membership), user: User = Depends(current_user),
         db: Session = Depends(get_db)):
-    require_permission(membership, "manage")
+    _require_ai_permission(db, membership, "manage")
     if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
         raise HTTPException(403, "OneCore AI is not included in the organisation's active subscription")
     unknown = set(payload.enabled_features) - set(FEATURES)
@@ -279,7 +284,7 @@ def create_agent(payload: AgentIn, membership=Depends(active_membership),
 @router.post("/agents/{agent_id}/runs", status_code=202)
 def run_agent(agent_id: int, payload: AgentRunIn, membership=Depends(active_membership),
               user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_permission(membership, "create")
+    _require_ai_permission(db, membership, "create")
     _require_feature(db, membership, "ai_agents")
     agent = db.query(Record).filter_by(
         id=agent_id, organization_id=membership.organization_id, module_key="onecore_ai",
