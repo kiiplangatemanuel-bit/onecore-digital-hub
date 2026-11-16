@@ -387,3 +387,54 @@ def test_applicant_can_apply_to_public_vacancy_once_and_application_is_private()
             create_portal_record("careers","application",payload,applicant,db)
         assert duplicate.value.status_code == 409
     engine.dispose()
+
+def test_partner_application_is_private_and_only_platform_admin_can_review_status():
+    engine = _db()
+    with Session(engine) as db:
+        partner = User(email="partner@example.com", full_name="Partner", password_hash="unused")
+        admin = User(email="root@example.com", full_name="Root", password_hash="unused",
+                     platform_role="root_superadmin")
+        other = User(email="other@example.com", full_name="Other", password_hash="unused")
+        db.add_all([partner, admin, other])
+        db.commit()
+
+        application = create_portal_record(
+            "partners", "partner_profile",
+            PortalRecordCreate(
+                visibility="private",
+                payload={"organization_name": "Partner Ltd", "contact_name": "Partner"},
+            ),
+            partner, db,
+        )
+        assert application["status"] == "draft" or application["status"] == "submitted"
+        assert [row["id"] for row in list_portal_records(
+            "partners", "partner_profile", None, 50, partner, db
+        )] == [application["id"]]
+        assert list_portal_records("partners", "partner_profile", None, 50, other, db) == []
+        with pytest.raises(HTTPException) as owner_status:
+            update_portal_record(
+                "partners", application["id"], PortalRecordUpdate(status="under_review"),
+                partner, db,
+            )
+        assert owner_status.value.status_code == 403
+
+        reviewed = update_portal_record(
+            "partners", application["id"], PortalRecordUpdate(status="under_review"),
+            admin, db,
+        )
+        assert reviewed["status"] == "under_review"
+        approved = update_portal_record(
+            "partners", application["id"], PortalRecordUpdate(status="approved"),
+            admin, db,
+        )
+        assert approved["status"] == "approved"
+        with pytest.raises(HTTPException) as unrelated_user:
+            read_portal_record("partners", application["id"], other, db)
+        assert unrelated_user.value.status_code == 404
+    engine.dispose()
+
+
+def test_partner_registration_route_is_registered():
+    from app.main import app
+    assert "/api/v1/auth/register-partner" in set(app.openapi()["paths"])
+
