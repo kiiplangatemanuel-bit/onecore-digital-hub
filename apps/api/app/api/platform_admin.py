@@ -15,6 +15,7 @@ from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
 from app.core.security import (require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
@@ -720,3 +721,322 @@ def update_platform_incident(
     db.commit()
     db.refresh(row)
     return _incident(row)
+
+
+# Product catalogue, versioned global configuration and tenant entitlements.
+CATALOG_STATUSES = {"draft", "active", "beta", "deprecated", "disabled"}
+
+
+class ProductIn(BaseModel):
+    product_key: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=5000)
+    category: str = Field(default="business", min_length=2, max_length=80)
+    status: Literal["draft", "active", "beta", "deprecated", "disabled"] = "draft"
+    current_version: str = Field(default="1.0.0", min_length=1, max_length=40)
+    metadata: dict = Field(default_factory=dict)
+
+
+class ModuleIn(BaseModel):
+    product_id: int = Field(gt=0)
+    module_key: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=5000)
+    status: Literal["draft", "active", "beta", "deprecated", "disabled"] = "draft"
+    version: str = Field(default="1.0.0", min_length=1, max_length=40)
+    dependencies: list[str] = Field(default_factory=list, max_length=50)
+    metadata: dict = Field(default_factory=dict)
+
+
+class GlobalConfigIn(BaseModel):
+    value: dict
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class TenantEntitlementIn(BaseModel):
+    entitlement_key: str = Field(min_length=2, max_length=140, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    enabled: bool
+    limit_value: int | None = Field(default=None, ge=0)
+    source: Literal["manual", "contract"] = "manual"
+    reason: str = Field(min_length=3, max_length=500)
+    starts_at: datetime | None = None
+    expires_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.starts_at and self.starts_at.tzinfo is None:
+            raise ValueError("starts_at must include a timezone offset")
+        if self.expires_at and self.expires_at.tzinfo is None:
+            raise ValueError("expires_at must include a timezone offset")
+        if self.starts_at and self.expires_at and self.expires_at <= self.starts_at:
+            raise ValueError("expires_at must be later than starts_at")
+        return self
+
+
+def _product(row):
+    return {"id": row.id, "product_key": row.product_key, "name": row.name,
+            "description": row.description, "category": row.category, "status": row.status,
+            "current_version": row.current_version, "metadata": row.metadata_json or {},
+            "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat()}
+
+
+def _module(row):
+    return {"id": row.id, "product_id": row.product_id, "module_key": row.module_key,
+            "name": row.name, "description": row.description, "status": row.status,
+            "version": row.version, "dependencies": row.dependencies or [],
+            "metadata": row.metadata_json or {}, "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat()}
+
+
+def _entitlement(row):
+    return {"id": row.id, "organization_id": row.organization_id,
+            "entitlement_key": row.entitlement_key, "enabled": row.enabled,
+            "limit_value": row.limit_value, "source": row.source, "reason": row.reason,
+            "starts_at": row.starts_at.isoformat() if row.starts_at else None,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None}
+
+
+@router.get("/products")
+def list_products(user: User = Depends(require_platform_permission("products.read")), db: Session = Depends(get_db)):
+    return [_product(row) for row in db.query(PlatformProduct).order_by(PlatformProduct.name).all()]
+
+
+@router.post("/products", status_code=201)
+def create_product(payload: ProductIn, user: User = Depends(require_platform_permission("products.manage")), db: Session = Depends(get_db)):
+    if db.query(PlatformProduct).filter_by(product_key=payload.product_key).first():
+        raise HTTPException(409, "Product key already exists")
+    row = PlatformProduct(product_key=payload.product_key, name=payload.name, description=payload.description,
+                          category=payload.category, status=payload.status, current_version=payload.current_version,
+                          metadata_json=payload.metadata)
+    db.add(row)
+    _audit(db, user, None, "platform.product_created", "product", payload.product_key, payload.reason if hasattr(payload, "reason") else "")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.patch("/products/{product_id}")
+def update_product(product_id: int, payload: ProductIn, user: User = Depends(require_platform_permission("products.manage")), db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    duplicate = db.query(PlatformProduct).filter(PlatformProduct.product_key == payload.product_key, PlatformProduct.id != product_id).first()
+    if duplicate:
+        raise HTTPException(409, "Product key already exists")
+    for key, value in payload.model_dump(exclude={"metadata"}).items():
+        setattr(row, key, value)
+    row.metadata_json = payload.metadata
+    _audit(db, user, None, "platform.product_updated", "product", row.id, payload.product_key)
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.get("/modules")
+def list_modules(product_id: int | None = None, user: User = Depends(require_platform_permission("modules.read")), db: Session = Depends(get_db)):
+    query = db.query(PlatformModule)
+    if product_id is not None:
+        query = query.filter_by(product_id=product_id)
+    return [_module(row) for row in query.order_by(PlatformModule.name).all()]
+
+
+@router.post("/modules", status_code=201)
+def create_module(payload: ModuleIn, user: User = Depends(require_platform_permission("modules.manage")), db: Session = Depends(get_db)):
+    product = db.query(PlatformProduct).filter_by(id=payload.product_id).first()
+    if not product:
+        raise HTTPException(404, "Parent product not found")
+    if db.query(PlatformModule).filter_by(module_key=payload.module_key).first():
+        raise HTTPException(409, "Module key already exists")
+    if payload.module_key in payload.dependencies:
+        raise HTTPException(422, "A module cannot depend on itself")
+    missing = set(payload.dependencies) - {row.module_key for row in db.query(PlatformModule).filter(PlatformModule.module_key.in_(payload.dependencies)).all()}
+    if missing:
+        raise HTTPException(422, "Unknown module dependencies: " + ", ".join(sorted(missing)))
+    row = PlatformModule(product_id=payload.product_id, module_key=payload.module_key, name=payload.name,
+                         description=payload.description, status=payload.status, version=payload.version,
+                         dependencies=payload.dependencies, metadata_json=payload.metadata)
+    db.add(row)
+    _audit(db, user, None, "platform.module_created", "module", payload.module_key)
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.patch("/modules/{module_id}")
+def update_module(module_id: int, payload: ModuleIn, user: User = Depends(require_platform_permission("modules.manage")), db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if not db.query(PlatformProduct).filter_by(id=payload.product_id).first():
+        raise HTTPException(404, "Parent product not found")
+    duplicate = db.query(PlatformModule).filter(PlatformModule.module_key == payload.module_key, PlatformModule.id != module_id).first()
+    if duplicate:
+        raise HTTPException(409, "Module key already exists")
+    if payload.module_key in payload.dependencies:
+        raise HTTPException(422, "A module cannot depend on itself")
+    known = {item.module_key for item in db.query(PlatformModule).filter(PlatformModule.module_key.in_(payload.dependencies), PlatformModule.id != module_id).all()}
+    if set(payload.dependencies) - known:
+        raise HTTPException(422, "Every dependency must reference an existing module")
+    for key, value in payload.model_dump(exclude={"metadata"}).items():
+        setattr(row, key, value)
+    row.metadata_json = payload.metadata
+    _audit(db, user, None, "platform.module_updated", "module", row.id, payload.module_key)
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+def _safe_config_value(value: dict):
+    forbidden = ("password", "secret", "token", "private_key", "api_key", "credential")
+    def walk(item):
+        if isinstance(item, dict):
+            for key, nested in item.items():
+                if any(term in str(key).lower() for term in forbidden):
+                    raise HTTPException(422, "Secrets and credentials must be stored in the secrets manager, not global configuration")
+                walk(nested)
+        elif isinstance(item, list):
+            for nested in item:
+                walk(nested)
+    walk(value)
+
+
+@router.get("/global-config")
+def list_global_config(user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
+    rows = db.query(PlatformGlobalConfig).filter_by(is_current=True).order_by(PlatformGlobalConfig.config_key).all()
+    return [{"config_key": row.config_key, "version": row.version, "value": row.value,
+             "reason": row.reason, "created_at": row.created_at.isoformat()} for row in rows]
+
+
+@router.get("/global-config/{config_key}/history")
+def global_config_history(config_key: str, user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
+    rows = db.query(PlatformGlobalConfig).filter_by(config_key=config_key).order_by(PlatformGlobalConfig.version.desc()).all()
+    return [{"id": row.id, "config_key": row.config_key, "version": row.version, "value": row.value,
+             "reason": row.reason, "is_current": row.is_current, "created_at": row.created_at.isoformat()} for row in rows]
+
+
+@router.put("/global-config/{config_key}")
+def set_global_config(config_key: str, payload: GlobalConfigIn, user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
+    if not config_key or len(config_key) > 120 or not all(ch.isalnum() or ch in "._-" for ch in config_key):
+        raise HTTPException(422, "Invalid configuration key")
+    _safe_config_value(payload.value)
+    latest = db.query(func.max(PlatformGlobalConfig.version)).filter_by(config_key=config_key).scalar() or 0
+    db.query(PlatformGlobalConfig).filter_by(config_key=config_key, is_current=True).update({"is_current": False})
+    row = PlatformGlobalConfig(config_key=config_key, version=latest + 1, value=payload.value,
+                               reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    _audit(db, user, None, "platform.global_config_version_created", "global_config", config_key,
+           f"version={latest + 1};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return {"config_key": row.config_key, "version": row.version, "value": row.value, "is_current": row.is_current}
+
+
+@router.post("/global-config/{config_key}/rollback/{version}")
+def rollback_global_config(config_key: str, version: int, payload: GlobalConfigIn,
+                           user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
+    source = db.query(PlatformGlobalConfig).filter_by(config_key=config_key, version=version).first()
+    if not source:
+        raise HTTPException(404, "Configuration version not found")
+    _safe_config_value(source.value)
+    latest = db.query(func.max(PlatformGlobalConfig.version)).filter_by(config_key=config_key).scalar() or 0
+    db.query(PlatformGlobalConfig).filter_by(config_key=config_key, is_current=True).update({"is_current": False})
+    row = PlatformGlobalConfig(config_key=config_key, version=latest + 1, value=source.value,
+                               reason=f"Rollback to v{version}: {payload.reason.strip()}",
+                               is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    _audit(db, user, None, "platform.global_config_rolled_back", "global_config", config_key,
+           f"source_version={version};new_version={latest + 1};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return {"config_key": row.config_key, "version": row.version, "value": row.value, "source_version": version}
+
+
+@router.get("/organizations/{organization_id}/entitlements")
+def list_tenant_entitlements(organization_id: int, user: User = Depends(require_platform_permission("tenant_entitlements.read")), db: Session = Depends(get_db)):
+    org = db.query(Organization).filter_by(id=organization_id).first()
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    overrides = db.query(TenantEntitlement).filter_by(organization_id=organization_id).order_by(TenantEntitlement.entitlement_key).all()
+    subscription = db.query(OrganizationSubscription).filter(
+        OrganizationSubscription.organization_id == organization_id,
+        OrganizationSubscription.status == "active",
+    ).order_by(OrganizationSubscription.created_at.desc()).first()
+    plan = db.get(SubscriptionPlan, subscription.plan_id) if subscription else None
+    plan_values = plan.entitlements if plan and plan.is_active else {}
+    keys = set(plan_values) | {row.entitlement_key for row in overrides}
+    result = []
+    for key in sorted(keys):
+        override = next((row for row in overrides if row.entitlement_key == key), None)
+        plan_value = plan_values.get(key, False)
+        plan_enabled = plan_value if isinstance(plan_value, bool) else bool(plan_value.get("enabled", True)) if isinstance(plan_value, dict) else False
+        effective = override.enabled if override else plan_enabled
+        result.append({"entitlement_key": key, "enabled": effective,
+                       "limit_value": override.limit_value if override else (plan_value.get("limit") if isinstance(plan_value, dict) else None),
+                       "source": override.source if override else ("plan" if key in plan_values else "none"),
+                       "override": _entitlement(override) if override else None})
+    return {"organization_id": organization_id, "subscription_id": subscription.id if subscription else None,
+            "plan_id": plan.id if plan else None, "entitlements": result}
+
+
+@router.put("/organizations/{organization_id}/entitlements")
+def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
+                           user: User = Depends(require_platform_permission("tenant_entitlements.manage")), db: Session = Depends(get_db)):
+    org = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    row = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=payload.entitlement_key).with_for_update().first()
+    previous = {"enabled": row.enabled, "limit": row.limit_value} if row else None
+    values = payload.model_dump()
+    if row:
+        for key, value in values.items():
+            setattr(row, key, value)
+        row.created_by_user_id = user.id
+    else:
+        row = TenantEntitlement(organization_id=organization_id, created_by_user_id=user.id, **values)
+        db.add(row)
+    _audit(db, user, organization_id, "platform.tenant_entitlement_changed", "tenant_entitlement", payload.entitlement_key,
+           f"previous={previous};enabled={payload.enabled};limit={payload.limit_value};source={payload.source};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return _entitlement(row)
+
+
+def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key: str) -> dict:
+    """Resolve the effective entitlement for backend authorization; manual/contract overrides beat plan values."""
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
+    if not org:
+        return {"enabled": False, "limit": None, "source": "inactive_or_missing_tenant"}
+    now = datetime.now(timezone.utc)
+    override = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=entitlement_key).first()
+    if override:
+        starts = override.starts_at.replace(tzinfo=timezone.utc) if override.starts_at and override.starts_at.tzinfo is None else override.starts_at
+        ends = override.expires_at.replace(tzinfo=timezone.utc) if override.expires_at and override.expires_at.tzinfo is None else override.expires_at
+        if starts and starts > now or ends and ends <= now:
+            return {"enabled": False, "limit": override.limit_value, "source": "expired_override"}
+        return {"enabled": bool(override.enabled), "limit": override.limit_value, "source": override.source}
+    subscription = db.query(OrganizationSubscription).filter(
+        OrganizationSubscription.organization_id == organization_id,
+        OrganizationSubscription.status == "active",
+    ).order_by(OrganizationSubscription.created_at.desc()).first()
+    if not subscription:
+        return {"enabled": False, "limit": None, "source": "no_active_subscription"}
+    if subscription.starts_at and subscription.starts_at > now or subscription.ends_at and subscription.ends_at <= now:
+        return {"enabled": False, "limit": None, "source": "subscription_outside_term"}
+    plan = db.get(SubscriptionPlan, subscription.plan_id)
+    if not plan or not plan.is_active:
+        return {"enabled": False, "limit": None, "source": "inactive_plan"}
+    raw = (plan.entitlements or {}).get(entitlement_key, False)
+    if isinstance(raw, bool):
+        return {"enabled": raw, "limit": None, "source": "plan"}
+    if isinstance(raw, dict):
+        return {"enabled": bool(raw.get("enabled", True)), "limit": raw.get("limit"), "source": "plan"}
+    return {"enabled": False, "limit": None, "source": "plan_invalid_value"}
+
+
+def require_tenant_entitlement(entitlement_key: str):
+    """Reusable FastAPI dependency factory; caller supplies the verified tenant ID."""
+    from fastapi import Request
+    def dependency(request: Request, db: Session = Depends(get_db)):
+        raw_org_id = request.path_params.get("organization_id") or request.path_params.get("org_id")
+        try:
+            organization_id = int(raw_org_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Route must provide a verified organization_id or org_id path parameter")
+        state = tenant_entitlement_state(db, organization_id, entitlement_key)
+        if not state["enabled"]:
+            raise HTTPException(403, detail={"code": "ENTITLEMENT_REQUIRED", "entitlement": entitlement_key, "source": state["source"]})
+        return state
+    return dependency
