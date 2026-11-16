@@ -5,7 +5,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
 import { pageHead } from "@/lib/site";
 
-export const Route = createFileRoute("/partners")({
+export const Route = createFileRoute("/partners/")({
   head: () => pageHead({ title: "Partners", description: "Partner with OneCore on delivery, integrations and referrals.", path: "/partners" }),
   component: Partners,
 });

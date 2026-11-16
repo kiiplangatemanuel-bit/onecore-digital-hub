@@ -5,7 +5,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
 import { pageHead, SITE_URL } from "@/lib/site";
 
-export const Route = createFileRoute("/developers")({
+export const Route = createFileRoute("/developers/")({
   head: () =>
     pageHead({
       title: "Developers",

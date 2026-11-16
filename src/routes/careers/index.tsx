@@ -6,7 +6,7 @@ import { PageHero, Section } from "@/components/site/blocks";
 import { api } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
-export const Route = createFileRoute("/careers")({
+export const Route = createFileRoute("/careers/")({
   head: () => pageHead({ title: "Careers", description: "Explore job opportunities and apply to join OneCore Technologies.", path: "/careers" }),
   component: Careers,
 });
