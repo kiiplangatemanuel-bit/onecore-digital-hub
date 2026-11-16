@@ -162,11 +162,11 @@ def queue_organization_invitation_email(
         + quote(token, safe="")
     )
     body = (
-        f"Hello {full_name or 'there'},\\n\\n"
+        f"Hello {full_name or 'there'},\n\n"
         f"You have been invited to join {organization_name} on OneCore. "
         "The invitation expires in seven days. Open the secure link below, "
-        "then sign in using this invited email address to accept your role:\\n\\n"
-        f"{invite_url}\\n\\n"
+        "then sign in using this invited email address to accept your role:\n\n"
+        f"{invite_url}\n\n"
         "If you were not expecting this invitation, you can ignore this email."
     )
     # Reuse the existing encrypted transactional outbox delivery class and worker.
