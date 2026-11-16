@@ -94,9 +94,12 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
     if row is None or row.channel != expected_channel:
         raise HTTPException(404, "Unknown workflow notification receipt token")
 
-    now = _receipt_time(timestamp)
+    # Expiry is a server-side security boundary. Never trust the provider's
+    # event timestamp to decide whether a bearer callback token is still valid.
+    received_at = datetime.now(timezone.utc)
+    event_at = _receipt_time(timestamp)
     expires_at = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
-    if expires_at <= now:
+    if expires_at <= received_at:
         raise HTTPException(410, "Workflow notification receipt token has expired")
     if row.provider_message_id and provider_message_id and row.provider_message_id != provider_message_id:
         raise HTTPException(409, "Provider message ID does not match the queued delivery")
@@ -106,10 +109,10 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
     if provider_message_id and not row.provider_message_id:
         row.provider_message_id = provider_message_id
     row.provider_status = provider_status
-    row.provider_updated_at = now
+    row.provider_updated_at = event_at
     if provider_status in {"delivered", "read"}:
         row.status = "delivered"
-        row.delivered_at = row.delivered_at or now
+        row.delivered_at = row.delivered_at or event_at
         row.last_error = ""
     elif provider_status in {"failed", "undelivered", "rejected"}:
         if row.status != "delivered":
@@ -117,7 +120,7 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
             row.last_error = f"provider_{provider_status}"
     elif row.status not in {"delivered", "failed", "cancelled"}:
         row.status = "accepted"
-    row.updated_at = now
+    row.updated_at = received_at
     delivery_id = row.id
     final_status = row.status
     db.commit()
