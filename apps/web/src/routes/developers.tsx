@@ -1,8 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Webhook, Braces, GitBranch, ShieldCheck, Gauge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
+import { api, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
 import { pageHead, SITE_URL } from "@/lib/site";
 
 export const Route = createFileRoute("/developers")({
@@ -25,6 +27,8 @@ const principles = [
 ];
 
 function Developers() {
+  const configured = isApiConfigured();
+  const resources = useQuery({ queryKey: ["public-developer-resources"], queryFn: async ({ signal }) => { const [guides, examples] = await Promise.all([api.listPublicPortalContent("developers", "api_guide", signal), api.listPublicPortalContent("developers", "example", signal)]); return { guides, examples }; }, enabled: configured, staleTime: 60_000, retry: 1 });
   return (
     <SiteLayout>
       <PageHero eyebrow="Developers" title="Build on OneCore." intro="Connect your applications to OneCore payments, statutory integrations and platform services through one versioned API.">
@@ -43,6 +47,15 @@ function Developers() {
             </div>
           ))}
         </div>
+      </Section>
+      <Section eyebrow="API resources" title="Published guides and examples">
+        {!configured ? <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Published API guides and code examples will appear here when the OneCore API is configured.</p> :
+          resources.isPending ? <div className="h-24 animate-pulse rounded-xl bg-muted/40"/> :
+          resources.isError ? <p role="alert" className="rounded-xl border p-5 text-sm text-muted-foreground">{describeApiError(resources.error)}</p> :
+          (resources.data.guides.length + resources.data.examples.length) ? <div className="grid gap-4 lg:grid-cols-2">
+            {resources.data.guides.map((item: PublicPortalRecord)=><article key={item.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(item.payload.title ?? "API guide")}</h2><div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{String(item.payload.body ?? "")}</div></article>)}
+            {resources.data.examples.map((item: PublicPortalRecord)=><article key={item.id} className="min-w-0 rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(item.payload.title ?? "Code example")}</h2><p className="mt-1 text-xs text-muted-foreground">{String(item.payload.language ?? "Code")}</p><pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-muted p-4 text-xs leading-5"><code>{String(item.payload.code ?? "")}</code></pre></article>)}
+          </div> : <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">No public API guides or examples have been published yet. Request the integration reference from our team.</p>}
       </Section>
       <Section eyebrow="Access" title="Getting credentials" className="pt-0">
         <ol className="max-w-2xl space-y-4">
