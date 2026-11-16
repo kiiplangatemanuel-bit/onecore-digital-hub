@@ -82,8 +82,24 @@ from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
+from app.workers.identity_email_delivery import run_identity_email_worker
 
 logger = logging.getLogger(__name__)
+
+async def _identity_email_delivery_loop():
+    """Drain only the encrypted identity-email outbox from the main API service."""
+    await asyncio.sleep(3)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_identity_email_worker)
+            if processed:
+                logger.info("Processed %s identity email deliveries", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Identity email delivery iteration failed")
+        await asyncio.sleep(10)
+
 
 async def _workflow_escalation_loop():
     # A PostgreSQL advisory lock inside the worker ensures only one API instance
@@ -161,12 +177,24 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    email_task = None
+    if settings.integration_email_enabled:
+        if settings.resend_api_key.strip() and settings.identity_email_worker_database_url.strip():
+            email_task = asyncio.create_task(_identity_email_delivery_loop())
+        else:
+            logger.error(
+                "Identity email delivery is enabled but RESEND_API_KEY or "
+                "IDENTITY_EMAIL_WORKER_DATABASE_URL is missing; outbox will not be drained"
+            )
     try:
         yield
     finally:
-        escalation_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await escalation_task
+        tasks = [task for task in (escalation_task, email_task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
