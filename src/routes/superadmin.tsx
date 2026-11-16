@@ -48,6 +48,7 @@ export function Superadmin() {
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
   const aiOverview=useQuery({queryKey:["superadmin-ai-overview"],queryFn:()=>apiRequest<Row>("/ai-platform/admin/overview"),enabled:!!token&&tab==="ai"&&isRootSuperadmin,retry:false});
+  const aiUsageRows={...aiOverview,data:Array.isArray(aiOverview.data?.organizations)?aiOverview.data.organizations as Row[]:[]};
   const busy=overview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||aiOverview.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-ai-overview"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
