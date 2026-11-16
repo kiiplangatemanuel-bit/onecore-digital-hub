@@ -446,6 +446,7 @@ def create_portal_record(
         ("careers", "application"): "submitted",
         ("events", "registration"): "registered",
         ("events", "booking"): "booked",
+        ("partners", "partner_profile"): "submitted",
         ("partners", "lead"): "new",
         ("partners", "referral"): "submitted",
         ("status", "alert_subscription"): "active",
