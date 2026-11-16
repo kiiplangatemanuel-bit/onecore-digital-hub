@@ -9,12 +9,12 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit";
+type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"audit",label:"Audit log"}
+  {id:"notices",label:"Notices"},{id:"featureFlags",label:"Feature flags"},{id:"audit",label:"Audit log"}
 ];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
@@ -29,13 +29,14 @@ export function Superadmin() {
   const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
+  const [featureFlag,setFeatureFlag]=useState({flag_key:"",name:"",description:"",scope_type:"global",scope_id:"",is_enabled:false,rollout_percentage:"100",conditions:"{}",reason:"Approved controlled feature rollout"});
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&!!me.data?.platform_role,retry:false});
   const role=me.data?.platform_role??"";
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
-  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read"};
+  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read"};
   const visibleTabs=tabs.filter(item=>can(tabPermissions[item.id]));
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
@@ -47,8 +48,9 @@ export function Superadmin() {
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
   const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const featureFlags=useQuery({queryKey:["superadmin-feature-flags"],queryFn:()=>apiRequest<Row[]>("/admin/platform/feature-flags"),enabled:!!token&&tab==="featureFlags",retry:false});
+  const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
@@ -96,6 +98,24 @@ export function Superadmin() {
     catch(error){toast.error(describeApiError(error));}
   }
 
+  async function createFeatureFlag(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    try{
+      const conditions=JSON.parse(featureFlag.conditions);
+      await apiRequest("/admin/platform/feature-flags",{method:"POST",body:{...featureFlag,rollout_percentage:Number(featureFlag.rollout_percentage),conditions,scope_id:featureFlag.scope_type==="global"?"":featureFlag.scope_id}});
+      toast.success("Feature flag saved");
+      setFeatureFlag({...featureFlag,flag_key:"",name:"",description:"",scope_id:"",is_enabled:false});
+      await refresh();
+    }catch(error){toast.error(error instanceof SyntaxError?"Conditions must be valid JSON":describeApiError(error));}
+  }
+  async function toggleFeatureFlag(row:Row){
+    try{
+      await apiRequest(`/admin/platform/feature-flags/${Number(row.id)}`,{method:"PATCH",body:{flag_key:String(row.flag_key),name:String(row.name),description:String(row.description??""),scope_type:String(row.scope_type),scope_id:String(row.scope_id??""),is_enabled:!Boolean(row.is_enabled),rollout_percentage:Number(row.rollout_percentage??100),conditions:row.conditions??{},starts_at:row.starts_at??null,expires_at:row.expires_at??null,reason:reason.trim()||"Emergency feature flag change"}});
+      toast.success("Feature flag updated");
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+  }
+
   return <SiteLayout>
     <PageHero eyebrow="Restricted administration" title="OneCore platform control" intro="Platform-wide governance, customer lifecycle, subscription billing, payments and audit. This route is deliberately absent from public navigation." />
     <Section>
@@ -134,6 +154,24 @@ export function Superadmin() {
         {tab==="payments"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Payment review note<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Payments awaiting verification" query={payments} columns={["id","organization_id","subscription_id","amount","currency","method","external_reference","created_at"]} action={can("payments.review")?(row)=><div className="flex gap-2"><Button size="sm" onClick={()=>reviewPayment(Number(row.id),"verified")}><CheckCircle2 className="mr-1 size-4"/> Verify</Button><Button size="sm" variant="destructive" onClick={()=>reviewPayment(Number(row.id),"rejected")}><XCircle className="mr-1 size-4"/> Reject</Button></div>:undefined}/></>}
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
         {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={can("notices.publish")?(row)=>row.status==="draft"?(Number(row.created_by)===Number(me.data?.id)?<span className="text-xs text-muted-foreground">Awaiting a second approver</span>:<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Approve and publish</Button>):undefined:undefined}/>{can("notices.create")&&<form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice draft</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Save notice draft</Button></form>}</div>}
+
+        {tab==="featureFlags"&&<div className="space-y-5">
+          <DataPanel title="Global and scoped feature flags" query={featureFlags} columns={["id","flag_key","scope_type","scope_id","is_enabled","rollout_percentage","starts_at","expires_at","updated_by_user_id"]} action={can("feature_flags.manage")?(row)=><Button size="sm" variant={row.is_enabled?"destructive":"outline"} onClick={()=>toggleFeatureFlag(row)}>{row.is_enabled?"Disable":"Enable"}</Button>:undefined}/>
+          {can("feature_flags.manage")&&<form onSubmit={createFeatureFlag} className="space-y-3 rounded-xl border bg-card p-5">
+            <h2 className="font-semibold">Create controlled feature flag</h2>
+            <p className="text-sm text-muted-foreground">Flags support global, product, module, tenant, user and developer scopes. More specific scopes override broader defaults. Rollout percentages are stable per subject.</p>
+            <div className="grid gap-3 sm:grid-cols-2"><Field label="Flag key" value={featureFlag.flag_key} onChange={v=>setFeatureFlag({...featureFlag,flag_key:v.toLowerCase()})}/><Field label="Display name" value={featureFlag.name} onChange={v=>setFeatureFlag({...featureFlag,name:v})}/></div>
+            <label className="block text-sm">Description<input value={featureFlag.description} onChange={e=>setFeatureFlag({...featureFlag,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="block text-sm">Scope<select value={featureFlag.scope_type} onChange={e=>setFeatureFlag({...featureFlag,scope_type:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["global","product","module","tenant","user","developer"].map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+              {featureFlag.scope_type!=="global"&&<Field label="Scope ID" value={featureFlag.scope_id} onChange={v=>setFeatureFlag({...featureFlag,scope_id:v})}/>}
+              <Field label="Rollout percentage" type="number" value={featureFlag.rollout_percentage} onChange={v=>setFeatureFlag({...featureFlag,rollout_percentage:v})}/>
+            </div>
+            <label className="block text-sm">Conditions JSON (optional countries/plans)<textarea rows={3} value={featureFlag.conditions} onChange={e=>setFeatureFlag({...featureFlag,conditions:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={featureFlag.is_enabled} onChange={e=>setFeatureFlag({...featureFlag,is_enabled:e.target.checked})}/> Enable after save</label>
+            <Button type="submit" disabled={!featureFlag.flag_key||!featureFlag.name||Number(featureFlag.rollout_percentage)<0||Number(featureFlag.rollout_percentage)>100}>Save feature flag</Button>
+          </form>}
+        </div>}
         {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
