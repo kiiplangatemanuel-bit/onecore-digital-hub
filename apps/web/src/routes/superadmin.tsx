@@ -40,14 +40,15 @@ export function Superadmin() {
   const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
-  const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&!!me.data?.platform_role,retry:false});
+  const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&me.data?.platform_role==="root_superadmin",retry:false});
   const role=me.data?.platform_role??"";
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
   const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read",maintenance:"maintenance.read",incidents:"incidents.read",products:"products.read",modules:"modules.read",globalConfig:"global_config.read",entitlements:"tenant_entitlements.read"};
-  const visibleTabs=tabs.filter(item=>can(tabPermissions[item.id]));
+  const isRootSuperadmin=role==="root_superadmin";
+  const visibleTabs=isRootSuperadmin?tabs.filter(item=>can(tabPermissions[item.id])):[];
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
-  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
+  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&isRootSuperadmin&&can("dashboard.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
   const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId,retry:false});
   const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId,retry:false});
