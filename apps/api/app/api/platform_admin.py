@@ -1,17 +1,19 @@
 """Restricted OneCore platform administration APIs."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import hashlib
+import secrets
 from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -239,6 +241,118 @@ def list_platform_organizations(q: str = Query(default="", max_length=120),
         Membership.is_active.is_(True), Membership.organization_id.in_([x.id for x in rows])
     ).group_by(Membership.organization_id).all()) if rows else {}
     return [_org(x, counts.get(x.id, 0)) for x in rows]
+
+
+
+class OrganizationProvisionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    owner_email: EmailStr
+    industry: str = Field(default="general", min_length=2, max_length=100)
+    country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
+    currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
+    timezone: str = Field(default="Africa/Nairobi", min_length=1, max_length=80)
+    initial_branch_code: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
+    initial_branch_name: str = Field(default="", max_length=180)
+    initial_branch_address: str = Field(default="", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_initial_branch(self):
+        if bool(self.initial_branch_code.strip()) != bool(self.initial_branch_name.strip()):
+            raise ValueError("Initial branch code and name must be supplied together")
+        return self
+
+
+@router.post("/organizations", status_code=201)
+def provision_platform_organization(
+    payload: OrganizationProvisionIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only tenant onboarding; existing owners are assigned, new owners receive a single-use invite."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        ZoneInfo(payload.timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(422, "Unknown organization timezone") from exc
+    if db.query(Organization).filter_by(slug=payload.slug).first():
+        raise HTTPException(409, "Organization slug already exists")
+    owner_email = str(payload.owner_email).strip().lower()
+    owner = db.query(User).filter(func.lower(User.email) == owner_email, User.is_active.is_(True)).first()
+    now = datetime.now(timezone.utc)
+    org = Organization(
+        name=payload.name.strip(), slug=payload.slug, owner_user_id=owner.id if owner else None,
+        industry=payload.industry.strip(), country=payload.country, currency=payload.currency,
+        timezone=payload.timezone, is_active=True,
+    )
+    db.add(org)
+    db.flush()
+    if owner:
+        db.add(Membership(
+            user_id=owner.id, organization_id=org.id, role="org_admin",
+            branch_scope="*", is_active=True,
+        ))
+    invitation_token = None
+    if not owner:
+        invitation_token = secrets.token_urlsafe(32)
+        db.add(OrganizationInvitation(
+            organization_id=org.id, email=owner_email, role="org_admin", branch_scope="*",
+            token_hash=hashlib.sha256(invitation_token.encode("utf-8")).hexdigest(),
+            expires_at=now + timedelta(days=7), created_by=user.id,
+        ))
+    branch = None
+    if payload.initial_branch_code.strip():
+        branch = Branch(
+            id=str(uuid4()), organization_id=org.id,
+            code=payload.initial_branch_code.strip(), name=payload.initial_branch_name.strip(),
+            address=payload.initial_branch_address.strip(), is_active=True,
+        )
+        db.add(branch)
+    _audit(
+        db, user, org.id, "platform.organization_provisioned", "organization", org.id,
+        f"owner_email={owner_email};owner_status={'assigned' if owner else 'invitation_pending'};"
+        f"initial_branch={branch.code if branch else 'none'};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(org)
+    return {
+        **_org(org, 1 if owner else 0),
+        "owner_email": owner_email,
+        "owner_status": "assigned" if owner else "invitation_pending",
+        "invitation_token": invitation_token,
+        "initial_branch": (
+            {"id": branch.id, "code": branch.code, "name": branch.name} if branch else None
+        ),
+    }
+
+
+@router.post("/users/{user_id}/sessions/revoke-all")
+def revoke_all_user_sessions(
+    user_id: int,
+    payload: UserSessionRevokeIn,
+    user: User = Depends(require_platform_permission("security.manage")),
+    db: Session = Depends(get_db),
+):
+    """Invalidate every outstanding token by advancing auth_version; never bypass session-table owner RLS."""
+    target = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(409, "Use Account Security to manage your own devices")
+    if target.platform_role == "root_superadmin":
+        raise HTTPException(403, "Root Superadmin sessions must be managed by the account owner")
+    target.auth_version = (target.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_sessions_invalidated", "user", target.id,
+        f"method=auth_version_invalidation;reason={payload.reason.strip()}",
+    )
+    db.commit()
+    return {"user_id": target.id, "sessions_invalidated": True, "auth_version": target.auth_version}
+
+
+class UserSessionRevokeIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class OrganizationStatusIn(BaseModel):
