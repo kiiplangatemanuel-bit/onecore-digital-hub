@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import User, UserMFAFactor
-from app.core.identity_models import UserSession
+from app.core.identity_models import UserSession, PlatformPermissionOverride
 
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -344,17 +344,42 @@ PLATFORM_ROLE_PERMISSIONS = {
 }
 
 
+PLATFORM_PERMISSION_CATALOG = frozenset(
+    permission
+    for grants in PLATFORM_ROLE_PERMISSIONS.values()
+    for permission in grants
+    if permission != "*"
+)
+
+
 def platform_permissions_for_role(platform_role: str) -> set[str]:
     """Return the explicit allow-list for a platform role; unknown roles get no access."""
     return set(PLATFORM_ROLE_PERMISSIONS.get(str(platform_role or "").strip().lower(), set()))
 
 
+def platform_permissions_for_user(user: User, db: Session) -> set[str]:
+    """Resolve role defaults plus durable per-user overrides; Root remains immutable."""
+    grants = platform_permissions_for_role(user.platform_role)
+    if "*" in grants:
+        return grants
+    overrides = db.query(PlatformPermissionOverride).filter_by(user_id=user.id).all()
+    for override in overrides:
+        if override.effect == "grant":
+            grants.add(override.permission)
+        elif override.effect == "revoke":
+            grants.discard(override.permission)
+    return grants
+
+
 def require_platform_permission(permission: str):
-    """Backend permission guard. Root is all-powerful; other roles use explicit grants."""
+    """Backend permission guard using live role grants and persisted per-user overrides."""
     required = str(permission or "").strip().lower()
 
-    def dependency(user: User = Depends(current_user)) -> User:
-        grants = platform_permissions_for_role(user.platform_role)
+    def dependency(
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        grants = platform_permissions_for_user(user, db)
         if "*" not in grants and required not in grants:
             raise HTTPException(status_code=403, detail="Insufficient platform permission")
         return user
