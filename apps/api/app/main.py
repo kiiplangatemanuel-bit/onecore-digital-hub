@@ -356,7 +356,7 @@ async def platform_security_middleware(request, call_next):
     client_ip = request.client.host if request.client else "unknown"
     login_request = request.url.path in {"/api/v1/auth/login", "/api/v1/auth/supabase-session"} and request.method == "POST"
     public_write_request = request.method == "POST" and request.url.path in {
-        "/api/v1/auth/register-organization", "/api/v1/auth/register-applicant", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
+        "/api/v1/auth/register-organization", "/api/v1/auth/register-invited", "/api/v1/auth/register-applicant", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
     }
     response = None
     is_health_probe = request.url.path in {"/health", "/ready"}
