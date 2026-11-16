@@ -56,6 +56,9 @@ def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(
     expiry = invitation.expires_at if invitation.expires_at.tzinfo else invitation.expires_at.replace(tzinfo=timezone.utc)
     if expiry <= now:
         raise HTTPException(410, "Invitation has expired. Ask your organization administrator to resend it.")
+    # Bind the recorded inviter so tenant RLS can authorize reading the organization
+    # and inserting the role granted by this single-use invitation.
+    set_verified_user_context(db, invitation.created_by)
     email = invitation.email.strip().lower()
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(409, "An account with this email already exists. Sign in and accept the invitation instead.")
