@@ -58,7 +58,7 @@ ALL_TENANT_MODULES = {
     "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "customer-admin",
     "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
     "hotel", "restaurant", "industry", "documents", "developer", "reports",
-    "workflows", "ai",
+    "workflows", "ai", "website",
 }
 ROLE_MODULES = {
     "org_admin": ALL_TENANT_MODULES | {"customer-admin"},

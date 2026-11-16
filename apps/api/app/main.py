@@ -60,6 +60,7 @@ from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
 from app.api.qa_tenants import router as qa_tenants_router
 from app.api.public_catalog import router as public_catalog_router
+from app.api.website import router as website_router
 from app.api.industry_workflows import router as industry_workflows_router
 from app.api.restaurant_pos import router as restaurant_pos_router
 from app.api.hotel_accounting import router as hotel_accounting_router
@@ -202,6 +203,8 @@ if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
+                   # Verified customer domains serve public white-label websites; no cookies are enabled.
+                   allow_origin_regex=r"https?://([a-z0-9-]+\.)+[a-z]{2,63}",
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
@@ -262,6 +265,7 @@ app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
 app.include_router(qa_tenants_router)
 app.include_router(public_catalog_router)
+app.include_router(website_router)
 app.include_router(industry_workflows_router)
 app.include_router(restaurant_pos_router)
 app.include_router(hotel_accounting_router)

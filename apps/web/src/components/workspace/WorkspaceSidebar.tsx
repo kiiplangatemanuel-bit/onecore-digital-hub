@@ -9,7 +9,7 @@ const modules = [
   ["property", "Property Management"], ["hotel", "Hotel Operations"], ["restaurant", "Restaurant Operations"],
   ["industry", "Industry Operations"], ["documents", "Documents"], ["developer", "Developer APIs"],
   ["reports", "Reports & Analytics"], ["workflows", "Approval Workflows"], ["ai", "OneCore AI"],
-  ["customer-admin", "Organization Administration"], ["permissions", "Permissions"],
+  ["customer-admin", "Organization Administration"], ["website", "Website & Digital Presence"], ["permissions", "Permissions"],
   ["platform-admin", "Platform Administration"], ["support", "Support"],
 ] as const;
 
