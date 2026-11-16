@@ -170,7 +170,10 @@ def _tenant_delete_order(db: Session):
         if has_org_id:
             continue
         for fk in inspector.get_foreign_keys(child, schema=schema):
-            if fk.get("referred_table") in tenant_tables and child not in dependents:
+            referred_table = fk.get("referred_table")
+            if (
+                referred_table == "organizations" or referred_table in tenant_tables
+            ) and child not in dependents:
                 raise HTTPException(409, f"QA cleanup has an unreviewed dependent table: {child}.")
 
     # Edge child -> parent means child rows must be deleted first.
