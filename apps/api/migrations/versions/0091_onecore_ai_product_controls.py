@@ -36,13 +36,13 @@ def upgrade():
           SET name = EXCLUDED.name, description = EXCLUDED.description,
               category = EXCLUDED.category, status = 'active'
     """))
-    # The existing AI API module becomes the entry point to the standalone AI
-    # product. Legacy plans naming the module key "ai" remain compatible.
+    # Move the existing AI module entry point under its own product. Existing
+    # plans naming module key "ai" remain compatible with tenancy enforcement.
     bind.execute(sa.text("""
         UPDATE platform_modules
            SET product_id = (SELECT id FROM platform_products WHERE product_key='onecore-ai'),
                name = 'OneCore AI Platform',
-               description = 'Subscription-controlled AI platform and shared AI gateway',
+               description = 'Subscription-controlled AI product and shared AI gateway',
                status = 'active'
          WHERE module_key = 'ai'
     """))
@@ -57,9 +57,6 @@ def upgrade():
               SET product_id=EXCLUDED.product_id, name=EXCLUDED.name,
                   description=EXCLUDED.description, status='active'
         """), {"key": key, "name": name, "description": name + " capability"})
-    if bind.dialect.name == "postgresql":
-        # The catalogue is already RLS protected by migrations 0087/0088.
-        # Tenant entitlement writes remain restricted to platform administrators.
 
 
 def downgrade():
@@ -67,5 +64,5 @@ def downgrade():
     bind.execute(sa.text("DELETE FROM platform_modules WHERE module_key IN :keys").bindparams(
         sa.bindparam("keys", expanding=True)),
         {"keys": [key for key, _ in FEATURES]})
-    # Preserve the AI module and product if organisations have subscriptions.
-    # Downgrade intentionally does not delete a product referenced by plans.
+    # Keep the OneCore AI product and the existing "ai" module: a live
+    # subscription or tenant override may reference them.
