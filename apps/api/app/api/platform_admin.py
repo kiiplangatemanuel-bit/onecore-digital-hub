@@ -680,10 +680,21 @@ def update_platform_incident(
     if not row:
         raise HTTPException(404, "Incident not found")
     changes = payload.model_dump(exclude={"event_note"}, exclude_unset=True)
+    for owner_field in ("incident_commander_id", "technical_owner_id", "communications_owner_id"):
+        owner_id = changes.get(owner_field)
+        if owner_id is not None:
+            owner = db.query(User).filter_by(id=owner_id, is_active=True).first()
+            if not owner:
+                raise HTTPException(422, f"{owner_field} must reference an active user")
+            if owner_field == "incident_commander_id" and owner.platform_role not in {"root_superadmin", "platform_admin", "incident_commander"}:
+                raise HTTPException(422, "Incident commander must have an incident command role")
     for key, value in changes.items():
         setattr(row, key, value)
-    if payload.status in {"resolved", "closed"} and row.resolved_at is None:
-        row.resolved_at = datetime.now(timezone.utc)
+    if payload.status in {"resolved", "closed"}:
+        if not row.resolution:
+            row.resolution = payload.resolution or payload.event_note.strip()
+        if row.resolved_at is None:
+            row.resolved_at = datetime.now(timezone.utc)
     if payload.status in {"open", "investigating", "mitigated"}:
         row.resolved_at = None
     timeline = list(row.timeline or [])
