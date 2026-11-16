@@ -74,6 +74,7 @@ function Support() {
               <CheckCircle2 className="size-10 text-success" />
               <p className="mt-4 text-lg font-semibold">Request received</p>
               <p className="mt-1 text-sm text-muted-foreground">Our team will reply to the email you provided.</p>
+              {mutation.data?.ticket_number && <p className="mt-3 rounded-lg bg-secondary px-4 py-2 text-sm font-medium">Reference: {mutation.data.ticket_number}</p>}
               <Button variant="outline" className="mt-6" onClick={() => mutation.reset()}>Send another</Button>
             </div>
           ) : (
