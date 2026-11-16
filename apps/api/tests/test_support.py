@@ -49,6 +49,8 @@ def test_public_ticket_persists_hashed_guest_token_and_rejects_wrong_token():
         ticket = _create_ticket(payload, db, guest_token_hash=hashlib.sha256(raw_token.encode()).hexdigest())
         assert ticket.ticket_number.startswith("OCS-")
         assert ticket.guest_token_hash != raw_token
+        from app.api.support import _ticket_out
+        assert _ticket_out(ticket, db)["source"] == "public"
         assert _guest_ticket(db, ticket.ticket_number, raw_token).id == ticket.id
         from fastapi import HTTPException
         with pytest.raises(HTTPException) as denied:
@@ -63,6 +65,8 @@ def test_support_routes_are_registered():
     assert "/api/v1/support/public/tickets" in paths
     assert "/api/v1/support/tickets" in paths
     assert "/api/v1/support/admin/tickets" in paths
+    ticket_list = app.openapi()["paths"]["/api/v1/support/admin/tickets"]["get"]
+    assert any(parameter["name"] == "source" for parameter in ticket_list["parameters"])
     assert "/api/v1/support/tickets/{ticket_number}/attachments" in paths
     assert "/api/v1/support/tickets/{ticket_number}/attachments/{attachment_id}/complete" in paths
     assert "/api/v1/support/tickets/{ticket_number}/attachments/{attachment_id}/download" in paths
