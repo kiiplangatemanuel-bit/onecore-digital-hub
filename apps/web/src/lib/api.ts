@@ -106,22 +106,32 @@ const categoryFor = (topic: string) => {
   return "general";
 };
 export const api = {
-  login: async (body: { email: string; password: string; audience?: "workplace" | "admin" }) => {
+  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer" }) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
+    // Keep both authentication contracts aligned during the backend rollout:
+    // the deployed API reads the audience query parameter (workplace/admin),
+    // while the newer API reads the OAuth2 scope field (customer/admin).
     const audience = body.audience === "admin" ? "admin" : "workplace";
-    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password });
+    const scope = body.audience === "admin" ? "admin" : body.audience === "developer" ? "developer" : "customer";
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
     const url = new URL(`${base}/api/v1/auth/login`);
     url.searchParams.set("audience", audience);
     const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
     return persistAuth(await parseResponse<AuthResponse>(res));
   },
+  me:
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
+  registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } })
+  listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy")
+  myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application")
+  applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}})
+
   register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
