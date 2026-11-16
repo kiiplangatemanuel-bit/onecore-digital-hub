@@ -1026,13 +1026,20 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
             failed.completed_at = datetime.now(timezone.utc)
             failed.last_error = str(getattr(exc, "detail", "Execution failed"))[:500]
             actor = db.get(User, failed.actor_user_id)
-            if actor:
+            active_actor_membership = None
+            if actor and actor.is_active:
                 set_verified_user_context(db, actor.id)
+                active_actor_membership = db.query(Membership).filter_by(
+                    user_id=actor.id, organization_id=failed.organization_id, is_active=True
+                ).first()
+            run = None
+            if active_actor_membership:
                 set_verified_organization_context(db, failed.organization_id)
-            run = db.query(Record).filter_by(
-                id=failed.agent_run_id, organization_id=failed.organization_id,
-                module_key="onecore_ai", record_type="ai_agent_run",
-            ).first()
+                set_verified_branch_scope(db, active_actor_membership.branch_scope or "")
+                run = db.query(Record).filter_by(
+                    id=failed.agent_run_id, organization_id=failed.organization_id,
+                    module_key="onecore_ai", record_type="ai_agent_run",
+                ).first()
             if run:
                 data = dict(run.data or {})
                 data.update({"execution_status": "failed", "execution_error": failed.last_error,
