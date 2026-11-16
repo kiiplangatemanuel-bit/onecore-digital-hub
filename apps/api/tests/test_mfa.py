@@ -345,6 +345,39 @@ def test_customer_account_cannot_use_administrator_login_audience():
     engine.dispose()
 
 
+def test_developer_login_accepts_verified_non_privileged_account():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        developer_form = OAuth2PasswordRequestForm(
+            username=user.email, password="correct-password", scope="developer"
+        )
+        result = login(developer_form, db)
+        assert result["token_type"] == "bearer"
+        assert "access_token" in result
+        session = db.query(UserSession).filter_by(user_id=user.id).one()
+        assert session.auth_method == "password"
+        assert session.mfa_verified is False
+    engine.dispose()
+
+
+def test_privileged_account_cannot_use_developer_login_audience():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        user.platform_role = "root_superadmin"
+        db.commit()
+        developer_form = OAuth2PasswordRequestForm(
+            username=user.email, password="correct-password", scope="developer"
+        )
+        with pytest.raises(HTTPException) as blocked:
+            login(developer_form, db)
+        assert blocked.value.status_code == 403
+        assert "administrator sign-in" in blocked.value.detail.lower()
+        assert db.query(UserSession).filter_by(user_id=user.id).count() == 0
+    engine.dispose()
+
+
 @pytest.mark.parametrize("platform_role", [
     "root_superadmin", "platform_admin", "security_admin", "cms_admin",
     "support_admin", "developer_api_admin", "maintenance_admin",
