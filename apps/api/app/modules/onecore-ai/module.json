@@ -1,17 +1,30 @@
 {
   "category_number": 16,
   "name": "OneCore AI",
-  "scope_from_master_specification": "Individual/business/institution/enterprise access; standalone/integrated use; hybrid billing; multi-provider gateway, routing/failover, private deployment, policies, usage/cost controls; chat, documents, summarization, data/spreadsheet analysis, visualization, BI, coding/SQL, voice/STT/TTS, image generation/understanding, file/PDF analysis, reports, forecasting, predictive insights, anomaly detection, automation, support, knowledge, extraction, decision support, search, agents and tool/API calls; English, Kiswahili, French, Arabic and extensible African languages; permission/tenant-aware governance, human approval, logs and retention.",
-  "status": "scaffold",
-  "required_before_production": [
-    "domain schema and migrations",
-    "service layer and API contracts",
-    "tenant and branch authorization",
-    "validation and approval rules",
-    "audit events",
-    "frontend workflows",
-    "automated tests and UAT",
-    "monitoring, backup and recovery",
-    "operator and user documentation"
+  "product_key": "onecore-ai",
+  "subscription_module_key": "ai",
+  "capabilities": [
+    "ai_assistant",
+    "ai_business_intelligence",
+    "ai_agents",
+    "ai_customer_support",
+    "ai_document_intelligence",
+    "ai_superadmin",
+    "ai_api_integrations"
+  ],
+  "status": "integrated",
+  "governance": {
+    "organisation_scoped": true,
+    "branch_scope_enforced": true,
+    "subscription_entitlements_required": true,
+    "organisation_admin_feature_controls": true,
+    "provider_credentials_server_side_only": true,
+    "agent_proposals_require_human_approval": true,
+    "audit_events": true
+  },
+  "production_boundaries": [
+    "Agent approval records do not execute actions until dedicated allow-listed action adapters and a durable executor are deployed.",
+    "Business Intelligence analyses data supplied by an authorised caller and does not run arbitrary SQL.",
+    "Provider keys are configured in Render and are never exposed to the browser."
   ]
 }
