@@ -10,7 +10,7 @@ from app.core.identity_models import IdentityEmailDelivery
 from app.services.identity_email import decrypt_identity_email_payload
 from app.core.models import (
     AuditEvent, EmailVerification, Membership, Organization, SupportMessage,
-    SupportTicket, User,
+    SupportTicket, User, OrganizationInvitation,
 )
 from app.core.schemas import (
     ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, SupportMessageIn,
@@ -191,3 +191,51 @@ def test_applicant_registration_route_is_public_and_registered():
     operation = app.openapi()["paths"]["/api/v1/auth/register-applicant"]["post"]
     assert "requestBody" in operation
     assert operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/ApplicantRegistrationIn")
+
+
+def test_invited_registration_creates_inactive_tenant_member_and_consumes_token(monkeypatch):
+    import hashlib
+    import app.api.auth_workflows as workflows
+    from app.core.models import Branch
+
+    queued = []
+    monkeypatch.setattr(workflows, "queue_verification_email", lambda *args, **kwargs: queued.append(kwargs))
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        OrganizationInvitation.__table__, EmailVerification.__table__,
+        AuditEvent.__table__, Branch.__table__,
+    ])
+    raw_invitation = "invitation-token-value-long-enough-for-validation"
+    with Session(engine) as db:
+        owner = User(email="owner@example.com", full_name="Org Owner", password_hash="hash", is_active=True)
+        db.add(owner)
+        db.flush()
+        organization = Organization(name="Example Org", slug="example-org", owner_user_id=owner.id, is_active=True)
+        db.add(organization)
+        db.flush()
+        db.add(Membership(user_id=owner.id, organization_id=organization.id, role="org_admin", branch_scope="*", is_active=True))
+        invitation = OrganizationInvitation(
+            organization_id=organization.id, email="new.staff@example.com", role="staff",
+            branch_scope="*", token_hash=hashlib.sha256(raw_invitation.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=7), created_by=owner.id,
+        )
+        db.add(invitation)
+        db.commit()
+
+        result = workflows.register_invited_user(
+            workflows.InvitedRegistrationIn(token=raw_invitation, full_name="New Staff", password="long-secure-password"),
+            db,
+        )
+        user = db.query(User).filter_by(email="new.staff@example.com").one()
+        membership = db.query(Membership).filter_by(user_id=user.id, organization_id=organization.id).one()
+        db.refresh(invitation)
+        assert result["status"] == "verification_required"
+        assert result["organization"] == "Example Org"
+        assert user.is_active is False
+        assert membership.role == "staff"
+        assert membership.is_active is True
+        assert invitation.accepted_at is not None
+        assert len(queued) == 1
+        assert queued[0]["email"] == "new.staff@example.com"
+    engine.dispose()
