@@ -205,6 +205,10 @@ def _delete_private_objects(db: Session, organization_id: int):
         SELECT object_key FROM managed_files WHERE organization_id = :org_id
         UNION
         SELECT object_key FROM managed_file_versions WHERE organization_id = :org_id
+        UNION
+        SELECT a.object_key FROM support_attachments a
+        JOIN support_tickets t ON t.id = a.ticket_id
+        WHERE t.organization_id = :org_id
     """), {"org_id": organization_id}).scalars().all()
     keys = sorted({key for key in keys if key})
     if not keys:
@@ -234,9 +238,13 @@ def _delete_private_objects(db: Session, organization_id: int):
                     if item.get("Key") == key
                 ]
                 if objects:
-                    result = client.delete_objects(Bucket=bucket, Delete={"Objects": objects, "Quiet": True})
-                    if result.get("Errors"):
-                        raise RuntimeError(f"Object-store deletion failed for {len(result['Errors'])} version(s)")
+                    for offset in range(0, len(objects), 1000):
+                        result = client.delete_objects(
+                            Bucket=bucket,
+                            Delete={"Objects": objects[offset:offset + 1000], "Quiet": True},
+                        )
+                        if result.get("Errors"):
+                            raise RuntimeError(f"Object-store deletion failed for {len(result['Errors'])} version(s)")
                 if not response.get("IsTruncated"):
                     break
                 key_marker = response.get("NextKeyMarker")
