@@ -35,17 +35,21 @@ def upgrade():
 
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        roles = {"onecore_api"}
+        if bind.execute(sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime'")).first():
+            roles.add("onecore_ci_runtime")
+        role_list = ", ".join(roles)
         op.execute("ALTER TABLE public.onecore_ai_agent_jobs ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.onecore_ai_agent_jobs FORCE ROW LEVEL SECURITY")
-        op.execute("""
+        op.execute(f"""
             CREATE POLICY onecore_ai_worker_api_only ON public.onecore_ai_agent_jobs
-            FOR ALL TO onecore_api USING (true) WITH CHECK (true)
+            FOR ALL TO {role_list} USING (true) WITH CHECK (true)
         """)
-        op.execute("GRANT SELECT, INSERT, UPDATE ON TABLE public.onecore_ai_agent_jobs TO onecore_api")
-        op.execute("GRANT USAGE, SELECT ON SEQUENCE public.onecore_ai_agent_jobs_id_seq TO onecore_api")
-        op.execute("""
+        op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.onecore_ai_agent_jobs TO {role_list}")
+        op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.onecore_ai_agent_jobs_id_seq TO {role_list}")
+        op.execute(f"""
             CREATE POLICY support_org_staff_reply ON public.support_messages
-            FOR INSERT TO onecore_api
+            FOR INSERT TO {role_list}
             WITH CHECK (
                 is_staff = true
                 AND author_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
