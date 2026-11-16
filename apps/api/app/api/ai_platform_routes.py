@@ -276,6 +276,23 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
     payload = action.get("payload") or {}
     if not isinstance(payload, dict):
         raise ValueError("Invalid action payload")
+    run = db.query(Record).filter_by(
+        id=job.agent_run_id, organization_id=membership.organization_id,
+        module_key="onecore_ai", record_type="ai_agent_run",
+    ).first()
+    agent = db.query(Record).filter_by(
+        id=(run.data or {}).get("agent_id") if run else -1,
+        organization_id=membership.organization_id, module_key="onecore_ai",
+        record_type="ai_agent", branch_id=None,
+    ).first()
+    agent_scope = set((agent.data or {}).get("module_scope") or []) if agent else set()
+    required_scope = {
+        "crm.create_activity": "crm", "support.create_ticket": "support",
+        "support.add_reply": "support", "support.update_ticket": "support",
+        "workflow.start": "workflows",
+    }.get(operation)
+    if not required_scope or required_scope not in agent_scope:
+        raise HTTPException(403, "Action is outside the approved agent module scope")
     if operation == "crm.create_activity":
         _require_feature(db, membership, "ai_agents")
         if not has_effective_permission(db, membership, "crm", "create"):
@@ -324,8 +341,11 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
         if not definition or (definition.data or {}).get("status") != "active":
             raise HTTPException(404, "Workflow definition not found")
         module_key = str(payload.get("module_key") or "").strip()
-        if not module_key or module_key not in (definition.data or {}).get("module_keys", []):
+        enabled_modules = (definition.data or {}).get("module_keys") or []
+        if not module_key or (enabled_modules and module_key not in enabled_modules):
             raise HTTPException(403, "Workflow is not enabled for the requested module")
+        if module_key not in agent_scope:
+            raise HTTPException(403, "Workflow target module is outside the approved agent scope")
         if not has_effective_permission(db, membership, module_key, "create"):
             raise HTTPException(403, f"Your role cannot create {module_key} workflow requests")
         if not _has_active_module_entitlement(db, membership.organization_id, module_key):
