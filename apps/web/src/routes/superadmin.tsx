@@ -27,6 +27,11 @@ export function Superadmin() {
   const qc = useQueryClient();
   const [tab,setTab]=useState<Tab>(()=>{const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
   const [reason,setReason]=useState("Administrative action approved");
+  const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
+  const [selectedOrgId,setSelectedOrgId]=useState("");
+  const [lastInvitation,setLastInvitation]=useState("");
+  const [branchForm,setBranchForm]=useState({code:"",name:"",address:"",reason:"Approved branch setup"});
+  const [invitationForm,setInvitationForm]=useState({email:"",role:"staff",branch_scope:"*",reason:"Approved organization access"});
   const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
   const [notice,setNotice]=useState({title:"",message:"",severity:"info"});
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
@@ -44,6 +49,8 @@ export function Superadmin() {
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
+  const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId,retry:false});
+  const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId,retry:false});
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles"),retry:false});
   const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles",retry:false});
   const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions",retry:false});
@@ -61,6 +68,65 @@ export function Superadmin() {
   const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId,retry:false});
   const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+
+  async function provisionOrganization(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    try{
+      const result=await apiRequest<Row>("/admin/platform/organizations",{method:"POST",body:provision});
+      setLastInvitation(String(result.invitation_token??""));
+      setSelectedOrgId(String(result.id));
+      setProvision({...provision,name:"",slug:"",owner_email:""});
+      toast.success(result.owner_status==="assigned"?"Organization created and existing owner assigned":"Organization created; owner invitation generated");
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function createPlatformBranch(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(!selectedOrgId)return;
+    try{
+      await apiRequest(`/admin/platform/organizations/${selectedOrgId}/branches`,{method:"POST",body:branchForm});
+      setBranchForm({...branchForm,code:"",name:"",address:""});
+      toast.success("Branch created");
+      await qc.invalidateQueries({queryKey:["superadmin-organization-branches",selectedOrgId]});
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function setPlatformBranchStatus(row:Row){
+    const active=Boolean(row.is_active);
+    if(!window.confirm(`${active?"Deactivate":"Reactivate"} branch ${String(row.name)}?`))return;
+    try{
+      await apiRequest(`/admin/platform/organizations/${selectedOrgId}/branches/${String(row.id)}/status`,{method:"PATCH",body:{is_active:!active,reason:reason.trim()||"Approved branch lifecycle action"}});
+      await qc.invalidateQueries({queryKey:["superadmin-organization-branches",selectedOrgId]});
+      toast.success("Branch status updated");
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function createPlatformInvitation(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(!selectedOrgId)return;
+    try{
+      const result=await apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}/invitations`,{method:"POST",body:invitationForm});
+      setLastInvitation(String(result.invitation_token??""));
+      setInvitationForm({...invitationForm,email:""});
+      toast.success("Invitation created. The token is displayed once below.");
+      await qc.invalidateQueries({queryKey:["superadmin-organization-invitations",selectedOrgId]});
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function revokePlatformInvitation(row:Row){
+    if(!window.confirm(`Revoke invitation for ${String(row.email)}?`))return;
+    try{
+      await apiRequest(`/admin/platform/organizations/${selectedOrgId}/invitations/${Number(row.id)}`,{method:"DELETE",body:{reason:reason.trim()||"Invitation revoked by platform administrator"}});
+      await qc.invalidateQueries({queryKey:["superadmin-organization-invitations",selectedOrgId]});
+      toast.success("Invitation revoked");
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function revokeAllSessions(row:Row){
+    if(String(row.platform_role)==="root_superadmin")return;
+    if(!window.confirm(`Invalidate all active sign-ins for ${String(row.email)}? The account remains active and must sign in again.`))return;
+    try{
+      await apiRequest(`/admin/platform/users/${Number(row.id)}/sessions/revoke-all`,{method:"POST",body:{reason:reason.trim()||"Security response"}});
+      toast.success("All existing sign-ins invalidated");
+    }catch(error){toast.error(describeApiError(error));}
+  }
+
   async function setStatus(kind:"organizations"|"users",row:Row){
     const id=Number(row.id);const isActive=Boolean(row.is_active);
     if(!window.confirm(`${isActive?"Suspend":"Reactivate"} ${kind==="users"?String(row.email):String(row.name)}?`))return;
@@ -180,8 +246,34 @@ export function Superadmin() {
           <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
           <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
         </div>}</>}
-        {tab==="organizations"&&<DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.manage")?(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>:undefined}/>}
-        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>:undefined}/></>}
+        {tab==="organizations"&&<div className="space-y-5">
+          {can("organizations.manage")&&<form onSubmit={provisionOrganization} className="rounded-xl border bg-card p-5 space-y-3">
+            <h2 className="font-semibold">Provision an organization</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm">Organization name<input required minLength={2} value={provision.name} onChange={e=>setProvision({...provision,name:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Unique URL slug<input required pattern="[a-z0-9]+(-[a-z0-9]+)*" value={provision.slug} onChange={e=>setProvision({...provision,slug:e.target.value.toLowerCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Initial owner email<input required type="email" value={provision.owner_email} onChange={e=>setProvision({...provision,owner_email:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Industry<input value={provision.industry} onChange={e=>setProvision({...provision,industry:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Country code<input required maxLength={2} value={provision.country} onChange={e=>setProvision({...provision,country:e.target.value.toUpperCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Currency<input required maxLength={3} value={provision.currency} onChange={e=>setProvision({...provision,currency:e.target.value.toUpperCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Timezone<input required value={provision.timezone} onChange={e=>setProvision({...provision,timezone:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Initial branch code (optional)<input value={provision.initial_branch_code} onChange={e=>setProvision({...provision,initial_branch_code:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm">Initial branch name<input value={provision.initial_branch_name} onChange={e=>setProvision({...provision,initial_branch_name:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+              <label className="text-sm sm:col-span-2">Reason<input required minLength={3} value={provision.reason} onChange={e=>setProvision({...provision,reason:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+            </div>
+            <Button type="submit">Create organization</Button>
+          </form>}
+          {lastInvitation&&<div className="rounded-lg border p-4"><p className="text-sm font-medium">One-time invitation token — copy it now</p><code className="mt-2 block break-all text-xs">{lastInvitation}</code><Button className="mt-2" size="sm" variant="outline" onClick={()=>navigator.clipboard.writeText(lastInvitation)}>Copy invitation token</Button></div>}
+          <DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.manage")?(row)=><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button><Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Manage branches & invitations</Button></div>:undefined}/>
+          {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
+            {can("organizations.manage")&&<form onSubmit={createPlatformBranch} className="grid gap-2 sm:grid-cols-4"><input required placeholder="Branch code" value={branchForm.code} onChange={e=>setBranchForm({...branchForm,code:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input required placeholder="Branch name" value={branchForm.name} onChange={e=>setBranchForm({...branchForm,name:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input placeholder="Address" value={branchForm.address} onChange={e=>setBranchForm({...branchForm,address:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Add branch</Button></form>}
+            {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizationBranches.error)}</p>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{organizationBranches.data.map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code)} · {String(row.name)} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}</div>}
+            {can("organizations.manage")&&<form onSubmit={createPlatformInvitation} className="grid gap-2 sm:grid-cols-4"><input required type="email" placeholder="Invitee email" value={invitationForm.email} onChange={e=>setInvitationForm({...invitationForm,email:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><select value={invitationForm.role} onChange={e=>setInvitationForm({...invitationForm,role:e.target.value})} className="h-10 rounded-md border bg-background px-3">{["org_admin","branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"].map(role=><option key={role} value={role}>{role}</option>)}</select><input placeholder="Branch scope (* or comma-separated IDs)" value={invitationForm.branch_scope} onChange={e=>setInvitationForm({...invitationForm,branch_scope:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Create invitation</Button></form>}
+            {organizationInvitations.isPending?<p className="text-sm text-muted-foreground">Loading invitations…</p>:organizationInvitations.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizationInvitations.error)}</p>:<div className="space-y-2"><h3 className="text-sm font-medium">Invitations</h3>{organizationInvitations.data.map(row=><div key={String(row.id)} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.email)} · {String(row.role)} · expires {String(row.expires_at)}</span>{can("organizations.manage")&&!row.accepted_at&&!row.revoked_at&&<Button size="sm" variant="outline" onClick={()=>revokePlatformInvitation(row)}>Revoke</Button>}</div>)}</div>}
+          </div>}
+        </div>}
+        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>{can("security.manage")&&row.platform_role!=="root_superadmin"&&<Button size="sm" variant="outline" onClick={()=>revokeAllSessions(row)}>Revoke all sessions</Button>}</div>:undefined}/></>}
         {tab==="roles"&&<div className="space-y-5">
           <div className="rounded-xl border bg-card p-5">
             <h2 className="font-semibold">Privileged platform role catalogue</h2>
