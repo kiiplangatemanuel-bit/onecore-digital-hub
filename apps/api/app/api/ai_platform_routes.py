@@ -1086,6 +1086,7 @@ def superadmin_ai_assistant(payload: dict, user: User=Depends(require_platform_a
             "organizations": overview["organizations"][:20],
             "anomalies": overview["anomalies"],
             "agent_jobs": overview["agent_jobs"],
+            "platform_activity": overview["platform_activity"],
         }, default=str)[:12000]},
     ]
     answer = None
@@ -1140,6 +1141,31 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
                     "baseline_daily_tokens": int(average),
                     "recommendation": "Review recent AI activity, feature budgets and agent run approvals"})
     provider_failures_24h = db.query(Record).filter(Record.module_key == "onecore_ai", Record.record_type == "ai_provider_failure", Record.created_at >= now - timedelta(hours=24)).count()
+    recent_audit = db.query(AuditEvent).filter(AuditEvent.created_at >= now - timedelta(hours=24)).all()
+    security_failures = [event for event in recent_audit
+        if any(term in (event.action or "").lower() for term in ("failed", "denied", "blocked", "unauthorized"))]
+    action_counts = {}
+    for event in recent_audit:
+        action = str(event.action or "unknown")[:100]
+        action_counts[action] = action_counts.get(action, 0) + 1
+    open_support_tickets = db.query(SupportTicket).filter(
+        SupportTicket.status.in_(("open", "in_progress", "waiting_on_customer"))
+    ).count()
+    platform_activity = {
+        "audit_events_24h": len(recent_audit),
+        "security_failures_24h": len(security_failures),
+        "open_support_tickets": open_support_tickets,
+        "top_actions": sorted(
+            ({"action": key, "count": value} for key, value in action_counts.items()),
+            key=lambda item: item["count"], reverse=True
+        )[:10],
+    }
+    if len(security_failures) >= 20:
+        anomalies.append({"type": "security_event_spike", "severity": "critical",
+            "count": len(security_failures), "recommendation": "Review recent authentication, authorization and policy-denial events in the platform audit log"})
+    if open_support_tickets >= 50:
+        anomalies.append({"type": "support_backlog", "severity": "warning",
+            "count": open_support_tickets, "recommendation": "Review support assignment, response-time and escalation queues"})
     if provider_failures_24h >= 5:
         anomalies.append({"type": "provider_failures", "severity": "warning", "count": provider_failures_24h,
             "recommendation": "Check provider availability, model names, quotas and fallback configuration"})
@@ -1165,6 +1191,7 @@ def superadmin_ai_overview(user: User = Depends(require_platform_admin), db: Ses
         "anomalies": anomalies,
         "agent_jobs": {"queued": queued_jobs, "failed": failed_jobs, "stale": stale_jobs},
         "provider_failures_24h": provider_failures_24h,
+        "platform_activity": platform_activity,
         "generated_at": _now(),
     }
 
