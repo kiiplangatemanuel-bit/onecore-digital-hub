@@ -111,13 +111,13 @@ export function OneCoreAiPlatformPanel() {
     onError: (error) => toast.error(describeApiError(error)),
   });
   const draftTicketReply = useMutation({
-    mutationFn: (ticketNumber:string) => apiRequest<{answer_id:number;draft:string}>("/ai-platform/support/tickets/"+ticketNumber+"/draft-reply",{method:"POST"}),
-    onSuccess: async (result) => { setTicketDrafts((current)=>({...current,[String(result.answer_id)]:result.answer_id})); setOutput(result.draft); toast.success("AI reply drafted; organisation administrator review is required"); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    mutationFn: (ticketNumber:string) => apiRequest<{answer_id:number;draft:string;ticket_number:string}>("/ai-platform/support/tickets/"+ticketNumber+"/draft-reply",{method:"POST"}),
+    onSuccess: async (result) => { setTicketDrafts((current)=>({...current,[result.ticket_number]:result.answer_id})); setOutput(result.draft); toast.success("AI reply drafted; organisation administrator review is required"); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const publishTicketReply = useMutation({
     mutationFn: ({ticketNumber,answerId}:{ticketNumber:string;answerId:number}) => apiRequest("/ai-platform/support/tickets/"+ticketNumber+"/publish-reply",{method:"POST",body:{answer_id:answerId}}),
-    onSuccess: async () => { toast.success("Reviewed AI reply published"); setTicketDrafts({}); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
+    onSuccess: async () => { toast.success("Reviewed AI reply published"); setTicketDrafts((current)=>{const next={...current}; delete next[String((publishTicketReply.variables as {ticketNumber:string}|undefined)?.ticketNumber||"")]; return next;}); await client.invalidateQueries({queryKey:["ai-platform-support-tickets"]}); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const resolveTicket = useMutation({
@@ -211,7 +211,7 @@ export function OneCoreAiPlatformPanel() {
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy} onClick={()=>draftTicketReply.mutate(ticket.ticket_number)}>Draft AI reply</Button>
             {ticket.status!=="resolved"&&ticket.status!=="closed"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>resolveTicket.mutate(ticket.ticket_number)}>Resolve</Button>}
-            {Object.entries(ticketDrafts).map(([id])=><Button key={id} size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:Number(id)})}>Publish reviewed reply #{id}</Button>)}
+            {ticketDrafts[ticket.ticket_number]&&<Button size="sm" disabled={busy} onClick={()=>publishTicketReply.mutate({ticketNumber:ticket.ticket_number,answerId:ticketDrafts[ticket.ticket_number]})}>Publish reviewed AI reply</Button>}
           </div>
         </div>)}
         {supportTickets.data?.length===0&&<p className="text-sm text-muted-foreground">No organisation support tickets yet.</p>}
