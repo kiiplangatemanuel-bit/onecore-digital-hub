@@ -140,18 +140,10 @@ services:
         sync: false
       - key: INTEGRATION_EMAIL_ENABLED
         value: "true"
-      - key: EMAIL_HOST
-        sync: false
-      - key: EMAIL_PORT
-        value: "587"
-      - key: EMAIL_USERNAME
-        sync: false
-      - key: EMAIL_PASSWORD
+      - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
-        sync: false
-      - key: EMAIL_USE_STARTTLS
-        value: "true"
+        value: onboarding@resend.dev
       - key: PUBLIC_SITE_URL
         sync: false
       - key: CORS_ORIGINS
