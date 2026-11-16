@@ -1,0 +1,20 @@
+# OneCore Documentation Index
+
+## Engineering
+- [Developer Guide](./DEVELOPER_GUIDE.md) — architecture, local development, implementation rules, testing and releases.
+- [QA Release Gates](./QA_RELEASE_GATES.md) — definition of done, module traceability, payroll/POS/security acceptance and release decisions.
+- [Frontend Completeness Matrix](./FRONTEND_COMPLETENESS_MATRIX.md) — current frontend coverage and known gaps.
+- [Workspace Modules](./WORKSPACE_MODULES.md) — authenticated module routes and API workflow contracts.
+
+## Setup and operations
+- [System Setup and Operations](./OPERATIONS_SETUP.md) — hosting, environment configuration, migrations, monitoring, backups and rollback.
+- [Hardware Integration](./HARDWARE_INTEGRATION.md) — printers, local bridges, Bluetooth/USB/network devices and payment terminals.
+
+## End users
+- [User Guide](./USER_GUIDE.md) — sign-in, workspace, HR/payroll, POS, payments, printers and troubleshooting.
+
+## Domain references
+See `apps/api/docs/` for detailed API and operational contracts, including POS, finance/payroll, AI, payments, security, migrations and deployment notes.
+
+## Status discipline
+Documentation describes intended workflows and known implementation boundaries. A guide is not proof that an integration is deployed or certified. Check the QA release gates and current deployment evidence before using a feature in production.
