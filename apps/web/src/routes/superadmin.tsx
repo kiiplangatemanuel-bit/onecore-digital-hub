@@ -199,16 +199,17 @@ export function Superadmin() {
     try{
       await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
       toast.success(maintenance.mode==="announcement_only"?"Maintenance notice scheduled":"Maintenance window submitted for independent approval");
+      await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
   }
   async function approveMaintenanceWindow(id:number){
-    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/approve?reason=${encodeURIComponent(reason.trim()||"Independent maintenance approval")}`,{method:"POST"});toast.success("Maintenance window approved and scheduled");await refresh();}
+    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/approve?reason=${encodeURIComponent(reason.trim()||"Independent maintenance approval")}`,{method:"POST"});toast.success("Maintenance window approved and scheduled");await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});await refresh();}
     catch(error){toast.error(describeApiError(error));}
   }
   async function cancelMaintenanceWindow(id:number){
     if(!window.confirm("Cancel this maintenance window?"))return;
-    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/cancel?reason=${encodeURIComponent(reason.trim()||"Maintenance cancelled by authorized administrator")}`,{method:"POST"});toast.success("Maintenance window cancelled");await refresh();}
+    try{await apiRequest(`/admin/platform/maintenance-windows/${id}/cancel?reason=${encodeURIComponent(reason.trim()||"Maintenance cancelled by authorized administrator")}`,{method:"POST"});toast.success("Maintenance window cancelled");await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});await refresh();}
     catch(error){toast.error(describeApiError(error));}
   }
   async function createIncident(event:React.FormEvent<HTMLFormElement>){
