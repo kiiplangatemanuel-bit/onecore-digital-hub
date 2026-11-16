@@ -32,7 +32,8 @@ PUBLIC_TYPES = {
 PERSONAL_TYPES = {
     ("status", "alert_subscription"), ("status", "notification_preference"),
     ("trust", "security_report"), ("careers", "applicant_profile"), ("careers", "application"),
-    ("events", "registration"), ("events", "booking"), ("community", "profile"),\n    ("partners", "partner_profile"),
+    ("events", "registration"), ("events", "booking"), ("community", "profile"),
+    ("partners", "partner_profile"),
 }
 ALLOWED_TYPES = {
     "status": {"alert_subscription", "notification_preference", "incident"},
@@ -142,6 +143,8 @@ def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
             return True
         if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
             return True
+        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
+            return True
         return False
     membership = db.query(Membership.id).filter_by(
         user_id=user.id, organization_id=row.organization_id, is_active=True
@@ -160,6 +163,8 @@ def _can_manage(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
         if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+            return True
+        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
             return True
         return False
     membership = db.query(Membership).filter_by(
@@ -354,6 +359,8 @@ def list_portal_records(
     if portal == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
         pass
     elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
+        pass
+    elif portal == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
         pass
     elif (portal, record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}:
         query = query.filter_by(owner_user_id=user.id)
