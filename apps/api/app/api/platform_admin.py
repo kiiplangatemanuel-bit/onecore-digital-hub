@@ -1020,7 +1020,11 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
     if override:
         starts = override.starts_at.replace(tzinfo=timezone.utc) if override.starts_at and override.starts_at.tzinfo is None else override.starts_at
         ends = override.expires_at.replace(tzinfo=timezone.utc) if override.expires_at and override.expires_at.tzinfo is None else override.expires_at
-        if starts and starts > now or ends and ends <= now:
+        if starts and starts.tzinfo is None:
+            starts = starts.replace(tzinfo=timezone.utc)
+        if ends and ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        if (starts and starts > now) or (ends and ends <= now):
             return {"enabled": False, "limit": override.limit_value, "source": "expired_override"}
         return {"enabled": bool(override.enabled), "limit": override.limit_value, "source": override.source}
     subscription = db.query(OrganizationSubscription).filter(
@@ -1029,7 +1033,13 @@ def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key:
     ).order_by(OrganizationSubscription.created_at.desc()).first()
     if not subscription:
         return {"enabled": False, "limit": None, "source": "no_active_subscription"}
-    if subscription.starts_at and subscription.starts_at > now or subscription.ends_at and subscription.ends_at <= now:
+    starts = subscription.starts_at
+    ends = subscription.ends_at
+    if starts and starts.tzinfo is None:
+        starts = starts.replace(tzinfo=timezone.utc)
+    if ends and ends.tzinfo is None:
+        ends = ends.replace(tzinfo=timezone.utc)
+    if (starts and starts > now) or (ends and ends <= now):
         return {"enabled": False, "limit": None, "source": "subscription_outside_term"}
     plan = db.get(SubscriptionPlan, subscription.plan_id)
     if not plan or not plan.is_active:
