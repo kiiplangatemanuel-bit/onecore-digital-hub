@@ -171,3 +171,22 @@ def test_product_level_plan_entitlement_licenses_its_modules():
         plan=SimpleNamespace(is_active=True, entitlements={"products": ["onecore-school"]}),
     )
     assert _has_active_module_entitlement(db, 7, "school") is True
+
+
+
+def test_structured_plan_module_and_product_entitlements_honor_enabled_flags():
+    module_plan = FakeDB(
+        subscriptions=[SimpleNamespace(plan_id=3, starts_at=None, ends_at=None)],
+        plan=SimpleNamespace(is_active=True, entitlements={"modules": {"school": {"enabled": True, "limit": 20}}}),
+    )
+    product_plan = FakeDB(
+        subscriptions=[SimpleNamespace(plan_id=3, starts_at=None, ends_at=None)],
+        plan=SimpleNamespace(is_active=True, entitlements={"products": {"onecore-school": {"enabled": True}}}),
+    )
+    denied_plan = FakeDB(
+        subscriptions=[SimpleNamespace(plan_id=3, starts_at=None, ends_at=None)],
+        plan=SimpleNamespace(is_active=True, entitlements={"modules": {"school": {"enabled": False}}}),
+    )
+    assert _has_active_module_entitlement(module_plan, 7, "school") is True
+    assert _has_active_module_entitlement(product_plan, 7, "school") is True
+    assert _has_active_module_entitlement(denied_plan, 7, "school") is False
