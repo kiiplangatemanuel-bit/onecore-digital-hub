@@ -20,6 +20,34 @@ def _fernet() -> Fernet:
         raise RuntimeError("IDENTITY_EMAIL_ENCRYPTION_KEY is invalid") from exc
 
 
+def encrypt_workflow_channel_payload(payload: dict[str, str]) -> str:
+    """Encrypt SMS/WhatsApp content before it enters the tenant delivery outbox."""
+    if not isinstance(payload, dict) or not payload or any(
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in payload.items()
+    ):
+        raise ValueError("Workflow channel payload must contain only text fields")
+    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return _fernet().encrypt(encoded).decode("ascii")
+
+
+def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
+    """Decrypt channel content only inside the dedicated delivery worker."""
+    try:
+        raw = _fernet().decrypt(ciphertext.encode("ascii"))
+        payload = json.loads(raw.decode("utf-8"))
+    except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
+        raise RuntimeError("Workflow notification payload cannot be decrypted") from exc
+    if not isinstance(payload, dict) or any(
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in payload.items()
+    ):
+        raise RuntimeError("Workflow notification payload has an invalid shape")
+    if not {"to", "body", "callback_token"}.issubset(payload):
+        raise RuntimeError("Workflow notification payload is incomplete")
+    return payload
+
+
 def _validate_delivery_configuration() -> None:
     if not (
         settings.integration_email_enabled
