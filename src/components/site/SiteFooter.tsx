@@ -39,7 +39,7 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
   return (
     <footer className="surface-ink">
       <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
