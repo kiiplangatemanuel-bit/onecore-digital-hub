@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.identity_models import PlatformPermissionOverride
+from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
 from app.core.security import (require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
@@ -370,3 +371,113 @@ def update_plan(plan_id: int, payload: PlanIn, user: User = Depends(require_plat
     _audit(db, user, None, "platform.subscription_plan_updated", "subscription_plan", row.id, row.code)
     db.commit(); db.refresh(row)
     return _plan(row)
+
+
+class PlatformFeatureFlagIn(BaseModel):
+    flag_key: str = Field(min_length=3, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=1000)
+    scope_type: Literal["global", "product", "module", "tenant", "user", "developer"] = "global"
+    scope_id: str = Field(default="", max_length=120)
+    is_enabled: bool = False
+    rollout_percentage: int = Field(default=100, ge=0, le=100)
+    conditions: dict = Field(default_factory=dict)
+    starts_at: datetime | None = None
+    expires_at: datetime | None = None
+    reason: str = Field(min_length=3, max_length=500)
+
+    @classmethod
+    def model_validate(cls, obj, *args, **kwargs):
+        result = super().model_validate(obj, *args, **kwargs)
+        if result.scope_type == "global" and result.scope_id:
+            raise ValueError("Global flags must have an empty scope_id")
+        if result.scope_type != "global" and not result.scope_id.strip():
+            raise ValueError("Scoped flags require a scope_id")
+        if result.starts_at and result.expires_at and result.expires_at <= result.starts_at:
+            raise ValueError("expires_at must be later than starts_at")
+        unknown = set(result.conditions) - {"countries", "plans"}
+        if unknown:
+            raise ValueError("Only country and subscription-plan conditions are supported")
+        for key in ("countries", "plans"):
+            values = result.conditions.get(key, [])
+            if not isinstance(values, list) or any(not isinstance(value, str) or not value.strip() for value in values):
+                raise ValueError(f"{key} must be a list of non-empty strings")
+        return result
+
+
+def _feature_flag(row):
+    return {
+        "id": row.id, "flag_key": row.flag_key, "name": row.name,
+        "description": row.description, "scope_type": row.scope_type,
+        "scope_id": row.scope_id, "is_enabled": row.is_enabled,
+        "rollout_percentage": row.rollout_percentage, "conditions": row.conditions or {},
+        "starts_at": row.starts_at.isoformat() if row.starts_at else None,
+        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        "reason": row.reason, "updated_by_user_id": row.updated_by_user_id,
+        "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
+    }
+
+
+@router.get("/feature-flags")
+def list_platform_feature_flags(
+    user: User = Depends(require_platform_permission("feature_flags.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformFeatureFlag).order_by(
+        PlatformFeatureFlag.flag_key, PlatformFeatureFlag.scope_type, PlatformFeatureFlag.scope_id
+    ).limit(1000).all()
+    return [_feature_flag(row) for row in rows]
+
+
+@router.post("/feature-flags", status_code=201)
+def create_platform_feature_flag(
+    payload: PlatformFeatureFlagIn,
+    user: User = Depends(require_platform_permission("feature_flags.manage")),
+    db: Session = Depends(get_db),
+):
+    values = payload.model_dump()
+    values["flag_key"] = values["flag_key"].strip().lower()
+    values["scope_id"] = values["scope_id"].strip()
+    if db.query(PlatformFeatureFlag).filter_by(
+        flag_key=values["flag_key"], scope_type=values["scope_type"], scope_id=values["scope_id"]
+    ).first():
+        raise HTTPException(409, "A feature flag already exists for this key and scope")
+    row = PlatformFeatureFlag(**values, updated_by_user_id=user.id)
+    db.add(row)
+    _audit(db, user, None, "platform.feature_flag_created", "feature_flag", values["flag_key"],
+           f"scope={values['scope_type']}:{values['scope_id']};enabled={values['is_enabled']};rollout={values['rollout_percentage']};reason={values['reason']}")
+    db.commit()
+    db.refresh(row)
+    return _feature_flag(row)
+
+
+@router.patch("/feature-flags/{flag_id}")
+def update_platform_feature_flag(
+    flag_id: int,
+    payload: PlatformFeatureFlagIn,
+    user: User = Depends(require_platform_permission("feature_flags.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformFeatureFlag).filter_by(id=flag_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Feature flag not found")
+    values = payload.model_dump()
+    values["flag_key"] = values["flag_key"].strip().lower()
+    values["scope_id"] = values["scope_id"].strip()
+    duplicate = db.query(PlatformFeatureFlag).filter(
+        PlatformFeatureFlag.id != flag_id,
+        PlatformFeatureFlag.flag_key == values["flag_key"],
+        PlatformFeatureFlag.scope_type == values["scope_type"],
+        PlatformFeatureFlag.scope_id == values["scope_id"],
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "A feature flag already exists for this key and scope")
+    previous = f"{row.flag_key}:{row.scope_type}:{row.scope_id}:enabled={row.is_enabled}:rollout={row.rollout_percentage}"
+    for key, value in values.items():
+        setattr(row, key, value)
+    row.updated_by_user_id = user.id
+    _audit(db, user, None, "platform.feature_flag_updated", "feature_flag", row.id,
+           f"from={previous};to={row.flag_key}:{row.scope_type}:{row.scope_id}:enabled={row.is_enabled}:rollout={row.rollout_percentage};reason={row.reason}")
+    db.commit()
+    db.refresh(row)
+    return _feature_flag(row)
