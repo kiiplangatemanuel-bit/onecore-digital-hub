@@ -1,17 +1,19 @@
 """Restricted OneCore platform administration APIs."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import hashlib
+import secrets
 from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -239,6 +241,316 @@ def list_platform_organizations(q: str = Query(default="", max_length=120),
         Membership.is_active.is_(True), Membership.organization_id.in_([x.id for x in rows])
     ).group_by(Membership.organization_id).all()) if rows else {}
     return [_org(x, counts.get(x.id, 0)) for x in rows]
+
+
+
+class OrganizationProvisionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    owner_email: EmailStr
+    industry: str = Field(default="general", min_length=2, max_length=100)
+    country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
+    currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
+    timezone: str = Field(default="Africa/Nairobi", min_length=1, max_length=80)
+    initial_branch_code: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
+    initial_branch_name: str = Field(default="", max_length=180)
+    initial_branch_address: str = Field(default="", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_initial_branch(self):
+        if bool(self.initial_branch_code.strip()) != bool(self.initial_branch_name.strip()):
+            raise ValueError("Initial branch code and name must be supplied together")
+        return self
+
+
+@router.post("/organizations", status_code=201)
+def provision_platform_organization(
+    payload: OrganizationProvisionIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only tenant onboarding; existing owners are assigned, new owners receive a single-use invite."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        ZoneInfo(payload.timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(422, "Unknown organization timezone") from exc
+    if db.query(Organization).filter_by(slug=payload.slug).first():
+        raise HTTPException(409, "Organization slug already exists")
+    owner_email = str(payload.owner_email).strip().lower()
+    owner_account = db.query(User).filter(func.lower(User.email) == owner_email).first()
+    if owner_account and not owner_account.is_active:
+        raise HTTPException(409, "The proposed owner account is inactive; reactivate or verify it before onboarding")
+    if owner_account and owner_account.platform_role == "root_superadmin":
+        raise HTTPException(409, "The Root Superadmin account cannot be assigned as a tenant owner")
+    owner = owner_account
+    now = datetime.now(timezone.utc)
+    org = Organization(
+        name=payload.name.strip(), slug=payload.slug, owner_user_id=owner.id if owner else None,
+        industry=payload.industry.strip(), country=payload.country, currency=payload.currency,
+        timezone=payload.timezone, is_active=True,
+    )
+    db.add(org)
+    db.flush()
+    if owner:
+        db.add(Membership(
+            user_id=owner.id, organization_id=org.id, role="org_admin",
+            branch_scope="*", is_active=True,
+        ))
+    invitation_token = None
+    if not owner:
+        invitation_token = secrets.token_urlsafe(32)
+        db.add(OrganizationInvitation(
+            organization_id=org.id, email=owner_email, role="org_admin", branch_scope="*",
+            token_hash=hashlib.sha256(invitation_token.encode("utf-8")).hexdigest(),
+            expires_at=now + timedelta(days=7), created_by=user.id,
+        ))
+    branch = None
+    if payload.initial_branch_code.strip():
+        branch = Branch(
+            id=str(uuid4()), organization_id=org.id,
+            code=payload.initial_branch_code.strip(), name=payload.initial_branch_name.strip(),
+            address=payload.initial_branch_address.strip(), is_active=True,
+        )
+        db.add(branch)
+    _audit(
+        db, user, org.id, "platform.organization_provisioned", "organization", org.id,
+        f"owner_email={owner_email};owner_status={'assigned' if owner else 'invitation_pending'};"
+        f"initial_branch={branch.code if branch else 'none'};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(org)
+    return {
+        **_org(org, 1 if owner else 0),
+        "owner_email": owner_email,
+        "owner_status": "assigned" if owner else "invitation_pending",
+        "invitation_token": invitation_token,
+        "initial_branch": (
+            {"id": branch.id, "code": branch.code, "name": branch.name} if branch else None
+        ),
+    }
+
+
+class UserSessionRevokeIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/users/{user_id}/sessions/revoke-all")
+def revoke_all_user_sessions(
+    user_id: int,
+    payload: UserSessionRevokeIn,
+    user: User = Depends(require_platform_permission("security.manage")),
+    db: Session = Depends(get_db),
+):
+    """Invalidate every outstanding token by advancing auth_version; never bypass session-table owner RLS."""
+    target = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(409, "Use Account Security to manage your own devices")
+    if target.platform_role == "root_superadmin":
+        raise HTTPException(403, "Root Superadmin sessions must be managed by the account owner")
+    target.auth_version = (target.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_sessions_invalidated", "user", target.id,
+        f"method=auth_version_invalidation;reason={payload.reason.strip()}",
+    )
+    db.commit()
+    return {"user_id": target.id, "sessions_invalidated": True, "auth_version": target.auth_version}
+
+
+
+class PlatformBranchIn(BaseModel):
+    code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=2, max_length=180)
+    address: str = Field(default="", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PlatformBranchStatusIn(BaseModel):
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PlatformInvitationIn(BaseModel):
+    email: EmailStr
+    role: Literal[
+        "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
+        "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+        "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+        "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+    ] = "staff"
+    branch_scope: str = Field(default="*", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str:
+    normalized = scope.strip()
+    if normalized == "*":
+        return "*"
+    ids = [part.strip() for part in normalized.split(",")]
+    if not ids or any(not part or len(part) > 100 for part in ids) or len(ids) != len(set(ids)):
+        raise HTTPException(422, "Branch scope must contain unique branch IDs")
+    found = {
+        row.id for row in db.query(Branch).filter(
+            Branch.organization_id == organization_id,
+            Branch.is_active.is_(True),
+            Branch.id.in_(ids),
+        ).all()
+    }
+    if found != set(ids):
+        raise HTTPException(422, "Branch scope must reference active branches in this organization")
+    return ",".join(ids)
+
+
+@router.get("/organizations/{organization_id}/branches")
+def list_platform_organization_branches(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.get(Organization, organization_id):
+        raise HTTPException(404, "Organization not found")
+    rows = db.query(Branch).filter_by(organization_id=organization_id).order_by(
+        Branch.created_at.desc()
+    ).all()
+    return [
+        {"id": row.id, "code": row.code, "name": row.name, "address": row.address,
+         "is_active": row.is_active, "created_at": row.created_at.isoformat()}
+        for row in rows
+    ]
+
+
+@router.post("/organizations/{organization_id}/branches", status_code=201)
+def create_platform_organization_branch(
+    organization_id: int,
+    payload: PlatformBranchIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
+    if not org:
+        raise HTTPException(404, "Active organization not found")
+    if db.query(Branch).filter_by(organization_id=organization_id, code=payload.code).first():
+        raise HTTPException(409, "Branch code already exists in this organization")
+    row = Branch(
+        id=str(uuid4()), organization_id=organization_id, code=payload.code,
+        name=payload.name.strip(), address=payload.address.strip(), is_active=True,
+    )
+    db.add(row)
+    _audit(db, user, organization_id, "platform.branch_created", "branch", row.id,
+           f"code={row.code};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name, "address": row.address, "is_active": row.is_active}
+
+
+@router.patch("/organizations/{organization_id}/branches/{branch_id}/status")
+def set_platform_branch_status(
+    organization_id: int,
+    branch_id: str,
+    payload: PlatformBranchStatusIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(Branch).filter_by(id=branch_id, organization_id=organization_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Branch not found")
+    if row.is_active != payload.is_active:
+        row.is_active = payload.is_active
+        _audit(db, user, organization_id, "platform.branch_status_changed", "branch", row.id,
+               f"is_active={payload.is_active};reason={payload.reason.strip()}")
+        db.commit()
+        db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name, "is_active": row.is_active}
+
+
+@router.get("/organizations/{organization_id}/invitations")
+def list_platform_organization_invitations(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.get(Organization, organization_id):
+        raise HTTPException(404, "Organization not found")
+    rows = db.query(OrganizationInvitation).filter_by(organization_id=organization_id).order_by(
+        OrganizationInvitation.id.desc()
+    ).all()
+    return [
+        {"id": row.id, "email": row.email, "role": row.role, "branch_scope": row.branch_scope,
+         "expires_at": row.expires_at.isoformat(),
+         "accepted_at": row.accepted_at.isoformat() if row.accepted_at else None,
+         "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None}
+        for row in rows
+    ]
+
+
+@router.post("/organizations/{organization_id}/invitations", status_code=201)
+def create_platform_organization_invitation(
+    organization_id: int,
+    payload: PlatformInvitationIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
+    if not org:
+        raise HTTPException(404, "Active organization not found")
+    email = str(payload.email).strip().lower()
+    invited_account = db.query(User).filter(func.lower(User.email) == email).first()
+    if invited_account and invited_account.platform_role == "root_superadmin":
+        raise HTTPException(409, "The Root Superadmin account cannot be invited into a tenant role")
+    if invited_account and not invited_account.is_active:
+        raise HTTPException(409, "The invited account is inactive; reactivate or verify it before inviting")
+    if invited_account and db.query(Membership).filter_by(
+        organization_id=organization_id, user_id=invited_account.id, is_active=True
+    ).first():
+        raise HTTPException(409, "This account is already an active member of the organization")
+    scope = _platform_branch_scope(db, organization_id, payload.branch_scope)
+    pending = db.query(OrganizationInvitation).filter_by(
+        organization_id=organization_id, email=email, accepted_at=None, revoked_at=None
+    ).first()
+    if pending:
+        expiry = pending.expires_at.replace(tzinfo=timezone.utc) if pending.expires_at.tzinfo is None else pending.expires_at
+        if expiry > datetime.now(timezone.utc):
+            raise HTTPException(409, "An active invitation already exists for this email")
+        pending.revoked_at = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(32)
+    row = OrganizationInvitation(
+        organization_id=organization_id, email=email, role=payload.role, branch_scope=scope,
+        token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7), created_by=user.id,
+    )
+    db.add(row)
+    _audit(db, user, organization_id, "platform.organization_invitation_created",
+           "organization_invitation", email, f"role={payload.role};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "email": email, "role": row.role, "expires_at": row.expires_at.isoformat(),
+            "invitation_token": token, "delivery": "Token shown once; send through the configured secure email service."}
+
+
+@router.delete("/organizations/{organization_id}/invitations/{invitation_id}", status_code=204)
+def revoke_platform_organization_invitation(
+    organization_id: int,
+    invitation_id: int,
+    payload: UserSessionRevokeIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(OrganizationInvitation).filter_by(
+        id=invitation_id, organization_id=organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Invitation not found")
+    if row.accepted_at:
+        raise HTTPException(409, "Accepted invitations cannot be revoked")
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(timezone.utc)
+        _audit(db, user, organization_id, "platform.organization_invitation_revoked",
+               "organization_invitation", row.id, payload.reason.strip())
+        db.commit()
+    return None
 
 
 class OrganizationStatusIn(BaseModel):

@@ -32,6 +32,22 @@ and increment the account authentication version. MFA assurance is carried
 through the PKCE portal-code exchange; privileged platform roles require the
 signed mfa_verified claim rather than merely having an MFA factor enrolled.
 
+## Platform security response
+
+A platform administrator with `security.manage` can invalidate every
+outstanding OneCore session for a non-root account through
+`POST /api/v1/admin/platform/users/{user_id}/sessions/revoke-all`. The action
+requires a reason, increments the target account's `auth_version`, and records
+an audit event. Existing bearer tokens fail the normal authentication-version
+check on their next request. The account remains active and can sign in again.
+
+This operation deliberately does not query or modify another account's
+`user_sessions` rows. The session table retains its PostgreSQL owner-only RLS
+policy and no platform-administrator bypass. A user manages individual devices
+and their current session through the account-owned session endpoints and
+`/account/security`. Root Superadmin sessions must be managed by the account
+owner, avoiding a platform operator lockout path.
+
 ## Compatibility and limitations
 
 Tokens issued before session tracking was deployed do not contain a session ID.

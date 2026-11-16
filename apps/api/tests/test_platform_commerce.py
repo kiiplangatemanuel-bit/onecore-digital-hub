@@ -401,3 +401,311 @@ def test_product_level_plan_entitlement_grants_all_catalogued_child_modules():
         assert _has_active_module_entitlement(db, org.id, "school") is True
         assert _has_active_module_entitlement(db, org.id, "hospital") is False
     engine.dispose()
+
+
+def test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch():
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+    from app.core.models import Branch
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        owner = User(email="owner@example.com", password_hash="unused")
+        db.add_all([root, owner])
+        db.commit()
+        payload = OrganizationProvisionIn(
+            name="Provisioned Tenant", slug="provisioned-tenant",
+            owner_email="owner@example.com", industry="education",
+            initial_branch_code="HQ", initial_branch_name="Head Office",
+            reason="Approved customer onboarding",
+        )
+        result = provision_platform_organization(payload, user=root, db=db)
+        org = db.query(Organization).filter_by(slug="provisioned-tenant").one()
+        membership = db.query(Membership).filter_by(
+            organization_id=org.id, user_id=owner.id
+        ).one()
+        branch = db.query(Branch).filter_by(organization_id=org.id).one()
+        assert result["owner_status"] == "assigned"
+        assert result["invitation_token"] is None
+        assert org.owner_user_id == owner.id
+        assert membership.role == "org_admin" and membership.branch_scope == "*"
+        assert branch.code == "HQ" and branch.is_active is True
+        assert db.query(AuditEvent).filter_by(
+            action="platform.organization_provisioned", organization_id=org.id
+        ).count() == 1
+    engine.dispose()
+
+
+def test_root_superadmin_provisioning_invites_owner_without_exposing_token_digest():
+    import hashlib
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+    from app.core.models import OrganizationInvitation
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        db.add(root)
+        db.commit()
+        result = provision_platform_organization(
+            OrganizationProvisionIn(
+                name="New Tenant", slug="new-tenant", owner_email="new-owner@example.com",
+                reason="Approved customer onboarding",
+            ),
+            user=root, db=db,
+        )
+        invitation = db.query(OrganizationInvitation).one()
+        assert result["owner_status"] == "invitation_pending"
+        assert result["invitation_token"]
+        assert invitation.token_hash == hashlib.sha256(
+            result["invitation_token"].encode("utf-8")
+        ).hexdigest()
+        assert result["invitation_token"] != invitation.token_hash
+        assert invitation.role == "org_admin"
+        assert invitation.expires_at > datetime.now(timezone.utc)
+    engine.dispose()
+
+
+def test_platform_session_invalidation_increments_auth_version_and_audits_reason():
+    from app.api.platform_admin import UserSessionRevokeIn, revoke_all_user_sessions
+    from app.api.user_sessions import list_user_sessions
+    from app.core.identity_models import UserSession
+    from app.core.security import create_access_token, current_user
+    from uuid import uuid4
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        customer = User(email="customer@example.com", password_hash="unused", auth_version=12)
+        db.add_all([root, customer])
+        db.commit()
+        expires = datetime.now(timezone.utc) + timedelta(hours=1)
+        tracked = UserSession(
+            id=str(uuid4()), user_id=customer.id, auth_version=customer.auth_version,
+            auth_method="password", mfa_verified=False, device_name="Customer laptop",
+            user_agent="Test browser", created_at=datetime.now(timezone.utc),
+            last_seen_at=datetime.now(timezone.utc), expires_at=expires,
+        )
+        db.add(tracked)
+        db.commit()
+        token = create_access_token(
+            customer.id, customer.auth_version, session_id=tracked.id, expires_at=expires
+        )
+        result = revoke_all_user_sessions(
+            customer.id,
+            UserSessionRevokeIn(reason="Suspected compromised device"),
+            user=root,
+            db=db,
+        )
+        db.refresh(customer)
+        event = db.query(AuditEvent).filter_by(
+            action="platform.user_sessions_invalidated"
+        ).one()
+        assert result["sessions_invalidated"] is True
+        assert customer.auth_version == 13
+        assert "Suspected compromised device" in event.detail
+        with pytest.raises(HTTPException) as invalidated:
+            current_user(token=token, db=db)
+        assert invalidated.value.status_code == 401
+        db.info["onecore_session_id"] = tracked.id
+        inventory = list_user_sessions(user=customer, db=db)
+        assert inventory["sessions"][0]["invalidated_by_auth_version"] is True
+        with pytest.raises(HTTPException) as denied:
+            revoke_all_user_sessions(
+                root.id,
+                UserSessionRevokeIn(reason="Protect root account"),
+                user=root,
+                db=db,
+            )
+        assert denied.value.status_code == 403
+    engine.dispose()
+
+
+def test_platform_branch_lifecycle_is_tenant_bound_and_audited():
+    from app.core.models import Branch
+    from app.api.platform_admin import (
+        PlatformBranchIn, PlatformBranchStatusIn,
+        create_platform_organization_branch, list_platform_organization_branches,
+        set_platform_branch_status,
+    )
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        org_a = Organization(name="Tenant A", slug="tenant-a")
+        org_b = Organization(name="Tenant B", slug="tenant-b")
+        db.add_all([root, org_a, org_b])
+        db.commit()
+        branch = create_platform_organization_branch(
+            org_a.id,
+            PlatformBranchIn(code="HQ", name="Head Office", reason="Initial branch setup"),
+            user=root, db=db,
+        )
+        assert branch["is_active"] is True
+        rows = list_platform_organization_branches(org_a.id, user=root, db=db)
+        assert len(rows) == 1 and rows[0]["id"] == branch["id"]
+        with pytest.raises(HTTPException) as duplicate:
+            create_platform_organization_branch(
+                org_a.id,
+                PlatformBranchIn(code="HQ", name="Duplicate", reason="Duplicate test"),
+                user=root, db=db,
+            )
+        assert duplicate.value.status_code == 409
+        result = set_platform_branch_status(
+            org_a.id, branch["id"],
+            PlatformBranchStatusIn(is_active=False, reason="Branch closed"),
+            user=root, db=db,
+        )
+        assert result["is_active"] is False
+        assert db.query(AuditEvent).filter_by(
+            action="platform.branch_status_changed", organization_id=org_a.id
+        ).count() == 1
+        assert db.query(Branch).filter_by(organization_id=org_b.id).count() == 0
+    engine.dispose()
+
+
+def test_platform_invitation_is_scoped_to_organization_and_token_is_single_use_digest():
+    import hashlib
+    from app.api.platform_admin import (
+        PlatformInvitationIn, create_platform_organization_invitation,
+        list_platform_organization_invitations, revoke_platform_organization_invitation,
+        UserSessionRevokeIn,
+    )
+    from app.core.models import Branch, OrganizationInvitation
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        org_a = Organization(name="Tenant A", slug="tenant-a")
+        org_b = Organization(name="Tenant B", slug="tenant-b")
+        db.add_all([root, org_a, org_b])
+        db.flush()
+        branch = Branch(id="branch-a", organization_id=org_a.id, code="A1", name="Branch A")
+        db.add(branch)
+        db.commit()
+        created = create_platform_organization_invitation(
+            org_a.id,
+            PlatformInvitationIn(
+                email="staff@example.com", role="branch_admin",
+                branch_scope="branch-a", reason="Approved staff onboarding",
+            ),
+            user=root, db=db,
+        )
+        row = db.query(OrganizationInvitation).filter_by(id=created["id"]).one()
+        assert row.organization_id == org_a.id
+        assert row.token_hash == hashlib.sha256(created["invitation_token"].encode()).hexdigest()
+        assert row.token_hash != created["invitation_token"]
+        listed = list_platform_organization_invitations(org_a.id, user=root, db=db)
+        assert len(listed) == 1 and "token_hash" not in listed[0]
+        assert list_platform_organization_invitations(org_b.id, user=root, db=db) == []
+        revoke_platform_organization_invitation(
+            org_a.id, row.id, UserSessionRevokeIn(reason="Invitation no longer needed"),
+            user=root, db=db,
+        )
+        db.refresh(row)
+        assert row.revoked_at is not None
+        # Repeated revocation is deliberately idempotent.
+        assert revoke_platform_organization_invitation(
+            org_a.id, row.id, UserSessionRevokeIn(reason="Repeat revoke"),
+            user=root, db=db,
+        ) is None
+    engine.dispose()
+
+
+def test_platform_identity_lifecycle_routes_are_registered():
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/admin/platform/organizations" in paths
+    assert "/api/v1/admin/platform/organizations/{organization_id}/branches" in paths
+    assert "/api/v1/admin/platform/organizations/{organization_id}/invitations" in paths
+    assert "/api/v1/admin/platform/users/{user_id}/sessions/revoke-all" in paths
+
+
+def test_platform_provisioning_rejects_existing_inactive_owner_account():
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        inactive_owner = User(email="inactive-owner@example.com", password_hash="unused", is_active=False)
+        db.add_all([root, inactive_owner])
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            provision_platform_organization(
+                OrganizationProvisionIn(
+                    name="Blocked Tenant", slug="blocked-tenant",
+                    owner_email="inactive-owner@example.com", reason="Approved onboarding",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 409
+        assert db.query(Organization).filter_by(slug="blocked-tenant").count() == 0
+    engine.dispose()
+
+
+def test_platform_invitation_rejects_branch_from_another_tenant():
+    from app.api.platform_admin import PlatformInvitationIn, create_platform_organization_invitation
+    from app.core.models import Branch
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        org_a = Organization(name="Tenant A", slug="tenant-a")
+        org_b = Organization(name="Tenant B", slug="tenant-b")
+        db.add_all([root, org_a, org_b])
+        db.flush()
+        db.add(Branch(id="branch-b", organization_id=org_b.id, code="B1", name="Branch B"))
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            create_platform_organization_invitation(
+                org_a.id,
+                PlatformInvitationIn(
+                    email="staff@example.com", role="branch_admin",
+                    branch_scope="branch-b", reason="Cross-tenant scope attempt",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 422
+    engine.dispose()
+
+
+def test_platform_provisioning_cannot_assign_root_superadmin_as_tenant_owner():
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        db.add(root)
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            provision_platform_organization(
+                OrganizationProvisionIn(
+                    name="Root Tenant", slug="root-tenant", owner_email="root@example.com",
+                    reason="Should be rejected",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 409
+        assert db.query(Organization).filter_by(slug="root-tenant").count() == 0
+    engine.dispose()
+
+
+def test_platform_invitation_cannot_grant_tenant_role_to_root_superadmin():
+    from app.api.platform_admin import PlatformInvitationIn, create_platform_organization_invitation
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.com", password_hash="unused", platform_role="root_superadmin")
+        org = Organization(name="Tenant", slug="tenant")
+        db.add_all([root, org])
+        db.commit()
+        with pytest.raises(HTTPException) as denied:
+            create_platform_organization_invitation(
+                org.id,
+                PlatformInvitationIn(
+                    email="root@example.com", role="org_admin", reason="Should be rejected",
+                ),
+                user=root, db=db,
+            )
+        assert denied.value.status_code == 409
+    engine.dispose()
