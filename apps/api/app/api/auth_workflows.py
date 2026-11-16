@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, EmailVerification, Membership, Organization, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
 from app.core.identity_models import IdentityEmailDelivery, UserSession
 from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
@@ -33,6 +33,63 @@ class PartnerRegistrationIn(BaseModel):
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+class InvitedRegistrationIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=12, max_length=128)
+
+
+@router.post("/register-invited", status_code=202)
+def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(get_db)):
+    """Create an inactive account and tenant membership from a verified invitation."""
+    invitation = db.query(OrganizationInvitation).filter_by(
+        token_hash=_token_hash(payload.token)
+    ).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not invitation or invitation.accepted_at or invitation.revoked_at:
+        raise HTTPException(404, "Invitation is invalid or no longer active.")
+    expiry = invitation.expires_at if invitation.expires_at.tzinfo else invitation.expires_at.replace(tzinfo=timezone.utc)
+    if expiry <= now:
+        raise HTTPException(410, "Invitation has expired. Ask your organization administrator to resend it.")
+    email = invitation.email.strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Sign in and accept the invitation instead.")
+    organization = db.get(Organization, invitation.organization_id)
+    if not organization or not organization.is_active:
+        raise HTTPException(404, "The invited organization is no longer available.")
+    raw_token = secrets.token_urlsafe(36)
+    verification_expires = now + timedelta(hours=24)
+    user = User(email=email, full_name=payload.full_name.strip(), phone="",
+        password_hash=hash_password(payload.password), is_active=False, platform_role="customer")
+    try:
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        db.add(Membership(user_id=user.id, organization_id=invitation.organization_id,
+            role=invitation.role, branch_scope=invitation.branch_scope, is_active=True))
+        invitation.accepted_at = now
+        verification_hash = _token_hash(raw_token)
+        db.add(EmailVerification(user_id=user.id, token_hash=verification_hash, expires_at=verification_expires))
+        queue_verification_email(db, user_id=user.id, email=email, full_name=user.full_name,
+            token=raw_token, token_hash=verification_hash, expires_at=verification_expires)
+        db.add(AuditEvent(actor_user_id=user.id, organization_id=invitation.organization_id,
+            action="organization.invitation_registration.requested",
+            resource_type="organization_invitation", resource_id=str(invitation.id)))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists.")
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
+    return {"status": "verification_required",
+        "message": "Your account is created. Verify your email within 24 hours, then sign in to access your organization.",
+        "organization": organization.name}
 
 
 @router.post("/register-applicant", status_code=202)
