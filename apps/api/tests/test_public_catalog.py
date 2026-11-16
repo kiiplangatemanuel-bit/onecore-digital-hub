@@ -1,0 +1,43 @@
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.core.database import Base
+from app.core.platform_catalog_models import PlatformProduct
+from app.api.public_catalog import list_public_products
+
+
+def test_public_catalog_only_returns_explicitly_published_active_products():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add_all([
+            PlatformProduct(product_key="published-suite", name="Published Suite",
+                            description="Internal description", category="business", status="active",
+                            current_version="2.1.0", metadata_json={
+                                "public_listing": True,
+                                "public_description": "Public summary",
+                                "public_features": ["Feature one", "Feature two"],
+                                "public_url": "/products/published-suite",
+                                "internal_cost": 99999,
+                                "tenant_entitlements": ["private-module"],
+                            }),
+            PlatformProduct(product_key="draft-suite", name="Draft Suite", status="draft",
+                            metadata_json={"public_listing": True}),
+            PlatformProduct(product_key="hidden-suite", name="Hidden Suite", status="active",
+                            metadata_json={"public_listing": False}),
+        ])
+        db.commit()
+        result = list_public_products(db)
+        assert len(result) == 1
+        assert result[0] == {
+            "slug": "published-suite",
+            "name": "Published Suite",
+            "description": "Public summary",
+            "category": "business",
+            "version": "2.1.0",
+            "features": ["Feature one", "Feature two"],
+            "url": "/products/published-suite",
+        }
+        assert "internal_cost" not in result[0]
+        assert "tenant_entitlements" not in result[0]
+    engine.dispose()
