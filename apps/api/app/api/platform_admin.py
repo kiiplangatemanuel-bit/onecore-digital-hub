@@ -363,6 +363,11 @@ class PlatformBranchIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class PlatformBranchStatusIn(BaseModel):
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class PlatformInvitationIn(BaseModel):
     email: EmailStr
     role: Literal[
@@ -440,7 +445,7 @@ def create_platform_organization_branch(
 def set_platform_branch_status(
     organization_id: int,
     branch_id: str,
-    payload: OrganizationStatusIn,
+    payload: PlatformBranchStatusIn,
     user: User = Depends(require_platform_permission("organizations.manage")),
     db: Session = Depends(get_db),
 ):
