@@ -96,6 +96,8 @@ export function describeApiError(err: unknown): string {
 export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
 export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
+export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
+export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; messages: PublicSupportMessage[] };
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
 const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
@@ -154,6 +156,24 @@ export const api = {
     const readyOk = ready.status === "fulfilled" && ready.value.status === "ready";
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
+  },
+  getPublicSupportTicket: async (ticketNumber: string, accessToken: string) => {
+    const base = getApiBaseUrl();
+    if (!base) throw new ApiNotConfiguredError();
+    return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}`, {
+      headers: { Accept: "application/json", "X-Support-Access-Token": accessToken.trim() },
+      cache: "no-store",
+    }));
+  },
+  replyPublicSupportTicket: async (ticketNumber: string, accessToken: string, body: string) => {
+    const base = getApiBaseUrl();
+    if (!base) throw new ApiNotConfiguredError();
+    return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}/messages`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Support-Access-Token": accessToken.trim() },
+      body: JSON.stringify({ body: body.trim() }),
+      cache: "no-store",
+    }));
   },
   createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => apiRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", { method: "POST", body: {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
