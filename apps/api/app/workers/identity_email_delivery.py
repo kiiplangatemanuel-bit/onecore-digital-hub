@@ -63,10 +63,8 @@ def _worker_engine():
         raise RuntimeError(
             "IDENTITY_EMAIL_WORKER_DATABASE_URL must use the dedicated NOBYPASSRLS worker role"
         )
-    if hosted and __import__("os").getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_identity_email_worker":
-        raise RuntimeError(
-            "ONECORE_DATABASE_RUNTIME_ROLE must be onecore_identity_email_worker for this worker"
-        )
+    # The API process keeps its normal onecore_api runtime role. This
+    # dedicated worker engine assumes the email-only role per session below.
     if not database_url:
         database_url = settings.database_connection_url
     return create_worker_engine(database_url, "onecore-identity-email-worker")

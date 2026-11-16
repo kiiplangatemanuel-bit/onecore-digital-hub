@@ -49,18 +49,18 @@ def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
 
 
 def _validate_delivery_configuration() -> None:
+    # Identity verification and password-reset messages are delivered through
+    # Resend's HTTPS API; SMTP settings are intentionally not required.
     if not (
         settings.integration_email_enabled
-        and settings.email_host.strip()
+        and settings.resend_api_key.strip()
         and settings.email_from.strip()
         and settings.public_site_url.strip()
     ):
-        raise RuntimeError("Transactional email delivery is not configured")
+        raise RuntimeError("Transactional email delivery is not configured for Resend")
     production = settings.app_env.strip().lower() in {"production", "prod"}
     if production and not settings.public_site_url.strip().startswith("https://"):
         raise RuntimeError("Production transactional email links must use HTTPS")
-    if production and not settings.email_use_starttls:
-        raise RuntimeError("Production SMTP delivery requires STARTTLS")
 
 
 def _enqueue(
