@@ -37,6 +37,8 @@ def _configured_providers():
         ("primary", settings.integration_ai_enabled, settings.ai_base_url, settings.ai_api_key, settings.ai_model),
         ("fallback", settings.integration_ai_fallback_enabled, settings.ai_fallback_base_url,
          settings.ai_fallback_api_key, settings.ai_fallback_model),
+        ("tertiary", settings.integration_ai_tertiary_enabled, settings.ai_tertiary_base_url,
+         settings.ai_tertiary_api_key, settings.ai_tertiary_model),
     ):
         if enabled and base_url and api_key and model:
             providers.append({"name": label, "base_url": base_url.rstrip("/"),
