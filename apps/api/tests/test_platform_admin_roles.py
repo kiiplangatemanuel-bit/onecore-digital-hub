@@ -312,3 +312,71 @@ def test_permission_override_migration_enforces_root_only_postgres_rls():
     assert "platform_permission_override_root_write" in migration
     assert "actor.platform_role = 'root_superadmin'" in migration
     assert "GRANT SELECT, INSERT, UPDATE, DELETE" in migration
+
+
+
+def test_platform_admin_and_release_manager_have_feature_flag_permissions():
+    from app.core.security import platform_permissions_for_role
+    assert "feature_flags.read" in platform_permissions_for_role("platform_admin")
+    assert "feature_flags.manage" in platform_permissions_for_role("platform_admin")
+    assert "feature_flags.manage" in platform_permissions_for_role("release_manager")
+    assert "feature_flags.manage" not in platform_permissions_for_role("support_admin")
+
+
+def test_feature_flag_payload_requires_scope_and_valid_rollout_conditions():
+    from app.api.platform_admin import PlatformFeatureFlagIn
+    base = dict(flag_key="new.dashboard", name="New dashboard", reason="Approved staged release")
+    assert PlatformFeatureFlagIn(**base).scope_type == "global"
+    with pytest.raises(ValidationError):
+        PlatformFeatureFlagIn(**base, scope_type="tenant")
+    with pytest.raises(ValidationError):
+        PlatformFeatureFlagIn(**base, conditions={"users": ["1"]})
+    with pytest.raises(ValidationError):
+        PlatformFeatureFlagIn(**base, rollout_percentage=101)
+    assert PlatformFeatureFlagIn(**base, scope_type="tenant", scope_id="42").scope_id == "42"
+
+
+def test_feature_flag_evaluator_uses_most_specific_override_and_stable_rollout():
+    from datetime import datetime, timezone, timedelta
+    from app.core.feature_flags import is_feature_enabled
+
+    now = datetime.now(timezone.utc)
+    flags = [
+        SimpleNamespace(flag_key="beta.portal", scope_type="global", scope_id="", is_enabled=True,
+                        rollout_percentage=100, conditions={}, starts_at=None, expires_at=None,
+                        updated_at=now, created_at=now),
+        SimpleNamespace(flag_key="beta.portal", scope_type="tenant", scope_id="42", is_enabled=False,
+                        rollout_percentage=100, conditions={}, starts_at=None, expires_at=None,
+                        updated_at=now, created_at=now),
+    ]
+
+    class Query:
+        def filter_by(self, **kwargs):
+            assert kwargs == {"flag_key": "beta.portal"}
+            return self
+        def all(self):
+            return flags
+
+    class DB:
+        def query(self, model):
+            return Query()
+
+    assert is_feature_enabled(DB(), "beta.portal", tenant_id=7, user_id=9, now=now) is True
+    assert is_feature_enabled(DB(), "beta.portal", tenant_id=42, user_id=9, now=now) is False
+
+    flags[:] = [SimpleNamespace(flag_key="beta.portal", scope_type="global", scope_id="", is_enabled=True,
+                                rollout_percentage=35, conditions={}, starts_at=None, expires_at=now + timedelta(days=1),
+                                updated_at=now, created_at=now)]
+    first = is_feature_enabled(DB(), "beta.portal", user_id=9, now=now)
+    second = is_feature_enabled(DB(), "beta.portal", user_id=9, now=now)
+    assert first is second
+
+
+def test_feature_flag_migration_has_constraints_and_postgres_rls():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0085_platform_feature_flags.py").read_text()
+    assert "uq_platform_flag_scope" in migration
+    assert "ck_platform_flag_rollout" in migration
+    assert "ENABLE ROW LEVEL SECURITY" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "platform_role IN ('root_superadmin', 'platform_admin')" in migration
