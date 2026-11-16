@@ -1,19 +1,40 @@
-# OneCore AI
+# OneCore AI integrated product
 
-Master specification category 16.
+OneCore AI is a subscription-controlled product inside the existing OneCore tenant workspace. It uses shared identity, organisation membership, branch scopes, audit logs, PostgreSQL records and Render-hosted AI provider configuration.
 
-## Implemented in this slice
-- Authenticated organization-scoped AI gateway using configured OpenAI-compatible chat-completions providers.
-- Primary and fallback provider routing; provider keys remain backend-only environment secrets.
-- Persistent tenant-scoped conversations, message history and token usage in the shared SQL database.
-- Chat tasks: general assistance, summarization, explanation, analysis, drafting and coding help.
-- In-memory PDF (up to 30 pages), XLSX (up to 5 sheets / 1,000 rows each), CSV, TXT and Markdown extraction with upload, archive and extracted-text limits.
-- Language selection for English, Kiswahili, French, Arabic, Somali, Amharic, Hausa, Yoruba, Zulu and Portuguese prompts.
-- Usage counters, audit events, owner-only conversation access and role-gated create/read/delete operations.
-- Capability discovery so the UI does not advertise unsupported capabilities as active.
+## Product capabilities
 
-## Not yet implemented
-Speech-to-text/text-to-speech, image generation/understanding, database-connected agents/tool execution, workflow automation, predictive forecasting, private deployments, human-approval action execution, cost-based hybrid billing, retention schedules and provider-specific usage/cost reconciliation. These require separate provider adapters, storage/queue/approval workflows and operational validation. No generated action is executed by chat.
+- **OneCore AI Assistant:** existing authenticated chat, conversation history, multilingual prompts and usage metering.
+- **Business Intelligence:** organisation-scoped analysis of report data explicitly supplied by an authorised caller.
+- **AI Agents:** organisation-scoped agent definitions and proposed task plans. Runs enter an approval record; this release does not execute module writes or external side effects.
+- **Customer Support AI:** drafts answers from approved support knowledge and supports human escalation.
+- **Document Intelligence:** generates reviewable draft documents from user instructions and source text. Existing PDF/XLSX/CSV/TXT/Markdown extraction remains available in the assistant.
+- **Superadmin AI:** platform-wide aggregate provider and usage overview, protected by the existing platform-admin guard.
+- **AI API and Integrations:** reports configured provider/model names without exposing credentials. Provider secrets remain in Render environment variables.
 
-## Configuration
-Set INTEGRATION_AI_ENABLED=true, AI_BASE_URL, AI_API_KEY and AI_MODEL. Optional fallback: INTEGRATION_AI_FALLBACK_ENABLED=true, AI_FALLBACK_BASE_URL, AI_FALLBACK_API_KEY and AI_FALLBACK_MODEL. Use the deployment secret manager for keys; never commit them.
+## Subscription and organisation controls
+
+Migration 0091 creates the standalone `onecore-ai` product and capability catalogue. The existing `ai` module becomes the subscription entry point for this product. Existing plans explicitly including module key `ai` remain compatible; new plans may include product key `onecore-ai` or individual capability module keys. Existing `tenant_entitlements` overrides remain the Superadmin control plane.
+
+Organisation administrators can enable or disable subscribed capabilities, set a default language and token budget, and require approval for agent proposals. An organisation cannot enable a capability outside its active subscription. Each capability API re-checks the subscription and organisation settings server-side.
+
+## API
+
+- `GET /api/v1/ai-platform/features`
+- `PUT /api/v1/ai-platform/organization-settings`
+- `GET|POST /api/v1/ai-platform/agents`
+- `POST /api/v1/ai-platform/agents/{id}/runs`
+- `POST /api/v1/ai-platform/agent-runs/{id}/approval`
+- `POST /api/v1/ai-platform/bi/analyze`
+- `POST /api/v1/ai-platform/support/answer`
+- `POST /api/v1/ai-platform/documents/generate`
+- `GET /api/v1/ai-platform/providers`
+- `GET /api/v1/ai-platform/admin/overview`
+
+## Provider configuration
+
+Reuse `INTEGRATION_AI_ENABLED`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` and optional fallback environment variables. Keep provider keys in Render environment secrets; never place them in frontend variables or organisation settings.
+
+## Operational boundaries
+
+Agent runs and approvals store auditable proposals only. Approval is not execution. Real cross-module automation still needs dedicated allow-listed action adapters, durable jobs, idempotency, permission revalidation at execution time, maker/checker separation and rollback/reconciliation. BI analyses data supplied by an authorised caller; it does not run arbitrary SQL or silently read every module. Superadmin metrics are aggregate usage only. These boundaries are intentional until execution and data-governance controls are implemented and tested.
