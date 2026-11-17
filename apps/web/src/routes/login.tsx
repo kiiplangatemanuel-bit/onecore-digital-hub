@@ -55,6 +55,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
   const privileged = privilegedRoles.includes(role);
   const canOpenAdmin = privileged;
+  const adminDestination = role === "root_superadmin" ? "/superadmin" : "/admin";
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;
@@ -67,7 +68,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
-      if (canOpenAdmin) void navigate({ to: "/admin" });
+      if (canOpenAdmin) window.location.assign(adminDestination);
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
       return;
     }
@@ -88,7 +89,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     const safeNext = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/app";
     if (safeNext === "/app") void navigate({ to: "/app" });
     else window.location.assign(safeNext);
-  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate]);
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate]);
 
   return (
     <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
@@ -119,7 +120,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           ) : profile.isError ? (
             <p className="mt-3 text-destructive">{describeApiError(profile.error)}</p>
           ) : adminMode && canOpenAdmin ? (
-            <a href="/admin" className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
+            <a href={adminDestination} className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
           ) : developerMode && developerAccess.isPending ? (
             <p className="mt-3 text-muted-foreground">Checking developer access…</p>
           ) : developerMode && developerAllowed ? (
