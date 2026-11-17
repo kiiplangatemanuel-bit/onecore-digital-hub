@@ -205,3 +205,62 @@ def test_invitation_list_and_profile_are_scoped_to_active_tenant_admin(admin_api
     invitations = api.client.get("/api/v1/invitations")
     assert invitations.status_code == 200
     assert all(item["email"] != "new.member@tenant-a.test" for item in invitations.json())
+
+
+
+def test_profile_api_is_tenant_scoped_and_non_admin_requests_are_denied(admin_api):
+    api = admin_api
+    updated = api.client.put("/api/v1/workspace/organization", json={
+        "name": "Tenant A Updated", "industry": "retail", "country": "KE",
+        "currency": "KES", "timezone": "Africa/Nairobi",
+    })
+    assert updated.status_code == 200, updated.text
+    api.db.refresh(api.org_a); api.db.refresh(api.org_b)
+    assert api.org_a.name == "Tenant A Updated"
+    assert api.org_b.name == "Tenant B"
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    denied = api.client.put("/api/v1/workspace/organization", json={"name": "Hijack"})
+    assert denied.status_code == 403
+    api.db.refresh(api.org_a)
+    assert api.org_a.name == "Tenant A Updated"
+
+
+def test_non_admin_cannot_create_or_revoke_invitations_or_change_member_roles(admin_api):
+    api = admin_api
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    create = api.client.post("/api/v1/invitations", json={
+        "email": "unauthorized@tenant-a.test", "role": "staff", "branch_scope": "*",
+    })
+    assert create.status_code == 403
+    change = api.client.patch(f"/api/v1/members/{api.admin_membership.id}", json={
+        "role": "manager", "branch_scope": "*", "is_active": True,
+    })
+    assert change.status_code == 403
+    assert api.db.query(OrganizationInvitation).filter_by(
+        organization_id=api.org_a.id, email="unauthorized@tenant-a.test"
+    ).count() == 0
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    created = api.client.post("/api/v1/invitations", json={
+        "email": "revokable@tenant-a.test", "role": "staff", "branch_scope": "*",
+    })
+    assert created.status_code == 201
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    denied_revoke = api.client.delete(f"/api/v1/invitations/{created.json()['id']}")
+    assert denied_revoke.status_code == 403
+
+
+def test_member_override_cannot_target_another_organizations_membership(admin_api):
+    api = admin_api
+    response = api.client.put(
+        f"/api/v1/workspace/permissions/memberships/{api.other_tenant_membership.id}/overrides/finance.read",
+        json={"allowed": True, "reason": "Cross tenant escalation"},
+    )
+    assert response.status_code == 404
+    assert api.db.query(MembershipPermissionOverride).filter_by(
+        organization_id=api.org_a.id, membership_id=api.other_tenant_membership.id,
+    ).count() == 0
