@@ -1,4 +1,4 @@
-"""Organisation-scoped OneCore AI product controls, support and safe agent execution.
+"""Organisation-scoped shared AI integration controls, support and safe agent execution.
 
 Provider credentials remain server-side. Agents require maker-checker approval
 and execute only allow-listed CRM/support actions or existing module workflows.
@@ -18,8 +18,6 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (AuditEvent, Record, User, Organization, Membership, CRMActivity, CRMContact, CRMLead, SupportTicket, SupportMessage, OneCoreAIAgentJob)
-from app.core.platform_catalog_models import TenantEntitlement
-from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user, require_root_superadmin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission, ALL_TENANT_MODULES
@@ -154,27 +152,6 @@ def _audit(db, membership, user, action, resource_id, detail=""):
     ))
 
 
-def _plan_entitlements(db: Session, organization_id: int) -> list[dict]:
-    now = datetime.now(timezone.utc)
-    rows = db.query(OrganizationSubscription).filter(
-        OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status.in_(("active", "trialing")),
-    ).order_by(OrganizationSubscription.created_at.desc()).all()
-    values = []
-    for row in rows:
-        starts, ends = row.starts_at, row.ends_at
-        if starts and starts.tzinfo is None:
-            starts = starts.replace(tzinfo=timezone.utc)
-        if ends and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
-        if (starts and starts > now) or (ends and ends <= now):
-            continue
-        plan = db.get(SubscriptionPlan, row.plan_id)
-        if plan and plan.is_active:
-            values.append(plan.entitlements or {})
-    return values
-
-
 def _feature_modules(feature: str) -> set[str]:
     return {
         "ai_assistant": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
@@ -192,7 +169,7 @@ def _plan_has_feature(values: dict, feature: str) -> bool:
     return False
 
 
-def _feature_subscribed(db, organization_id: int, feature: str) -> bool:
+def _feature_available_from_modules(db, organization_id: int, feature: str) -> bool:
     return any(
         _has_active_module_entitlement(db, organization_id, module)
         for module in _feature_modules(feature)
@@ -201,8 +178,8 @@ def _feature_subscribed(db, organization_id: int, feature: str) -> bool:
 def _require_feature(db, membership, feature: str):
     if feature not in FEATURES:
         raise HTTPException(404, "AI capability not found")
-    if not _feature_subscribed(db, membership.organization_id, feature):
-        raise HTTPException(403, f"{FEATURES[feature]} is not included in the organisation's subscription")
+    if not _feature_available_from_modules(db, membership.organization_id, feature):
+        raise HTTPException(403, f"{FEATURES[feature]} is not available through the organisation's enabled OneCore modules")
     settings_row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_org_settings", branch_id=None,
@@ -533,16 +510,15 @@ def list_features(membership=Depends(active_membership), user: User = Depends(cu
     base = any(_has_active_module_entitlement(db, membership.organization_id, m) for m in ALL_TENANT_MODULES if m not in {"customer-admin","website"})
     row, settings = _org_settings(db, membership.organization_id)
     enabled = settings.get("enabled_features")
-    plans = _plan_entitlements(db, membership.organization_id)
     return {
         "integration": "OneCore AI",
         "standalone_product": False,
-        "subscribed": base,
+        "module_access": base,
         "provider_configured": bool(_configured_providers()),
         "features": [{
             "key": key, "name": name,
-            "subscribed": base and _feature_subscribed(db, membership.organization_id, key),
-            "enabled": base and _feature_subscribed(db, membership.organization_id, key)
+            "available": base and _feature_available_from_modules(db, membership.organization_id, key),
+            "enabled": base and _feature_available_from_modules(db, membership.organization_id, key)
                        and (not isinstance(enabled, list) or key in enabled),
         } for key, name in FEATURES.items()],
         "settings": {
@@ -550,7 +526,6 @@ def list_features(membership=Depends(active_membership), user: User = Depends(cu
             "monthly_budget_tokens": settings.get("monthly_budget_tokens"),
             "require_agent_approval": settings.get("require_agent_approval", True),
         },
-        "plan_count": len(plans),
     }
 
 
@@ -563,9 +538,9 @@ def update_organization_settings(payload: OrganizationSettingsIn,
     if unknown:
         raise HTTPException(422, "Unknown AI feature selection")
     unavailable = [key for key in payload.enabled_features
-                   if not _feature_subscribed(db, membership.organization_id, key)]
+                   if not _feature_available_from_modules(db, membership.organization_id, key)]
     if unavailable:
-        raise HTTPException(403, "Cannot enable unsubscribed AI capabilities: " + ", ".join(unavailable))
+        raise HTTPException(403, "Cannot enable AI capabilities unavailable in the organisation modules: " + ", ".join(unavailable))
     row, _ = _org_settings(db, membership.organization_id)
     data = {
         "enabled_features": payload.enabled_features,
