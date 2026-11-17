@@ -29,11 +29,13 @@ class _Result:
 
 
 class _Connection:
-    def __init__(self, role, tables, audit_insert_policy=True, audit_immutability_trigger=True):
+    def __init__(self, role, tables, audit_insert_policy=True, audit_immutability_trigger=True,
+                 audit_trigger_mode="O"):
         self.role = role
         self.tables = tables
         self.audit_insert_policy = audit_insert_policy
         self.audit_immutability_trigger = audit_immutability_trigger
+        self.audit_trigger_mode = audit_trigger_mode
         self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
@@ -45,6 +47,8 @@ class _Connection:
         if "audit_event_insert" in sql:
             return _Result(scalar=self.audit_insert_policy)
         if "trg_audit_events_immutable" in sql:
+            if "t.tgenabled IN ('O', 'A')" in sql:
+                return _Result(scalar=self.audit_immutability_trigger and self.audit_trigger_mode in {"O", "A"})
             return _Result(scalar=self.audit_immutability_trigger)
         if "FROM pg_roles" in sql:
             return _Result(row=self.role)
@@ -114,6 +118,15 @@ def test_production_readiness_rejects_missing_audit_immutability_trigger():
         _verify_rls_database_boundary(_Connection(
             {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
             _tables(), audit_immutability_trigger=False,
+        ))
+
+
+def test_production_readiness_rejects_replica_only_audit_immutability_trigger():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="immutability trigger"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_trigger_mode="R",
         ))
 
 
