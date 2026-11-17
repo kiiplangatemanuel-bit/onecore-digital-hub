@@ -20,7 +20,7 @@ from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import (require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
+from app.core.security import (require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -1632,7 +1632,7 @@ def reject_module_publication(module_id: int, payload: PublicationDecisionIn,
 
 @router.get("/catalog-publication-approvals")
 def list_catalog_publication_approvals(
-    user: User = Depends(require_platform_permission("products.approve")),
+    user: User = Depends(require_any_platform_permission("products.approve", "modules.approve")),
     db: Session = Depends(get_db),
 ):
     products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
