@@ -111,12 +111,12 @@ def test_unpublished_catalog_modules_are_not_assignable_at_runtime():
 def test_marking_module_in_development_publishes_global_notice_and_keeps_module_unavailable():
     from fastapi import HTTPException
     from app.api.platform_admin import mark_module_in_development
-    from app.core.models import AuditEvent, SystemNotice
+    from app.core.models import AuditEvent, SystemNotice, NoticeDismissal
     from app.core.tenancy import _catalog_module_available
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
-        User.__table__, Organization.__table__, AuditEvent.__table__, SystemNotice.__table__,
+        User.__table__, Organization.__table__, AuditEvent.__table__, SystemNotice.__table__, NoticeDismissal.__table__,
         PlatformProduct.__table__, PlatformModule.__table__,
     ])
     try:
