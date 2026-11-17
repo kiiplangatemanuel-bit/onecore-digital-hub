@@ -213,18 +213,26 @@ def test_payroll_run_requires_full_calendar_month_and_unique_employee_ids():
                      employee_ids=[1, 1], idempotency_key="payroll-feb-2026")
 
 
-def test_organization_admin_can_approve_own_work_but_specialists_cannot():
+def test_only_sole_member_org_admin_can_approve_own_work(monkeypatch):
     from app.core.authorization import ROLE_PERMISSIONS
+    from app.api import hr_payroll
 
-    admin = SimpleNamespace(role="org_admin")
+    admin = SimpleNamespace(role="org_admin", organization_id=12)
     assert "manage" in ROLE_PERMISSIONS["org_admin"]
+    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: True)
     for resource in ("rule set", "payroll run", "payment batch"):
-        assert_approval_actor(admin, 6, 6, 6, resource)
+        assert_approval_actor(admin, 6, 6, 6, resource, db=object())
 
-    specialist = SimpleNamespace(role="payroll_approver")
-    assert_approval_actor(specialist, 8, 6, 7, "payroll run")
+    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: False)
     with pytest.raises(HTTPException) as exc:
-        assert_approval_actor(specialist, 6, 6, 7, "payroll run")
+        assert_approval_actor(admin, 6, 6, 6, "payroll run", db=object())
+    assert exc.value.status_code == 409
+
+    specialist = SimpleNamespace(role="payroll_approver", organization_id=12)
+    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: True)
+    assert_approval_actor(specialist, 8, 6, 7, "payroll run", db=object())
+    with pytest.raises(HTTPException) as exc:
+        assert_approval_actor(specialist, 6, 6, 7, "payroll run", db=object())
     assert exc.value.status_code == 409
 
 
