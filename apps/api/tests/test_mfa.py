@@ -495,6 +495,7 @@ def test_mfa_challenge_rejects_unknown_and_already_consumed_tokens(monkeypatch):
         complete_mfa_challenge(MFAChallengeIn(
             challenge_token=challenge["challenge_token"], code=code
         ), db)
+        assert db.info.get("onecore_user_id") == user.id
         with pytest.raises(HTTPException) as consumed:
             complete_mfa_challenge(MFAChallengeIn(
                 challenge_token=challenge["challenge_token"], code=code
