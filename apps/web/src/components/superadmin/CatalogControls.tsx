@@ -33,8 +33,8 @@ export function CatalogControls({tab,can,initialOrgId}:Props) {
  async function setProductPublication(row:Row,publish:boolean){
   if(!window.confirm(`${publish?"Publish":"Unpublish"} product ${String(row.name)}? ${publish?"It will become available in the public product catalogue.":"It will be removed from public catalogue discovery."}`))return;
   try{
-   await apiRequest(`/admin/platform/products/${Number(row.id)}`,{method:"PATCH",body:{product_key:String(row.product_key),name:String(row.name),description:String(row.description??""),category:String(row.category??"business"),status:publish?"active":"draft",current_version:String(row.current_version??"1.0.0"),metadata:row.metadata??{}}});
-   toast.success(publish?"Product published":"Product unpublished");
+   await apiRequest(`/admin/platform/products/${Number(row.id)}`,{method:"PATCH",body:{product_key:String(row.product_key),name:String(row.name),description:String(row.description??""),category:String(row.category??"business"),status:publish?"active":"draft",current_version:String(row.current_version??"1.0.0"),metadata:{...(row.metadata??{}),public_listing:publish}}});
+   toast.success(publish?"Product published to the public catalogue":"Product removed from the public catalogue");
    await refresh(["superadmin-products"]);
   }catch(err){toast.error(describeApiError(err));}
  }
