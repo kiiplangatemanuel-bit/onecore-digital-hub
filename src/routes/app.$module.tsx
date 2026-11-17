@@ -555,6 +555,9 @@ function ModulePage() {
   const token = getAccessToken();
   const org = getActiveOrganizationId() ?? "";
   const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[]; role?: string }>("/workspace/access"), enabled: !!token && !!org, retry: false });
+  // Treat an incomplete access payload as no granted modules rather than letting
+  // the route crash while reading `.includes` and rendering the support workspace.
+  const accessibleModules = Array.isArray(access.data?.modules) ? access.data.modules : [];
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
@@ -717,7 +720,7 @@ function ModulePage() {
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
       access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
       access.isError ? <EmptyNotice title="Access could not be verified" body={describeApiError(access.error)} action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
-      !access.data.modules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
+      !accessibleModules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
