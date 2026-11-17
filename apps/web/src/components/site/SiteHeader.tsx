@@ -17,7 +17,7 @@ import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
 const platformNav = [
-  { label: "Overview", href: "/admin", roles: ["root_superadmin", "platform_admin"], icon: LayoutDashboard },
+  { label: "Overview", href: "/admin", roles: ["root_superadmin", "platform_admin", "security_admin", "cms_admin", "support_admin", "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager", "analytics_admin", "recruitment_admin"], icon: LayoutDashboard },
   { label: "Organizations", href: "/admin?tab=organizations", roles: ["root_superadmin", "platform_admin"], icon: Building2 },
   { label: "Users", href: "/admin?tab=users", roles: ["root_superadmin", "platform_admin"], icon: Users },
   { label: "Platform roles", href: "/admin?tab=roles", roles: ["root_superadmin", "platform_admin"], icon: ShieldCheck },
@@ -46,7 +46,7 @@ export function SiteHeader() {
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
   const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg, retry: false });
   const role = me.data?.platform_role ?? "";
-  const isPlatformAdmin = ["root_superadmin", "platform_admin", "cms_admin", "support_admin"].includes(role);
+  const isPlatformAdmin = ["root_superadmin", "platform_admin", "security_admin", "cms_admin", "support_admin", "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager", "analytics_admin", "recruitment_admin"].includes(role);
   const isApplicant = !!token && me.isSuccess && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
 
   useEffect(() => {
