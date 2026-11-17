@@ -113,7 +113,7 @@ Statutory remittance batches can now be prepared from approved payroll runs with
 ## HR workforce lifecycle extension (migration 0098)
 
 The HR workspace now includes tenant- and branch-scoped lifecycle records for:
-- Recruitment and applicant tracking: application, screening, shortlist, interview, offer, hire, rejection and withdrawal stages.
+- Recruitment and applicant tracking: application, screening, shortlist, interview, offer, hire, rejection and withdrawal stages. An offered candidate can be converted into an employee record; this also creates the onboarding checklist and links the candidate to the employee profile.
 - Employment contracts: draft, signature, active, renewal, expiry and termination stages.
 - Onboarding: task/document readiness and completion stages.
 - Workforce shifts: draft, publish, assignment, completion and cancellation.
@@ -131,6 +131,7 @@ These records are append-audited and lifecycle changes require a reason. No gene
 Employee self-service:
 - `GET /api/v1/hr/self-service/me` resolves the employee by the authenticated account email and active organisation; clients cannot supply another employee ID.
 - `GET /api/v1/hr/self-service/payslips` returns only the linked employee's payslips.
+- `GET/POST /api/v1/hr/self-service/leave` lists and submits leave requests for the linked employee without accepting a client-supplied employee ID.
 - `POST /api/v1/hr/self-service/requests` submits an employee request into the HR workflow queue.
 
 The guided workspace is available at `/app/hr-workforce` and linked from the HR module.
