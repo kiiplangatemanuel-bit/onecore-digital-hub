@@ -480,7 +480,7 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             db.commit()
 
             monkeypatch.setattr(platform_admin, "platform_permissions_for_user",
-                                lambda user, session: {"dashboard.read"})
+                                lambda user, session: {"dashboard.read", "audit.read"})
             result = platform_admin.platform_overview(user=root, db=db)
 
             assert result["users"] == 2
@@ -497,9 +497,13 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             assert result["registration_trend"][-1]["organizations"] == 1
             assert result["registration_trend"][-1]["users"] == 2
             assert {item["service"] for item in result["system_services"]} == {
-                "OneCore API", "Production database", "AI worker"
+                "OneCore API", "Connected database", "AI worker"
             }
             assert next(item for item in result["system_services"] if item["service"] == "AI worker")["status"] == "unknown"
             assert "active_subscriptions" not in result
+            monkeypatch.setattr(platform_admin, "platform_permissions_for_user", lambda user, session: {"dashboard.read"})
+            restricted = platform_admin.platform_overview(user=root, db=db)
+            assert "recent_activity" not in restricted
+            assert "recent_audit_events" not in restricted
     finally:
         engine.dispose()
