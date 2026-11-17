@@ -106,3 +106,20 @@ def test_agent_proposal_drops_actions_with_invalid_required_fields():
           '{"operation":"support.update_ticket","payload":{"ticket_number":"OCS-2","status":"unknown"}}]}'
     _, actions = _normalise_agent_proposal(raw, ["crm", "support"])
     assert actions == []
+
+
+def test_ai_agent_execution_gate_defaults_to_disabled_and_requires_explicit_enable(monkeypatch):
+    from app.api.ai_platform_routes import _agent_execution_enabled
+    monkeypatch.delenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", raising=False)
+    assert not _agent_execution_enabled()
+    monkeypatch.setenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", "false")
+    assert not _agent_execution_enabled()
+    monkeypatch.setenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", "true")
+    assert _agent_execution_enabled()
+
+
+def test_openai_api_key_environment_alias_is_supported(monkeypatch):
+    from app.core.config import Settings
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-placeholder-secret")
+    assert Settings(_env_file=None).ai_api_key == "test-only-placeholder-secret"
