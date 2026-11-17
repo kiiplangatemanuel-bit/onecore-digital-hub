@@ -245,6 +245,31 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         )
         connection.execute(text("SELECT set_config('app.branch_scope', '*', true)"))
 
+        # MFA is a pre-authentication flow: its account-level audit events have
+        # no tenant, but must still be bound to the challenge-verified actor.
+        audit_account_id = connection.execute(
+            insert(AuditEvent).values(
+                organization_id=None,
+                actor_user_id=user_a_id,
+                action="account.mfa.challenge_failed",
+                resource_type="user_security",
+                resource_id=str(user_a_id),
+                detail="attempt=1",
+                created_at=now,
+            ).returning(AuditEvent.id)
+        ).scalar_one()
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(AuditEvent).values(
+                    organization_id=None,
+                    actor_user_id=user_b_id,
+                    action="account.mfa.challenge_failed",
+                    resource_type="user_security",
+                    resource_id=str(user_b_id),
+                    detail="cross-user attempt",
+                    created_at=now,
+                ))
+
         visible_records = set(connection.execute(
             text("SELECT id FROM records WHERE id IN (:a, :b)"),
             {"a": record_a_id, "b": record_b_id},
@@ -427,7 +452,7 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         ).rowcount == 0
 
         connection.execute(text("RESET ROLE"))
-        connection.execute(delete(AuditEvent).where(AuditEvent.id.in_([audit_a_id, audit_b_id])))
+        connection.execute(delete(AuditEvent).where(AuditEvent.id.in_([audit_a_id, audit_b_id, audit_account_id])))
         connection.execute(delete(WorkflowNotificationDelivery).where(
             WorkflowNotificationDelivery.id.in_([
                 delivery_orgwide_id, delivery_a1_id, delivery_a2_id, delivery_b_id,
