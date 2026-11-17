@@ -28,9 +28,9 @@ jobs:
       - name: Install frontend dependencies
         id: install_frontend
         run: bun install --frozen-lockfile 2>&1 | tee /tmp/onecore-frontend-install.log
-      - name: Normalize existing source formatting
+      - name: Check source formatting without modifying the checkout
         id: format_frontend
-        run: bunx prettier --write "src/**/*.{ts,tsx}" 2>&1 | tee /tmp/onecore-frontend-format.log
+        run: bunx prettier --check "src/**/*.{ts,tsx}" 2>&1 | tee /tmp/onecore-frontend-format.log
       - name: Lint
         id: lint_frontend
         run: bun run lint 2>&1 | tee /tmp/onecore-frontend-lint.log
