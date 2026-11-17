@@ -54,12 +54,19 @@ A command that cannot start because a CI runner is unavailable is **blocked**, n
 
 Payroll must follow: approved time/attendance and adjustments → payroll calculation snapshot → submit → independent approval → payment batch → externally confirmed settlement → accounting posting and reconciliation. Payslips must be rendered from the immutable approved calculation snapshot, not recalculated from mutable employee data.
 
-The current workspace fetches payslips from `GET /payroll/runs/{id}/payslips` and provides a browser print/save-as-PDF flow. Verify that only authorized payroll roles can retrieve/export the run, that the selected organization and branch are enforced, and that employee-level payslip data is not exposed to other employees. Do not claim a server-generated PDF download until a dedicated authenticated PDF response is implemented and tested.
+The workspace fetches payslip rows from `GET /payroll/runs/{id}/payslips` and downloads a server-generated PDF from `GET /payroll/runs/{id}/payslips.pdf`. The PDF route enforces organization membership, HR/payroll read permission, branch scope and approved/paid payroll status. Keep the PDF private/no-store and test content type, signature, attachment name, page breaks and denial for unauthorized users.
 
 ## Hardware and payment adapters
 
-Read [Hardware Integration](./HARDWARE_INTEGRATION.md). Browser UI must communicate with registered devices through a narrow, authenticated local bridge or approved provider SDK. Do not let the browser send arbitrary shell commands, raw device paths or unvalidated network destinations. Keep terminal payment initiation and provider-confirmed settlement as separate states.
+Read [Hardware Integration](./HARDWARE_INTEGRATION.md) and `apps/pos-bridge/README.md`. The local bridge implements loopback-only receipt printing through CUPS/Windows spool queues, private-LAN TCP 9100, paired Bluetooth SPP serial ports, configured BLE GATT profiles and cash drawer pulses. Linux systemd-user and Windows scheduled-task installers are included. Browser UI must communicate with registered devices through the narrow, authenticated local bridge or approved provider SDK. Do not let the browser send arbitrary shell commands, raw device paths or unvalidated network destinations. Keep terminal payment initiation and provider-confirmed settlement as separate states.
 
 ## Pull requests and release
 
 Every PR must include: purpose, impacted modules, schema/API changes, permission and tenant implications, migration notes, tests run with results, provider/device sandbox evidence, rollout and rollback notes, and documentation updates. Merge only after required CI checks pass and an authorized reviewer approves. Deploy to staging first; run migrations and smoke tests; then promote to production with monitoring and rollback readiness.
+
+
+## Card terminal and worker configuration
+
+Card provider secrets are configured server-side through ONECORE_CARD_TERMINAL_PROVIDERS. The POS terminal registry stores only provider slug, branch, terminal ID, currency and active state. The current adapter contract is signed HMAC/JSON with idempotency, provider status lookup and signed callbacks; vendor-specific protocol differences require an adapter and sandbox UAT.
+
+The AI execution worker uses ONECORE_AI_WORKER_TOKEN. The API lifespan runs the job loop only when this secret is configured. Job claims set the narrowly scoped app.ai_worker database context; the agent-jobs RLS policy otherwise requires the current organization context. The worker rechecks the actor, membership, module entitlement and permissions before executing allow-listed actions.
