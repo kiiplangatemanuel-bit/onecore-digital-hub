@@ -123,3 +123,31 @@ def test_openai_api_key_environment_alias_is_supported(monkeypatch):
     monkeypatch.delenv("AI_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only-placeholder-secret")
     assert Settings(_env_file=None).ai_api_key == "test-only-placeholder-secret"
+
+
+def test_ai_worker_tick_route_is_bound_to_authenticated_worker_handler(monkeypatch):
+    from app.api.ai_platform_routes import router, run_ai_agent_worker_once
+    from fastapi import HTTPException
+    route = next(
+        item for item in router.routes
+        if getattr(item, "path", None) == "/api/v1/ai-platform/internal/worker/run-once"
+    )
+    assert route.endpoint is run_ai_agent_worker_once
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-secret")
+    monkeypatch.setenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", "false")
+    request = SimpleNamespace(headers={"x-onecore-ai-worker-token": "test-worker-secret"})
+    assert run_ai_agent_worker_once(request, db=None) == {"processed": False, "disabled": True}
+    request.headers = {"x-onecore-ai-worker-token": "wrong"}
+    try:
+        run_ai_agent_worker_once(request, db=None)
+    except HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("Invalid worker token must be rejected")
+
+
+def test_openai_api_key_environment_alias_is_supported(monkeypatch):
+    from app.core.config import Settings
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-placeholder-secret")
+    assert Settings(_env_file=None).ai_api_key == "test-only-placeholder-secret"
