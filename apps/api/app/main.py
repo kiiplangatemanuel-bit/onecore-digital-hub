@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager, suppress
 import asyncio
 import logging
+import os
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,6 +30,7 @@ from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
 from app.api.pos_completion import router as pos_completion_router
+from app.api.card_terminal_routes import router as card_terminal_router
 from app.api.platform_routes import router as platform_router
 from app.api.platform_programme import router as platform_programme_router
 from app.api.accounting_statements import router as accounting_statements_router
@@ -50,6 +52,7 @@ from app.api.ai_platform_routes import router as ai_platform_router
 from app.api.hr_payroll import router as hr_payroll_router
 from app.api.support import router as support_router
 from app.api.auth_workflows import router as auth_workflows_router
+from app.api.organization_registration import router as organization_registration_router
 from app.api.portal_auth import router as portal_auth_router
 from app.api.portal_workflows import router as portal_workflows_router
 from app.api.auth_mfa import router as auth_mfa_router
@@ -85,6 +88,7 @@ from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 from app.workers.identity_email_delivery import run_identity_email_worker
+from app.workers.ai_agent_execution import run_one_ai_agent_job
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +106,28 @@ async def _identity_email_delivery_loop():
             logger.exception("Identity email delivery iteration failed")
         await asyncio.sleep(10)
 
+
+
+
+async def _ai_agent_execution_loop():
+    """Drain approved OneCore AI jobs; each claim uses PostgreSQL SKIP LOCKED."""
+    if os.getenv("ONECORE_AI_WORKER_MODE", "embedded").strip().lower() == "external":
+        logger.info("Embedded AI worker disabled; dedicated worker service owns the queue")
+        return
+    if not os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip():
+        logger.warning("OneCore AI execution worker is disabled: ONECORE_AI_WORKER_TOKEN is not configured")
+        return
+    await asyncio.sleep(8)
+    while True:
+        try:
+            result = await asyncio.to_thread(run_one_ai_agent_job)
+            if not result.get("processed"):
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("OneCore AI agent worker iteration failed")
+            await asyncio.sleep(5)
 
 async def _workflow_escalation_loop():
     # A PostgreSQL advisory lock inside the worker ensures only one API instance
@@ -179,6 +205,7 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    ai_agent_task = asyncio.create_task(_ai_agent_execution_loop())
     email_task = None
     if settings.integration_email_enabled:
         if settings.resend_api_key.strip() and settings.identity_email_worker_database_url.strip():
@@ -191,7 +218,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = [task for task in (escalation_task, email_task) if task is not None]
+        tasks = [task for task in (escalation_task, email_task, ai_agent_task) if task is not None]
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -232,6 +259,7 @@ app.state.public_write_rate_limiter = _build_rate_limiter(
 app.include_router(router)
 app.include_router(inventory_completion_router)
 app.include_router(pos_completion_router)
+app.include_router(card_terminal_router)
 app.include_router(platform_router)
 app.include_router(platform_programme_router)
 app.include_router(accounting_statements_router)
@@ -256,6 +284,7 @@ app.include_router(sacco_router)
 app.include_router(sacco_loans_router)
 app.include_router(support_router)
 app.include_router(auth_workflows_router)
+app.include_router(organization_registration_router)
 app.include_router(portal_auth_router)
 app.include_router(portal_workflows_router)
 app.include_router(auth_mfa_router)
@@ -456,7 +485,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "payroll_payment_batch_items", "payroll_bank_statement_lines",
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.
