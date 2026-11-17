@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,12 +21,13 @@ function Login() {
 
 export function LoginForm({ adminMode = false, developerMode = false, applicantMode = false, partnerMode = false }: { adminMode?: boolean; developerMode?: boolean; applicantMode?: boolean; partnerMode?: boolean }) {
   const configured = isApiConfigured();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
-  const login = useMutation({ mutationFn: api.login, onSuccess: () => { queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
+  const login = useMutation({ mutationFn: api.login, onSuccess: () => { queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
@@ -66,7 +67,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
-      if (canOpenAdmin) window.location.assign("/admin");
+      if (canOpenAdmin) void navigate({ to: "/admin" });
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
       return;
     }
@@ -85,8 +86,9 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     }
     const requestedNext = new URLSearchParams(window.location.search).get("next");
     const safeNext = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/app";
-    window.location.assign(safeNext);
-  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed]);
+    if (safeNext === "/app") void navigate({ to: "/app" });
+    else window.location.assign(safeNext);
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate]);
 
   return (
     <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
