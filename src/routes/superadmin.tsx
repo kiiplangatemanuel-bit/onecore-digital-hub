@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,9 +37,11 @@ export function Superadmin() {
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
   const isRootSuperadmin=role==="root_superadmin";
-  const visibleTabs=isRootSuperadmin?tabs:[];
-  useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab]);
-  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&isRootSuperadmin,retry:false});
+  const isPlatformAdmin=role==="platform_admin";
+  const visibleTabs=useMemo(()=>isRootSuperadmin?tabs:isPlatformAdmin?tabs.filter(item=>item.id!=="ai"):role==="cms_admin"?tabs.filter(item=>item.id==="notices"):[],[role,isRootSuperadmin,isPlatformAdmin]);
+  useEffect(()=>{if(role==="cms_admin"){if(tab!=="notices")setTab("notices");return;}if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
+  useEffect(()=>{const requested=new URLSearchParams(window.location.search).get("tab");if(requested&&tabs.some(item=>item.id===requested))setTab(requested as Tab);},[]);
+  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&(isRootSuperadmin||isPlatformAdmin),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations",organizationSearch],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations?q=${encodeURIComponent(organizationSearch.trim())}&limit=200`),enabled:!!token&&tab==="organizations",retry:false});
   const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrganizationId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrganizationId}`),enabled:!!token&&tab==="organizations"&&selectedOrganizationId!==null,retry:false});
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles"),retry:false});
@@ -107,9 +109,9 @@ export function Superadmin() {
   return <SiteLayout>
     <PageHero eyebrow="Restricted administration" title="Superadmin command centre" intro="A secure operations workspace for organizations, users, subscriptions, payments, platform notices and audit." />
     <Section>
-      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area." action={<Link to="/admin/login" className="text-primary underline">Administrator sign in</Link>}/>:
+      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
-      me.isError||visibleTabs.length===0?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied</div><p className="mt-2 text-sm text-muted-foreground">This account does not have a platform operations role enabled for this area. Contact the Root Superadmin if access is required.</p><Link to="/admin/login" className="mt-3 inline-block text-sm text-primary underline">Return to administrator sign in</Link></div>:
+      me.isError||visibleTabs.length===0?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied</div><p className="mt-2 text-sm text-muted-foreground">This account does not have a platform operations workspace enabled. Contact the Root Superadmin if access is required.</p></div>:
       tab==="overview"&&overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading platform analytics…</div>:
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">
