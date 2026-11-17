@@ -1,23 +1,15 @@
 name: Sync Lovable frontend into apps/web
 
 on:
-  push:
-    branches: [main, "feat/**"]
-    paths:
-      - "src/**"
-      - "public/**"
-      - ".env.example"
-      - ".prettierignore"
-      - ".prettierrc"
-      - "bun.lock"
-      - "bunfig.toml"
-      - "components.json"
-      - "eslint.config.js"
-      - "package.json"
-      - "tsconfig.json"
-      - "vite.config.ts"
-      - "vitest.config.ts"
-      - ".github/workflows/sync-lovable-frontend.yml"
+  # The legacy root src/ tree and apps/web/ have diverged. Do not automatically
+  # mirror one over the other until the two frontends are deliberately reconciled.
+  # Manual execution requires an explicit confirmation string.
+  workflow_dispatch:
+    inputs:
+      confirm_sync:
+        description: "Type SYNC_AFTER_RECONCILIATION only after reviewing all frontend differences"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -39,8 +31,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p apps/web
-          rsync -a --delete src/ apps/web/src/
-          rsync -a --delete public/ apps/web/public/
+          if [[ "${{ inputs.confirm_sync }}" != "SYNC_AFTER_RECONCILIATION" ]]; then
+            echo "::error::Frontend mirror is disabled until source trees are reconciled."
+            exit 1
+          fi
+          rsync -a src/ apps/web/src/
+          rsync -a public/ apps/web/public/
           for file in .env.example .prettierignore .prettierrc bun.lock bunfig.toml components.json eslint.config.js package.json tsconfig.json vite.config.ts vitest.config.ts; do
             cp "$file" "apps/web/$file"
           done
