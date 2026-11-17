@@ -102,6 +102,11 @@ def _decrypt_secret(factor: UserMFAFactor) -> str:
 
 
 def _audit(db: Session, user: User, action: str, detail: str = "") -> None:
+    # MFA challenge verification is a pre-authentication flow. Rebind the
+    # password/challenge-verified subject at the audit boundary so the INSERT
+    # always carries the transaction-local identity required by audit_events RLS.
+    # This does not grant platform or tenant privileges; it only binds this user.
+    set_verified_user_context(db, user.id)
     db.add(AuditEvent(
         actor_user_id=user.id,
         action=action,
