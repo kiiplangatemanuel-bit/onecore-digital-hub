@@ -64,6 +64,18 @@ class OrganizationProfileUpdateIn(BaseModel):
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
 
+    @field_validator("name", "industry", "country", "currency", "timezone", mode="before")
+    @classmethod
+    def normalize_profile_strings(cls, value):
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("Organization profile fields must be strings")
+        value = value.strip()
+        if not value:
+            raise ValueError("Organization profile fields cannot be blank")
+        return value
+
     @field_validator("timezone")
     @classmethod
     def validate_timezone(cls, value):
