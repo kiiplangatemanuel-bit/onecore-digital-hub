@@ -62,8 +62,8 @@ function Home() {
     const { brand, pages } = tenantWebsite.data;
     const requestedSlug = new URLSearchParams(window.location.search).get("page");
     const selectedPage = pages.find(page => page.slug === requestedSlug);
-    const safeLogo = /^https?:\\/\\//i.test(brand.logo_url) ? brand.logo_url : "";
-    const socials = Object.entries(brand.social_links || {}).filter(([, url]) => /^https?:\\/\\//i.test(url));
+    const safeLogo = /^https?:\/\//i.test(brand.logo_url) ? brand.logo_url : "";
+    const socials = Object.entries(brand.social_links || {}).filter(([, url]) => /^https?:\/\//i.test(url));
     return <main className="min-h-screen bg-white text-slate-900" style={{ fontFamily: brand.font_family === "system" ? "inherit" : brand.font_family }}>
       <header className="border-b" style={{ borderColor: brand.primary_color + "33" }}>
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-5">
