@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck, Bell, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -20,6 +20,7 @@ const moduleLabels: Record<string,string> = {
   reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
   "customer-admin":"Organization Settings", website:"Website & Digital Presence", permissions:"Permissions", support:"Support",
 };
+type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null };
 const privilegedRoles = new Set(["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"]);
 const superadminSections = [
   ["overview","Dashboard","dashboard.read"],["access","Access & permissions","dashboard.read"],["security","Security","security.read"],
@@ -53,6 +54,11 @@ export function SiteHeader() {
     }
   },[token,user.error]);
   const organizations = useQuery({queryKey:["organizations"],queryFn:api.organizations,enabled:ready && !!token && user.isSuccess,retry:false,staleTime:30_000});
+  const notices = useQuery({queryKey:["site-notices"],queryFn:()=>apiRequest<SiteNotice[]>("/notices"),enabled:ready && !!token && user.isSuccess,retry:false,refetchInterval:60_000});
+  async function dismissSiteNotice(id:number) {
+    try { await apiRequest(`/notices/${id}/dismiss`,{method:"POST"}); await notices.refetch(); }
+    catch { /* Keep the notice visible if dismissal was not persisted. */ }
+  }
   useEffect(() => {
     if (!organizations.data?.length) return;
     const valid = organizations.data.some(item => String(item.id) === organizationId);
@@ -158,6 +164,17 @@ export function SiteHeader() {
             </>}
             <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4"/>Log out</Button>
           </div>}
+          {authenticated && <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Notifications${notices.data?.length ? `, ${notices.data.length} unread` : ""}`} className="relative">
+              <Bell className="size-5"/>
+              {!!notices.data?.length && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">{notices.data.length>99?"99+":notices.data.length}</span>}
+            </Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-2">
+              <div className="flex items-center justify-between border-b px-2 pb-2"><p className="text-sm font-semibold">Notifications</p><span className="text-xs text-muted-foreground">{notices.data?.length??0} unread</span></div>
+              {notices.isPending ? <p className="px-2 py-4 text-xs text-muted-foreground">Loading notifications…</p> : notices.isError ? <p role="alert" className="px-2 py-4 text-xs text-destructive">Notifications could not be loaded.</p> : !notices.data?.length ? <p className="px-2 py-4 text-xs text-muted-foreground">You’re all caught up.</p> :
+                <div className="max-h-96 space-y-2 overflow-y-auto pt-2">{notices.data.map(notice=><article key={notice.id} className="rounded-md bg-muted/60 p-2"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{notice.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{notice.message}</p><p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">{notice.severity}</p></div><button type="button" aria-label={`Dismiss ${notice.title}`} onClick={()=>void dismissSiteNotice(notice.id)} className="rounded p-1 hover:bg-background"><X className="size-3.5"/></button></div></article>)}</div>}
+            </DropdownMenuContent>
+          </DropdownMenu>}
           {token && !authenticated && <span role="status" className="hidden text-xs text-muted-foreground sm:inline">Verifying account…</span>}
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild><Button variant="ghost" size="icon" className="xl:hidden" aria-label="Open menu"><Menu/></Button></SheetTrigger>
