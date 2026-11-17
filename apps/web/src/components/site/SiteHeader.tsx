@@ -63,8 +63,9 @@ export function SiteHeader() {
   });
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
-  const isPlatformAdmin = privilegedRoles.has(role);
-  const administrationPath = role === "root_superadmin" ? "/superadmin" : "/admin";
+  const isDesignatedRootIdentity = user.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
+  const isPlatformAdmin = privilegedRoles.has(role) || isDesignatedRootIdentity;
+  const administrationPath = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const modules = useMemo(() => (access.data?.modules ?? []).filter(key => !!moduleLabels[key]),[access.data?.modules]);
 
@@ -95,7 +96,7 @@ export function SiteHeader() {
 
   const adminLinks = (
     <>
-      <a href={administrationPath} onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> {role === "root_superadmin" ? "Superadmin console" : "Administration"}</a>
+      <a href={administrationPath} onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> {isDesignatedRootIdentity || role === "root_superadmin" ? "Superadmin console" : "Administration"}</a>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><Settings className="size-4"/> Account security & devices</a>
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
@@ -112,7 +113,7 @@ export function SiteHeader() {
         <div className="ml-auto flex items-center gap-2">
           {!authenticated && !token && ready && <><ThemeToggle/><Button variant="ghost" asChild className="hidden sm:inline-flex"><Link to="/login">Customer login</Link></Button><Button variant="hero" asChild className="hidden sm:inline-flex"><Link to="/register">Get Started</Link></Button></>}
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
-            {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
+            {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{isDesignatedRootIdentity || role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
               {modules.some(key=>key!=="customer-admin" && key!=="permissions") && <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-64 overflow-y-auto">{modules.filter(key=>key!=="customer-admin" && key!=="permissions").map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":`/app/${key}`}>{moduleLabels[key]}</a></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
               {modules.includes("customer-admin") && <Button variant="ghost" asChild><a href="/app/customer-admin"><Settings className="mr-2 size-4"/>Settings</a></Button>}
