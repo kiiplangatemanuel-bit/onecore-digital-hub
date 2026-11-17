@@ -215,7 +215,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("integration-docs","Integrations & Developer Documentation","/developer/documentation")
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations, audit history and organization configuration.", resources:[
-    resource("organization-profile","Organization Profile","/workspace/organization","/workspace/organization",{name:"Organization name",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi"}),
+    resource("organization-profile","Organization Profile","/workspace/organization",undefined,undefined,[{label:"Update organization profile",method:"PUT",path:"/workspace/organization",body:json({name:"Organization name",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi"})}]),
     resource("role-permissions","Role Permissions","/workspace/permissions/roles"),
     resource("member-overrides","Individual Permission Overrides","/workspace/permissions/overrides"),
     resource("members","Organization Members","/members","",{},[
