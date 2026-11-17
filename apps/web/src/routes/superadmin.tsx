@@ -315,7 +315,7 @@ export function Superadmin() {
           <div><p className="text-sm font-semibold">Platform operations</p><p className="text-xs text-muted-foreground">Live database · changes are permission-checked and audited</p></div>
           <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>}
-        <SuperadminFeatureMenu items={visibleTabs} activeTab={tab} onSelect={setTab}/>
+        
         {tab!=="overview"&&<div className="flex items-center justify-between gap-3">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Workspace / {tabs.find(item=>item.id===tab)?.label??"Overview"}</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{tabs.find(item=>item.id===tab)?.label}</h2></div>
           <span className="hidden rounded-full border px-3 py-1 text-xs text-muted-foreground sm:inline-flex">{visibleTabs.length} authorized sections</span>
@@ -333,7 +333,7 @@ export function Superadmin() {
           </>}
         </section>}
         {tab==="overview"&&<div className="min-w-0 space-y-4">
-          <div className="rounded-xl border bg-card p-2 shadow-sm"><SuperadminFeatureMenu items={visibleTabs} activeTab={tab} onSelect={setTab}/></div>
+          <div className="rounded-xl border bg-card p-2 shadow-sm"></div>
             {overview.isPending?<div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading live platform metrics…</div>:overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6 text-sm text-destructive">{describeApiError(overview.error)}</div>:<>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3"><div><p className="text-sm font-semibold">Platform overview</p><p className="text-xs text-muted-foreground">Live records from the connected OneCore database · refreshed on demand</p></div><Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/>Refresh data</Button></div>
               <section className="relative isolate overflow-hidden rounded-2xl bg-gradient-to-r from-[#dceaff] via-[#eef4ff] to-[#d8e5ff] p-5 text-[#10234d] shadow-sm sm:p-7">
@@ -584,19 +584,6 @@ function PartnerControls(){
       {!payouts.isPending&&!payouts.isError&&!payouts.data?.length&&<p className="rounded-xl border p-4 text-sm text-muted-foreground">No payout requests have been submitted.</p>}
     </section>
   </div>;
-}
-
-function SuperadminFeatureMenu({items,activeTab,onSelect,dark=false}:{items:{id:Tab;label:string}[];activeTab:Tab;onSelect:(tab:Tab)=>void;dark?:boolean}) {
-  const active=items.find(item=>item.id===activeTab);
-  return <details className={"sticky top-16 z-30 rounded-xl border p-2 shadow-sm backdrop-blur "+(dark?"border-white/15 bg-white/5 text-white":"bg-background/95")}>
-    <summary className={"flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold "+(dark?"hover:bg-white/10":"hover:bg-muted")}>
-      <span className="flex min-w-0 items-center gap-2"><LayoutDashboard className="size-4 shrink-0"/><span>Superadmin features</span><span className={"truncate text-xs font-normal "+(dark?"text-blue-200":"text-muted-foreground")}>· {active?.label??"Dashboard"}</span></span>
-      <span className={"shrink-0 text-xs font-normal "+(dark?"text-blue-200":"text-muted-foreground")}>{items.length} authorized <span aria-hidden="true">⌄</span></span>
-    </summary>
-    <nav aria-label="Superadmin features menu" className={"mt-2 grid grid-cols-1 gap-1 border-t pt-2 sm:grid-cols-2 lg:grid-cols-3 "+(dark?"border-white/10":"")}>
-      {items.map(item=><button key={item.id} type="button" onClick={event=>{onSelect(item.id);const details=event.currentTarget.closest("details");if(details)details.open=false;}} aria-current={activeTab===item.id?"page":undefined} className={"flex min-h-10 items-center rounded-lg px-3 py-2 text-left text-sm transition "+(activeTab===item.id?(dark?"bg-blue-600 font-semibold text-white":"bg-slate-950 font-semibold text-white"):(dark?"text-slate-200 hover:bg-white/10 hover:text-white":"text-muted-foreground hover:bg-muted hover:text-foreground"))}>{item.label==="Overview"?"Dashboard":item.label==="My permissions"?"Access & permissions":item.label==="Platform roles"?"Roles & access":item.label}</button>)}
-    </nav>
-  </details>;
 }
 
 function rowsFrom(value:unknown):Row[] {
