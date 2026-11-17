@@ -13,7 +13,7 @@ from app.core.security import current_user, set_verified_organization_context, s
 from app.core.host_routing import organization_for_host
 from app.core.authorization import (
     ROLE_MODULES, branch_scope_ids, can_access_branch, module_for_request_path,
-    request_module_action, has_effective_permission,
+    request_module_action, has_effective_permission, ALL_TENANT_MODULES,
 )
 
 
@@ -122,13 +122,6 @@ def _has_active_module_entitlement(db: Session, organization_id: int, module: st
         product_override = _active_override(db, organization_id, product_key, now)
         if product_override is not None:
             return product_override
-    # Preserve historical business-suite licensing and explicit overrides for
-    # tenants created before AI became its own product.
-    if module == "ai":
-        legacy_override = _active_override(db, organization_id, "onecore-business-suite", now)
-        if legacy_override is not None:
-            return legacy_override
-
     rows = db.query(OrganizationSubscription).filter(
         OrganizationSubscription.organization_id == organization_id,
         OrganizationSubscription.status.in_(("active", "trialing")),

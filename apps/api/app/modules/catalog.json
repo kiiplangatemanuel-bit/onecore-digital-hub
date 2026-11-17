@@ -76,8 +76,8 @@
   },
   {
     "number": 16,
-    "name": "OneCore AI",
-    "scope": "Individual/business/institution/enterprise access; standalone/integrated use; hybrid billing; multi-provider gateway, routing/failover, private deployment, policies, usage/cost controls; chat, documents, summarization, data/spreadsheet analysis, visualization, BI, coding/SQL, voice/STT/TTS, image generation/understanding, file/PDF analysis, reports, forecasting, predictive insights, anomaly detection, automation, support, knowledge, extraction, decision support, search, agents and tool/API calls; English, Kiswahili, French, Arabic and extensible African languages; permission/tenant-aware governance, human approval, logs and retention."
+    "name": "AI integration layer (cross-platform capability)",
+    "scope": "Shared intelligence integrated into OneCore Technologies Ltd operations and eligible OneCore business modules; not a standalone product, subscription or assignable module. Includes governed provider routing/failover, assistant experiences, document intelligence, business intelligence, forecasting, anomaly detection, support assistance, knowledge retrieval, agents and workflow automation; multilingual capabilities; tenant/branch-aware authorization, module entitlements, usage controls, human approval, audit and retention."
   },
   {
     "number": 17,

@@ -1,6 +1,6 @@
 # OneCore AI deployment contract
 
-OneCore AI is an integrated capability of the existing OneCore Digital Hub FastAPI modular monolith. It is not a separately exposed product API.
+OneCore AI is a shared integration capability of the existing OneCore Digital Hub FastAPI modular monolith, embedded in eligible modules and OneCore Technologies Ltd operations. It is not a product, subscription item or assignable module.
 
 ## Runtime topology
 
@@ -36,7 +36,7 @@ Do not add database credentials, provider API keys, user JWT signing secrets, or
 
 ## Execution safety
 
-The API returns no work while `ONECORE_AI_AGENT_EXECUTION_ENABLED=false`. When enabled after acceptance, the API claims queued jobs and rechecks the approving user's active organization membership, organization status, AI entitlement, feature entitlement, AI manage permission and approved run state before executing allow-listed operations. Unsupported financial, payroll, clinical, credit, destructive and access-control operations remain out of scope.
+The API returns no work while `ONECORE_AI_AGENT_EXECUTION_ENABLED=false`. When enabled after acceptance, the API claims queued jobs and rechecks the approving user's active organization membership, organization status, existing module entitlement, organisation AI feature control, module permission and approved run state before executing allow-listed operations. Unsupported financial, payroll, clinical, credit, destructive and access-control operations remain out of scope.
 
 Approval and execution are distinct states. A job must be approved before it can enter the execution queue. Execution results and failures are persisted and audited by the API.
 

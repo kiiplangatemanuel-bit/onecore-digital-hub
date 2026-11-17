@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
-from app.core.authorization import require_permission, can_access_branch
+from app.core.authorization import require_permission, can_access_branch, has_effective_permission, ALL_TENANT_MODULES
 
 router = APIRouter(prefix="/api/v1/ai", tags=["onecore-ai"])
 log = logging.getLogger("onecore.ai")
@@ -69,8 +69,14 @@ def _audit(db, membership, user, action, resource_id, detail):
         action=action, resource_type="onecore_ai", resource_id=str(resource_id), detail=detail[:500]))
 
 def _assert_org_ai_feature(db, membership, feature_key: str):
-    if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-        raise HTTPException(403, "OneCore AI is not included in the organisation subscription")
+    # AI is shared infrastructure, inherited from existing module access.
+    accessible = any(
+        has_effective_permission(db, membership, module, "read")
+        and _has_active_module_entitlement(db, membership.organization_id, module)
+        for module in ALL_TENANT_MODULES if module not in {"customer-admin", "website"}
+    )
+    if not accessible:
+        raise HTTPException(403, "AI requires access to at least one enabled OneCore business module")
     row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=MODULE,
         record_type="ai_org_settings", branch_id=None,

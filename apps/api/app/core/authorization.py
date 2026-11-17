@@ -58,7 +58,7 @@ ALL_TENANT_MODULES = {
     "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "customer-admin",
     "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
     "hotel", "restaurant", "industry", "documents", "developer", "reports",
-    "workflows", "ai", "website",
+    "workflows", "website",
 }
 ROLE_MODULES = {
     "org_admin": ALL_TENANT_MODULES | {"customer-admin"},
@@ -118,7 +118,6 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/hr", "hr"),
     ("/api/v1/payroll", "hr"),
     ("/api/v1/workflows", "workflows"),
-    ("/api/v1/ai", "ai"),
     ("/api/v1/developer", "developer"),
     ("/api/v1/documents", "documents"),
     ("/api/v1/files", "documents"),

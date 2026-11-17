@@ -31,7 +31,6 @@ FIXTURE_TYPES = {
     "documents": ("document_metadata", {"file_name_prefix": "qa-document", "classification": "internal", "uploaded": False}),
     "reports": ("report_run", {"period": "2026-Q4", "format": "json", "status": "sample"}),
     "workflows": ("workflow_case", {"workflow": "QA approval flow", "stage": "draft", "external_notifications": False}),
-    "ai": ("ai_usage_sample", {"provider": "mock", "tokens": 120, "billed": False, "external_call": False}),
     "school": ("learner_record", {"admission_prefix": "QA-STU", "class_name": "Grade 5", "enrollment_status": "sample"}),
     "hospital": ("appointment_record", {"patient_ref_prefix": "QA-PAT", "department": "Outpatient", "status": "scheduled_sample"}),
     "pharmacy": ("medicine_stock_sample", {"product_ref_prefix": "QA-MED", "batch_prefix": "QA-LOT", "quantity": 30, "dispensed": False}),
