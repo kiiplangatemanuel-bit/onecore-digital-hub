@@ -376,17 +376,30 @@ const choiceFields: Record<string,string[]> = {
   role:["owner","admin","manager","staff","viewer","teacher","registrar","bursar","clinician","nurse","pharmacist","lab_technician","pathologist","teller","credit_officer","credit_committee","finance_officer","property_manager","front_desk","housekeeping","cashier","kitchen","supervisor","technician"],
 
 };
+const accountReference = { endpoint: "/accounting/accounts", label: (row: Record<string, unknown>) => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) };
 const referenceSources: Record<string, { endpoint: string; label: (row: Record<string, unknown>) => string }> = {
-  branch_id: { endpoint: "/branches", label: row => String(row.name ?? row.code ?? row.id) },
-  account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
-  control_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
-  debit_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
-  credit_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
-  payment_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  branch_id: { endpoint: "/branches", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  account_id: accountReference,
+  control_account_id: accountReference,
+  debit_account_id: accountReference,
+  credit_account_id: accountReference,
+  payment_account_id: accountReference,
+  bank_account_id: accountReference,
+  asset_account_id: accountReference,
+  accumulated_depreciation_account_id: accountReference,
+  depreciation_expense_account_id: accountReference,
+  receivable_account_id: accountReference,
+  revenue_account_id: accountReference,
+  expense_account_id: accountReference,
+  inventory_account_id: accountReference,
+  cogs_account_id: accountReference,
+  payable_account_id: accountReference,
+  tax_account_id: accountReference,
+  clearing_account_id: accountReference,
+  payroll_account_id: accountReference,
   employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
-  bank_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
-  fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => String(row.name ?? row.code ?? row.id) },
+  fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
   product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
 };
 function RecordReferenceField({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
