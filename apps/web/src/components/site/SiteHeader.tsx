@@ -17,15 +17,15 @@ import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
 const platformNav = [
-  { label: "Overview", href: "/superadmin", roles: ["root_superadmin", "platform_admin"], icon: LayoutDashboard },
-  { label: "Organizations", href: "/superadmin?tab=organizations", roles: ["root_superadmin", "platform_admin"], icon: Building2 },
-  { label: "Users", href: "/superadmin?tab=users", roles: ["root_superadmin", "platform_admin"], icon: Users },
-  { label: "Platform roles", href: "/superadmin?tab=roles", roles: ["root_superadmin", "platform_admin"], icon: ShieldCheck },
-  { label: "Subscriptions", href: "/superadmin?tab=subscriptions", roles: ["root_superadmin", "platform_admin"], icon: CreditCard },
-  { label: "Payment reviews", href: "/superadmin?tab=payments", roles: ["root_superadmin", "platform_admin"], icon: Receipt },
-  { label: "Plans", href: "/superadmin?tab=plans", roles: ["root_superadmin", "platform_admin"], icon: CreditCard },
-  { label: "Notices", href: "/superadmin?tab=notices", roles: ["root_superadmin", "platform_admin", "cms_admin"], icon: Bell },
-  { label: "Audit log", href: "/superadmin?tab=audit", roles: ["root_superadmin", "platform_admin"], icon: ShieldCheck },
+  { label: "Overview", href: "/admin", roles: ["root_superadmin", "platform_admin"], icon: LayoutDashboard },
+  { label: "Organizations", href: "/admin?tab=organizations", roles: ["root_superadmin", "platform_admin"], icon: Building2 },
+  { label: "Users", href: "/admin?tab=users", roles: ["root_superadmin", "platform_admin"], icon: Users },
+  { label: "Platform roles", href: "/admin?tab=roles", roles: ["root_superadmin", "platform_admin"], icon: ShieldCheck },
+  { label: "Subscriptions", href: "/admin?tab=subscriptions", roles: ["root_superadmin", "platform_admin"], icon: CreditCard },
+  { label: "Payment reviews", href: "/admin?tab=payments", roles: ["root_superadmin", "platform_admin"], icon: Receipt },
+  { label: "Plans", href: "/admin?tab=plans", roles: ["root_superadmin", "platform_admin"], icon: CreditCard },
+  { label: "Notices", href: "/admin?tab=notices", roles: ["root_superadmin", "platform_admin", "cms_admin"], icon: Bell },
+  { label: "Audit log", href: "/admin?tab=audit", roles: ["root_superadmin", "platform_admin"], icon: ShieldCheck },
 ];
 
 const moduleTitles: Record<string, string> = {
