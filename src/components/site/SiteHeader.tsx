@@ -130,7 +130,6 @@ export function SiteHeader() {
                   <p className="eyebrow mt-5 px-3 pb-1 text-muted-foreground">Company</p>
                   {companyNav.map(item=><Link key={item.to} to={item.to} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-base font-medium hover:bg-muted">{item.label}</Link>)}
                   <div className="mt-6 grid grid-cols-2 gap-2"><Button variant="outline" asChild><Link to="/login" onClick={()=>setOpen(false)}>Customer login</Link></Button><Button variant="hero" asChild><Link to="/register" onClick={()=>setOpen(false)}>Get Started</Link></Button></div>
-                  <a href="/admin/login" className="mt-3 rounded-md px-3 py-2 text-sm text-muted-foreground underline">Administrator sign in</a>
                   <a href="/developers/login" className="rounded-md px-3 py-2 text-sm text-muted-foreground underline">Developer sign in</a>
                 </>}
               </nav>
