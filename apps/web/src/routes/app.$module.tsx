@@ -697,6 +697,7 @@ function ModulePage() {
   return <SiteLayout>
     <PageHero eyebrow="Customer workspace" title={config.title} intro={config.description}>
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
+      {module === "hr" && <Link to="/app/hr-workforce" className="ml-4 inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline">Open guided HR & Workforce workspace</Link>}
     </PageHero>
     <Section>
       <div className="grid gap-6">
