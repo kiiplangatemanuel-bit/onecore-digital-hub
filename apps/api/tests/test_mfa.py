@@ -316,11 +316,16 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
     engine.dispose()
 
 
-def test_login_audience_separates_customer_and_platform_administrator_sign_in():
+@pytest.mark.parametrize("platform_role", [
+    "root_superadmin", "platform_admin", "security_admin", "cms_admin", "support_admin",
+    "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
+    "analytics_admin", "recruitment_admin",
+])
+def test_login_audience_separates_customer_and_platform_administrator_sign_in(platform_role):
     engine = _engine()
     with Session(engine) as db:
         user = _user(db)
-        user.platform_role = "root_superadmin"
+        user.platform_role = platform_role
         db.commit()
         customer_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="customer")
         with pytest.raises(HTTPException) as customer_blocked:

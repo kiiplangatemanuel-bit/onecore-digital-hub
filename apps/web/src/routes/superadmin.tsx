@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
@@ -18,6 +18,20 @@ const tabs: {id:Tab;label:string}[] = [
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
   {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"}
 ];
+const PLATFORM_ADMIN_ROLES = new Set([
+  "root_superadmin", "platform_admin", "security_admin", "cms_admin", "support_admin",
+  "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
+  "analytics_admin", "recruitment_admin",
+]);
+const TAB_PERMISSIONS: Record<Tab, string> = {
+  overview: "dashboard.read", access: "dashboard.read", organizations: "organizations.read",
+  users: "identity.users.read", roles: "identity.roles.read", subscriptions: "subscriptions.read",
+  payments: "payments.read", plans: "subscriptions.manage", notices: "notices.read",
+  audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
+  incidents: "incidents.read", products: "products.read", modules: "modules.read",
+  globalConfig: "global_config.read", entitlements: "tenant_entitlements.read",
+  support: "support.read", partners: "partners.read",
+};
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
   component: Superadmin,
@@ -41,33 +55,36 @@ export function Superadmin() {
   const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
-  const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&me.data?.platform_role==="root_superadmin",retry:false});
   const role=me.data?.platform_role??"";
+  const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role);
+  const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&isPlatformAdministrator&&me.isSuccess,retry:false});
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
+  const grantKey=grants.join(",");
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
-  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read",maintenance:"maintenance.read",incidents:"incidents.read",products:"products.read",modules:"modules.read",globalConfig:"global_config.read",entitlements:"tenant_entitlements.read",support:"support.read",partners:"dashboard.read"};
-  const isRootSuperadmin=role==="root_superadmin";
-  const visibleTabs=isRootSuperadmin?tabs.filter(item=>can(tabPermissions[item.id])):[];
-  useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
-  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&isRootSuperadmin&&can("dashboard.read"),retry:false});
-  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations",retry:false});
-  const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId,retry:false});
-  const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId,retry:false});
-  const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles"),retry:false});
-  const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles",retry:false});
-  const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions",retry:false});
-  const payments=useQuery({queryKey:["superadmin-payments"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-payments?status=pending_verification"),enabled:!!token&&tab==="payments",retry:false});
-  const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans",retry:false});
-  const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices",retry:false});
-  const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit",retry:false});
-  const featureFlags=useQuery({queryKey:["superadmin-feature-flags"],queryFn:()=>apiRequest<Row[]>("/admin/platform/feature-flags"),enabled:!!token&&tab==="featureFlags",retry:false});
-  const maintenanceWindows=useQuery({queryKey:["superadmin-maintenance"],queryFn:()=>apiRequest<Row[]>("/admin/platform/maintenance-windows"),enabled:!!token&&tab==="maintenance",retry:false});
-  const incidents=useQuery({queryKey:["superadmin-incidents"],queryFn:()=>apiRequest<Row[]>("/admin/platform/incidents"),enabled:!!token&&tab==="incidents",retry:false});
-  const products=useQuery({queryKey:["superadmin-products"],queryFn:()=>apiRequest<Row[]>("/admin/platform/products"),enabled:!!token&&tab==="products",retry:false});
-  const modules=useQuery({queryKey:["superadmin-modules"],queryFn:()=>apiRequest<Row[]>("/admin/platform/modules"),enabled:!!token&&tab==="modules",retry:false});
-  const globalConfig=useQuery({queryKey:["superadmin-global-config"],queryFn:()=>apiRequest<Row[]>("/admin/platform/global-config"),enabled:!!token&&tab==="globalConfig",retry:false});
+  const visibleTabs=useMemo(()=>{
+    const effective = new Set(grantKey.split(",").filter(Boolean));
+    return isPlatformAdministrator?tabs.filter(item=>effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
+  },[isPlatformAdministrator,grantKey]);
+  useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
+  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
+  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
+  const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
+  const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
+  const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles")&&can("identity.users.read"),retry:false});
+  const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles"&&can("identity.roles.read"),retry:false});
+  const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions"&&can("subscriptions.read"),retry:false});
+  const payments=useQuery({queryKey:["superadmin-payments"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-payments?status=pending_verification"),enabled:!!token&&tab==="payments"&&can("payments.read"),retry:false});
+  const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans"&&can("subscriptions.manage"),retry:false});
+  const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices"&&can("notices.read"),retry:false});
+  const audit=useQuery({queryKey:["superadmin-audit"],queryFn:()=>apiRequest<Row[]>("/admin/platform/audit?limit=200"),enabled:!!token&&tab==="audit"&&can("audit.read"),retry:false});
+  const featureFlags=useQuery({queryKey:["superadmin-feature-flags"],queryFn:()=>apiRequest<Row[]>("/admin/platform/feature-flags"),enabled:!!token&&tab==="featureFlags"&&can("feature_flags.read"),retry:false});
+  const maintenanceWindows=useQuery({queryKey:["superadmin-maintenance"],queryFn:()=>apiRequest<Row[]>("/admin/platform/maintenance-windows"),enabled:!!token&&tab==="maintenance"&&can("maintenance.read"),retry:false});
+  const incidents=useQuery({queryKey:["superadmin-incidents"],queryFn:()=>apiRequest<Row[]>("/admin/platform/incidents"),enabled:!!token&&tab==="incidents"&&can("incidents.read"),retry:false});
+  const products=useQuery({queryKey:["superadmin-products"],queryFn:()=>apiRequest<Row[]>("/admin/platform/products"),enabled:!!token&&tab==="products"&&can("products.read"),retry:false});
+  const modules=useQuery({queryKey:["superadmin-modules"],queryFn:()=>apiRequest<Row[]>("/admin/platform/modules"),enabled:!!token&&tab==="modules"&&can("modules.read"),retry:false});
+  const globalConfig=useQuery({queryKey:["superadmin-global-config"],queryFn:()=>apiRequest<Row[]>("/admin/platform/global-config"),enabled:!!token&&tab==="globalConfig"&&can("global_config.read"),retry:false});
   const [tenantOrgId,setTenantOrgId]=useState("");
-  const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId,retry:false});
+  const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId&&can("tenant_entitlements.read"),retry:false});
   const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
 
@@ -230,9 +247,10 @@ export function Superadmin() {
   return <SiteLayout>
     <PageHero eyebrow="Restricted administration" title="OneCore platform control" intro="Platform-wide governance, customer lifecycle, subscription billing, payments and audit. This route is deliberately absent from public navigation." />
     <Section>
-      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area." action={<Link to="/admin/login" className="text-primary underline">Administrator sign in</Link>}/>:
+      {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
-      me.isError||visibleTabs.length===0?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied</div><p className="mt-2 text-sm text-muted-foreground">This account does not have a platform operations role enabled for this area. Contact the Root Superadmin if access is required.</p><Link to="/admin/login" className="mt-3 inline-block text-sm text-primary underline">Return to administrator sign in</Link></div>:
+      isPlatformAdministrator&&access.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your platform permissions…</div>:
+      me.isError||access.isError||visibleTabs.length===0?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied</div><p className="mt-2 text-sm text-muted-foreground">{access.isError?describeApiError(access.error):"This account does not have an authorized platform operations role or permission for this area. Contact the Root Superadmin if access is required."}</p></div>:
       tab==="overview"&&overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading platform analytics…</div>:
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">

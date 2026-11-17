@@ -51,8 +51,8 @@ def login(
         raise HTTPException(403, "Platform administrator accounts must use the administrator sign-in page")
     if "developer" in audiences and platform_role_requires_mfa(user.platform_role):
         raise HTTPException(403, "Platform administrator accounts must use the administrator sign-in page")
-    if "admin" in audiences and user.platform_role not in {"root_superadmin", "platform_admin", "cms_admin"}:
-        raise HTTPException(403, "This account is not assigned a platform administrator role")
+    if "admin" in audiences and not platform_role_requires_mfa(user.platform_role):
+        raise HTTPException(403, "This account is not assigned an authorized platform administrator role")
     # Login has no authenticated-user dependency, so bind the password-verified
     # identity explicitly before any RLS-protected audit write.
     set_verified_user_context(db, user.id)
