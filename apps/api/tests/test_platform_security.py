@@ -552,7 +552,7 @@ def test_redis_login_limiter_requires_store_configuration():
 def test_configured_bootstrap_repairs_existing_root_account_and_invalidates_sessions(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
-    from app.core.models import Base, User, AuditEvent
+    from app.core.models import User, AuditEvent
     from app.core.config import settings
     from app.main import _bootstrap_root_superadmin
 
