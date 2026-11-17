@@ -254,16 +254,16 @@ export function Superadmin() {
   }
 
 
+  const securityData=securityOverview.data;
   const securityControls: Array<[string, boolean, string]> = [
-                  ["Privileged MFA enforcement",Boolean(securityOverview.data.mfa_enforced_for_platform_admins),"Required for every platform administrator role"],
-                  ["MFA encryption key",Boolean(securityOverview.data.mfa_encryption_key_configured),"Server-side encryption for enrolled MFA factors"],
-                  ["HTTPS enforcement",Boolean(securityOverview.data.force_https),"Reject insecure production requests"],
-                  ["Trusted host allowlist",Boolean(securityOverview.data.trusted_hosts_configured),String(Number(securityOverview.data.trusted_host_count)||0)+" configured hostnames"],
-                  ["CORS origin allowlist",Boolean(securityOverview.data.cors_origins_configured),String(Number(securityOverview.data.cors_origin_count)||0)+" configured origins"],
-                  ["Shared login rate limiter",Boolean(securityOverview.data.shared_login_rate_limiter),securityOverview.data.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
-                  ["Account session controls",Boolean(securityOverview.data.session_management_enabled),"Tracked sessions and server-side revocation"],
-                  ["Security audit trail",Boolean(securityOverview.data.audit_log_enabled),"Platform actions recorded in the audit log"],
-                ]
+    ["Privileged MFA enforcement",Boolean(securityData?.mfa_enforced_for_platform_admins),"Required for every platform administrator role"],
+    ["MFA encryption key",Boolean(securityData?.mfa_encryption_key_configured),"Server-side encryption for enrolled MFA factors"],
+    ["HTTPS enforcement",Boolean(securityData?.force_https),"Reject insecure production requests"],
+    ["Trusted host allowlist",Boolean(securityData?.trusted_hosts_configured),String(Number(securityData?.trusted_host_count)||0)+" configured hostnames"],
+    ["CORS origin allowlist",Boolean(securityData?.cors_origins_configured),String(Number(securityData?.cors_origin_count)||0)+" configured origins"],
+    ["Shared login rate limiter",Boolean(securityData?.shared_login_rate_limiter),securityData?.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
+    ["Account session controls",Boolean(securityData?.session_management_enabled),"Tracked sessions and server-side revocation"],
+    ["Security audit trail",Boolean(securityData?.audit_log_enabled),"Platform actions recorded in the audit log"],
   ];
   return <SiteLayout>
     <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-white shadow-xl sm:px-8 sm:py-10">
