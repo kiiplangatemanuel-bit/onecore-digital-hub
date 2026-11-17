@@ -53,7 +53,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const role = profile.data?.platform_role ?? "";
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
   const privileged = privilegedRoles.includes(role);
-  const canOpenAdmin = role === "root_superadmin";
+  const canOpenAdmin = ["root_superadmin", "platform_admin", "cms_admin"].includes(role);
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;
@@ -66,13 +66,13 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
-      if (canOpenAdmin) window.location.assign("/superadmin");
+      if (canOpenAdmin) window.location.assign("/admin");
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
       return;
     }
     if (privileged) {
       api.logout();
-      setAccessMessage("Platform administrator accounts cannot sign in through the customer workplace page. Use Administrator sign in.");
+      setAccessMessage("Platform administrator accounts must use the restricted administrator sign-in page. Enter /admin/login directly in your browser.");
       return;
     }
     if (applicantMode) { window.location.assign("/careers/portal"); return; }
@@ -92,7 +92,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
       footer={adminMode ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></> : developerMode ? <>New developer? <a href="/developers/register" className="font-medium text-primary hover:underline">Create a developer account</a></> : applicantMode ? <>New applicant? <a href="/careers/register" className="font-medium text-primary hover:underline">Create an applicant account</a></> : partnerMode ? <>New partner? <a href="/partners/register" className="font-medium text-primary hover:underline">Apply for a partner account</a></> : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
       {!configured && <ApiPendingNotice feature="Sign-in" />}
-      {accessMessage && <div role="alert" className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{accessMessage}{!adminMode && !developerMode && <a href="/admin/login" className="ml-1 font-semibold underline">Administrator sign in</a>}</div>}
+      {accessMessage && <div role="alert" className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{accessMessage}</div>}
       {(login.isError || challenge.isError) && (
         <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
           <AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(login.error ?? challenge.error)}
@@ -117,7 +117,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           ) : profile.isError ? (
             <p className="mt-3 text-destructive">{describeApiError(profile.error)}</p>
           ) : adminMode && canOpenAdmin ? (
-            <a href="/superadmin" className="mt-3 block font-semibold text-primary underline">Continue to Superadmin dashboard →</a>
+            <a href="/admin" className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
           ) : developerMode && developerAccess.isPending ? (
             <p className="mt-3 text-muted-foreground">Checking developer access…</p>
           ) : developerMode && developerAllowed ? (
@@ -135,7 +135,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
           <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
-          {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a> · <a href="/admin/login" className="underline">Administrator sign in</a></p>}
+          {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a></p>}
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
           {partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/partners/register" className="underline">Apply for partner account</a></p>}
           {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>}
