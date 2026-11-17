@@ -32,6 +32,10 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     onSuccess: () => {
       // A prior account profile must never decide where this new session lands.
       queryClient.removeQueries({ queryKey: ["login-account-profile"] });
+      queryClient.removeQueries({ queryKey: ["current-user"] });
+      queryClient.removeQueries({ queryKey: ["organizations"] });
+      queryClient.removeQueries({ queryKey: ["workspace-access"] });
+      queryClient.removeQueries({ queryKey: ["workspace-dashboard"] });
       queryClient.removeQueries({ queryKey: ["developer-login-organizations"] });
       queryClient.removeQueries({ queryKey: ["developer-login-access"] });
       queryClient.removeQueries({ queryKey: ["partner-login-workspace"] });
@@ -83,7 +87,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     }
     if (privileged) {
       api.logout();
-      setAccessMessage("Platform administrator accounts cannot sign in through the customer workplace page. Use Administrator sign in.");
+      setAccessMessage("Platform administrator accounts must use the restricted administrator sign-in page. Enter /admin/login directly in your browser.");
       return;
     }
     if (applicantMode) { window.location.assign("/careers/portal"); return; }
