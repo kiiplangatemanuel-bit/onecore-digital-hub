@@ -74,7 +74,7 @@ def _enqueue(
     body: str,
     expires_at: datetime,
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -119,6 +119,7 @@ def queue_verification_email(
     token: str,
     token_hash: str,
     expires_at: datetime,
+    validity_hours: int = 24,
 ) -> IdentityEmailDelivery:
     verify_url = (
         settings.public_site_url.rstrip("/")
@@ -127,8 +128,8 @@ def queue_verification_email(
     )
     body = (
         f"Hello {full_name},\n\n"
-        "Thank you for creating a OneCore account. "
-        "Verify your email address within 24 hours using this link:\n\n"
+        "Thank you for registering your organization with OneCore. "
+        f"Verify your email address within {validity_hours} hours using this link:\n\n"
         f"{verify_url}\n\n"
         "If you did not request this registration, you can ignore this email."
     )
@@ -181,6 +182,27 @@ def queue_organization_invitation_email(
         subject=f"You are invited to {organization_name} on OneCore",
         body=body,
         expires_at=expires_at,
+    )
+
+
+def queue_organization_registration_email(
+    db, *, user_id: int, email: str, full_name: str, payment_token: str,
+    amount: str, currency: str, interval: str, expires_at: datetime,
+) -> IdentityEmailDelivery:
+    payment_url = settings.public_site_url.rstrip("/") + "/complete-registration?token=" + quote(payment_token, safe="")
+    body = (
+        f"Hello {full_name},\n\n"
+        "Your request for a OneCore business account has been received.\n\n"
+        f"Selected modules total: {currency} {amount} ({interval}).\n\n"
+        "Open the secure payment link below and complete the M-Pesa prompt to activate your business account and selected modules.\n\n"
+        f"Continue to payment: {payment_url}\n\n"
+        "This secure link expires in 48 hours. If you did not request this account, ignore this email."
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="organization_registration",
+        token_hash=hashlib.sha256(payment_token.encode("utf-8")).hexdigest(),
+        recipient_email=email, subject="OneCore business account request received",
+        body=body, expires_at=expires_at,
     )
 
 
