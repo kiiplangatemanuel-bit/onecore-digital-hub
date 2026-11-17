@@ -1,0 +1,162 @@
+"""Recruitment, employment lifecycle, workforce, development and statutory workflows."""
+from datetime import date, datetime, timezone
+from typing import Any
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from app.core.database import get_db
+from app.core.authorization import require_permission, branch_scope_ids
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.core.models import AuditEvent, User
+from app.core.hr_payroll_models import HREmployee
+from app.core.hr_workforce_models import HRWorkforceRecord
+from app.api.hr_payroll import require_hr_read, require_hr_write
+
+router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
+KINDS = {
+    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","offered","hired","rejected","withdrawn"}),
+    "contracts": ("contract", {"draft","pending_signature","active","renewal_due","expired","terminated"}),
+    "onboarding": ("onboarding", {"not_started","in_progress","awaiting_documents","ready_for_work","completed","cancelled"}),
+    "shifts": ("shift", {"draft","published","assigned","completed","cancelled"}),
+    "reviews": ("performance_review", {"draft","self_assessment","manager_review","calibration","acknowledged","closed"}),
+    "training": ("training", {"planned","enrolled","in_progress","completed","failed","cancelled"}),
+    "disciplinary": ("disciplinary_case", {"open","investigation","hearing_scheduled","decision_pending","warning_issued","appealed","closed"}),
+    "statutory-filings": ("statutory_filing", {"draft","review","approved","ready_to_submit","submitted","accepted","rejected","payment_pending","paid","reconciled"}),
+    "payment-instructions": ("payment_instruction", {"draft","approved","queued","sent","confirmed","failed","reversed"}),
+}
+class RecordIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    branch_id: str | None = None
+    employee_id: int | None = None
+    title: str = Field(min_length=2, max_length=180)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    employee_visible: bool = False
+class TransitionIn(BaseModel):
+    status: str = Field(min_length=2, max_length=32)
+    reason: str = Field(min_length=3, max_length=500)
+class SelfServiceRequest(BaseModel):
+    request_type: str = Field(pattern="^(leave|profile_change|document|payslip_query|training|other)$")
+    title: str = Field(min_length=2, max_length=180)
+    details: str = Field(min_length=3, max_length=2000)
+
+def _scope(db, membership, kind, record_id=None):
+    q = db.query(HRWorkforceRecord).filter_by(organization_id=membership.organization_id, record_type=kind)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        q = q.filter(or_(HRWorkforceRecord.branch_id.is_(None), HRWorkforceRecord.branch_id.in_(allowed)))
+    if record_id is not None:
+        q = q.filter(HRWorkforceRecord.id == record_id)
+    return q
+
+def _out(r):
+    return {"id":r.id,"branch_id":r.branch_id,"employee_id":r.employee_id,"type":r.record_type,
+            "title":r.title,"status":r.status,"payload":r.payload,"employee_visible":r.employee_visible,
+            "created_at":r.created_at.isoformat(),"updated_at":r.updated_at.isoformat()}
+
+def _audit(db,user,org,action,kind,row,detail=""):
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=org,action=action,
+                      resource_type="hr_"+kind,resource_id=str(row),detail=detail))
+
+def _employee_for_user(db, membership, user):
+    # Self-service identity is deliberately matched by verified account email; never accept employee_id from the client.
+    employee = db.query(HREmployee).filter(
+        HREmployee.organization_id == membership.organization_id,
+        HREmployee.employment_status == "active",
+        HREmployee.email.ilike(user.email),
+    ).first()
+    if not employee:
+        raise HTTPException(404,"No active employee profile is linked to this account")
+    return employee
+
+@router.get("/workforce/{collection}")
+def list_workforce_records(collection: str, membership=Depends(active_membership), db: Session=Depends(get_db),
+                           limit: int=Query(100,ge=1,le=500)):
+    if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
+    require_permission(membership,"read"); require_hr_read(membership)
+    kind=KINDS[collection][0]
+    return [_out(r) for r in _scope(db,membership,kind).order_by(HRWorkforceRecord.updated_at.desc()).limit(limit).all()]
+
+@router.post("/workforce/{collection}",status_code=201)
+def create_workforce_record(collection: str,payload: RecordIn,membership=Depends(active_membership),
+                            user: User=Depends(current_user),db: Session=Depends(get_db)):
+    if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
+    require_hr_write(membership)
+    if payload.employee_id is not None:
+        employee=db.query(HREmployee).filter_by(id=payload.employee_id,organization_id=membership.organization_id).first()
+        if not employee: raise HTTPException(404,"Employee not found")
+        if payload.branch_id and employee.branch_id and payload.branch_id != employee.branch_id:
+            raise HTTPException(422,"Employee and workflow branch do not match")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
+        raise HTTPException(404,"Branch not found")
+    kind=KINDS[collection][0]
+    initial={"candidates":"applied","contracts":"draft","onboarding":"not_started","shifts":"draft",
+             "reviews":"draft","training":"planned","disciplinary":"open","statutory-filings":"draft",
+             "payment-instructions":"draft"}[collection]
+    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=payload.branch_id,
+        employee_id=payload.employee_id,record_type=kind,title=payload.title,status=initial,
+        payload=payload.payload,employee_visible=payload.employee_visible,created_by=user.id,updated_by=user.id)
+    db.add(row); db.flush(); _audit(db,user,membership.organization_id,kind+".created",kind,row.id)
+    db.commit(); db.refresh(row); return _out(row)
+
+@router.post("/workforce/{collection}/{record_id}/transition")
+def transition_workforce_record(collection: str,record_id: int,payload: TransitionIn,
+                                membership=Depends(active_membership),user: User=Depends(current_user),
+                                db: Session=Depends(get_db)):
+    if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
+    require_hr_write(membership)
+    kind,states=KINDS[collection]
+    if payload.status not in states: raise HTTPException(422,"Invalid lifecycle status for this workflow")
+    row=_scope(db,membership,kind,record_id).with_for_update().first()
+    if not row: raise HTTPException(404,"HR record not found")
+    # Explicit transition graph prevents arbitrary lifecycle jumps.
+    graph={
+      "candidate":{"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"offered","rejected"},"offered":{"hired","rejected"},"hired":set(),"rejected":set(),"withdrawn":set()},
+      "contract":{"draft":{"pending_signature"},"pending_signature":{"active","draft"},"active":{"renewal_due","terminated","expired"},"renewal_due":{"pending_signature","expired","terminated"},"expired":set(),"terminated":set()},
+      "onboarding":{"not_started":{"in_progress","cancelled"},"in_progress":{"awaiting_documents","ready_for_work","cancelled"},"awaiting_documents":{"in_progress","ready_for_work","cancelled"},"ready_for_work":{"completed"},"completed":set(),"cancelled":set()},
+      "shift":{"draft":{"published","cancelled"},"published":{"assigned","cancelled"},"assigned":{"completed","cancelled"},"completed":set(),"cancelled":set()},
+      "performance_review":{"draft":{"self_assessment","manager_review"},"self_assessment":{"manager_review"},"manager_review":{"calibration","acknowledged"},"calibration":{"acknowledged"},"acknowledged":{"closed"},"closed":set()},
+      "training":{"planned":{"enrolled","cancelled"},"enrolled":{"in_progress","cancelled"},"in_progress":{"completed","failed"},"completed":set(),"failed":{"enrolled"},"cancelled":set()},
+      "disciplinary_case":{"open":{"investigation","closed"},"investigation":{"hearing_scheduled","decision_pending","closed"},"hearing_scheduled":{"decision_pending"},"decision_pending":{"warning_issued","closed"},"warning_issued":{"appealed","closed"},"appealed":{"decision_pending","closed"},"closed":set()},
+      "statutory_filing":{"draft":{"review"},"review":{"draft","approved"},"approved":{"ready_to_submit","draft"},"ready_to_submit":{"submitted"},"submitted":{"accepted","rejected"},"rejected":{"draft"},"accepted":{"payment_pending","paid","reconciled"},"payment_pending":{"paid"},"paid":{"reconciled"},"reconciled":set()},
+      "payment_instruction":{"draft":{"approved"},"approved":{"queued","draft"},"queued":{"sent","failed"},"sent":{"confirmed","failed"},"failed":{"queued","reversed"},"confirmed":{"reversed"},"reversed":set()}
+    }
+    if payload.status not in graph[kind].get(row.status,set()):
+        raise HTTPException(409,f"Invalid transition from {row.status} to {payload.status}")
+    row.status=payload.status; row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason)
+    db.commit(); db.refresh(row); return _out(row)
+
+@router.get("/self-service/me")
+def self_service_profile(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    employee=_employee_for_user(db,membership,user)
+    return {"employee":{"id":employee.id,"employee_number":employee.employee_number,"first_name":employee.first_name,
+        "last_name":employee.last_name,"email":employee.email,"department":employee.department,"job_title":employee.job_title,
+        "hire_date":employee.hire_date.isoformat(),"employment_status":employee.employment_status},
+        "visible_records":[_out(r) for r in db.query(HRWorkforceRecord).filter_by(
+            organization_id=membership.organization_id,employee_id=employee.id,employee_visible=True)
+            .order_by(HRWorkforceRecord.updated_at.desc()).limit(100).all()]}
+
+@router.post("/self-service/requests",status_code=201)
+def self_service_request(payload: SelfServiceRequest,membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    employee=_employee_for_user(db,membership,user)
+    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=employee.branch_id,
+        employee_id=employee.id,record_type="employee_request",title=payload.title,status="submitted",
+        payload={"request_type":payload.request_type,"details":payload.details},employee_visible=True,
+        created_by=user.id,updated_by=user.id)
+    db.add(row); db.flush(); _audit(db,user,membership.organization_id,"employee_request.submitted","employee_request",row.id)
+    db.commit(); db.refresh(row); return _out(row)
+
+@router.get("/self-service/payslips")
+def self_service_payslips(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    from app.core.hr_payroll_models import PayrollPayslip
+    require_permission(membership,"read")
+    employee=_employee_for_user(db,membership,user)
+    rows=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,employee_id=employee.id).order_by(PayrollPayslip.created_at.desc()).limit(36).all()
+    return [{"id":r.id,"payroll_run_id":r.payroll_run_id,"employee_number":r.employee_number,"employee_name":r.employee_name,
+        "currency":r.currency,"gross_pay":str(r.gross_pay),"total_deductions":str(r.total_deductions),"net_pay":str(r.net_pay),
+        "snapshot":r.snapshot,"created_at":r.created_at.isoformat()} for r in rows]
