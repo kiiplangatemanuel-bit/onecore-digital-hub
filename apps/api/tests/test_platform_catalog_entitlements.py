@@ -122,7 +122,8 @@ def test_marking_module_in_development_publishes_global_notice_and_keeps_module_
     try:
         with Session(engine) as db:
             actor = User(email="module-release-admin@example.test", full_name="Release Admin", password_hash="x")
-            db.add(actor)
+            recipient = User(email="module-release-user@example.test", full_name="Customer User", password_hash="x")
+            db.add_all([actor, recipient])
             db.flush()
             product = PlatformProduct(product_key="development-suite", name="Development Suite", status="active")
             db.add(product)
@@ -146,6 +147,7 @@ def test_marking_module_in_development_publishes_global_notice_and_keeps_module_
             assert notice.title == "Payroll is in development"
             from app.api.platform_routes import active_notices
             assert any(item["id"] == notice.id for item in active_notices(actor, None, db))
+            assert any(item["id"] == notice.id for item in active_notices(recipient, None, db))
             assert _catalog_module_available(db, module.module_key) == (False, None)
             assert db.query(AuditEvent).filter(
                 AuditEvent.action == "platform.module_marked_in_development"
