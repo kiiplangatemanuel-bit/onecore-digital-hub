@@ -316,7 +316,7 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     # at taxable employment income. NSSF plus registered pension is capped
     # at the statutory pension deduction limit.
     deductible_pension = min(nssf_employee + pension, dec(rules["pension_tax_deductible_limit"]))
-    taxable = max(ZERO, gross - nssf_employee - shif - housing_employee - deductible_pension)
+    taxable = max(ZERO, gross - shif - housing_employee - deductible_pension)
     paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
     paye = rounded(paye)
     deductions = rounded(paye + nssf_employee + shif + housing_employee + pension + one_off_deductions)
