@@ -76,6 +76,8 @@ services:
       - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
         sync: false
       - key: ONECORE_AI_WORKER_TOKEN
+      - key: ONECORE_AI_WORKER_MODE
+        value: external
         generateValue: true
       # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
