@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
 import { Field, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { api, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
 
