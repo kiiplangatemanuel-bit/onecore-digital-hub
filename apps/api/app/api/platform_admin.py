@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -1585,6 +1585,55 @@ def update_module(module_id: int, payload: ModuleIn, user: User = Depends(requir
     _audit(db, user, None, "platform.module_updated", "module", row.id, payload.module_key)
     db.commit(); db.refresh(row)
     return _module(row)
+
+
+@router.post("/modules/{module_id}/development", status_code=200)
+def mark_module_in_development(
+    module_id: int,
+    user: User = Depends(require_platform_permission("modules.publish")),
+    db: Session = Depends(get_db),
+):
+    """Mark a catalogue module as in development and notify every authenticated user."""
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if row.status == "development":
+        raise HTTPException(409, "Module is already marked as in development")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft modules can be moved into development")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status not in {"active", "beta"}:
+        raise HTTPException(409, "The parent product must be published before announcing module development")
+    now = datetime.now(timezone.utc)
+    row.status = "development"
+    metadata = dict(row.metadata_json or {})
+    metadata["development_announcement"] = {
+        "created_by": user.id, "created_at": now.isoformat(),
+        "notice": "published_to_all_users",
+    }
+    row.metadata_json = metadata
+    notice = SystemNotice(
+        organization_id=None,
+        title=f"{row.name} is in development",
+        message=(f"OneCore is developing {row.name}. {row.description}".strip()
+                 or f"OneCore is developing {row.name}."),
+        severity="info",
+        audience={},
+        status="published",
+        starts_at=now,
+        created_by=user.id,
+        approved_by=user.id,
+    )
+    db.add(notice)
+    _audit(db, user, None, "platform.module_marked_in_development", "module", row.id,
+           f"module_key={row.module_key};global_notice_created")
+    db.flush()
+    _audit(db, user, None, "platform.module_development_notice_published", "system_notice", notice.id,
+           f"module_id={row.id};audience=all_authenticated_users")
+    db.commit()
+    db.refresh(row)
+    return {"module": _module(row), "notice_id": notice.id, "notice_status": notice.status,
+            "audience": "all_authenticated_users"}
 
 
 @router.post("/modules/{module_id}/publish-request", status_code=202)
