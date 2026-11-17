@@ -1622,7 +1622,6 @@ def mark_module_in_development(
         status="published",
         starts_at=now,
         created_by=user.id,
-        approved_by=user.id,
     )
     db.add(notice)
     _audit(db, user, None, "platform.module_marked_in_development", "module", row.id,
