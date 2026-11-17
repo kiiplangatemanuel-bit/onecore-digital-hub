@@ -141,7 +141,7 @@ def workspace_dashboard(
     # Other industry modules use the shared record envelope where a dedicated
     # aggregate is not yet registered. This is a real persisted-record count,
     # not a fabricated KPI or placeholder.
-    for module in sorted(modules - {"crm", "billing", "finance", "inventory", "pos", "hr", "school", "workflows", "reports", "ai", "developer", "documents", "customer-admin"}):
+    for module in sorted(modules - {"crm", "billing", "finance", "inventory", "pos", "hr", "school", "workflows", "reports", "developer", "documents", "customer-admin"}):
         query = db.query(func.count(Record.id)).filter(
             Record.organization_id == organization_id, Record.module_key == module,
         )
