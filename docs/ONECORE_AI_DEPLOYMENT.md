@@ -5,7 +5,7 @@ OneCore AI is a shared integration capability of the existing OneCore Digital Hu
 ## Runtime topology
 
 - API: the existing Render web service `onecore-digital-hub`. It owns identity, organization membership, branch scope, permissions, subscription entitlements, provider credentials, approval state, database transactions and audit records.
-- Worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated `POST /api/v1/ai-platform/internal/worker/run-once` endpoint using `x-onecore-ai-worker-token`.
+- Worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated HTTPS `POST /api/v1/ai-platform/internal/agent-worker/tick` endpoint using `x-onecore-ai-worker-token`. The worker rejects non-HTTPS API URLs and has no database or provider credentials.
 - Database: only the API receives its production database connection. The AI worker must not receive `DATABASE_URL`, `ALEMBIC_DATABASE_URL`, database usernames/passwords, or Supabase credentials.
 - Provider: only the API receives AI provider credentials. The worker does not call the model provider directly; it asks the API to process an approved job.
 
