@@ -108,7 +108,7 @@ services:
         sync: false
 
   - type: worker
-    name: onecore-email-worker
+    name: onecore-identity-email-worker
     runtime: docker
     plan: starter
     region: ohio
