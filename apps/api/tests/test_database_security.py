@@ -29,9 +29,11 @@ class _Result:
 
 
 class _Connection:
-    def __init__(self, role, tables):
+    def __init__(self, role, tables, audit_insert_policy=True, audit_immutability_trigger=True):
         self.role = role
         self.tables = tables
+        self.audit_insert_policy = audit_insert_policy
+        self.audit_immutability_trigger = audit_immutability_trigger
         self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
@@ -40,6 +42,10 @@ class _Connection:
             return _Result()
         if "SELECT current_user" in sql and "FROM pg_roles" not in sql:
             return _Result(scalar="onecore_api")
+        if "audit_event_insert" in sql:
+            return _Result(scalar=self.audit_insert_policy)
+        if "trg_audit_events_immutable" in sql:
+            return _Result(scalar=self.audit_immutability_trigger)
         if "FROM pg_roles" in sql:
             return _Result(row=self.role)
         if "onecore_branch_scope_restrictive" in sql:
@@ -90,6 +96,25 @@ def test_production_database_boundary_accepts_nobypassrls_role_and_forced_polici
     _verify_rls_database_boundary(_Connection(
         {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False}, _tables()
     ))
+
+
+
+def test_production_readiness_rejects_missing_audit_insert_policy():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="audit_events INSERT RLS policy"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_insert_policy=False,
+        ))
+
+
+def test_production_readiness_rejects_missing_audit_immutability_trigger():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="immutability trigger"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_immutability_trigger=False,
+        ))
 
 
 @pytest.mark.parametrize("role", [
