@@ -27,7 +27,11 @@ function clearExampleRecordIds(value: unknown): unknown {
   }));
 }
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
-  ({ id, label, endpoint, createPath, payload: payload ? json(clearExampleRecordIds(payload)) : "{}", actions });
+  ({ id, label, endpoint, createPath, payload: payload ? json(clearExampleRecordIds(payload)) : "{}", actions: actions.map(action => {
+    if (!action.body) return action;
+    try { return { ...action, body: json(clearExampleRecordIds(JSON.parse(action.body))) }; }
+    catch { return action; }
+  }) });
 const modules: Record<string, ModuleConfig> = {
   website: { title:"Website & Digital Presence", description:"Manage your branded public website, pages, SEO and customer-owned domain. Your public visitors see your brand; OneCore attribution is shown only in this staff workspace.", resources:[
     resource("settings","Website identity, branding & SEO","/website/settings",undefined,undefined,[
