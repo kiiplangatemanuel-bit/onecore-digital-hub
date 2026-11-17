@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.core.authorization import has_effective_permission
+from app.core.authorization import can_access_branch, has_effective_permission
 
 
 class _Query:
@@ -75,3 +75,14 @@ def test_organization_access_routes_are_registered():
     assert "/api/v1/workspace/permissions/memberships/{membership_id}/overrides/{permission_key}" in paths
     assert "/api/v1/invitations/accept" in paths
     assert "/api/v1/invitations/{invitation_id}" in paths
+
+def test_branch_assignment_and_selected_branch_are_enforced():
+    assigned = SimpleNamespace(branch_scope="branch-a,branch-b", _active_branch_id=None)
+    assert can_access_branch(assigned, "branch-a") is True
+    assert can_access_branch(assigned, "branch-c") is False
+    assert can_access_branch(assigned, None) is False
+
+    selected = SimpleNamespace(branch_scope="branch-a,branch-b", _active_branch_id="branch-a")
+    assert can_access_branch(selected, "branch-a") is True
+    assert can_access_branch(selected, "branch-b") is False
+    assert can_access_branch(selected, None) is True
