@@ -50,6 +50,7 @@ from app.api.ai_platform_routes import router as ai_platform_router
 from app.api.hr_payroll import router as hr_payroll_router
 from app.api.support import router as support_router
 from app.api.auth_workflows import router as auth_workflows_router
+from app.api.organization_registration import router as organization_registration_router
 from app.api.portal_auth import router as portal_auth_router
 from app.api.portal_workflows import router as portal_workflows_router
 from app.api.auth_mfa import router as auth_mfa_router
@@ -256,6 +257,7 @@ app.include_router(sacco_router)
 app.include_router(sacco_loans_router)
 app.include_router(support_router)
 app.include_router(auth_workflows_router)
+app.include_router(organization_registration_router)
 app.include_router(portal_auth_router)
 app.include_router(portal_workflows_router)
 app.include_router(auth_mfa_router)
@@ -456,7 +458,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "payroll_payment_batch_items", "payroll_bank_statement_lines",
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.
