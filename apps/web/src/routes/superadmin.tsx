@@ -39,12 +39,17 @@ export const Route = createFileRoute("/superadmin")({
 });
 
 function SuperadminRouteError({ error, reset }: { error: Error; reset: () => void }) {
-  return <SiteLayout><Section><div role="alert" className="mx-auto max-w-2xl rounded-xl border border-destructive/30 bg-card p-6">
-    <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Superadmin page could not be displayed</div>
-    <p className="mt-2 text-sm text-muted-foreground">The administration page encountered an unexpected error. Your session has not been intentionally cleared. Try rendering the page again; if the problem continues, the error details below can help support diagnose it.</p>
-    <pre className="mt-4 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-xs">{error?.message || "Unknown page error"}</pre>
-    <div className="mt-4 flex flex-wrap gap-2"><Button onClick={reset}>Try again</Button><Button variant="outline" onClick={() => window.location.assign("/superadmin")}>Reload page</Button></div>
-  </div></Section></SiteLayout>;
+  // Keep this fallback independent of SiteLayout/SiteHeader: if a shared shell
+  // component caused the original render failure, reusing it here would hide
+  // the diagnostic screen behind a second render failure.
+  return <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <section role="alert" className="w-full max-w-2xl rounded-xl border border-destructive/30 bg-card p-6 shadow-sm">
+      <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Superadmin page could not be displayed</div>
+      <p className="mt-2 text-sm text-muted-foreground">The administration workspace encountered an unexpected rendering error. Your sign-in session has not been cleared. Retry the page or return to the administrator sign-in page.</p>
+      <pre className="mt-4 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-xs">{error?.message || "Unknown page error"}</pre>
+      <div className="mt-4 flex flex-wrap gap-2"><Button onClick={reset}>Try again</Button><Button variant="outline" onClick={() => window.location.assign("/superadmin")}>Reload Superadmin</Button><Button variant="ghost" onClick={() => window.location.assign("/admin/login")}>Administrator sign-in</Button></div>
+    </section>
+  </main>;
 }
 
 export function Superadmin() {
