@@ -140,6 +140,7 @@ class RuleSetIn(BaseModel):
     pension_tax_deductible_limit: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
     nssf_tiers: list[dict] = Field(min_length=1, max_length=10)
     shif_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
+    shif_minimum: Decimal = Field(default=Decimal("300.00"), ge=0, max_digits=18, decimal_places=2)
     housing_levy_employee_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     housing_levy_employer_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     source_evidence: list[dict] = Field(min_length=3, max_length=20)
@@ -304,15 +305,20 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     one_off_deductions = rounded(one_off_deductions)
     gross = rounded(prorated_salary - unpaid_leave_deduction + overtime_earnings + one_off_earnings + sum(allowances.values(), ZERO) + sum(benefits.values(), ZERO))
     pension = rounded(dec(employee.pension_contribution) * factor)
-    deductible_pension = min(pension, dec(rules["pension_tax_deductible_limit"]))
-    taxable = max(ZERO, gross - deductible_pension)
-    paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
-    paye = rounded(paye)
     nssf_employee = _tiered_contribution(gross, rules["nssf_tiers"], "employee_rate")
     nssf_employer = _tiered_contribution(gross, rules["nssf_tiers"], "employer_rate")
-    shif = rounded(gross * dec(rules["shif_rate"]))
+    shif_rate_amount = rounded(gross * dec(rules["shif_rate"]))
+    shif = max(dec(rules.get("shif_minimum", "300.00")) if gross > ZERO else ZERO, shif_rate_amount)
+    shif = rounded(shif)
     housing_employee = rounded(gross * dec(rules["housing_levy_employee_rate"]))
     housing_employer = rounded(gross * dec(rules["housing_levy_employer_rate"]))
+    # KRA permits employee NSSF, SHIF and employee AHL deductions in arriving
+    # at taxable employment income. NSSF plus registered pension is capped
+    # at the statutory pension deduction limit.
+    deductible_pension = min(nssf_employee + pension, dec(rules["pension_tax_deductible_limit"]))
+    taxable = max(ZERO, gross - nssf_employee - shif - housing_employee - deductible_pension)
+    paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
+    paye = rounded(paye)
     deductions = rounded(paye + nssf_employee + shif + housing_employee + pension + one_off_deductions)
     net = rounded(gross - deductions)
     if net < 0:
@@ -483,7 +489,7 @@ def create_rule_set(payload: RuleSetIn, membership=Depends(active_membership),
     rules={"paye_bands":[{k:str(v) if v is not None else None for k,v in b.items()} for b in payload.paye_bands],
         "personal_relief":str(payload.personal_relief),"pension_tax_deductible_limit":str(payload.pension_tax_deductible_limit),
         "nssf_tiers":[{k:str(v) for k,v in t.items()} for t in payload.nssf_tiers],
-        "shif_rate":str(payload.shif_rate),"housing_levy_employee_rate":str(payload.housing_levy_employee_rate),
+        "shif_rate":str(payload.shif_rate),"shif_minimum":str(payload.shif_minimum),"housing_levy_employee_rate":str(payload.housing_levy_employee_rate),
         "housing_levy_employer_rate":str(payload.housing_levy_employer_rate)}
     row=PayrollRuleSet(organization_id=membership.organization_id,version=(version[0] if version else 0)+1,
         effective_from=datetime.combine(payload.effective_from,time.min,tzinfo=timezone.utc),
