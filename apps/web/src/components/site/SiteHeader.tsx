@@ -18,7 +18,7 @@ const moduleLabels: Record<string,string> = {
   property:"Property Management", hotel:"Hotel Operations", restaurant:"Restaurant Operations",
   industry:"Industry Operations", documents:"Files & Documents", developer:"Developer APIs",
   reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
-  "customer-admin":"Organization Settings", permissions:"Permissions", support:"Support",
+  "customer-admin":"Organization Settings", website:"Website & Digital Presence", permissions:"Permissions", support:"Support",
 };
 const privilegedRoles = new Set(["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"]);
 const superadminSections = [
