@@ -11,12 +11,12 @@ import { toast } from "sonner";
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 
-type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support";
+type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"}
+  {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"}
 ];
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
@@ -45,7 +45,7 @@ export function Superadmin() {
   const role=me.data?.platform_role??"";
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
-  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read",maintenance:"maintenance.read",incidents:"incidents.read",products:"products.read",modules:"modules.read",globalConfig:"global_config.read",entitlements:"tenant_entitlements.read",support:"support.read"};
+  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read",maintenance:"maintenance.read",incidents:"incidents.read",products:"products.read",modules:"modules.read",globalConfig:"global_config.read",entitlements:"tenant_entitlements.read",support:"support.read",partners:"dashboard.read"};
   const isRootSuperadmin=role==="root_superadmin";
   const visibleTabs=isRootSuperadmin?tabs.filter(item=>can(tabPermissions[item.id])):[];
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,grants.join(","),tab]);
@@ -339,6 +339,7 @@ export function Superadmin() {
           </form>}
         </div>}
         {tab==="audit"&&<DataPanel title="Platform audit log" query={audit} columns={["id","organization_id","actor_user_id","action","resource_type","resource_id","detail","created_at"]}/>}
+        {tab==="partners"&&<PartnerControls />}
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>
@@ -391,4 +392,55 @@ function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unkn
 function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
 function DataPanel({title,query,columns,action}:{title:string;query:{data?:Row[];isPending:boolean;isError:boolean;error:unknown};columns:string[];action?:(row:Row)=>React.ReactNode}){
   return <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{title}</h2>{query.isPending?<p className="mt-4 text-sm text-muted-foreground">Loading live platform records…</p>:query.isError?<p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(query.error)}</p>:!query.data?.length?<p className="mt-4 text-sm text-muted-foreground">No records returned by the platform API.</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(c=><th key={c} className="px-3 py-3 font-semibold capitalize">{c.replaceAll("_"," ")}</th>)}{action&&<th className="px-3 py-3">Action</th>}</tr></thead><tbody>{query.data.map((row,i)=><tr key={String(row.id??i)} className="border-t">{columns.map(c=><td key={c} className="max-w-[280px] truncate px-3 py-3">{row[c]==null?"—":typeof row[c]==="object"?JSON.stringify(row[c]):String(row[c])}</td>)}{action&&<td className="px-3 py-3">{action(row)}</td>}</tr>)}</tbody></table></div>}</div>;
+}
+
+type PartnerRecord = { id:number; status:string; payload:Record<string,unknown>; created_at:string; updated_at:string };
+function PartnerControls(){
+  const qc=useQueryClient();
+  const applications=useQuery({queryKey:["superadmin-partner-applications"],queryFn:()=>apiRequest<PartnerRecord[]>("/portals/partners/records?record_type=partner_profile"),retry:false});
+  const commissions=useQuery({queryKey:["superadmin-partner-commissions"],queryFn:()=>apiRequest<PartnerRecord[]>("/portals/partners/records?record_type=commission"),retry:false});
+  const payouts=useQuery({queryKey:["superadmin-partner-payouts"],queryFn:()=>apiRequest<PartnerRecord[]>("/portals/partners/records?record_type=payout"),retry:false});
+  const [rates,setRates]=useState<Record<number,string>>({});
+  const [busy,setBusy]=useState<number|null>(null);
+  const refresh=async()=>Promise.all(["superadmin-partner-applications","superadmin-partner-commissions","superadmin-partner-payouts"].map(key=>qc.invalidateQueries({queryKey:[key]})));
+  const update=async(row:PartnerRecord,status?:string,payload?:Record<string,unknown>)=>{
+    setBusy(row.id);
+    try{
+      await apiRequest(`/portals/partners/records/${row.id}`,{method:"PATCH",body:{...(status?{status}:{}),...(payload?{payload}:{})}});
+      toast.success(status?`Partner record moved to ${status.replaceAll("_"," ")}`:"Partner application updated");
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setBusy(null);}
+  };
+  const saveRate=(row:PartnerRecord)=>{
+    const rate=Number(rates[row.id]??row.payload.commission_rate_bps??0);
+    if(!Number.isInteger(rate)||rate<=0||rate>10000){toast.error("Commission rate must be between 1 and 10000 basis points");return;}
+    void update(row,undefined,{commission_rate_bps:rate});
+  };
+  return <div className="space-y-8">
+    <section className="space-y-3"><div><h2 className="text-lg font-semibold">Partner applications</h2><p className="mt-1 text-sm text-muted-foreground">Review applicant details, configure commission terms, and activate or suspend the partner tenant. Approval requires verified email and provisions an isolated partner organization.</p></div>
+      {applications.isPending?<p className="text-sm text-muted-foreground">Loading partner applications…</p>:applications.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(applications.error)}</p>:(applications.data??[]).map(row=><article key={row.id} className="space-y-3 rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">{String(row.payload.organization_name??"Partner application")}</h3><p className="text-xs text-muted-foreground">{String(row.payload.email??"")} · {String(row.payload.partner_type??"")}</p><p className="mt-2 max-w-3xl text-sm text-muted-foreground">{String(row.payload.overview??"")}</p><p className="mt-2 text-xs text-muted-foreground">Submitted {new Date(row.created_at).toLocaleString()}</p></div><span className="rounded-full border px-3 py-1 text-xs capitalize">{row.status.replaceAll("_"," ")}</span></div>
+        <div className="flex flex-wrap items-end gap-2"><label className="block text-sm">Commission rate (basis points)<input type="number" min="1" max="10000" step="1" value={rates[row.id]??String(row.payload.commission_rate_bps??0)} onChange={e=>setRates({...rates,[row.id]:e.target.value})} className="mt-1 h-10 w-48 rounded-md border bg-background px-3"/></label><Button size="sm" variant="outline" disabled={busy===row.id} onClick={()=>saveRate(row)}>Save rate</Button>
+          {row.status==="submitted"&&<Button size="sm" disabled={busy===row.id} onClick={()=>update(row,"under_review")}>Start review</Button>}
+          {row.status==="under_review"&&<><Button size="sm" disabled={busy===row.id||Number(rates[row.id]??row.payload.commission_rate_bps??0)<=0} onClick={()=>update(row,"approved")}>Approve and provision</Button><Button size="sm" variant="destructive" disabled={busy===row.id} onClick={()=>update(row,"rejected")}>Reject</Button></>}
+          {row.status==="approved"&&<Button size="sm" variant="outline" disabled={busy===row.id} onClick={()=>update(row,"suspended")}>Suspend</Button>}
+          {row.status==="suspended"&&<Button size="sm" disabled={busy===row.id} onClick={()=>update(row,"approved")}>Reactivate</Button>}
+        </div>
+      </article>)}
+      {!applications.isPending&&!applications.isError&&!applications.data?.length&&<p className="rounded-xl border p-4 text-sm text-muted-foreground">No partner applications have been submitted.</p>}
+    </section>
+    <section className="space-y-3"><div><h2 className="text-lg font-semibold">Commission approvals</h2><p className="mt-1 text-sm text-muted-foreground">Commission entries are generated only when a partner manager converts a lead using the configured rate. Partner accounts cannot create or approve commission entries.</p></div>
+      {commissions.isPending?<p className="text-sm text-muted-foreground">Loading commission ledger…</p>:commissions.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(commissions.error)}</p>:(commissions.data??[]).map(row=><article key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"><div><p className="font-medium">Commission #{row.id} · Lead #{String(row.payload.lead_id??"—")}</p><p className="text-sm text-muted-foreground">Deal: {String(row.payload.deal_value_minor??0)} minor units · Rate: {String(row.payload.commission_rate_bps??0)} bps · Commission: {String(row.payload.commission_amount_minor??0)} {String(row.payload.currency??"KES")}</p><p className="mt-1 text-xs capitalize text-muted-foreground">{row.status.replaceAll("_"," ")}</p></div>{row.status==="pending_approval"&&<div className="flex gap-2"><Button size="sm" disabled={busy===row.id} onClick={()=>update(row,"approved")}>Approve</Button><Button size="sm" variant="destructive" disabled={busy===row.id} onClick={()=>update(row,"rejected")}>Reject</Button></div>}</article>)}
+      {!commissions.isPending&&!commissions.isError&&!commissions.data?.length&&<p className="rounded-xl border p-4 text-sm text-muted-foreground">No commissions have been generated.</p>}
+    </section>
+    <section className="space-y-3"><div><h2 className="text-lg font-semibold">Partner payout review</h2><p className="mt-1 text-sm text-muted-foreground">Payouts are restricted to the complete approved commission balance. Mark a request paid only after the external transfer has been independently confirmed.</p></div>
+      {payouts.isPending?<p className="text-sm text-muted-foreground">Loading payout requests…</p>:payouts.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(payouts.error)}</p>:(payouts.data??[]).map(row=><article key={row.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"><div><p className="font-medium">Payout request #{row.id}</p><p className="text-sm text-muted-foreground">{String(row.payload.amount_minor??0)} minor units · {String(row.payload.currency??"KES")}</p><p className="mt-1 text-xs capitalize text-muted-foreground">{row.status.replaceAll("_"," ")}</p></div><div className="flex flex-wrap gap-2">
+        {row.status==="submitted"&&<Button size="sm" disabled={busy===row.id} onClick={()=>update(row,"under_review")}>Review</Button>}
+        {row.status==="under_review"&&<><Button size="sm" disabled={busy===row.id} onClick={()=>update(row,"approved")}>Approve</Button><Button size="sm" variant="destructive" disabled={busy===row.id} onClick={()=>update(row,"rejected")}>Reject</Button></>}
+        {row.status==="approved"&&<Button size="sm" disabled={busy===row.id} onClick={()=>{if(window.confirm("Confirm that the external payout has been completed?"))void update(row,"paid");}}>Mark paid</Button>}
+      </div></article>)}
+      {!payouts.isPending&&!payouts.isError&&!payouts.data?.length&&<p className="rounded-xl border p-4 text-sm text-muted-foreground">No payout requests have been submitted.</p>}
+    </section>
+  </div>;
 }
