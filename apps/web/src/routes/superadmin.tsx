@@ -350,7 +350,7 @@ export function Superadmin() {
             {organizationInvitations.isPending?<p className="text-sm text-muted-foreground">Loading invitations…</p>:organizationInvitations.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizationInvitations.error)}</p>:<div className="space-y-2"><h3 className="text-sm font-medium">Invitations</h3>{organizationInvitations.data.map(row=><div key={String(row.id)} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.email)} · {String(row.role)} · expires {String(row.expires_at)}</span>{can("organizations.manage")&&!row.accepted_at&&!row.revoked_at&&<Button size="sm" variant="outline" onClick={()=>revokePlatformInvitation(row)}>Revoke</Button>}</div>)}</div>}
           </div>}
         </div>}
-        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>{can("security.manage")&&row.platform_role!=="root_superadmin"&&<Button size="sm" variant="outline" onClick={()=>revokeAllSessions(row)}>Revoke all sessions</Button>}</div>:undefined}/></>}
+        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><div className="flex flex-wrap gap-2"><UserProfileAction row={row} onSave={async(full_name,phone,profileReason)=>{try{await apiRequest(`/admin/platform/users/${Number(row.id)}/profile`,{method:"PATCH",body:{full_name,phone,reason:profileReason}});toast.success("User profile updated");await qc.invalidateQueries({queryKey:["superadmin-users"]});}catch(error){toast.error(describeApiError(error));}}}/><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>{can("security.manage")&&row.platform_role!=="root_superadmin"&&<Button size="sm" variant="outline" onClick={()=>revokeAllSessions(row)}>Revoke all sessions</Button>}</div>:undefined}/></>}
         {tab==="roles"&&<div className="space-y-5">
           <div className="rounded-xl border bg-card p-5">
             <h2 className="font-semibold">Privileged platform role catalogue</h2>
@@ -461,6 +461,26 @@ function UserPermissionManager({users,roles,onSave}:{users:Row[];roles:Row[];onS
     </>}
   </div>;
 }
+
+function UserProfileAction({row,onSave}:{row:Row;onSave:(full_name:string,phone:string,reason:string)=>Promise<void>}){
+ const [open,setOpen]=useState(false);
+ const [fullName,setFullName]=useState(String(row.full_name??""));
+ const [phone,setPhone]=useState(String(row.phone??""));
+ const [reason,setReason]=useState("Approved user profile correction");
+ const [saving,setSaving]=useState(false);
+ useEffect(()=>{setFullName(String(row.full_name??""));setPhone(String(row.phone??""));},[row.full_name,row.phone]);
+ return <div className="relative">
+  <Button size="sm" variant="outline" onClick={()=>setOpen(value=>!value)}>{open?"Close profile":"Edit profile"}</Button>
+  {open&&<form className="absolute right-0 z-40 mt-2 w-[min(22rem,calc(100vw-3rem))] space-y-3 rounded-xl border bg-card p-4 text-left shadow-xl" onSubmit={async event=>{event.preventDefault();if(fullName.trim().length<2||reason.trim().length<3)return;setSaving(true);try{await onSave(fullName.trim(),phone.trim(),reason.trim());setOpen(false);}finally{setSaving(false);}}}>
+   <div><h3 className="font-semibold">Edit user profile</h3><p className="text-xs text-muted-foreground">{String(row.email)} · email and login credentials are not changed</p></div>
+   <label className="block text-sm">Full name<input required minLength={2} maxLength={180} value={fullName} onChange={event=>setFullName(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+   <label className="block text-sm">Phone<input maxLength={32} value={phone} onChange={event=>setPhone(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+   <label className="block text-sm">Reason<input required minLength={3} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+   <Button type="submit" size="sm" disabled={saving||fullName.trim().length<2||reason.trim().length<3}>{saving?"Saving…":"Save profile"}</Button>
+  </form>}
+ </div>;
+}
+
 function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="group rounded-xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm font-medium">{label}</span></div><span className="size-2 rounded-full bg-emerald-500/70"/></div><p className="mt-5 text-3xl font-semibold tracking-tight tabular-nums">{Number(value??0).toLocaleString()}</p><div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-muted"><div className="h-full w-1/3 rounded-full bg-primary/60 transition-all group-hover:w-1/2"/></div></div>;}
 function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
 function DataPanel({title,query,columns,action}:{title:string;query:{data?:Row[];isPending:boolean;isError:boolean;error:unknown};columns:string[];action?:(row:Row)=>React.ReactNode}){
