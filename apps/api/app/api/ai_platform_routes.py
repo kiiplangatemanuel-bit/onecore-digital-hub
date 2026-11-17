@@ -175,19 +175,8 @@ def _plan_entitlements(db: Session, organization_id: int) -> list[dict]:
     return values
 
 
-def _plan_has_feature(values: dict, feature: str) -> bool:
-    modules = values.get("modules", values.get("module_keys", []))
-    if modules == "*":
-        return True
-    if isinstance(modules, list) and any(x in modules for x in (feature, "ai")):
-        return True
-    if isinstance(modules, dict):
-        for key in (feature, "ai"):
-            item = modules.get(key)
-            if item is True or (isinstance(item, dict) and item.get("enabled", True)):
-                return True
-    # Feature availability follows existing OneCore module entitlements.
-    feature_modules = {
+def _feature_modules(feature: str) -> set[str]:
+    return {
         "ai_assistant": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
         "ai_business_intelligence": {"crm","finance","inventory","pos","procurement","billing","reports","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant"},
         "ai_agents": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
@@ -195,27 +184,19 @@ def _plan_has_feature(values: dict, feature: str) -> bool:
         "ai_document_intelligence": {"documents","crm","finance","hr","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant"},
         "ai_superadmin": set(),
         "ai_api_integrations": {"developer"},
-    }
-    return any(_has_active_module_entitlement(db, organization_id, module)
-               for module in feature_modules.get(feature, set()))
+    }.get(feature, set())
+
+
+def _plan_has_feature(values: dict, feature: str) -> bool:
+    # Legacy AI-only plan keys are deliberately ignored after migration 0098.
+    return False
 
 
 def _feature_subscribed(db, organization_id: int, feature: str) -> bool:
-    override = db.query(TenantEntitlement).filter_by(
-        organization_id=organization_id, entitlement_key=feature
-    ).first()
-    now = datetime.now(timezone.utc)
-    if override:
-        starts, ends = override.starts_at, override.expires_at
-        if starts and starts.tzinfo is None:
-            starts = starts.replace(tzinfo=timezone.utc)
-        if ends and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
-        if (starts and starts > now) or (ends and ends <= now):
-            return False
-        return bool(override.enabled)
-    return any(_plan_has_feature(value, feature) for value in _plan_entitlements(db, organization_id))
-
+    return any(
+        _has_active_module_entitlement(db, organization_id, module)
+        for module in _feature_modules(feature)
+    )
 
 def _require_feature(db, membership, feature: str):
     if feature not in FEATURES:
@@ -578,8 +559,6 @@ def update_organization_settings(payload: OrganizationSettingsIn,
         membership=Depends(active_membership), user: User = Depends(current_user),
         db: Session = Depends(get_db)):
     _require_ai_permission(db, membership, "manage")
-    if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-        raise HTTPException(403, "OneCore AI is not included in the organisation's active subscription")
     unknown = set(payload.enabled_features) - set(FEATURES)
     if unknown:
         raise HTTPException(422, "Unknown AI feature selection")
