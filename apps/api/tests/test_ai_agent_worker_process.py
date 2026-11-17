@@ -38,3 +38,4 @@ def test_render_blueprint_uses_the_http_worker_and_does_not_pass_database_creden
     assert "ONECORE_AI_WORKER_API_URL" in worker
     assert "DATABASE_URL" not in worker
     assert "ALEMBIC_DATABASE_URL" not in worker
+    assert "SECRET_KEY" not in worker
