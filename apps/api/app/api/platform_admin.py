@@ -20,7 +20,7 @@ from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import (require_root_superadmin, require_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
+from app.core.security import (require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
@@ -1632,24 +1632,29 @@ def unpublish_module(module_id: int,
 
 @router.get("/catalog-publication-approvals")
 def list_catalog_publication_approvals(
-    user: User = Depends(require_platform_permission("products.approve")),
+    user: User = Depends(require_any_platform_permission("products.approve", "modules.approve")),
     db: Session = Depends(get_db),
 ):
-    products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
-    modules = db.query(PlatformModule).order_by(PlatformModule.updated_at.desc()).all()
+    grants = platform_permissions_for_user(user, db)
+    can_approve_products = "*" in grants or "products.approve" in grants
+    can_approve_modules = "*" in grants or "modules.approve" in grants
     pending = []
-    for row in products:
-        request = (row.metadata_json or {}).get("publication_approval", {})
-        if request.get("status") == "pending":
-            pending.append({"kind":"product","id":row.id,"key":row.product_key,"name":row.name,
-                "status":row.status,"requested_by":request.get("requested_by"),
-                "requested_at":request.get("requested_at"),"reason":request.get("reason")})
-    for row in modules:
-        request = (row.metadata_json or {}).get("publication_approval", {})
-        if request.get("status") == "pending":
-            pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
-                "status":row.status,"requested_by":request.get("requested_by"),
-                "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    if can_approve_products:
+        products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
+        for row in products:
+            request = (row.metadata_json or {}).get("publication_approval", {})
+            if request.get("status") == "pending":
+                pending.append({"kind":"product","id":row.id,"key":row.product_key,"name":row.name,
+                    "status":row.status,"requested_by":request.get("requested_by"),
+                    "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    if can_approve_modules:
+        modules = db.query(PlatformModule).order_by(PlatformModule.updated_at.desc()).all()
+        for row in modules:
+            request = (row.metadata_json or {}).get("publication_approval", {})
+            if request.get("status") == "pending":
+                pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
+                    "status":row.status,"requested_by":request.get("requested_by"),
+                    "requested_at":request.get("requested_at"),"reason":request.get("reason")})
     return pending
 
 def _safe_config_value(value: dict):
