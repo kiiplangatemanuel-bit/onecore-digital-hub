@@ -82,9 +82,11 @@ def test_non_admin_cannot_update_organization_profile():
         engine.dispose()
 
 
-def test_organization_profile_rejects_invalid_timezone_and_empty_update():
+def test_organization_profile_rejects_invalid_timezone_and_blank_fields():
     with pytest.raises(ValueError):
         OrganizationProfileUpdateIn(timezone="Not/A_Real_Zone")
+    with pytest.raises(ValueError):
+        OrganizationProfileUpdateIn(name="   ")
 
     engine = _database()
     try:
