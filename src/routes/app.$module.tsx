@@ -18,6 +18,19 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
 const modules: Record<string, ModuleConfig> = {
+  website: { title: "Website & Digital Presence", description: "Manage your branded public website, pages, SEO and customer-owned public and staff domains. Existing OneCore staff, roles, permissions, branches and subscriptions remain unchanged.", resources: [
+    resource("settings", "Website identity, branding & SEO", "/website/settings", undefined, undefined, [
+      { label: "Save website settings and publish state", method: "PUT", path: "/website/settings", body: json({ site_name: "", tagline: "", logo_url: "", favicon_url: "", primary_color: "#173b67", accent_color: "#e6a23c", font_family: "system", contact_email: "", contact_phone: "", address: "", about: "", social_links: {}, seo_title: "", seo_description: "", published: false }) }
+    ]),
+    resource("pages", "Website pages & landing pages", "/website/pages", "/website/pages", { slug: "about", title: "About us", summary: "A short introduction", body: "Write your public page content here.", page_type: "content", published: false, sort_order: 10 }, [
+      { label: "Update selected page (enter its ID)", method: "PUT", path: "/website/pages/{id}", body: json({ slug: "about", title: "About us", summary: "A short introduction", body: "Write your public page content here.", page_type: "content", published: false, sort_order: 10 }) },
+      { label: "Delete selected page", method: "DELETE", path: "/website/pages/{id}" }
+    ]),
+    resource("domains", "Public website and staff portal domains", "/website/domains", "/website/domains", { hostname: "www.example.co.ke" }, [
+      { label: "Verify DNS ownership (enter domain ID)", path: "/website/domains/{id}/verify" },
+      { label: "Remove domain (enter domain ID)", method: "DELETE", path: "/website/domains/{id}" }
+    ])
+  ]},
   billing: { title: "Billing & Subscriptions", description: "Manage subscriptions, invoice approvals, receivables, payables and payment records.", resources: [
     resource("invoices","Invoices","/accounting/invoices","/accounting/invoices",{invoice_type:"receivable",contact_id:1,invoice_number:"INV-2026-001",issue_date:"2026-11-13",due_date:"2026-12-13",currency:"KES",control_account_id:1,lines:[{description:"Service",quantity:"1",unit_price:"1000",account_id:1,tax_rate:"0"}]},[
       {label:"Submit for approval",path:"/accounting/invoices/{id}/submit-for-approval"},
