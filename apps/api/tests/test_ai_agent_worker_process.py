@@ -31,11 +31,20 @@ def test_dedicated_worker_deployment_instructions_cover_api_boundary_and_approva
         assert expected in docs
 
 
-def test_render_blueprint_uses_the_http_worker_and_does_not_pass_database_credentials():
-    blueprint = (Path(__file__).parents[3] / "render.yaml").read_text(encoding="utf-8")
-    worker = blueprint.split("name: onecore-ai-agent-worker", 1)[1]
-    assert "python -m app.workers.onecore_ai_agent_worker" in worker
-    assert "ONECORE_AI_WORKER_API_URL" in worker
-    assert "DATABASE_URL" not in worker
-    assert "ALEMBIC_DATABASE_URL" not in worker
-    assert "SECRET_KEY" not in worker
+def test_render_blueprint_uses_the_http_worker_without_database_or_signing_secrets():
+    production_blueprint = (Path(__file__).parents[3] / "render.yaml").read_text(encoding="utf-8")
+    production_worker = production_blueprint.split("name: onecore-ai-agent-worker", 1)[1]
+    assert "python -m app.workers.onecore_ai_agent_worker" in production_worker
+    assert "ONECORE_AI_WORKER_API_URL" in production_worker
+    assert "DATABASE_URL" not in production_worker
+    assert "ALEMBIC_DATABASE_URL" not in production_worker
+    assert "SECRET_KEY" not in production_worker
+
+    staging_blueprint = (Path(__file__).parents[3] / "render.ai-staging.yaml").read_text(encoding="utf-8")
+    staging_worker = staging_blueprint.split("name: onecore-ai-staging-worker", 1)[1]
+    assert "python -m app.workers.onecore_ai_agent_worker" in staging_worker
+    assert "ONECORE_AI_WORKER_API_URL" in staging_worker
+    assert "ONECORE_AI_WORKER_API_HOSTPORT" not in staging_worker
+    assert "DATABASE_URL" not in staging_worker
+    assert "ALEMBIC_DATABASE_URL" not in staging_worker
+    assert "SECRET_KEY" not in staging_worker
