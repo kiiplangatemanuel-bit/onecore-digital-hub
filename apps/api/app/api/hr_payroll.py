@@ -84,7 +84,7 @@ def can_use_single_admin_override(db, membership, user_id, submitted_by):
 def assert_approval_actor(membership, user_id, creator_id, submitter_id, resource, db=None):
     """Keep maker-checker except for a verified sole-member organisation admin."""
     if user_id in {creator_id, submitter_id}:
-        if db is not None and (membership.role or "").lower() == "org_admin" and is_single_member_organization(db, membership):
+        if db is not None and (membership.role or "").lower() == "org_admin" and user_id in {creator_id, submitter_id} and is_single_member_organization(db, membership):
             return
         raise HTTPException(409, f"A different authorized user must approve this {resource}")
 
