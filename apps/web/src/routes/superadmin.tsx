@@ -315,9 +315,7 @@ export function Superadmin() {
           <div><p className="text-sm font-semibold">Platform operations</p><p className="text-xs text-muted-foreground">Live database · changes are permission-checked and audited</p></div>
           <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>}
-        {tab!=="overview"&&<nav className="sticky top-16 z-30 -mx-1 flex gap-2 overflow-x-auto rounded-xl border bg-background/95 p-2 shadow-sm backdrop-blur" aria-label="Platform administration sections">
-          {visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} aria-current={tab===item.id?"page":undefined} className={"shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"bg-slate-950 text-white shadow-sm":"text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}
-        </nav>}
+        <SuperadminFeatureMenu items={visibleTabs} activeTab={tab} onSelect={setTab}/>
         {tab!=="overview"&&<div className="flex items-center justify-between gap-3">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Workspace / {tabs.find(item=>item.id===tab)?.label??"Overview"}</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{tabs.find(item=>item.id===tab)?.label}</h2></div>
           <span className="hidden rounded-full border px-3 py-1 text-xs text-muted-foreground sm:inline-flex">{visibleTabs.length} authorized sections</span>
@@ -338,12 +336,7 @@ export function Superadmin() {
           <aside className="h-fit rounded-2xl bg-[#101d3b] p-3 text-white shadow-lg lg:sticky lg:top-24">
             <div className="mb-4 flex items-center gap-3 border-b border-white/10 px-2 pb-4"><div className="grid size-10 place-items-center rounded-xl bg-blue-600"><ShieldCheck className="size-6"/></div><div><p className="font-bold tracking-wide">OneCore</p><p className="text-xs text-blue-200">Digital Hub</p></div></div>
             <div className="mb-2 rounded-lg bg-blue-600/20 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-blue-200">♛ Superadmin Console</div>
-            <nav aria-label="Superadmin dashboard navigation" className="space-y-1">
-              {visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} aria-current={tab===item.id?"page":undefined} className={"flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition "+(tab===item.id?"bg-blue-600 font-semibold text-white shadow":"text-slate-300 hover:bg-white/10 hover:text-white")}>
-                {item.id==="overview"?<LayoutDashboard className="size-4"/>:item.id==="organizations"?<Building2 className="size-4"/>:item.id==="products"||item.id==="modules"?<Boxes className="size-4"/>:item.id==="users"||item.id==="roles"||item.id==="access"?<Users className="size-4"/>:item.id==="security"?<ShieldCheck className="size-4"/>:item.id==="support"?<LifeBuoy className="size-4"/>:item.id==="audit"?<ScrollText className="size-4"/>:item.id==="maintenance"||item.id==="incidents"?<Wrench className="size-4"/>:item.id==="globalConfig"||item.id==="featureFlags"?<Settings className="size-4"/>:item.id==="partners"?<Plug className="size-4"/>:<CreditCard className="size-4"/>}
-                <span>{item.label==="Overview"?"Dashboard":item.label==="My permissions"?"Access & permissions":item.label==="Platform roles"?"Roles & access":item.label}</span>
-              </button>)}
-            </nav>
+            <div className="mt-3"><SuperadminFeatureMenu items={visibleTabs} activeTab={tab} onSelect={setTab} dark/></div>
             <div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center gap-2 px-2"><div className="grid size-8 place-items-center rounded-full bg-blue-500 text-xs font-bold">{String(me.data?.full_name??"SA").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-semibold">{String(me.data?.full_name??"Superadmin")}</p><p className="text-[11px] capitalize text-blue-200">{String(role||"platform administrator").replaceAll("_"," ")}</p></div></div></div>
           </aside>
           <div className="min-w-0 space-y-4">
@@ -598,6 +591,19 @@ function PartnerControls(){
       {!payouts.isPending&&!payouts.isError&&!payouts.data?.length&&<p className="rounded-xl border p-4 text-sm text-muted-foreground">No payout requests have been submitted.</p>}
     </section>
   </div>;
+}
+
+function SuperadminFeatureMenu({items,activeTab,onSelect,dark=false}:{items:{id:Tab;label:string}[];activeTab:Tab;onSelect:(tab:Tab)=>void;dark?:boolean}) {
+  const active=items.find(item=>item.id===activeTab);
+  return <details className={"sticky top-16 z-30 rounded-xl border p-2 shadow-sm backdrop-blur "+(dark?"border-white/15 bg-white/5 text-white":"bg-background/95")}>
+    <summary className={"flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold "+(dark?"hover:bg-white/10":"hover:bg-muted")}>
+      <span className="flex min-w-0 items-center gap-2"><LayoutDashboard className="size-4 shrink-0"/><span>Superadmin features</span><span className={"truncate text-xs font-normal "+(dark?"text-blue-200":"text-muted-foreground")}>· {active?.label??"Dashboard"}</span></span>
+      <span className={"shrink-0 text-xs font-normal "+(dark?"text-blue-200":"text-muted-foreground")}>{items.length} authorized <span aria-hidden="true">⌄</span></span>
+    </summary>
+    <nav aria-label="Superadmin features menu" className={"mt-2 grid grid-cols-1 gap-1 border-t pt-2 sm:grid-cols-2 lg:grid-cols-3 "+(dark?"border-white/10":"")}>
+      {items.map(item=><button key={item.id} type="button" onClick={event=>{onSelect(item.id);const details=event.currentTarget.closest("details");if(details)details.open=false;}} aria-current={activeTab===item.id?"page":undefined} className={"flex min-h-10 items-center rounded-lg px-3 py-2 text-left text-sm transition "+(activeTab===item.id?(dark?"bg-blue-600 font-semibold text-white":"bg-slate-950 font-semibold text-white"):(dark?"text-slate-200 hover:bg-white/10 hover:text-white":"text-muted-foreground hover:bg-muted hover:text-foreground"))}>{item.label==="Overview"?"Dashboard":item.label==="My permissions"?"Access & permissions":item.label==="Platform roles"?"Roles & access":item.label}</button>)}
+    </nav>
+  </details>;
 }
 
 function rowsFrom(value:unknown):Row[] {
