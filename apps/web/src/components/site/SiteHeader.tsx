@@ -63,6 +63,12 @@ export function SiteHeader() {
     }
   },[organizations.data,organizationId]);
 
+  const authenticated = !!token && user.isSuccess;
+  const role = user.data?.platform_role ?? "";
+  const isDesignatedRootIdentity = user.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
+  const isPlatformAdmin = privilegedRoles.has(role) || isDesignatedRootIdentity;
+  const administrationPath = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
+  const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready && !!token && user.isSuccess && isPlatformAdmin,retry:false,staleTime:30_000});
   const authorizedSuperadminSections = useMemo(()=>{const grants=new Set(platformPermissions.data?.permissions??[]);return superadminSections.filter(([, ,permission])=>grants.has("*")||grants.has(permission));},[platformPermissions.data?.permissions]);
   const access = useQuery({
@@ -72,12 +78,6 @@ export function SiteHeader() {
     retry:false,
     staleTime:30_000,
   });
-  const authenticated = !!token && user.isSuccess;
-  const role = user.data?.platform_role ?? "";
-  const isDesignatedRootIdentity = user.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
-  const isPlatformAdmin = privilegedRoles.has(role) || isDesignatedRootIdentity;
-  const administrationPath = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
-  const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const modules = useMemo(() => (access.data?.modules ?? []).filter(key => !!moduleLabels[key]),[access.data?.modules]);
   const isOrganizationAdmin = access.data?.role === "org_admin";
   const organizationFeatures = [
