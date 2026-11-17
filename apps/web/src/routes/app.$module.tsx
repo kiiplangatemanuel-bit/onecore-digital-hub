@@ -384,7 +384,7 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   credit_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   payment_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
-  contact_id: { endpoint: "/accounting/contacts", label: row => String(row.name ?? row.display_name ?? row.email ?? row.id) },
+  contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
   bank_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => String(row.name ?? row.code ?? row.id) },
   product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
