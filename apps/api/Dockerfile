@@ -4,6 +4,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
+# Import the full FastAPI app at build time to catch missing runtime annotations/imports.
+RUN RENDER=false python -c "from app.main import app"
 # Validate that the Alembic revision graph is packaged in the production image.
 RUN alembic -c /app/alembic.ini heads
 RUN mkdir -p /app/data \
