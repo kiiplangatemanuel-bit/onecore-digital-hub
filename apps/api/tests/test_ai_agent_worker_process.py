@@ -1,5 +1,9 @@
 from pathlib import Path
 
+import pytest
+
+from app.workers.onecore_ai_agent_worker import _worker_configuration
+
 
 def test_http_worker_uses_authenticated_api_without_database_credentials():
     source = (Path(__file__).parents[1] / "app" / "workers" / "onecore_ai_agent_worker.py").read_text(encoding="utf-8")
@@ -8,6 +12,8 @@ def test_http_worker_uses_authenticated_api_without_database_credentials():
     assert '/api/v1/ai-platform/internal/agent-worker/tick' in source
     assert 'x-onecore-ai-worker-token' in source
     assert 'httpx.Client' in source
+    assert 'api_url.startswith("https://")' in source
+    assert 'ONECORE_AI_WORKER_API_HOSTPORT' not in source
     assert 'signal.SIGTERM' in source
     assert 'signal.SIGINT' in source
     assert 'SessionLocal' not in source
@@ -48,3 +54,19 @@ def test_render_blueprint_uses_the_http_worker_without_database_or_signing_secre
     assert "DATABASE_URL" not in staging_worker
     assert "ALEMBIC_DATABASE_URL" not in staging_worker
     assert "SECRET_KEY" not in staging_worker
+
+
+
+def test_ai_worker_rejects_non_https_api_endpoint(monkeypatch):
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-token")
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "http://onecore-api.internal")
+    with pytest.raises(RuntimeError, match="HTTPS"):
+        _worker_configuration()
+
+
+def test_ai_worker_requires_https_endpoint_and_shared_token(monkeypatch):
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-token")
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "https://onecore-api.example")
+    endpoint, headers = _worker_configuration()
+    assert endpoint == "https://onecore-api.example/api/v1/ai-platform/internal/agent-worker/tick"
+    assert headers == {"x-onecore-ai-worker-token": "test-worker-token"}
