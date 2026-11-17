@@ -151,3 +151,44 @@ def test_openai_api_key_environment_alias_is_supported(monkeypatch):
     monkeypatch.delenv("AI_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only-placeholder-secret")
     assert Settings(_env_file=None).ai_api_key == "test-only-placeholder-secret"
+
+
+def test_ai_worker_sets_cross_tenant_rls_context_only_after_token_validation(monkeypatch):
+    from app.api.ai_platform_routes import run_ai_agent_worker_once
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "trusted-worker-token")
+    monkeypatch.setenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", "true")
+
+    class EmptyQueue:
+        def filter(self, *_args):
+            return self
+        def order_by(self, *_args):
+            return self
+        def with_for_update(self, **_kwargs):
+            return self
+        def first(self):
+            return None
+
+    class DB:
+        def __init__(self):
+            self.statements = []
+        def execute(self, statement):
+            self.statements.append(str(statement))
+        def query(self, _model):
+            return EmptyQueue()
+
+    db = DB()
+    with __import__("pytest").raises(HTTPException) as denied:
+        run_ai_agent_worker_once(
+            SimpleNamespace(headers={"x-onecore-ai-worker-token": "invalid"}), db
+        )
+    assert denied.value.status_code == 404
+    assert db.statements == []
+
+    result = run_ai_agent_worker_once(
+        SimpleNamespace(headers={"x-onecore-ai-worker-token": "trusted-worker-token"}), db
+    )
+    assert result == {"processed": False}
+    assert len(db.statements) == 1
+    assert "app.ai_worker" in db.statements[0]
