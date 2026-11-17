@@ -45,6 +45,20 @@ def _enable(db, user):
     return pending, result
 
 
+def test_mfa_audit_rebinds_verified_subject_before_insert(monkeypatch):
+    engine = _engine()
+    calls = []
+    monkeypatch.setattr(mfa, "set_verified_user_context", lambda db, user_id: calls.append((db, user_id)))
+    with Session(engine) as db:
+        user = _user(db)
+        mfa._audit(db, user, "account.mfa.challenge_failed", "attempt=1")
+        assert calls == [(db, user.id)]
+        event = db.query(AuditEvent).filter_by(actor_user_id=user.id).one()
+        assert event.organization_id is None
+        assert event.action == "account.mfa.challenge_failed"
+    engine.dispose()
+
+
 def test_totp_matches_rfc6238_sha1_six_digit_vector():
     assert _totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082"
 
