@@ -138,15 +138,53 @@ def test_payroll_calculation_uses_versioned_configured_rates_and_cent_rounding()
     prorated = _calculate(employee, rules, date(2026, 1, 1), date(2026, 1, 31))
     assert prorated["proration_days"] == 16
     assert prorated["gross_pay"] == "11096.77"
-    assert result["taxable_pay"] == "20500.00"
+    assert result["taxable_pay"] == "19346.25"
     assert result["nssf_employee"] == "120.00"
     assert result["nssf_employer"] == "120.00"
     assert result["shif_employee"] == "591.25"
     assert result["housing_levy_employee"] == "322.50"
     assert result["housing_levy_employer"] == "322.50"
-    assert result["net_pay"] == "17366.25"
+    assert result["net_pay"] == "17597.00"
     assert _progressive_tax(Decimal("15000"), rules["paye_bands"]) == Decimal("2000.00")
     assert _tiered_contribution(Decimal("1500"), rules["nssf_tiers"], "employee_rate") == Decimal("90.00")
+
+
+
+def test_kenya_2026_payroll_deducts_statutory_items_before_paye_and_applies_shif_minimum():
+    employee = HREmployee(
+        id=70, organization_id=1, employee_number="KE-TEST-070",
+        first_name="Test", last_name="Employee",
+        hire_date=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("10000.00"),
+    )
+    rules = {
+        "paye_bands": [
+            {"lower_bound": "0", "upper_bound": "24000", "rate": "0.10"},
+            {"lower_bound": "24000", "upper_bound": "32333", "rate": "0.25"},
+            {"lower_bound": "32333", "upper_bound": "500000", "rate": "0.30"},
+            {"lower_bound": "500000", "upper_bound": "800000", "rate": "0.325"},
+            {"lower_bound": "800000", "upper_bound": None, "rate": "0.35"},
+        ],
+        "personal_relief": "2400",
+        "pension_tax_deductible_limit": "30000",
+        "nssf_tiers": [
+            {"lower_bound": "0", "upper_bound": "9000", "employee_rate": "0.06", "employer_rate": "0.06"},
+            {"lower_bound": "9000", "upper_bound": "108000", "employee_rate": "0.06", "employer_rate": "0.06"},
+        ],
+        "shif_rate": "0.0275",
+        "shif_minimum": "300",
+        "housing_levy_employee_rate": "0.015",
+        "housing_levy_employer_rate": "0.015",
+    }
+    result = _calculate(employee, rules, date(2026, 11, 1), date(2026, 11, 30))
+    assert result["nssf_employee"] == "600.00"
+    assert result["nssf_employer"] == "600.00"
+    assert result["shif_employee"] == "300.00"
+    assert result["housing_levy_employee"] == "150.00"
+    assert result["housing_levy_employer"] == "150.00"
+    assert result["taxable_pay"] == "8950.00"
+    assert result["paye"] == "0.00"
+    assert result["net_pay"] == "8950.00"
 
 
 def test_hr_payroll_authorization_supports_maker_checker_roles():
