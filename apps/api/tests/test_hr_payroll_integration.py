@@ -203,6 +203,15 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert slips.json()[0]["snapshot"]["one_off_earnings"] == "1000.00"
             assert slips.json()[0]["snapshot"]["one_off_deductions"] == "200.00"
             assert len(slips.json()[0]["snapshot"]["one_off_adjustments"]) == 2
+            pdf = client.get(f"/api/v1/payroll/runs/{run_id}/payslips.pdf")
+            assert pdf.status_code == 200, pdf.text
+            assert pdf.headers["content-type"].startswith("application/pdf")
+            assert 'attachment; filename="onecore-payslips-run-' in pdf.headers["content-disposition"]
+            assert pdf.content.startswith(b"%PDF-")
+            actor["user"], actor["role"] = users[2], "employee"
+            forbidden_pdf = client.get(f"/api/v1/payroll/runs/{run_id}/payslips.pdf")
+            assert forbidden_pdf.status_code == 403
+            actor["user"], actor["role"] = users[0], "hr_admin"
             adjustments = client.get("/api/v1/hr/payroll-adjustments")
             assert adjustments.status_code == 200
             assert {x["status"] for x in adjustments.json()} == {"applied"}
@@ -269,6 +278,8 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             actor["role"] = "staff"
             forbidden = client.get(f"/api/v1/payroll/runs/{run_id}/payslips")
             assert forbidden.status_code == 403
+            forbidden_pdf = client.get(f"/api/v1/payroll/runs/{run_id}/payslips.pdf")
+            assert forbidden_pdf.status_code == 403
 
             # Termination is audited and excludes the employee from later payroll.
             actor["user"], actor["role"] = users[0], "hr_admin"
