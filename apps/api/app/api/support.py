@@ -391,22 +391,31 @@ def create_authenticated_ticket(
 @router.get("/tickets")
 def list_my_tickets(
     limit: int = Query(default=50, ge=1, le=100),
+    x_organization_id: int | None = Header(default=None, alias="X-Organization-ID"),
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
-    active_org_ids = [row.organization_id for row in db.query(Membership).filter_by(
-        user_id=user.id, is_active=True
-    ).all()]
-    admin_org_ids = [row.organization_id for row in db.query(Membership).filter_by(
-        user_id=user.id, role="org_admin", is_active=True
-    ).all()]
-    visibility = [and_(
-        SupportTicket.created_by_user_id == user.id,
-        or_(SupportTicket.organization_id.is_(None),
-            SupportTicket.organization_id.in_(active_org_ids) if active_org_ids else SupportTicket.organization_id.is_(None)),
-    )]
-    if admin_org_ids:
-        visibility.append(SupportTicket.organization_id.in_(admin_org_ids))
-    rows = db.query(SupportTicket).filter(or_(*visibility)).order_by(
+    # The authenticated workspace sends its selected tenant in X-Organization-ID.
+    # Validate membership before querying so a caller cannot enumerate another
+    # tenant's support queue by changing the header.
+    if x_organization_id is not None:
+        membership = db.query(Membership).filter_by(
+            user_id=user.id, organization_id=x_organization_id, is_active=True
+        ).first()
+        if not membership:
+            raise HTTPException(403, "You do not have access to this organization")
+        visibility = SupportTicket.organization_id == x_organization_id
+        if membership.role != "org_admin":
+            visibility = and_(
+                visibility,
+                SupportTicket.created_by_user_id == user.id,
+            )
+    else:
+        # Without an active organization, expose only the user's personal tickets.
+        visibility = and_(
+            SupportTicket.organization_id.is_(None),
+            SupportTicket.created_by_user_id == user.id,
+        )
+    rows = db.query(SupportTicket).filter(visibility).order_by(
         SupportTicket.updated_at.desc()
     ).limit(limit).all()
     return [_ticket_out(row, db) for row in rows]
