@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { AlertCircle, CheckCircle2, Layers3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
@@ -11,41 +11,88 @@ import { registerSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/register")({
-  head: () => pageHead({ title: "Create an account", description: "Register your organisation with OneCore.", path: "/register" }),
+  head: () => pageHead({ title: "Create a business account", description: "Choose OneCore modules and register your organisation.", path: "/register" }),
   component: Register,
 });
 
 function Register() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
+  const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
+  const catalogue = useQuery({ queryKey: ["registration-options"], queryFn: ({signal}) => api.listRegistrationOptions(signal), staleTime: 60_000 });
+  const allKeys = useMemo(() => (catalogue.data ?? []).flatMap(p => p.modules.map(m => m.module_key)), [catalogue.data]);
+  const selectedRows = useMemo(() => (catalogue.data ?? []).flatMap(p => p.modules).filter(m => selectedModules.includes(m.module_key)), [catalogue.data, selectedModules]);
+  const total = selectedRows.reduce((sum, m) => sum + Number(billingInterval === "annual" ? m.annual_amount : m.monthly_amount), 0);
   const mutation = useMutation({ mutationFn: api.register });
+  const toggle = (key: string) => setSelectedModules(current => current.includes(key) ? current.filter(x => x !== key) : [...current, key]);
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
+    if (!selectedModules.length) return setErrors({ modules: "Select at least one module to continue." });
     setErrors({});
-    mutation.mutate(parsed.data);
+    mutation.mutate({ ...parsed.data, module_keys: selectedModules, billing_interval: billingInterval });
   };
+  const money = (value: number) => new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);
   return (
-    <AuthShell title="Get started" subtitle="Create your organisation's OneCore account."
+    <AuthShell title="Get started" subtitle="Choose the OneCore products and modules your organisation needs."
       footer={<>Already have an account? <Link to="/login" className="font-medium text-primary hover:underline">Log in</Link></>}>
       {mutation.isSuccess ? (
         <div role="status" className="flex flex-col items-center rounded-xl border bg-card p-8 text-center">
           <CheckCircle2 className="size-10 text-success" />
-          <p className="mt-4 text-lg font-semibold">Check your email</p>
-          <p className="mt-1 text-sm text-muted-foreground">{mutation.data.message}</p>
+          <p className="mt-4 text-lg font-semibold">Your business account request has been received</p>
+          <p className="mt-2 text-sm text-muted-foreground">{mutation.data.message}</p>
+          <p className="mt-3 text-sm font-semibold">Requested modules: {selectedModules.length} · {money(total)} / {billingInterval === "annual" ? "year" : "month"}</p>
+          <p className="mt-2 text-xs text-muted-foreground">Check your inbox for the secure M-Pesa payment link. Your account stays inactive until payment is confirmed and your email is verified.</p>
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-4">
+        <form onSubmit={onSubmit} noValidate className="space-y-5">
           {!configured && <ApiPendingNotice feature="Registration" />}
           {mutation.isError && <div role="alert" className="flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(mutation.error)}</div>}
-          <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
-          <Field id="organization" label="Organisation" autoComplete="organization" error={errors["organization"]} />
-          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
-          <Field id="password" label="Password" type="password" autoComplete="new-password" error={errors["password"]} />
-          <p className="text-xs text-muted-foreground">At least 12 characters, including letters and numbers. We'll email a verification link before sign-in is enabled.</p>
-          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>{mutation.isPending ? "Creating account…" : "Create account"}</Button>
+          <section className="space-y-3 rounded-xl border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div><h2 className="font-semibold">1. Choose your modules</h2><p className="text-xs text-muted-foreground">Options and prices are loaded from the live OneCore catalogue.</p></div>
+              <Button type="button" size="sm" variant="outline" disabled={!allKeys.length} onClick={() => setSelectedModules(selectedModules.length === allKeys.length ? [] : allKeys)}> {selectedModules.length === allKeys.length ? "Clear all" : "Select all"} </Button>
+            </div>
+            {catalogue.isPending && <p className="text-sm text-muted-foreground">Loading available products and module prices…</p>}
+            {catalogue.isError && <p role="alert" className="text-sm text-destructive">{describeApiError(catalogue.error)}</p>}
+            {catalogue.data?.length === 0 && <p className="rounded-lg bg-muted p-3 text-sm">No modules are currently published for online registration. Please contact OneCore.</p>}
+            {(catalogue.data ?? []).map(product => (
+              <div key={product.product_key} className="space-y-2 border-t pt-3 first:border-0 first:pt-0">
+                <div className="flex items-center gap-2"><Layers3 className="size-4 text-primary"/><div><h3 className="font-medium">{product.name}</h3>{product.description && <p className="text-xs text-muted-foreground">{product.description}</p>}</div></div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {product.modules.map(module => (
+                    <label key={module.module_key} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 hover:bg-muted/50">
+                      <input type="checkbox" className="mt-1 size-4" checked={selectedModules.includes(module.module_key)} onChange={() => toggle(module.module_key)} />
+                      <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{module.name}</span>{module.description && <span className="mt-0.5 block text-xs text-muted-foreground">{module.description}</span>}<span className="mt-1 block text-xs font-semibold">{money(Number(billingInterval === "annual" ? module.annual_amount : module.monthly_amount))} / {billingInterval === "annual" ? "year" : "month"}</span></span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {errors.modules && <p className="text-xs text-destructive">{errors.modules}</p>}
+          </section>
+          <section className="space-y-3 rounded-xl border p-4">
+            <h2 className="font-semibold">2. Billing and total</h2>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" aria-pressed={billingInterval === "monthly"} onClick={() => setBillingInterval("monthly")} className={`rounded-lg border p-3 text-sm ${billingInterval === "monthly" ? "border-primary bg-primary/5 font-semibold" : ""}`}>Monthly</button>
+              <button type="button" aria-pressed={billingInterval === "annual"} onClick={() => setBillingInterval("annual")} className={`rounded-lg border p-3 text-sm ${billingInterval === "annual" ? "border-primary bg-primary/5 font-semibold" : ""}`}>Annual</button>
+            </div>
+            <div className="flex items-center justify-between rounded-lg bg-muted p-3"><span className="text-sm text-muted-foreground">{selectedRows.length} modules selected</span><span className="text-lg font-semibold">{money(total)} <span className="text-xs font-normal text-muted-foreground">/ {billingInterval === "annual" ? "year" : "month"}</span></span></div>
+            {selectedRows.map(m => <div key={m.module_key} className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{m.product_name} · {m.name}</span><span>{money(Number(billingInterval === "annual" ? m.annual_amount : m.monthly_amount))}</span></div>)}
+            <p className="text-xs text-muted-foreground">The final amount is recalculated and validated by OneCore when you submit. M-Pesa payments are collected in whole Kenyan shillings.</p>
+          </section>
+          <section className="space-y-3">
+            <h2 className="font-semibold">3. Business account details</h2>
+            <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
+            <Field id="organization" label="Organisation" autoComplete="organization" error={errors["organization"]} />
+            <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
+            <Field id="password" label="Password" type="password" autoComplete="new-password" error={errors["password"]} />
+            <p className="text-xs text-muted-foreground">Use at least 12 characters, including letters and numbers. We will email a verification link and a separate secure payment link.</p>
+          </section>
+          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending || catalogue.isPending || !selectedModules.length}>{mutation.isPending ? "Submitting request…" : "Submit business account request"}</Button>
         </form>
       )}
     </AuthShell>
