@@ -132,8 +132,19 @@ export const api = {
     const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
     const url = new URL(`${base}/api/v1/auth/login`);
     url.searchParams.set("audience", audience);
-    const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
-    return persistAuth(await parseResponse<AuthResponse>(res));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store", signal: controller.signal });
+      return persistAuth(await parseResponse<AuthResponse>(res));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new ApiError("The OneCore sign-in service did not respond within 20 seconds. Please try again.", 408);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
