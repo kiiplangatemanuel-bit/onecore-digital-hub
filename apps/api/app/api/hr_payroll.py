@@ -1,7 +1,8 @@
-"""HR and payroll APIs with tenant isolation, branch checks and maker-checker controls.
+"""HR and payroll APIs with tenant isolation, branch checks and organization-admin approvals.
 
 Statutory rates are never bundled as defaults. A rule set must cite current official
-KRA, NSSF and SHA source evidence and be approved by a different organization member.
+KRA, NSSF and SHA source evidence. Organization administrators may approve workflows
+within their own organization, including items they prepared or submitted.
 """
 from calendar import monthrange
 import uuid
@@ -519,7 +520,7 @@ def approve_rule_set(rule_set_id:int,membership=Depends(active_membership),user:
     row=db.query(PayrollRuleSet).filter_by(id=rule_set_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Payroll rule set not found")
     if row.status!="pending_approval": raise HTTPException(409,"Rule set is not awaiting approval")
-    if row.submitted_by==user.id or row.created_by==user.id: raise HTTPException(409,"Rule-set creator and submitter cannot approve it")
+    if (row.submitted_by==user.id or row.created_by==user.id) and (membership.role or "").lower() != "org_admin": raise HTTPException(409,"Only an organization administrator may approve a rule set they created or submitted")
     row_end = row.effective_to or datetime.max.replace(tzinfo=timezone.utc)
     if db.query(PayrollRuleSet).filter(PayrollRuleSet.organization_id==membership.organization_id,
         PayrollRuleSet.status=="active", PayrollRuleSet.effective_from<=row_end,
@@ -707,7 +708,7 @@ def approve_payroll_run(run_id:int,membership=Depends(active_membership),user:Us
     row=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership,row.branch_id): raise HTTPException(404,"Payroll run not found")
     if row.status!="pending_approval": raise HTTPException(409,"Payroll run is not awaiting approval")
-    if row.created_by==user.id or row.submitted_by==user.id: raise HTTPException(409,"Payroll preparer and submitter cannot approve the run")
+    if (row.created_by==user.id or row.submitted_by==user.id) and (membership.role or "").lower() != "org_admin": raise HTTPException(409,"Only an organization administrator may approve a payroll run they prepared or submitted")
     row.status="approved"; row.approved_by=user.id; row.approved_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"payroll.run.approved","payroll_run",row.id,
           "Approved immutable payroll calculation snapshot")
@@ -1472,8 +1473,8 @@ def approve_payroll_payment_batch(batch_id: int, membership=Depends(active_membe
     _assert_payment_batch_branch_scope(db, batch, membership)
     if batch.status != "pending_approval":
         raise HTTPException(409, "Only submitted payment batches can be approved")
-    if user.id in {batch.created_by, batch.submitted_by}:
-        raise HTTPException(409, "Payment batch creator or submitter cannot approve the batch")
+    if user.id in {batch.created_by, batch.submitted_by} and (membership.role or "").lower() != "org_admin":
+        raise HTTPException(409, "Only an organization administrator may approve a payment batch they created or submitted")
     items = db.query(PayrollPaymentBatchItem).filter_by(
         organization_id=membership.organization_id, batch_id=batch.id
     ).all()
