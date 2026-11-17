@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main --depth=1
-          BASE="${GITHUB_EVENT_BEFORE}"
+          BASE="${{ github.event.before }}"
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
             BASE="$(git merge-base origin/main "$GITHUB_SHA")"
           fi
