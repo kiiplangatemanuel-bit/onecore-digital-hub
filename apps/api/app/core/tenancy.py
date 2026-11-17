@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -158,7 +159,19 @@ def active_membership(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    # API calls normally terminate on the shared Render API hostname, while the
+    # browser Origin remains the organisation's custom staff hostname. Resolve
+    # that verified origin only when the actual API host is a shared OneCore
+    # host. organization_for_host accepts only active, TLS-ready DB mappings.
     host_org = organization_for_host(db, request.url.hostname or "")
+    if host_org is None:
+        origin = request.headers.get("origin", "")
+        try:
+            parsed_origin = urlsplit(origin)
+            if parsed_origin.scheme in {"http", "https"} and parsed_origin.hostname:
+                host_org = organization_for_host(db, parsed_origin.hostname)
+        except ValueError:
+            host_org = None
     if host_org is not None:
         if x_organization_id is not None and x_organization_id != host_org.id:
             raise HTTPException(404, "Organization not found for this host")
