@@ -385,3 +385,19 @@ def require_platform_permission(permission: str):
         return user
 
     return dependency
+
+
+def require_any_platform_permission(*permissions: str):
+    """Allow access when at least one named platform permission is granted."""
+    required = {str(permission or "").strip().lower() for permission in permissions if str(permission or "").strip()}
+
+    def dependency(
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        grants = platform_permissions_for_user(user, db)
+        if "*" not in grants and not (required & grants):
+            raise HTTPException(status_code=403, detail="Insufficient platform permission")
+        return user
+
+    return dependency
