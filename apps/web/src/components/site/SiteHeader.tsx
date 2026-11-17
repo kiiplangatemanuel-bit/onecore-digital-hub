@@ -105,10 +105,16 @@ export function SiteHeader() {
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span className="flex items-center gap-2"><Settings className="size-4"/> Organization features</span><span className="text-xs font-normal text-muted-foreground">Admin tools</span></summary>
         <div className="mt-2 grid gap-1 border-t pt-2">
           {organizationFeatures.map(item=><a key={item.label} href={item.href} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{item.label}</a>)}
+          {modules.length>0 && <details className="rounded-md px-2 py-1">
+            <summary className="cursor-pointer py-2 text-sm font-medium">Connected modules ({modules.length})</summary>
+            <div className="mt-1 grid gap-1 border-l pl-2">
+              {modules.map(key=><a key={key} href={key==="support"?"/support":key==="customer-admin"?"/app/customer-admin":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{moduleLabels[key]}</a>)}
+            </div>
+          </details>}
         </div>
       </details>}
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
-      {modules.length>0&&<details className="rounded-lg border px-3 py-2"><summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold">Your modules <span className="text-xs font-normal text-muted-foreground">{modules.length} available</span></summary><div className="mt-2 grid gap-1 border-t pt-2">{modules.map(key=><a key={key} href={key==="support"?"/app/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm font-medium hover:bg-muted">{moduleLabels[key]}</a>)}</div></details>}
+      {modules.length>0 && !isOrganizationAdmin && <details className="rounded-lg border px-3 py-2"><summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold">Your modules <span className="text-xs font-normal text-muted-foreground">{modules.length} available</span></summary><div className="mt-2 grid gap-1 border-t pt-2">{modules.map(key=><a key={key} href={key==="support"?"/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm font-medium hover:bg-muted">{moduleLabels[key]}</a>)}</div></details>}
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
