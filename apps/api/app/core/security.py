@@ -316,7 +316,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
         "notices.read", "notices.create", "notices.publish", "audit.read",
-        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "products.approve", "modules.read", "modules.create", "modules.edit", "modules.publish", "modules.approve", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
+        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
     },
     "security_admin": {
         "dashboard.read", "identity.users.read", "identity.roles.read",
@@ -381,6 +381,22 @@ def require_platform_permission(permission: str):
     ) -> User:
         grants = platform_permissions_for_user(user, db)
         if "*" not in grants and required not in grants:
+            raise HTTPException(status_code=403, detail="Insufficient platform permission")
+        return user
+
+    return dependency
+
+
+def require_any_platform_permission(*permissions: str):
+    """Allow access when at least one named platform permission is granted."""
+    required = {str(permission or "").strip().lower() for permission in permissions if str(permission or "").strip()}
+
+    def dependency(
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        grants = platform_permissions_for_user(user, db)
+        if "*" not in grants and not (required & grants):
             raise HTTPException(status_code=403, detail="Insufficient platform permission")
         return user
 
