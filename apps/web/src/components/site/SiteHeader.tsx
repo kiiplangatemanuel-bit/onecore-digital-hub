@@ -18,7 +18,7 @@ const moduleLabels: Record<string,string> = {
   property:"Property Management", hotel:"Hotel Operations", restaurant:"Restaurant Operations",
   industry:"Industry Operations", documents:"Files & Documents", developer:"Developer APIs",
   reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
-  "customer-admin":"Organization Settings", permissions:"Permissions", support:"Support",
+  "customer-admin":"Organization Settings", website:"Website & Digital Presence", permissions:"Permissions", support:"Support",
 };
 const privilegedRoles = new Set(["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"]);
 const superadminSections = [
@@ -105,10 +105,6 @@ export function SiteHeader() {
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span className="flex items-center gap-2"><Settings className="size-4"/> Organization features</span><span className="text-xs font-normal text-muted-foreground">Admin tools</span></summary>
         <div className="mt-2 grid gap-1 border-t pt-2">
           {organizationFeatures.map(item=><a key={item.label} href={item.href} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{item.label}</a>)}
-          {modules.length>0 && <details className="rounded-md px-2 py-1">
-            <summary className="cursor-pointer py-1 text-sm font-medium">Modules & services ({modules.length})</summary>
-            <div className="mt-1 grid gap-1 border-l pl-2">{modules.map(key=><a key={key} href={key==="support"?"/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{moduleLabels[key]}</a>)}</div>
-          </details>}
         </div>
       </details>}
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
@@ -152,7 +148,6 @@ export function SiteHeader() {
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
             {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{isDesignatedRootIdentity || role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
-              {modules.length>0 && <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>Modules <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-64 overflow-y-auto">{modules.map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":`/app/${key}`}>{moduleLabels[key]}</a></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
             </>}
             <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4"/>Log out</Button>
           </div>}

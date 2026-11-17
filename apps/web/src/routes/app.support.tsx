@@ -5,7 +5,6 @@ import { ArrowLeft, LifeBuoy, MessageSquare, RefreshCw, Send } from "lucide-reac
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -100,8 +99,7 @@ function OrganizationSupport() {
     </PageHero>
     <Section>
       {!organizationId ? <EmptyNotice title="Select an organization" body="Choose an organization before opening its support centre." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/> :
-      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <WorkspaceSidebar />
+      <div className="grid gap-6">
         <div className="grid gap-6 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.2fr)]">
           <div className="space-y-5">
             <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">Your organization tickets</h2><Button variant="outline" size="sm" onClick={() => void refresh()} disabled={tickets.isFetching}><RefreshCw className="mr-2 size-4"/>Refresh</Button></div>
