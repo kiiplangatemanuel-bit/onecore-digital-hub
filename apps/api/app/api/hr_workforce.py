@@ -1,5 +1,5 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -173,7 +173,6 @@ def self_service_request(payload: SelfServiceRequest,membership=Depends(active_m
 
 @router.get("/self-service/payslips")
 def self_service_payslips(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
-    from app.core.hr_payroll_models import PayrollPayslip
     require_permission(membership,"read")
     employee=_employee_for_user(db,membership,user)
     rows=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,employee_id=employee.id).order_by(PayrollPayslip.created_at.desc()).limit(36).all()
@@ -195,10 +194,6 @@ def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
     slips=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run.id).order_by(PayrollPayslip.employee_number).all()
     if not slips:
         raise HTTPException(409,"Payroll run has no persisted payslips")
-    def amount(row,key):
-        value=row.snapshot.get(key,"0") if isinstance(row.snapshot,dict) else "0"
-        try: return str(value)
-        except Exception: return "0"
     fields={
       "KRA":("paye","housing_levy_employee","housing_levy_employer"),
       "NSSF":("nssf_employee","nssf_employer"),
