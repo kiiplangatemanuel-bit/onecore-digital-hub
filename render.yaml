@@ -174,7 +174,7 @@ services:
       - key: EMAIL_FROM
         value: onboarding@resend.dev
       - key: PUBLIC_SITE_URL
-        sync: false
+        value: https://onecore-digital-hub.vercel.app
       - key: CORS_ORIGINS
         value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: PORTAL_REDIRECT_ORIGINS
