@@ -53,7 +53,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const role = profile.data?.platform_role ?? "";
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
   const privileged = privilegedRoles.includes(role);
-  const canOpenAdmin = ["root_superadmin", "platform_admin", "cms_admin"].includes(role);
+  const canOpenAdmin = privileged;
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;
