@@ -20,5 +20,6 @@ describe("private workspace routes", () => {
     expect(resolves("/superadmin")).toBe(true);
     const publicLinks = [...primaryNav, ...companyNav, ...searchIndex];
     expect(publicLinks.some((item) => item.to.toLowerCase().includes("superadmin"))).toBe(false);
+    expect(publicLinks.some((item) => item.to.toLowerCase().includes("/admin"))).toBe(false);
   });
 });
