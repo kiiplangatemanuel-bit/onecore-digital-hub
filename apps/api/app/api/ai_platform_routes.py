@@ -504,6 +504,10 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
     raise HTTPException(422, "Agent action is not in the approved execution allow-list")
 
 
+def _agent_execution_enabled() -> bool:
+    return os.getenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _worker_token_valid(request):
     expected = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
     supplied = request.headers.get("x-onecore-ai-worker-token", "")
@@ -1145,7 +1149,7 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     if not _worker_token_valid(request):
         raise HTTPException(404, "Not found")
     # Fail closed in production until a separately approved rollout enables execution.
-    if os.getenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+    if not _agent_execution_enabled():
         return {"processed": False, "disabled": True}
     now = datetime.now(timezone.utc)
     job = db.query(OneCoreAIAgentJob).filter(
