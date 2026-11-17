@@ -1342,7 +1342,7 @@ class ModuleIn(BaseModel):
     module_key: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
     name: str = Field(min_length=2, max_length=180)
     description: str = Field(default="", max_length=5000)
-    status: Literal["draft", "active", "beta", "deprecated", "disabled"] = "draft"
+    status: Literal["draft", "development", "active", "beta", "deprecated", "disabled"] = "draft"
     version: str = Field(default="1.0.0", min_length=1, max_length=40)
     dependencies: list[str] = Field(default_factory=list, max_length=50)
     metadata: dict = Field(default_factory=dict)
