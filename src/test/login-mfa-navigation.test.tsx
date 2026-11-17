@@ -34,7 +34,6 @@ async function completeMfaLogin(adminMode = false) {
 describe("MFA login navigation", () => {
   beforeEach(() => {
     vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
-    navigateMock.mockReset();
     window.sessionStorage.clear();
     vi.spyOn(api, "login").mockResolvedValue({
       mfa_required: true,
@@ -52,7 +51,7 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
-  it("opens the customer workspace after the API accepts the MFA challenge", async () => {
+  it("completes MFA and verifies the account before opening the customer workspace", async () => {
     await completeMfaLogin(false);
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/auth/me",
