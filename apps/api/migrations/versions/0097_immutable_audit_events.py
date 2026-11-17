@@ -55,6 +55,13 @@ def upgrade() -> None:
         $$
     """)
     op.execute("""
+        CREATE POLICY audit_event_delete_root ON public.audit_events
+        FOR DELETE USING (
+            public.onecore_is_root_superadmin()
+            AND current_setting('app.audit_admin_delete', true) = 'on'
+        )
+    """)
+    op.execute("""
         CREATE TRIGGER trg_audit_events_immutable
         BEFORE UPDATE OR DELETE ON public.audit_events
         FOR EACH ROW EXECUTE FUNCTION public.onecore_guard_audit_event_mutation()
@@ -69,5 +76,6 @@ def downgrade() -> None:
     if bind.dialect.name != "postgresql":
         return
     op.execute("DROP TRIGGER IF EXISTS trg_audit_events_immutable ON public.audit_events")
+    op.execute("DROP POLICY IF EXISTS audit_event_delete_root ON public.audit_events")
     op.execute("DROP FUNCTION IF EXISTS public.onecore_guard_audit_event_mutation()")
     op.execute("DROP FUNCTION IF EXISTS public.onecore_is_root_superadmin()")
