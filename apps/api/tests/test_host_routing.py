@@ -89,3 +89,43 @@ def test_inactive_custom_domain_organization_remains_rejected():
         organization_for_host(Database(), "tenant.example")
 
     assert error.value.status_code == 404
+
+
+
+def test_staff_custom_domain_resolves_to_existing_organization():
+    """A branded staff hostname is an alias to the existing tenant, not a new portal."""
+    from app.core.host_routing import organization_for_host
+    from app.core.models import CustomDomain, Organization
+
+    domain = SimpleNamespace(organization_id=42)
+    organization = SimpleNamespace(id=42, is_active=True)
+
+    class Query:
+        def __init__(self, model):
+            self.model = model
+            self.filters = {}
+
+        def filter_by(self, **kwargs):
+            self.filters = kwargs
+            return self
+
+        def first(self):
+            if self.model is CustomDomain:
+                assert self.filters == {
+                    "hostname": "staff.nexus.com",
+                    "status": "active",
+                    "tls_status": "active",
+                }
+                return domain
+            raise AssertionError("Unexpected query")
+
+    class Database:
+        def query(self, model):
+            return Query(model)
+
+        def get(self, model, identity):
+            assert model is Organization
+            assert identity == 42
+            return organization
+
+    assert organization_for_host(Database(), "STAFF.NEXUS.COM:443") is organization
