@@ -118,11 +118,14 @@ def test_ai_agent_execution_gate_defaults_to_disabled_and_requires_explicit_enab
     assert _agent_execution_enabled()
 
 
-def test_openai_api_key_environment_alias_is_supported(monkeypatch):
+def test_openai_api_key_and_onecore_provider_environment_aliases_are_supported(monkeypatch):
     from app.core.config import Settings
     monkeypatch.delenv("AI_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only-placeholder-secret")
-    assert Settings(_env_file=None).ai_api_key == "test-only-placeholder-secret"
+    monkeypatch.setenv("ONECORE_AI_PROVIDER", "openai")
+    settings = Settings(_env_file=None)
+    assert settings.ai_api_key == "test-only-placeholder-secret"
+    assert settings.ai_provider == "openai"
 
 
 def test_ai_worker_tick_route_is_bound_to_authenticated_worker_handler(monkeypatch):
