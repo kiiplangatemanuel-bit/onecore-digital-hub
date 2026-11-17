@@ -22,7 +22,7 @@ from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.security import current_user, require_root_superadmin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
-from app.core.authorization import has_effective_permission
+from app.core.authorization import has_effective_permission, ALL_TENANT_MODULES
 from app.api.ai_routes import _configured_providers, _provider_chat, _enforce_org_ai_budget
 
 router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-platform"])
@@ -109,8 +109,14 @@ class DocumentGenerateIn(BaseModel):
 
 
 def _require_ai_permission(db, membership, action: str):
-    if not has_effective_permission(db, membership, "ai", action):
-        raise HTTPException(403, "Your organisation role does not grant this OneCore AI permission")
+    # AI actions inherit the caller's existing module permissions.
+    allowed = any(
+        has_effective_permission(db, membership, module, action)
+        and _has_active_module_entitlement(db, membership.organization_id, module)
+        for module in ALL_TENANT_MODULES if module not in {"customer-admin", "website"}
+    )
+    if not allowed:
+        raise HTTPException(403, "Your organisation role has no matching permission in an enabled OneCore module")
 
 
 def _safe_ai_data(value, depth=0):
@@ -180,14 +186,18 @@ def _plan_has_feature(values: dict, feature: str) -> bool:
             item = modules.get(key)
             if item is True or (isinstance(item, dict) and item.get("enabled", True)):
                 return True
-    products = values.get("products", values.get("product_keys", []))
-    if products == "*" or (isinstance(products, list) and "onecore-ai" in products):
-        return True
-    if isinstance(products, dict):
-        item = products.get("onecore-ai")
-        if item is True or (isinstance(item, dict) and item.get("enabled", True)):
-            return True
-    return False
+    # Feature availability follows existing OneCore module entitlements.
+    feature_modules = {
+        "ai_assistant": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
+        "ai_business_intelligence": {"crm","finance","inventory","pos","procurement","billing","reports","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant"},
+        "ai_agents": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
+        "ai_customer_support": {"customer-admin","workflows","crm"},
+        "ai_document_intelligence": {"documents","crm","finance","hr","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant"},
+        "ai_superadmin": set(),
+        "ai_api_integrations": {"developer"},
+    }
+    return any(_has_active_module_entitlement(db, organization_id, module)
+               for module in feature_modules.get(feature, set()))
 
 
 def _feature_subscribed(db, organization_id: int, feature: str) -> bool:
@@ -210,8 +220,6 @@ def _feature_subscribed(db, organization_id: int, feature: str) -> bool:
 def _require_feature(db, membership, feature: str):
     if feature not in FEATURES:
         raise HTTPException(404, "AI capability not found")
-    if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-        raise HTTPException(403, "OneCore AI is not included in the organisation's active subscription")
     if not _feature_subscribed(db, membership.organization_id, feature):
         raise HTTPException(403, f"{FEATURES[feature]} is not included in the organisation's subscription")
     settings_row = db.query(Record).filter_by(
@@ -453,8 +461,6 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
         return {"operation": operation, "workflow_instance_id": row.id, "status": "pending"}
     if operation == "support.create_ticket":
         _require_feature(db, membership, "ai_customer_support")
-        if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-            raise HTTPException(403, "OneCore AI subscription is no longer active")
         subject = str(payload.get("subject") or "").strip()
         message = str(payload.get("message") or "").strip()
         if len(subject) < 4 or len(subject) > 180 or len(message) < 10 or len(message) > 10000:
@@ -543,12 +549,13 @@ def _provider_or_503():
 def list_features(membership=Depends(active_membership), user: User = Depends(current_user),
                   db: Session = Depends(get_db)):
     _require_ai_permission(db, membership, "read")
-    base = _has_active_module_entitlement(db, membership.organization_id, "ai")
+    base = any(_has_active_module_entitlement(db, membership.organization_id, m) for m in ALL_TENANT_MODULES if m not in {"customer-admin","website"})
     row, settings = _org_settings(db, membership.organization_id)
     enabled = settings.get("enabled_features")
     plans = _plan_entitlements(db, membership.organization_id)
     return {
-        "product": "OneCore AI",
+        "integration": "OneCore AI",
+        "standalone_product": False,
         "subscribed": base,
         "provider_configured": bool(_configured_providers()),
         "features": [{
