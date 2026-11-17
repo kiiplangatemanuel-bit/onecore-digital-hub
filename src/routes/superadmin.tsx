@@ -40,7 +40,7 @@ export const Route = createFileRoute("/superadmin")({
 export function Superadmin() {
   const token = getAccessToken();
   const qc = useQueryClient();
-  const [tab,setTab]=useState<Tab>(()=>{const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
+  const [tab,setTab]=useState<Tab>(()=>{if(typeof window==="undefined")return "overview";const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
   const [reason,setReason]=useState("Administrative action approved");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
