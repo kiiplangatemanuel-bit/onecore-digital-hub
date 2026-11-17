@@ -85,3 +85,24 @@ def test_global_configuration_versions_are_append_only_records():
             assert db.query(PlatformGlobalConfig).filter_by(config_key="regional.defaults", is_current=True).one().version == 2
     finally:
         engine.dispose()
+
+
+def test_unpublished_catalog_modules_are_not_assignable_at_runtime():
+    from app.core.tenancy import _catalog_module_available
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[PlatformProduct.__table__, PlatformModule.__table__])
+    try:
+        with Session(engine) as db:
+            product = PlatformProduct(product_key="test-suite", name="Test Suite", status="active")
+            db.add(product); db.flush()
+            module = PlatformModule(product_id=product.id, module_key="test-suite.billing",
+                                    name="Billing", status="draft")
+            db.add(module); db.flush()
+            assert _catalog_module_available(db, module.module_key) == (False, None)
+            module.status = "active"
+            assert _catalog_module_available(db, module.module_key) == (True, "test-suite")
+            product.status = "disabled"
+            assert _catalog_module_available(db, module.module_key) == (False, None)
+    finally:
+        engine.dispose()
