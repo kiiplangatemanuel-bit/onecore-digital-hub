@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, BriefcaseBusiness, Boxes, Wallet, Users, ShoppingCart, BarChart3, Receipt, Headset, Sparkles, FolderOpen, KeyRound, Settings, GraduationCap, Hospital, Pill, Microscope, Landmark, Building, Hotel, Utensils, Factory, ShieldCheck, Workflow, Clock3, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -13,35 +13,6 @@ export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
   component: Workspace,
 });
-
-const workspaceModules = [
-  { slug:"crm", title:"CRM & Sales", description:"Contacts, leads, quotes and sales pipeline.", icon:Users },
-  { slug:"billing", title:"Billing & Invoices", description:"Receivables, payables, balances and approvals.", icon:Receipt },
-  { slug:"finance", title:"Finance & Accounting", description:"Accounts, journals and financial controls.", icon:Wallet },
-  { slug:"hr", title:"HR & Payroll", description:"Employees, attendance, payroll and statutory runs.", icon:BriefcaseBusiness },
-  { slug:"inventory", title:"Inventory", description:"Products, stock and inventory operations.", icon:Boxes },
-  { slug:"procurement", title:"Procurement", description:"Suppliers, requisitions and purchase orders.", icon:ShoppingCart },
-  { slug:"pos", title:"Point of Sale", description:"Sales, shifts, customers, devices and settlement.", icon:Wallet },
-  { slug:"school", title:"School Management", description:"Admissions, student records, fees, attendance and assessments.", icon:GraduationCap },
-  { slug:"hospital", title:"Hospital Operations", description:"Patients, clinical encounters, admissions and patient billing.", icon:Hospital },
-  { slug:"pharmacy", title:"Pharmacy", description:"Prescriptions, dispensing, batches, expiry and pharmacy stock.", icon:Pill },
-  { slug:"laboratory", title:"Laboratory", description:"Test orders, specimens, results, validation and quality control.", icon:Microscope },
-  { slug:"sacco", title:"SACCO Operations", description:"Members, savings, loans, repayments and dividends.", icon:Landmark },
-  { slug:"property", title:"Property Management", description:"Properties, tenants, leases, rent and maintenance.", icon:Building },
-  { slug:"hotel", title:"Hotel Operations", description:"Reservations, room management, housekeeping and guest folios.", icon:Hotel },
-  { slug:"restaurant", title:"Restaurant Operations", description:"Menu, tables, kitchen tickets, orders and settlement.", icon:Utensils },
-  { slug:"industry", title:"Other Industries", description:"Work orders, assets, quality checks and field operations.", icon:Factory },
-  { slug:"documents", title:"Files & Documents", description:"Private files, folders, versions and expiring shares.", icon:FolderOpen },
-  { slug:"developer", title:"Developer API Keys", description:"Issue, inspect and revoke organization API credentials.", icon:KeyRound },
-  { slug:"customer-admin", title:"Customer Administration", description:"Members, roles, branches, invitations and domains.", icon:Settings },
-  { slug:"permissions", title:"Permissions", description:"Manage role permissions and individual member overrides.", icon:ShieldCheck },
-  { slug:"platform-admin", title:"OneCore Platform Administration", description:"Restricted customer, user, subscription, plan and platform audit controls.", icon:ShieldCheck },
-  { slug:"reports", title:"Reports & Analytics", description:"Financial, operational and audit reports.", icon:BarChart3 },
-  { slug:"workflows", title:"Approval Workflows", description:"Assigned approvals, maker/checker controls, approval chains and overdue tasks.", icon:Workflow },
-  { slug:"support", title:"Support", description:"Your account's support requests.", icon:Headset },
-  { slug:"ai", title:"OneCore AI", description:"Organization-aware AI chat, document analysis, writing and multilingual assistance.", icon:Sparkles },
-  { slug:"website", title:"Website & Digital Presence", description:"Build your branded public website, manage pages and connect your own domain.", icon:Settings },
-];
 
 function Workspace() {
   const token = getAccessToken();
