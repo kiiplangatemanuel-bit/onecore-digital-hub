@@ -12,7 +12,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
-from app.api.hr_payroll import LeaveIn
+from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.api.hr_payroll import require_hr_read, require_hr_write
 
@@ -246,3 +246,45 @@ def self_service_submit_leave(payload: LeaveIn,membership=Depends(active_members
     return {"id":row.id,"employee_id":employee.id,"leave_type":row.leave_type,
       "start_date":row.start_date.date().isoformat(),"end_date":row.end_date.date().isoformat(),
       "days":str(row.days),"status":row.status}
+
+@router.post("/workforce/candidates/{record_id}/hire",status_code=201)
+def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_membership),
+                   user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    candidate=_scope(db,membership,"candidate",record_id).with_for_update().first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    if candidate.status != "offered": raise HTTPException(409,"Only an offered candidate can be hired")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
+        raise HTTPException(404,"Branch not found")
+    branch_id=payload.branch_id or candidate.branch_id
+    employee=HREmployee(organization_id=membership.organization_id,branch_id=branch_id,
+      employee_number=payload.employee_number,first_name=payload.first_name,last_name=payload.last_name,
+      email=payload.email,phone=payload.phone,department=payload.department,job_title=payload.job_title,
+      employment_type=payload.employment_type,hire_date=datetime.combine(payload.hire_date,datetime.min.time(),tzinfo=timezone.utc),
+      base_salary=payload.base_salary,currency=payload.currency,
+      recurring_allowances={k:str(v) for k,v in payload.recurring_allowances.items()},
+      recurring_benefits={k:str(v) for k,v in payload.recurring_benefits.items()},
+      pension_contribution=payload.pension_contribution,scheduled_minutes_per_day=payload.scheduled_minutes_per_day,
+      overtime_multiplier=payload.overtime_multiplier,created_by=user.id)
+    db.add(employee)
+    try:
+        db.flush()
+        candidate.employee_id=employee.id
+        candidate.status="hired"
+        candidate.updated_by=user.id
+        candidate.updated_at=datetime.now(timezone.utc)
+        _audit(db,user,membership.organization_id,"candidate.hired","candidate",candidate.id,
+          "Created employee profile "+str(employee.id))
+        _audit(db,user,membership.organization_id,"hr.employee.created_from_recruitment","hr_employee",employee.id,
+          "Hired from applicant record "+str(candidate.id))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        from sqlalchemy.exc import IntegrityError
+        if isinstance(exc,IntegrityError):
+            raise HTTPException(409,"Employee number already exists in this organization")
+        raise
+    db.refresh(employee)
+    return {"candidate_id":candidate.id,"employee_id":employee.id,"employee_number":employee.employee_number,
+      "employment_status":employee.employment_status,"message":"Candidate hired and employee profile created"}
