@@ -748,6 +748,35 @@ class UserStatusIn(BaseModel):
     is_active: bool
     reason: str = Field(min_length=3, max_length=500)
 
+class UserProfileIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    phone: str = Field(default="", max_length=32)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.patch("/users/{user_id}/profile")
+def update_platform_user_profile(
+    user_id: int,
+    payload: UserProfileIn,
+    user: User = Depends(require_platform_permission("identity.users.manage")),
+    db: Session = Depends(get_db),
+):
+    """Edit basic profile details without changing credentials, email, or privileges."""
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "User not found")
+    row.full_name = payload.full_name.strip()
+    row.phone = payload.phone.strip()
+    _audit(
+        db, user, None, "platform.user_profile_updated", "user", row.id,
+        f"profile fields=full_name,phone;reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return _user(row)
+
+
+
 
 @router.patch("/users/{user_id}/status")
 def set_user_status(user_id: int, payload: UserStatusIn,
