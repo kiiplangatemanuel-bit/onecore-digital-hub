@@ -50,6 +50,7 @@ from app.api.school_advanced import router as school_advanced_router
 from app.api.ai_routes import router as ai_router
 from app.api.ai_platform_routes import router as ai_platform_router
 from app.api.hr_payroll import router as hr_payroll_router
+from app.api.hr_workforce import router as hr_workforce_router
 from app.api.support import router as support_router
 from app.api.auth_workflows import router as auth_workflows_router
 from app.api.organization_registration import router as organization_registration_router
@@ -76,6 +77,7 @@ from app.api.workspace_access import router as workspace_access_router
 from app.api.workspace_permissions import router as workspace_permissions_router
 from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
+from app.core import hr_workforce_models  # noqa: F401 - register HR workforce lifecycle tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
 from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
@@ -281,6 +283,7 @@ app.include_router(school_advanced_router)
 app.include_router(ai_router)
 app.include_router(ai_platform_router)
 app.include_router(hr_payroll_router)
+app.include_router(hr_workforce_router)
 app.include_router(finance_payroll_ops_router)
 app.include_router(sacco_router)
 app.include_router(sacco_loans_router)
@@ -480,7 +483,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "status_alert_deliveries",
         # HR and payroll are tenant-owned financial records and must never be
         # served by a production API role unless FORCE ROW LEVEL SECURITY is active.
-        "hr_employees", "hr_leave_requests", "hr_attendance_records",
+        "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_workforce_records",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
         "payroll_accounting_mappings", "payroll_accounting_links",
         "payroll_adjustments", "payroll_payment_batches",
