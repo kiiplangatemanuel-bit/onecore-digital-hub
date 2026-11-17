@@ -1486,6 +1486,29 @@ def approve_product_publication(product_id: int,
     return _product(row)
 
 
+@router.post("/products/{product_id}/publish-rejection")
+def reject_product_publication(product_id: int, payload: PublicationDecisionIn,
+                               user: User = Depends(require_platform_permission("products.approve")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending product publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot reject their own publication")
+    metadata["publication_approval"] = {**request, "status": "rejected",
+        "rejected_by": user.id, "rejected_at": datetime.now(timezone.utc).isoformat(),
+        "rejection_reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_rejected", "product", row.id,
+           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
 @router.post("/products/{product_id}/unpublish")
 def unpublish_product(product_id: int,
                       user: User = Depends(require_platform_permission("products.publish")),
@@ -1619,6 +1642,29 @@ def approve_module_publication(module_id: int,
     return _module(row)
 
 
+@router.post("/modules/{module_id}/publish-rejection")
+def reject_module_publication(module_id: int, payload: PublicationDecisionIn,
+                              user: User = Depends(require_platform_permission("modules.approve")),
+                              db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending module publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot reject their own publication")
+    metadata["publication_approval"] = {**request, "status": "rejected",
+        "rejected_by": user.id, "rejected_at": datetime.now(timezone.utc).isoformat(),
+        "rejection_reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_rejected", "module", row.id,
+           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
 @router.post("/modules/{module_id}/unpublish")
 def unpublish_module(module_id: int,
                      user: User = Depends(require_platform_permission("modules.publish")),
@@ -1635,72 +1681,31 @@ def unpublish_module(module_id: int,
     return _module(row)
 
 
-@router.post("/products/{product_id}/publish-rejection")
-def reject_product_publication(product_id: int, payload: PublicationDecisionIn,
-                               user: User = Depends(require_platform_permission("products.approve")),
-                               db: Session = Depends(get_db)):
-    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
-    if not row:
-        raise HTTPException(404, "Product not found")
-    metadata = dict(row.metadata_json or {})
-    request = metadata.get("publication_approval", {})
-    if request.get("status") != "pending":
-        raise HTTPException(409, "No pending product publication request")
-    if int(request.get("requested_by", 0)) == user.id:
-        raise HTTPException(409, "The requester cannot reject their own publication request")
-    metadata["publication_approval"] = {**request, "status": "rejected",
-        "decided_by": user.id, "decided_at": datetime.now(timezone.utc).isoformat(),
-        "decision_reason": payload.reason.strip()}
-    row.metadata_json = metadata
-    _audit(db, user, None, "platform.product_publication_rejected", "product", row.id,
-           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
-    db.commit(); db.refresh(row)
-    return _product(row)
-
-
-@router.post("/modules/{module_id}/publish-rejection")
-def reject_module_publication(module_id: int, payload: PublicationDecisionIn,
-                              user: User = Depends(require_platform_permission("modules.approve")),
-                              db: Session = Depends(get_db)):
-    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
-    if not row:
-        raise HTTPException(404, "Module not found")
-    metadata = dict(row.metadata_json or {})
-    request = metadata.get("publication_approval", {})
-    if request.get("status") != "pending":
-        raise HTTPException(409, "No pending module publication request")
-    if int(request.get("requested_by", 0)) == user.id:
-        raise HTTPException(409, "The requester cannot reject their own publication request")
-    metadata["publication_approval"] = {**request, "status": "rejected",
-        "decided_by": user.id, "decided_at": datetime.now(timezone.utc).isoformat(),
-        "decision_reason": payload.reason.strip()}
-    row.metadata_json = metadata
-    _audit(db, user, None, "platform.module_publication_rejected", "module", row.id,
-           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
-    db.commit(); db.refresh(row)
-    return _module(row)
-
-
 @router.get("/catalog-publication-approvals")
 def list_catalog_publication_approvals(
     user: User = Depends(require_any_platform_permission("products.approve", "modules.approve")),
     db: Session = Depends(get_db),
 ):
-    products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
-    modules = db.query(PlatformModule).order_by(PlatformModule.updated_at.desc()).all()
+    grants = platform_permissions_for_user(user, db)
+    can_approve_products = "*" in grants or "products.approve" in grants
+    can_approve_modules = "*" in grants or "modules.approve" in grants
     pending = []
-    for row in products:
-        request = (row.metadata_json or {}).get("publication_approval", {})
-        if request.get("status") == "pending":
-            pending.append({"kind":"product","id":row.id,"key":row.product_key,"name":row.name,
-                "status":row.status,"requested_by":request.get("requested_by"),
-                "requested_at":request.get("requested_at"),"reason":request.get("reason")})
-    for row in modules:
-        request = (row.metadata_json or {}).get("publication_approval", {})
-        if request.get("status") == "pending":
-            pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
-                "status":row.status,"requested_by":request.get("requested_by"),
-                "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    if can_approve_products:
+        products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
+        for row in products:
+            request = (row.metadata_json or {}).get("publication_approval", {})
+            if request.get("status") == "pending":
+                pending.append({"kind":"product","id":row.id,"key":row.product_key,"name":row.name,
+                    "status":row.status,"requested_by":request.get("requested_by"),
+                    "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    if can_approve_modules:
+        modules = db.query(PlatformModule).order_by(PlatformModule.updated_at.desc()).all()
+        for row in modules:
+            request = (row.metadata_json or {}).get("publication_approval", {})
+            if request.get("status") == "pending":
+                pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
+                    "status":row.status,"requested_by":request.get("requested_by"),
+                    "requested_at":request.get("requested_at"),"reason":request.get("reason")})
     requester_ids = {int(item["requested_by"]) for item in pending if item.get("requested_by")}
     requesters = {row.id: row for row in db.query(User).filter(User.id.in_(requester_ids)).all()} if requester_ids else {}
     for item in pending:
