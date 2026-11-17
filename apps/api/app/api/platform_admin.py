@@ -235,18 +235,69 @@ def set_platform_user_role(
 
 @router.get("/overview")
 def platform_overview(user: User = Depends(require_platform_permission("dashboard.read")), db: Session = Depends(get_db)):
-    permissions = platform_permissions_for_role(user.platform_role)
+    """Return live, permission-aware platform metrics from persisted records."""
+    permissions = platform_permissions_for_user(user, db)
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    trend_start = day_start - timedelta(days=6)
+
     result = {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
         "organizations": db.query(func.count(Organization.id)).scalar() or 0,
         "active_organizations": db.query(func.count(Organization.id)).filter_by(is_active=True).scalar() or 0,
         "memberships": db.query(func.count(Membership.id)).filter_by(is_active=True).scalar() or 0,
-        "recent_audit_events": db.query(func.count(AuditEvent.id)).filter(
-            AuditEvent.created_at >= datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        ).scalar() or 0,
+        "enabled_modules": db.query(func.count(PlatformModule.id)).filter(PlatformModule.status.in_(("active", "beta"))).scalar() or 0,
+        "total_products": db.query(func.count(PlatformProduct.id)).scalar() or 0,
+        "organizations_by_industry": [
+            {"industry": str(industry or "general"), "count": int(count)}
+            for industry, count in db.query(Organization.industry, func.count(Organization.id))
+                .group_by(Organization.industry).order_by(func.count(Organization.id).desc()).limit(8).all()
+        ],
     }
-    # Financial metrics are returned only to roles explicitly granted subscription access.
+
+    organizations = db.query(Organization.created_at).filter(Organization.created_at >= trend_start).all()
+    users = db.query(User.created_at).filter(User.created_at >= trend_start).all()
+    org_counts = {}
+    user_counts = {}
+    for (created_at,) in organizations:
+        if created_at:
+            key = created_at.date().isoformat()
+            org_counts[key] = org_counts.get(key, 0) + 1
+    for (created_at,) in users:
+        if created_at:
+            key = created_at.date().isoformat()
+            user_counts[key] = user_counts.get(key, 0) + 1
+    result["registration_trend"] = [
+        {"date": (trend_start + timedelta(days=offset)).date().isoformat(),
+         "organizations": org_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0),
+         "users": user_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0)}
+        for offset in range(7)
+    ]
+
+    if "*" in permissions or "audit.read" in permissions:
+        result["recent_audit_events"] = db.query(func.count(AuditEvent.id)).filter(
+            AuditEvent.created_at >= day_start
+        ).scalar() or 0
+        result["recent_activity"] = [
+            {"id": event.id, "action": event.action, "resource_type": event.resource_type,
+             "resource_id": event.resource_id,
+             "actor": actor_name or "System", "created_at": event.created_at.isoformat() if event.created_at else None}
+            for event, actor_name in db.query(AuditEvent, User.full_name)
+                .outerjoin(User, User.id == AuditEvent.actor_user_id)
+                .order_by(AuditEvent.created_at.desc()).limit(8).all()
+        ]
+
+    # The API is serving this authenticated request and the successful database
+    # queries above confirm both services. No worker or external integration is
+    # marked healthy without a real heartbeat/connectivity probe.
+    result["system_services"] = [
+        {"service": "OneCore API", "status": "healthy", "detail": "Authenticated overview request completed"},
+        {"service": "Connected database", "status": "healthy", "detail": "Live aggregate queries completed"},
+        {"service": "AI worker", "status": "unknown", "detail": "No verified platform-wide heartbeat is exposed"},
+    ]
+
+    # Financial metrics are returned only to roles explicitly granted access.
     if "*" in permissions or "subscriptions.read" in permissions or "payments.read" in permissions:
         result["pending_subscription_payments"] = db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0
         result["active_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0

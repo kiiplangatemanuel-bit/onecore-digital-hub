@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
+import { Activity, Building2, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Boxes, Settings, Rocket, Plug, ScrollText, Wrench, LifeBuoy, TrendingUp, Server, Clock3, ArrowUpRight, Globe2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Section, EmptyNotice } from "@/components/site/blocks";
@@ -75,6 +75,10 @@ export function Superadmin() {
   },[isPlatformAdministrator,grantKey]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
+  const dashboardTrend = Array.isArray(overview.data?.registration_trend) ? overview.data.registration_trend as Row[] : [];
+  const dashboardIndustries = Array.isArray(overview.data?.organizations_by_industry) ? overview.data.organizations_by_industry as Row[] : [];
+  const dashboardActivity = Array.isArray(overview.data?.recent_activity) ? overview.data.recent_activity as Row[] : [];
+  const dashboardServices = Array.isArray(overview.data?.system_services) ? overview.data.system_services as Row[] : [];
   const securityOverview=useQuery({queryKey:["superadmin-security-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/security/overview"),enabled:!!token&&tab==="security"&&can("security.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
   const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
@@ -267,6 +271,7 @@ export function Superadmin() {
     ["Security audit trail",Boolean(securityData?.audit_log_enabled),"Platform actions recorded in the audit log"],
   ];
   return <SiteLayout>
+    {tab!=="overview"&&<>
     <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-white shadow-xl sm:px-8 sm:py-10">
       <div className="pointer-events-none absolute -right-16 -top-24 -z-10 size-80 rounded-full bg-blue-500/20 blur-3xl"/>
       <div className="pointer-events-none absolute -bottom-28 left-1/3 -z-10 size-72 rounded-full bg-cyan-400/10 blur-3xl"/>
@@ -285,6 +290,7 @@ export function Superadmin() {
         <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">MFA protected</span>
       </div>
     </section>
+    </>}
     <Section>
       {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
@@ -293,17 +299,17 @@ export function Superadmin() {
       tab==="overview"&&overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading platform analytics…</div>:
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
+        {tab!=="overview"&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
           <div><p className="text-sm font-semibold">Platform operations</p><p className="text-xs text-muted-foreground">Live database · changes are permission-checked and audited</p></div>
           <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
-        </div>
-        <nav className="sticky top-16 z-30 -mx-1 flex gap-2 overflow-x-auto rounded-xl border bg-background/95 p-2 shadow-sm backdrop-blur" aria-label="Platform administration sections">
+        </div>}
+        {tab!=="overview"&&<nav className="sticky top-16 z-30 -mx-1 flex gap-2 overflow-x-auto rounded-xl border bg-background/95 p-2 shadow-sm backdrop-blur" aria-label="Platform administration sections">
           {visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} aria-current={tab===item.id?"page":undefined} className={"shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"bg-slate-950 text-white shadow-sm":"text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}
-        </nav>
-        <div className="flex items-center justify-between gap-3">
-          <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Workspace / {tabs.find(item=>item.id===tab)?.label??"Overview"}</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{tab==="overview"?"Platform overview":tabs.find(item=>item.id===tab)?.label}</h2></div>
+        </nav>}
+        {tab!=="overview"&&<div className="flex items-center justify-between gap-3">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Workspace / {tabs.find(item=>item.id===tab)?.label??"Overview"}</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{tabs.find(item=>item.id===tab)?.label}</h2></div>
           <span className="hidden rounded-full border px-3 py-1 text-xs text-muted-foreground sm:inline-flex">{visibleTabs.length} authorized sections</span>
-        </div>
+        </div>}
         {tab==="access"&&<div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Your platform access</h2><p className="mt-2 text-sm text-muted-foreground">Role: <span className="font-mono">{role||"unknown"}</span>. Privileged access is protected by server-verified MFA.</p>{access.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading effective permissions…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<div className="mt-4 flex flex-wrap gap-2">{grants.map(permission=><span key={permission} className="rounded-md border px-2 py-1 text-xs font-mono">{permission==="*"?"All platform permissions":permission}</span>)}</div>}</div>}
         {tab==="security"&&<section className="space-y-5">
           {securityOverview.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading live platform security configuration…</p>:securityOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(securityOverview.error)}</div>:<>
@@ -316,16 +322,51 @@ export function Superadmin() {
             <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Security administration</h2><p className="mt-2 text-sm text-muted-foreground">Only Root Superadmin can assign or revoke subordinate platform administrator roles. Security Admin accounts receive only the security permissions granted by their role and any Root-approved overrides.</p><Button className="mt-3" variant="outline" onClick={()=>setTab("users")}>Manage administrator accounts</Button></div>
           </>}
         </section>}
-        {tab==="overview"&&<>{overview.isPending?<p className="rounded-lg border p-5 text-sm text-muted-foreground">Loading authorized platform overview…</p>:overview.isError?<p role="alert" className="rounded-lg border p-5 text-sm text-destructive">{describeApiError(overview.error)}</p>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
-          <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>
-          {overview.data.active_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Active subscriptions" value={overview.data.active_subscriptions}/>}
-          {overview.data.pending_subscription_payments!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Pending payment reviews" value={overview.data.pending_subscription_payments}/>} 
-          <Metric icon={<CheckCircle2 className="size-5"/>} label="Active users" value={overview.data.active_users}/>
-          <Metric icon={<Building2 className="size-5"/>} label="Active organizations" value={overview.data.active_organizations}/>
-          <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
-          <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
-        </div>}</>}
+        {tab==="overview"&&<div className="grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
+          <aside className="h-fit rounded-2xl bg-[#101d3b] p-3 text-white shadow-lg lg:sticky lg:top-24">
+            <div className="mb-4 flex items-center gap-3 border-b border-white/10 px-2 pb-4"><div className="grid size-10 place-items-center rounded-xl bg-blue-600"><ShieldCheck className="size-6"/></div><div><p className="font-bold tracking-wide">OneCore</p><p className="text-xs text-blue-200">Digital Hub</p></div></div>
+            <div className="mb-2 rounded-lg bg-blue-600/20 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-blue-200">♛ Superadmin Console</div>
+            <nav aria-label="Superadmin dashboard navigation" className="space-y-1">
+              {visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} aria-current={tab===item.id?"page":undefined} className={"flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition "+(tab===item.id?"bg-blue-600 font-semibold text-white shadow":"text-slate-300 hover:bg-white/10 hover:text-white")}>
+                {item.id==="overview"?<LayoutDashboard className="size-4"/>:item.id==="organizations"?<Building2 className="size-4"/>:item.id==="products"||item.id==="modules"?<Boxes className="size-4"/>:item.id==="users"||item.id==="roles"||item.id==="access"?<Users className="size-4"/>:item.id==="security"?<ShieldCheck className="size-4"/>:item.id==="support"?<LifeBuoy className="size-4"/>:item.id==="audit"?<ScrollText className="size-4"/>:item.id==="maintenance"||item.id==="incidents"?<Wrench className="size-4"/>:item.id==="globalConfig"||item.id==="featureFlags"?<Settings className="size-4"/>:item.id==="partners"?<Plug className="size-4"/>:<CreditCard className="size-4"/>}
+                <span>{item.label==="Overview"?"Dashboard":item.label==="My permissions"?"Access & permissions":item.label==="Platform roles"?"Roles & access":item.label}</span>
+              </button>)}
+            </nav>
+            <div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center gap-2 px-2"><div className="grid size-8 place-items-center rounded-full bg-blue-500 text-xs font-bold">{String(me.data?.full_name??"SA").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-semibold">{String(me.data?.full_name??"Superadmin")}</p><p className="text-[11px] capitalize text-blue-200">{String(role||"platform administrator").replaceAll("_"," ")}</p></div></div></div>
+          </aside>
+          <div className="min-w-0 space-y-4">
+            {overview.isPending?<div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading live platform metrics…</div>:overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6 text-sm text-destructive">{describeApiError(overview.error)}</div>:<>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3"><div><p className="text-sm font-semibold">Platform overview</p><p className="text-xs text-muted-foreground">Live records from the connected OneCore database · refreshed on demand</p></div><Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/>Refresh data</Button></div>
+              <section className="relative isolate overflow-hidden rounded-2xl bg-gradient-to-r from-[#dceaff] via-[#eef4ff] to-[#d8e5ff] p-5 text-[#10234d] shadow-sm sm:p-7">
+                <div className="pointer-events-none absolute -right-10 -top-20 size-64 rounded-full bg-blue-400/20 blur-3xl"/>
+                <div className="relative flex flex-wrap items-center justify-between gap-4"><div className="flex items-center gap-4"><div className="grid size-14 place-items-center rounded-2xl bg-blue-600 text-white shadow-lg"><span className="text-3xl">♛</span></div><div><p className="text-sm font-medium text-blue-800">Welcome, {String(me.data?.full_name??"Superadmin")}</p><h2 className="text-2xl font-bold tracking-tight sm:text-3xl">OneCore Superadmin Dashboard</h2><p className="mt-1 text-sm text-blue-800/80">Manage · Govern · Grow</p></div></div><div className="text-sm font-semibold text-blue-900">OneCore Digital Hub</div></div>
+              </section>
+              <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+                <DashboardMetric icon={<Building2 className="size-5"/>} label="Total organizations" value={overview.data.organizations} sub={String(overview.data.active_organizations??0)+" active"} tone="blue"/>
+                <DashboardMetric icon={<Users className="size-5"/>} label="Total users" value={overview.data.users} sub={String(overview.data.active_users??0)+" active"} tone="green"/>
+                <DashboardMetric icon={<Boxes className="size-5"/>} label="Published modules" value={overview.data.enabled_modules} sub={String(overview.data.total_products??0)+" products in catalogue"} tone="purple"/>
+                <DashboardMetric icon={<ShieldCheck className="size-5"/>} label="Database & API" value="Operational" sub="Live request and database queries succeeded" tone="orange"/>
+              </div>
+              <div className="grid gap-4 2xl:grid-cols-[1.55fr_1fr]">
+                <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center justify-between gap-2"><div><h3 className="font-semibold">Platform growth</h3><p className="text-xs text-muted-foreground">New organizations and users · last 7 days</p></div><TrendingUp className="size-5 text-blue-600"/></div>
+                  {!dashboardTrend.length?<p className="mt-6 text-sm text-muted-foreground">No registration trend data is available.</p>:<div className="mt-5 grid grid-cols-7 items-end gap-2">{dashboardTrend.map((point,index)=>{const org=Number(point.organizations??0),users=Number(point.users??0),max=Math.max(1,...dashboardTrend.map(x=>Math.max(Number(x.organizations??0),Number(x.users??0))));return <div key={String(point.date??index)} className="flex min-w-0 flex-col items-center gap-2"><div className="flex h-36 w-full items-end justify-center gap-1 border-b border-l bg-muted/20 px-1">{<div title={org+" new organizations"} className="w-1/3 rounded-t bg-blue-600" style={{height:Math.max(2,org/max*100)+"%"}}/>}<div title={users+" new users"} className="w-1/3 rounded-t bg-emerald-500" style={{height:Math.max(2,users/max*100)+"%"}}/></div><span className="text-[10px] text-muted-foreground">{new Date(String(point.date)+"T00:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"})}</span></div>})}</div>}
+                  <div className="mt-3 flex flex-wrap gap-4 text-xs"><span className="flex items-center gap-2"><i className="size-2 rounded-full bg-blue-600"/>Organizations registered</span><span className="flex items-center gap-2"><i className="size-2 rounded-full bg-emerald-500"/>Users registered</span></div>
+                </section>
+                <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center gap-2"><Globe2 className="size-5"/><h3 className="font-semibold">Organizations by industry</h3></div>
+                  {!dashboardIndustries.length?<p className="mt-5 text-sm text-muted-foreground">No industry records available.</p>:<div className="mt-4 space-y-3">{dashboardIndustries.map((item,index)=>{const count=Number(item.count??0),total=Math.max(1,Number(overview.data.organizations??0));return <div key={String(item.industry??index)}><div className="mb-1 flex justify-between gap-3 text-xs"><span className="capitalize">{String(item.industry??"General").replaceAll("_"," ")}</span><span className="font-semibold tabular-nums">{count} ({Math.round(count/total*100)}%)</span></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-blue-600" style={{width:Math.min(100,count/total*100)+"%"}}/></div></div>})}</div>}
+                </section>
+              </div>
+              <div className="grid gap-4 xl:grid-cols-3">
+                <section className="rounded-xl border bg-card p-4 shadow-sm xl:col-span-1"><div className="flex items-center justify-between"><h3 className="font-semibold">Recent activity</h3><button onClick={()=>setTab("audit")} className="text-xs font-semibold text-blue-600">View audit log ↗</button></div>
+                  {!dashboardActivity.length?<p className="mt-4 text-sm text-muted-foreground">No audit activity has been recorded yet.</p>:<div className="mt-3 space-y-3">{dashboardActivity.slice(0,6).map((item,index)=><div key={String(item.id??index)} className="flex gap-3 border-b pb-3 last:border-0"><span className="mt-1 grid size-7 shrink-0 place-items-center rounded-full bg-blue-50 text-blue-700"><Activity className="size-4"/></span><div className="min-w-0"><p className="text-sm font-medium">{String(item.action??"Platform event").replaceAll("."," · ").replaceAll("_"," ")}</p><p className="truncate text-xs text-muted-foreground">{String(item.actor??"System")} · {String(item.resource_type??"")}{item.resource_id? " #"+String(item.resource_id):""}</p><p className="text-[11px] text-muted-foreground">{item.created_at?new Date(String(item.created_at)).toLocaleString():"Time unavailable"}</p></div></div>)}</div>}
+                </section>
+                <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center gap-2"><Server className="size-5"/><h3 className="font-semibold">System services</h3></div><div className="mt-4 space-y-3">{dashboardServices.map((service,index)=>{const status=String(service.status??"unknown");return <div key={String(service.service??index)} className="flex items-start justify-between gap-2 border-b pb-3 last:border-0"><div className="flex items-start gap-2"><span className={"mt-1 size-2 rounded-full "+(status==="healthy"?"bg-emerald-500":status==="unhealthy"?"bg-red-500":"bg-amber-500")}/><div><p className="text-sm font-medium">{String(service.service??"Service")}</p><p className="text-[11px] text-muted-foreground">{String(service.detail??"Status not reported")}</p></div></div><span className={"text-xs font-semibold capitalize "+(status==="healthy"?"text-emerald-700":status==="unhealthy"?"text-red-700":"text-amber-700")}>{status}</span></div>})}</div><p className="mt-2 text-[11px] text-muted-foreground">Unreported worker and integration states are intentionally not shown as healthy.</p></section>
+                <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center gap-2"><Activity className="size-5"/><h3 className="font-semibold">Quick actions</h3></div><div className="mt-4 grid grid-cols-2 gap-2">{[{label:"Manage organizations",tab:"organizations",icon:<Building2 className="size-4"/>},{label:"Manage users",tab:"users",icon:<Users className="size-4"/>},{label:"Publish modules",tab:"modules",icon:<Rocket className="size-4"/>},{label:"View reports & audit",tab:"audit",icon:<FileText className="size-4"/>},{label:"System settings",tab:"globalConfig",icon:<Settings className="size-4"/>},{label:"Security center",tab:"security",icon:<ShieldCheck className="size-4"/>}].filter(action=>visibleTabs.some(item=>item.id===action.tab)).map(action=><button key={action.tab} onClick={()=>setTab(action.tab as Tab)} className="flex min-h-16 items-center gap-2 rounded-lg border p-3 text-left text-xs font-semibold transition hover:border-blue-500 hover:bg-blue-50/60">{action.icon}<span>{action.label}</span><ArrowUpRight className="ml-auto size-3 shrink-0"/></button>)}</div></section>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-4 py-3 text-xs text-muted-foreground"><span><Clock3 className="mr-1 inline size-3"/> Live database metrics · activity from persisted audit records</span><span>Today's audit events: <strong className="text-foreground">{overview.data.recent_audit_events===undefined?"Restricted":Number(overview.data.recent_audit_events).toLocaleString()}</strong> · Active memberships: <strong className="text-foreground">{Number(overview.data.memberships??0).toLocaleString()}</strong></span></div>
+            </>}
+          </div>
+        </div>}
         {tab==="organizations"&&<div className="space-y-5">
           {can("organizations.manage")&&<form onSubmit={provisionOrganization} className="rounded-xl border bg-card p-5 space-y-3">
             <h2 className="font-semibold">Provision an organization</h2>
@@ -486,6 +527,10 @@ function UserProfileAction({row,onSave}:{row:Row;onSave:(full_name:string,phone:
  </div>;
 }
 
+function DashboardMetric({icon,label,value,sub,tone}:{icon:React.ReactNode;label:string;value:unknown;sub:string;tone:"blue"|"green"|"purple"|"orange"}) {
+ const tones={blue:"bg-blue-600",green:"bg-emerald-600",purple:"bg-violet-600",orange:"bg-orange-500"};
+ return <article className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 shadow-sm"><div className={"grid size-12 shrink-0 place-items-center rounded-xl text-white "+tones[tone]}>{icon}</div><div className="min-w-0"><p className="truncate text-xs text-muted-foreground">{label}</p><p className="mt-0.5 text-2xl font-bold tracking-tight tabular-nums">{typeof value==="number"?value.toLocaleString():String(value??"Unavailable")}</p><p className="truncate text-[11px] text-muted-foreground">{sub}</p></div></article>;
+}
 function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="group rounded-xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm font-medium">{label}</span></div><span className="size-2 rounded-full bg-emerald-500/70"/></div><p className="mt-5 text-3xl font-semibold tracking-tight tabular-nums">{Number(value??0).toLocaleString()}</p><div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-muted"><div className="h-full w-1/3 rounded-full bg-primary/60 transition-all group-hover:w-1/2"/></div></div>;}
 function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
 function DataPanel({title,query,columns,action}:{title:string;query:{data?:Row[];isPending:boolean;isError:boolean;error:unknown};columns:string[];action?:(row:Row)=>React.ReactNode}){
