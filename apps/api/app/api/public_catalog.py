@@ -1,9 +1,10 @@
 """Read-only public product catalogue; deliberately separate from Superadmin APIs."""
+from decimal import Decimal
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.platform_catalog_models import PlatformProduct
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["public catalogue"])
 
@@ -38,6 +39,48 @@ def list_public_products(db: Session, limit: int = 100):
             "url": str(metadata.get("public_url") or "")[:500],
         })
     return public
+
+
+@router.get("/registration-options")
+def get_registration_options(db: Session = Depends(get_db)):
+    """Public signup catalogue with only active, priced modules and satisfiable dependencies."""
+    rows = (
+        db.query(PlatformModule, PlatformProduct)
+        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+        .filter(PlatformModule.status == "active", PlatformProduct.status == "active")
+        .order_by(PlatformProduct.name, PlatformModule.name).all()
+    )
+    eligible = []
+    for module, product in rows:
+        metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+        pricing = metadata.get("registration_pricing")
+        if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+            continue
+        try:
+            monthly = Decimal(str(pricing.get("monthly_amount")))
+            annual = Decimal(str(pricing.get("annual_amount")))
+            currency = str(pricing.get("currency") or "KES").upper()
+            if (not monthly.is_finite() or not annual.is_finite() or monthly <= 0 or annual <= 0
+                    or monthly != monthly.quantize(Decimal("1"))
+                    or annual != annual.quantize(Decimal("1")) or currency != "KES"):
+                continue
+        except Exception:
+            continue
+        dependencies = module.dependencies if isinstance(module.dependencies, list) else []
+        eligible.append((module, product, monthly, annual, [str(value) for value in dependencies]))
+    eligible_keys = {module.module_key for module, _product, _monthly, _annual, _dependencies in eligible}
+    products = {}
+    for module, product, monthly, annual, dependencies in eligible:
+        # Do not advertise a module whose dependencies cannot also be selected and priced.
+        if not set(dependencies).issubset(eligible_keys):
+            continue
+        item = {"module_key": module.module_key, "name": module.name, "description": module.description,
+                "product_key": product.product_key, "product_name": product.name, "currency": "KES",
+                "monthly_amount": str(monthly), "annual_amount": str(annual),
+                "dependencies": dependencies}
+        products.setdefault(product.product_key, {"product_key": product.product_key, "name": product.name,
+            "description": product.description, "modules": []})["modules"].append(item)
+    return list(products.values())
 
 
 @router.get("/products")
