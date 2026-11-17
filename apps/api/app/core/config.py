@@ -1,7 +1,7 @@
 import ipaddress
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -105,7 +105,8 @@ class Settings(BaseSettings):
 
     integration_ai_enabled: bool = False
     ai_base_url: str = ""
-    ai_api_key: str = ""
+    # Accept the provider conventional secret name without exposing it to clients.
+    ai_api_key: str = Field(default="", validation_alias=AliasChoices("AI_API_KEY", "OPENAI_API_KEY"))
     ai_model: str = ""
     integration_ai_fallback_enabled: bool = False
     ai_fallback_base_url: str = ""
