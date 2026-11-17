@@ -13,6 +13,7 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -1151,6 +1152,8 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     # Fail closed in production until a separately approved rollout enables execution.
     if not _agent_execution_enabled():
         return {"processed": False, "disabled": True}
+    # This context is set only after the worker token has been validated.
+    db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
     now = datetime.now(timezone.utc)
     job = db.query(OneCoreAIAgentJob).filter(
         OneCoreAIAgentJob.status == "queued",
@@ -1205,6 +1208,9 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
         return {"processed": True, "job_id": job.id, "status": "completed", "actions": len(results)}
     except Exception as exc:
         db.rollback()
+        # ROLLBACK clears transaction-local RLS context. Re-establish it only
+        # after the already-validated internal worker request.
+        db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
         failed = db.query(OneCoreAIAgentJob).filter_by(id=job_id).with_for_update().first()
         if failed:
             failed.status = "failed"
@@ -1292,6 +1298,9 @@ def superadmin_ai_assistant(payload: dict, user: User=Depends(require_root_super
 
 @router.get("/admin/overview")
 def superadmin_ai_overview(user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    # Root-superadmin authorization has completed before enabling the trusted
+    # cross-tenant aggregate queue visibility context.
+    db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
     rows = db.query(Record).filter_by(module_key="onecore_ai", record_type="ai_usage").all()
     by_org = {}
     for row in rows:
