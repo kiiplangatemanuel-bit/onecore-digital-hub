@@ -129,3 +129,50 @@ def test_staff_custom_domain_resolves_to_existing_organization():
             return organization
 
     assert organization_for_host(Database(), "STAFF.NEXUS.COM:443") is organization
+
+
+
+def test_two_custom_domains_resolve_to_two_distinct_existing_organizations():
+    from app.core.host_routing import organization_for_host
+    from app.core.models import CustomDomain, Organization
+
+    tenants = {
+        "staff.nexus.example": (101, SimpleNamespace(id=101, is_active=True)),
+        "staff.orbit.example": (202, SimpleNamespace(id=202, is_active=True)),
+    }
+
+    class Query:
+        def __init__(self, model):
+            self.model = model
+            self.hostname = None
+
+        def filter_by(self, **kwargs):
+            assert kwargs["status"] == "active"
+            assert kwargs["tls_status"] == "active"
+            self.hostname = kwargs["hostname"]
+            return self
+
+        def first(self):
+            if self.model is CustomDomain:
+                item = tenants.get(self.hostname)
+                return SimpleNamespace(organization_id=item[0]) if item else None
+            raise AssertionError("Unexpected query")
+
+    class Database:
+        def query(self, model):
+            return Query(model)
+
+        def get(self, model, identity):
+            assert model is Organization
+            for _, (organization_id, organization) in tenants.items():
+                if organization_id == identity:
+                    return organization
+            return None
+
+    db = Database()
+    nexus = organization_for_host(db, "STAFF.NEXUS.EXAMPLE:443")
+    orbit = organization_for_host(db, "staff.orbit.example")
+
+    assert nexus.id == 101
+    assert orbit.id == 202
+    assert nexus is not orbit
