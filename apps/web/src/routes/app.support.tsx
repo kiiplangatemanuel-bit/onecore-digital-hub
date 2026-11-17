@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 type TicketMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
@@ -59,7 +59,7 @@ function OrganizationSupport() {
       method: "POST",
       body: {
         subject: subject.trim(), category, message: message.trim(),
-        contact_name: contactName.trim(), contact_email: contactEmail.trim().toLowerCase(),
+        contact_name: contactName.trim(), contact_email: (me.data?.email ?? "").trim().toLowerCase(),
         contact_phone: "", organization_id: organizationId,
       },
     }),
@@ -81,7 +81,7 @@ function OrganizationSupport() {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!organizationId) return toast.error("Select an organization first.");
-    if (subject.trim().length < 4 || message.trim().length < 10 || contactName.trim().length < 2 || !contactEmail.includes("@")) {
+    if (!me.data?.email || subject.trim().length < 4 || message.trim().length < 10 || contactName.trim().length < 2) {
       return toast.error("Complete the contact details, a subject and a message of at least 10 characters.");
     }
     create.mutate();
@@ -114,11 +114,11 @@ function OrganizationSupport() {
             <form onSubmit={submit} className="space-y-3 rounded-xl border p-4">
               <div className="flex items-center gap-2"><LifeBuoy className="size-5"/><h3 className="font-semibold">Create a support ticket</h3></div>
               <label className="block text-sm">Your name<input required minLength={2} value={contactName} onChange={e=>setContactName(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
-              <label className="block text-sm">Work email<input required type="email" value={contactEmail} onChange={e=>setContactEmail(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
+              <label className="block text-sm">Signed-in work email<input required type="email" readOnly value={me.data?.email ?? ""} className="mt-1 h-10 w-full rounded-md border bg-muted px-3" />{me.isPending && <span className="text-xs text-muted-foreground">Loading account email…</span>}</label>
               <label className="block text-sm">Subject<input required minLength={4} value={subject} onChange={e=>setSubject(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
               <label className="block text-sm">Category<select value={category} onChange={e=>setCategory(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="technical">Technical issue</option><option value="account">Account access</option><option value="billing">Billing</option><option value="integration">Integration</option><option value="general">General</option><option value="security">Security</option></select></label>
               <label className="block text-sm">Describe the issue<textarea required minLength={10} rows={4} value={message} onChange={e=>setMessage(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3" /></label>
-              <Button type="submit" disabled={create.isPending} className="w-full">{create.isPending ? "Creating…" : "Submit ticket"}</Button>
+              <Button type="submit" disabled={create.isPending || me.isPending || !me.data?.email} className="w-full">{create.isPending ? "Creating…" : "Submit ticket"}</Button>
             </form>
           </div>
           <div className="min-w-0 rounded-xl border p-4 md:p-5">
