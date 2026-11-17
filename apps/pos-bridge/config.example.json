@@ -1,0 +1,40 @@
+{
+  "api_base_url": "https://api.onecore.co.ke",
+  "organization_id": "REPLACE_WITH_ORGANIZATION_ID",
+  "device_id": 1,
+  "device_token": "REPLACE_WITH_ONE_TIME_POS_DEVICE_TOKEN",
+  "bridge_key": "GENERATE_A_RANDOM_32_BYTE_OR_LONGER_SECRET",
+  "default_printer": "receipt",
+  "allowed_origins": [
+    "https://onecore.co.ke",
+    "https://app.onecore.co.ke"
+  ],
+  "poll_seconds": 5,
+  "printers": {
+    "receipt": {
+      "type": "network",
+      "host": "192.168.1.50",
+      "port": 9100
+    },
+    "office": {
+      "type": "cups",
+      "queue": "Office_Printer"
+    },
+    "bluetooth": {
+      "type": "serial",
+      "port": "/dev/rfcomm0",
+      "baudrate": 9600
+    },
+    "ble": {
+      "type": "ble",
+      "address": "REPLACE_WITH_BLUETOOTH_ADDRESS",
+      "service_uuid": "000018f0-0000-1000-8000-00805f9b34fb",
+      "characteristic_uuid": "00002af1-0000-1000-8000-00805f9b34fb",
+      "chunk_size": 180,
+      "write_with_response": false
+    }
+  },
+  "cash_drawer": {
+    "printer_name": "receipt"
+  }
+}

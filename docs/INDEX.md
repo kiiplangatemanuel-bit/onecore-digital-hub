@@ -3,6 +3,8 @@
 ## Engineering
 - [Developer Guide](./DEVELOPER_GUIDE.md) — architecture, local development, implementation rules, testing and releases.
 - [QA Release Gates](./QA_RELEASE_GATES.md) — definition of done, module traceability, payroll/POS/security acceptance and release decisions.
+- [Current Release QA Status](./QA_CURRENT_RELEASE_STATUS.md) — 22-module coverage, production blockers, migration findings and release gates.
+- [75-Category Acceptance Register](./UNIFIED_PLATFORM_75_CATEGORY_ACCEPTANCE.md) — full product-category acceptance baseline and evidence status.
 - [Frontend Completeness Matrix](./FRONTEND_COMPLETENESS_MATRIX.md) — current frontend coverage and known gaps.
 - [Workspace Modules](./WORKSPACE_MODULES.md) — authenticated module routes and API workflow contracts.
 
@@ -12,6 +14,7 @@
 
 ## End users
 - [User Guide](./USER_GUIDE.md) — sign-in, workspace, HR/payroll, POS, payments, printers and troubleshooting.
+- [Administrator Guide](./ADMINISTRATOR_GUIDE.md) — organization setup, staff permissions, subscriptions, payroll approvals, hardware, AI and incident response.
 
 ## Domain references
 See `apps/api/docs/` for detailed API and operational contracts, including POS, finance/payroll, AI, payments, security, migrations and deployment notes.
