@@ -45,6 +45,8 @@ const workspaceModules = [
 function Workspace() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
+  const brandedStaffHost = typeof window !== "undefined" && window.location.hostname.toLowerCase().startsWith("staff.");
+  const hostContext = useQuery({ queryKey: ["website-host-context"], queryFn: api.websiteHostContext, enabled: !!token && brandedStaffHost, retry: false });
   const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
   const queryClient = useQueryClient();
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
@@ -52,11 +54,21 @@ function Workspace() {
   const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg, retry: false });
   const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && !!activeOrg, retry: false });
   useEffect(() => {
-    if (!activeOrg && organizations.data?.length) {
+    const hostOrganizationId = hostContext.data?.organization_id;
+    if (hostOrganizationId) {
+      const id = String(hostOrganizationId);
+      setActiveOrg(id);
+      setActiveOrganizationId(id);
+      setActiveBranch("");
+      setActiveBranchId(null);
+    }
+  }, [hostContext.data?.organization_id]);
+  useEffect(() => {
+    if (!brandedStaffHost && !activeOrg && organizations.data?.length) {
       const first = String(organizations.data[0].id);
       setActiveOrg(first); setActiveOrganizationId(first);
     }
-  }, [activeOrg, organizations.data]);
+  }, [activeOrg, organizations.data, brandedStaffHost]);
   const signOut = () => { api.logout(); window.location.assign("/login"); };
 
   return <SiteLayout>
