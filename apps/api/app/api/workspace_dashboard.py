@@ -144,8 +144,11 @@ def workspace_dashboard(
     if "workflows" in modules:
         task_query = db.query(Record).filter_by(
             organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
-        ).order_by(Record.id.desc()).limit(500)
+        )
+        # Apply tenant branch scope before LIMIT/OFFSET: SQLAlchemy rejects
+        # Query.filter() after a limit has been applied.
         task_query = _branch_filter(task_query, Record, branch_ids)
+        task_query = task_query.order_by(Record.id.desc()).limit(500)
         for row in task_query.all():
             data = row.data or {}
             if data.get("status") != "pending":
