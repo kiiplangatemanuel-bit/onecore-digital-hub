@@ -206,3 +206,19 @@ def test_ai_agent_job_rls_migration_refuses_permissive_downgrade():
     assert "RuntimeError" in downgrade
     assert "USING (true)" not in downgrade
     assert "WITH CHECK (true)" not in downgrade
+
+def test_ai_worker_internal_routes_share_authenticated_handler():
+    from app.api.ai_platform_routes import router, run_ai_agent_worker_once
+
+    paths = {
+        route.path: route.endpoint
+        for route in router.routes
+        if getattr(route, "path", None) in {
+            "/api/v1/ai-platform/internal/worker/run-once",
+            "/api/v1/ai-platform/internal/agent-worker/tick",
+        }
+    }
+    assert paths == {
+        "/api/v1/ai-platform/internal/worker/run-once": run_ai_agent_worker_once,
+        "/api/v1/ai-platform/internal/agent-worker/tick": run_ai_agent_worker_once,
+    }
