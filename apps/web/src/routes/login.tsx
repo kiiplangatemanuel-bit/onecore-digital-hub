@@ -52,10 +52,14 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
   const profile = useQuery({ queryKey: ["login-account-profile"], queryFn: api.me, enabled: signedIn, retry: false });
   const role = profile.data?.platform_role ?? "";
+  // Route the explicitly designated root identity to the root console even if
+  // a stale role value is returned during a backend rollout. This is navigation
+  // only; all privileged API operations remain server-authorized by platform role.
+  const isDesignatedRootIdentity = profile.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
-  const privileged = privilegedRoles.includes(role);
+  const privileged = isDesignatedRootIdentity || privilegedRoles.includes(role);
   const canOpenAdmin = privileged;
-  const adminDestination = role === "root_superadmin" ? "/superadmin" : "/admin";
+  const adminDestination = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;

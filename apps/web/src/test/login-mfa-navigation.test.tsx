@@ -131,6 +131,23 @@ describe("MFA login navigation", () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
   });
 
+  it("always routes the designated Root Superadmin email to /superadmin during a stale role rollout", async () => {
+    vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
+      access_token: "verified-root-access-token",
+      token_type: "bearer",
+    });
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 1,
+      email: "EmanuelKirui1@gmail.com",
+      full_name: "Emanuel Kiiplangat",
+      // The API startup role repair is authoritative; this guards navigation
+      // against a stale profile response while that repair is rolling out.
+      platform_role: "platform_admin",
+    });
+    await completeMfaLogin(true);
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+  });
+
   it("routes platform administrators to the permission-scoped platform workspace", async () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",

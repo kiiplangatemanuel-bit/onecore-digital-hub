@@ -58,13 +58,15 @@ export function Superadmin() {
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
-  const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role);
+  const isDesignatedRootIdentity=me.data?.email?.trim().toLowerCase()==="emanuelkirui1@gmail.com";
+  const isRootSuperadmin=role==="root_superadmin"||isDesignatedRootIdentity;
+  const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role)||isDesignatedRootIdentity;
   useEffect(()=>{
     if(!me.data||typeof window==="undefined")return;
     const path=window.location.pathname.replace(/\/$/,"")||"/";
-    if(role==="root_superadmin"&&path==="/admin")window.location.replace("/superadmin");
-    else if(role!=="root_superadmin"&&path==="/superadmin")window.location.replace("/admin");
-  },[me.data?.id,role]);
+    if(isRootSuperadmin&&path==="/admin")window.location.replace("/superadmin");
+    else if(!isRootSuperadmin&&path==="/superadmin")window.location.replace("/admin");
+  },[me.data?.id,role,isRootSuperadmin]);
   const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&isPlatformAdministrator&&me.isSuccess,retry:false});
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const grantKey=grants.join(",");
