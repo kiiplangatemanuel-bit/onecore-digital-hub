@@ -68,7 +68,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
-      if (canOpenAdmin) window.location.assign(adminDestination);
+      if (canOpenAdmin) void navigate({ to: adminDestination });
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
       return;
     }

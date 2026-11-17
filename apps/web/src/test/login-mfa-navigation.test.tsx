@@ -103,7 +103,7 @@ describe("MFA login navigation", () => {
     fireEvent.submit(verifyForm);
     expect(completeChallenge).toHaveBeenCalledTimes(1);
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
   });
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {

@@ -72,7 +72,7 @@ def _org(row, members=0):
 
 
 def _user(row, membership_count=0):
-    return {"id": row.id, "email": row.email, "full_name": row.full_name,
+    return {"id": row.id, "email": row.email, "full_name": row.full_name, "phone": row.phone,
             "platform_role": row.platform_role, "is_active": row.is_active,
             "created_at": row.created_at.isoformat(), "organization_count": membership_count}
 
@@ -748,6 +748,35 @@ class UserStatusIn(BaseModel):
     is_active: bool
     reason: str = Field(min_length=3, max_length=500)
 
+class UserProfileIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    phone: str = Field(default="", max_length=32)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.patch("/users/{user_id}/profile")
+def update_platform_user_profile(
+    user_id: int,
+    payload: UserProfileIn,
+    user: User = Depends(require_platform_permission("identity.users.manage")),
+    db: Session = Depends(get_db),
+):
+    """Edit basic profile details without changing credentials, email, or privileges."""
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "User not found")
+    row.full_name = payload.full_name.strip()
+    row.phone = payload.phone.strip()
+    _audit(
+        db, user, None, "platform.user_profile_updated", "user", row.id,
+        f"profile fields=full_name,phone;reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return _user(row)
+
+
+
 
 @router.patch("/users/{user_id}/status")
 def set_user_status(user_id: int, payload: UserStatusIn,
@@ -1268,6 +1297,10 @@ class ModuleIn(BaseModel):
     metadata: dict = Field(default_factory=dict)
 
 
+class PublicationRequestIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class GlobalConfigIn(BaseModel):
     value: dict
     reason: str = Field(min_length=3, max_length=500)
@@ -1322,32 +1355,96 @@ def list_products(user: User = Depends(require_platform_permission("products.rea
 
 
 @router.post("/products", status_code=201)
-def create_product(payload: ProductIn, user: User = Depends(require_platform_permission("products.manage")), db: Session = Depends(get_db)):
+def create_product(payload: ProductIn, user: User = Depends(require_platform_permission("products.create")), db: Session = Depends(get_db)):
     if db.query(PlatformProduct).filter_by(product_key=payload.product_key).first():
         raise HTTPException(409, "Product key already exists")
     row = PlatformProduct(product_key=payload.product_key, name=payload.name, description=payload.description,
-                          category=payload.category, status=payload.status, current_version=payload.current_version,
-                          metadata_json=payload.metadata)
+                          category=payload.category, status="draft", current_version=payload.current_version,
+                          metadata_json={**payload.metadata, "public_listing": False})
     db.add(row)
-    _audit(db, user, None, "platform.product_created", "product", payload.product_key, payload.reason if hasattr(payload, "reason") else "")
+    _audit(db, user, None, "platform.product_created", "product", payload.product_key, "Created as draft; publication requires separate approval.")
     db.commit(); db.refresh(row)
     return _product(row)
 
 
 @router.patch("/products/{product_id}")
-def update_product(product_id: int, payload: ProductIn, user: User = Depends(require_platform_permission("products.manage")), db: Session = Depends(get_db)):
+def update_product(product_id: int, payload: ProductIn, user: User = Depends(require_platform_permission("products.edit")), db: Session = Depends(get_db)):
     row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Product not found")
     if row.product_key != payload.product_key:
         raise HTTPException(409, "Product keys are immutable because subscriptions and tenant entitlements reference them")
-    duplicate = db.query(PlatformProduct).filter(PlatformProduct.product_key == payload.product_key, PlatformProduct.id != product_id).first()
-    if duplicate:
-        raise HTTPException(409, "Product key already exists")
-    for key, value in payload.model_dump(exclude={"metadata", "product_key"}).items():
+    if payload.status != row.status:
+        raise HTTPException(409, "Product status is controlled by the separate publish and approval workflow")
+    approval = (row.metadata_json or {}).get("publication_approval", {})
+    if approval.get("status") == "pending":
+        raise HTTPException(409, "This product has a pending publication request; resolve it before editing")
+    for key, value in payload.model_dump(exclude={"metadata", "product_key", "status"}).items():
         setattr(row, key, value)
-    row.metadata_json = payload.metadata
+    row.metadata_json = {**payload.metadata, "public_listing": bool((row.metadata_json or {}).get("public_listing", False))}
     _audit(db, user, None, "platform.product_updated", "product", row.id, payload.product_key)
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/publish-request", status_code=202)
+def request_product_publication(product_id: int, payload: PublicationRequestIn,
+                                user: User = Depends(require_platform_permission("products.publish")),
+                                db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    current = metadata.get("publication_approval", {})
+    if current.get("status") == "pending":
+        raise HTTPException(409, "A publication request is already pending")
+    if row.status == "active" and metadata.get("public_listing") is True:
+        raise HTTPException(409, "Product is already published")
+    metadata["publication_approval"] = {"status": "pending", "requested_by": user.id,
+        "requested_at": datetime.now(timezone.utc).isoformat(), "reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_requested", "product", row.id, payload.reason.strip())
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/publish-approval")
+def approve_product_publication(product_id: int,
+                                user: User = Depends(require_platform_permission("products.approve")),
+                                db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending product publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot approve their own publication")
+    row.status = "active"
+    metadata["public_listing"] = True
+    metadata["publication_approval"] = {**request, "status": "approved",
+        "approved_by": user.id, "approved_at": datetime.now(timezone.utc).isoformat()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_approved", "product", row.id,
+           f"requested_by={request.get('requested_by')};reason={request.get('reason','')}")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/unpublish")
+def unpublish_product(product_id: int,
+                      user: User = Depends(require_platform_permission("products.publish")),
+                      db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    metadata["public_listing"] = False
+    metadata["publication_approval"] = {"status": "not_requested"}
+    row.metadata_json = metadata
+    row.status = "draft"
+    _audit(db, user, None, "platform.product_unpublished", "product", row.id)
     db.commit(); db.refresh(row)
     return _product(row)
 
@@ -1361,7 +1458,7 @@ def list_modules(product_id: int | None = None, user: User = Depends(require_pla
 
 
 @router.post("/modules", status_code=201)
-def create_module(payload: ModuleIn, user: User = Depends(require_platform_permission("modules.manage")), db: Session = Depends(get_db)):
+def create_module(payload: ModuleIn, user: User = Depends(require_platform_permission("modules.create")), db: Session = Depends(get_db)):
     product = db.query(PlatformProduct).filter_by(id=payload.product_id).first()
     if not product:
         raise HTTPException(404, "Parent product not found")
@@ -1373,16 +1470,18 @@ def create_module(payload: ModuleIn, user: User = Depends(require_platform_permi
     if missing:
         raise HTTPException(422, "Unknown module dependencies: " + ", ".join(sorted(missing)))
     row = PlatformModule(product_id=payload.product_id, module_key=payload.module_key, name=payload.name,
-                         description=payload.description, status=payload.status, version=payload.version,
-                         dependencies=payload.dependencies, metadata_json=payload.metadata)
+                         description=payload.description, status="draft", version=payload.version,
+                         dependencies=payload.dependencies, metadata_json={**payload.metadata,
+                         "publication_approval": {"status": "not_requested"}})
     db.add(row)
-    _audit(db, user, None, "platform.module_created", "module", payload.module_key)
+    _audit(db, user, None, "platform.module_created", "module", payload.module_key,
+           "Created as draft; publication requires separate approval.")
     db.commit(); db.refresh(row)
     return _module(row)
 
 
 @router.patch("/modules/{module_id}")
-def update_module(module_id: int, payload: ModuleIn, user: User = Depends(require_platform_permission("modules.manage")), db: Session = Depends(get_db)):
+def update_module(module_id: int, payload: ModuleIn, user: User = Depends(require_platform_permission("modules.edit")), db: Session = Depends(get_db)):
     row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Module not found")
@@ -1390,6 +1489,11 @@ def update_module(module_id: int, payload: ModuleIn, user: User = Depends(requir
         raise HTTPException(404, "Parent product not found")
     if row.module_key != payload.module_key:
         raise HTTPException(409, "Module keys are immutable because business API routes and tenant entitlements reference them")
+    if payload.status != row.status:
+        raise HTTPException(409, "Module status is controlled by the separate publish and approval workflow")
+    approval = (row.metadata_json or {}).get("publication_approval", {})
+    if approval.get("status") == "pending":
+        raise HTTPException(409, "This module has a pending publication request; resolve it before editing")
     duplicate = db.query(PlatformModule).filter(PlatformModule.module_key == payload.module_key, PlatformModule.id != module_id).first()
     if duplicate:
         raise HTTPException(409, "Module key already exists")
@@ -1398,13 +1502,106 @@ def update_module(module_id: int, payload: ModuleIn, user: User = Depends(requir
     known = {item.module_key for item in db.query(PlatformModule).filter(PlatformModule.module_key.in_(payload.dependencies), PlatformModule.id != module_id).all()}
     if set(payload.dependencies) - known:
         raise HTTPException(422, "Every dependency must reference an existing module")
-    for key, value in payload.model_dump(exclude={"metadata"}).items():
+    for key, value in payload.model_dump(exclude={"metadata", "status"}).items():
         setattr(row, key, value)
-    row.metadata_json = payload.metadata
+    row.metadata_json = {**payload.metadata, "publication_approval": approval or {"status": "not_requested"}}
     _audit(db, user, None, "platform.module_updated", "module", row.id, payload.module_key)
     db.commit(); db.refresh(row)
     return _module(row)
 
+
+@router.post("/modules/{module_id}/publish-request", status_code=202)
+def request_module_publication(module_id: int, payload: PublicationRequestIn,
+                               user: User = Depends(require_platform_permission("modules.publish")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    current = metadata.get("publication_approval", {})
+    if current.get("status") == "pending":
+        raise HTTPException(409, "A publication request is already pending")
+    if row.status == "active":
+        raise HTTPException(409, "Module is already published")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status != "active":
+        raise HTTPException(409, "Publish the parent product before publishing this module")
+    pricing = metadata.get("registration_pricing", {})
+    if pricing.get("enabled") and (not str(pricing.get("monthly_amount","")).isdigit()
+            or int(pricing["monthly_amount"]) <= 0 or not str(pricing.get("annual_amount","")).isdigit()
+            or int(pricing["annual_amount"]) <= 0 or pricing.get("currency","KES") != "KES"):
+        raise HTTPException(422, "Valid monthly and annual KES prices are required before publication")
+    metadata["publication_approval"] = {"status": "pending", "requested_by": user.id,
+        "requested_at": datetime.now(timezone.utc).isoformat(), "reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_requested", "module", row.id, payload.reason.strip())
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/publish-approval")
+def approve_module_publication(module_id: int,
+                               user: User = Depends(require_platform_permission("modules.approve")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending module publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot approve their own publication")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status != "active":
+        raise HTTPException(409, "The parent product is no longer published")
+    row.status = "active"
+    metadata["publication_approval"] = {**request, "status": "approved",
+        "approved_by": user.id, "approved_at": datetime.now(timezone.utc).isoformat()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_approved", "module", row.id,
+           f"requested_by={request.get('requested_by')};reason={request.get('reason','')}")
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/unpublish")
+def unpublish_module(module_id: int,
+                     user: User = Depends(require_platform_permission("modules.publish")),
+                     db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    metadata["publication_approval"] = {"status": "not_requested"}
+    row.metadata_json = metadata
+    row.status = "draft"
+    _audit(db, user, None, "platform.module_unpublished", "module", row.id)
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.get("/catalog-publication-approvals")
+def list_catalog_publication_approvals(
+    user: User = Depends(require_platform_permission("products.approve")),
+    db: Session = Depends(get_db),
+):
+    products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
+    modules = db.query(PlatformModule).order_by(PlatformModule.updated_at.desc()).all()
+    pending = []
+    for row in products:
+        request = (row.metadata_json or {}).get("publication_approval", {})
+        if request.get("status") == "pending":
+            pending.append({"kind":"product","id":row.id,"key":row.product_key,"name":row.name,
+                "status":row.status,"requested_by":request.get("requested_by"),
+                "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    for row in modules:
+        request = (row.metadata_json or {}).get("publication_approval", {})
+        if request.get("status") == "pending":
+            pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
+                "status":row.status,"requested_by":request.get("requested_by"),
+                "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    return pending
 
 def _safe_config_value(value: dict):
     forbidden = ("password", "secret", "token", "private_key", "api_key", "credential")

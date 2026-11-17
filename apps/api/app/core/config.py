@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
     portal_redirect_origins: str = ""
+    # The designated Root Superadmin identity is repaired at startup; no password is changed.
+    root_superadmin_email: str = "emanuelkirui1@gmail.com"
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
 
