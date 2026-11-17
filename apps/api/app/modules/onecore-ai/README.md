@@ -49,7 +49,7 @@ Configure these server-only Render variables on the API service:
 - Fallback: `INTEGRATION_AI_FALLBACK_ENABLED`, `AI_FALLBACK_BASE_URL`, `AI_FALLBACK_API_KEY`, `AI_FALLBACK_MODEL`.
 - Tertiary: `INTEGRATION_AI_TERTIARY_ENABLED`, `AI_TERTIARY_BASE_URL`, `AI_TERTIARY_API_KEY`, `AI_TERTIARY_MODEL`.
 
-The API and worker share `ONECORE_AI_WORKER_TOKEN`; the Render Blueprint generates it on the API and references it in the worker. The worker receives its API private host/port through the Blueprint. Never place provider keys or the worker token in frontend variables, organisation settings or source control.
+The API and worker share `ONECORE_AI_WORKER_TOKEN`; the Render Blueprint generates it on the API and references it in the worker. The worker calls the existing API over authenticated HTTPS using `ONECORE_AI_WORKER_API_URL`. It receives no database credentials and no provider API keys. Never place provider keys or the worker token in frontend variables, organisation settings or source control. See `docs/ONECORE_AI_DEPLOYMENT.md` for the deployment contract and release gates.
 
 ## Knowledge API\n\n- `GET /api/v1/ai-platform/knowledge`\n- `POST /api/v1/ai-platform/knowledge`\n- `PATCH /api/v1/ai-platform/knowledge/{id}`\n- `DELETE /api/v1/ai-platform/knowledge/{id}` (archives the entry)\n\n## Operational API
 
