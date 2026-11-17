@@ -18,7 +18,7 @@ Use the module's live register to search and open records. Create or update reco
 
 HR users maintain employee records, approved attendance, leave and payroll adjustments. Payroll preparers select a complete pay period and eligible employees, review the calculation, then submit it for independent approval. An authorized approver reviews totals and exceptions before approval.
 
-After approval, an authorized payroll user can load payslips for the run. The current workspace offers **Print / Save payslips as PDF**. In the browser print dialog, choose a connected printer to print or choose the system's Save as PDF destination to save a PDF. On mobile, available print destinations depend on the operating system and installed print service. Store downloaded payslips securely; they contain confidential employee data.
+After approval, an authorized payroll user can load payslips for the run, download the server-generated PDF, or open that PDF in the browser print dialog. The PDF endpoint returns an attachment only for approved/paid runs and requires the same authenticated organization and branch permissions as the payroll workspace. A separate HTML preview print remains available. Store downloaded payslips securely; they contain confidential employee data.
 
 A payment reference typed by a user is not proof that salary was paid. Record settlements only after checking the bank/provider confirmation. Payroll statutory schedules are calculation/export records and are not proof that a return was filed or statutory money was paid.
 
@@ -30,7 +30,7 @@ A cash/card/bank tender record can be a manual record. It does not mean a card t
 
 ## Printers and peripherals
 
-Printing from a browser uses the operating system's available print destinations. For supported receipt printers or cash drawers, an organization administrator must register and approve the device and an authorized local bridge/driver must be installed and paired. Bluetooth support depends on the device, operating system, browser and driver; a device appearing in Bluetooth settings does not automatically mean OneCore can print to it.
+Ordinary documents can be printed through the browser and operating-system print dialog. For receipt printers and cash drawers, install the OneCore local POS bridge from `apps/pos-bridge/` on the cashier workstation, register and approve the POS device in OneCore, and configure the bridge with the one-time device token. It supports OS print queues (USB/office printers), fixed private-LAN TCP 9100 receipt printers, paired Bluetooth Serial Port Profile devices exposed as COM/rfcomm serial ports, and BLE printers whose vendor documents a writable GATT service/characteristic UUID. Proprietary or undocumented BLE protocols still require a vendor adapter. The bridge listens only on localhost and must not be exposed to the LAN.
 
 Never pair an unknown terminal or install an untrusted driver. Report paper jams, incorrect printer mappings, repeated commands or device loss to the administrator. Administrators should revoke a lost device immediately when it is online and investigate any offline terminal before reconnecting it.
 
@@ -49,3 +49,13 @@ Use only payment methods shown by your organization. Never send card numbers, PI
 - Payment pending: do not repeat the charge; verify with the payment provider and finance administrator.
 
 Provide support with the affected module, approximate time, non-sensitive record reference and error message. Do not attach payroll, health, identity or payment secrets unless an approved secure upload workflow specifically requires the information.
+
+
+### Card-terminal use
+
+An administrator must first configure the provider on the server and add the branch's terminal in POS → Card Payment Terminals. A cashier can then open POS Payments & Settlement and authorize an unsettled card payment against the configured terminal. Check the status until the provider confirms approval or decline. Do not repeat an unknown/pending payment or mark it paid using a typed reference. Only a verified provider result or an authorized manual bank reconciliation may settle the payment.
+
+
+### POS returns and refunds
+
+Cash refunds are recorded when cash is handed back. Card and bank refunds remain pending until the acquirer/bank confirms the refund; an authorized finance/POS manager records the external reference and evidence in POS Refunds & Reconciliation. M-Pesa refunds must complete through the provider callback. A pending refund does not post as a completed settlement in the general ledger.
