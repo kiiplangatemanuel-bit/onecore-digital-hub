@@ -15,6 +15,7 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
     expected={
       "/api/v1/hr/workforce/{collection}",
       "/api/v1/hr/workforce/{collection}/{record_id}/transition",
+      "/api/v1/hr/workforce/candidates/{record_id}/hire",
       "/api/v1/hr/self-service/me",
       "/api/v1/hr/self-service/requests",
       "/api/v1/hr/self-service/payslips",
