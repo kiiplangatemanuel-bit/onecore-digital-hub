@@ -38,9 +38,9 @@ export const Route = createFileRoute("/superadmin")({
 });
 
 export function Superadmin() {
-  const token = getAccessToken();
+  const [token,setToken]=useState<string|null>(null);
   const qc = useQueryClient();
-  const [tab,setTab]=useState<Tab>(()=>{if(typeof window==="undefined")return "overview";const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
+  const [tab,setTab]=useState<Tab>("overview");
   const [reason,setReason]=useState("Administrative action approved");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
@@ -53,12 +53,14 @@ export function Superadmin() {
   const [featureFlag,setFeatureFlag]=useState({flag_key:"",name:"",description:"",scope_type:"global",scope_id:"",is_enabled:false,rollout_percentage:"100",conditions:"{}",reason:"Approved controlled feature rollout"});
   const [maintenance,setMaintenance]=useState({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
   const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
+  useEffect(()=>{setToken(getAccessToken());},[]);
+  useEffect(()=>{if(typeof window==="undefined")return;const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;if(requested&&tabs.some(item=>item.id===requested))setTab(requested);},[]);
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
   const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role);
   useEffect(()=>{
-    if(!me.data)return;
+    if(!me.data||typeof window==="undefined")return;
     const path=window.location.pathname.replace(/\/$/,"")||"/";
     if(role==="root_superadmin"&&path==="/admin")window.location.replace("/superadmin");
     else if(role!=="root_superadmin"&&path==="/superadmin")window.location.replace("/admin");
@@ -252,6 +254,18 @@ export function Superadmin() {
     catch(error){toast.error(describeApiError(error));}
   }
 
+
+  const securityData=securityOverview.data;
+  const securityControls: Array<[string, boolean, string]> = [
+    ["Privileged MFA enforcement",Boolean(securityData?.mfa_enforced_for_platform_admins),"Required for every platform administrator role"],
+    ["MFA encryption key",Boolean(securityData?.mfa_encryption_key_configured),"Server-side encryption for enrolled MFA factors"],
+    ["HTTPS enforcement",Boolean(securityData?.force_https),"Reject insecure production requests"],
+    ["Trusted host allowlist",Boolean(securityData?.trusted_hosts_configured),String(Number(securityData?.trusted_host_count)||0)+" configured hostnames"],
+    ["CORS origin allowlist",Boolean(securityData?.cors_origins_configured),String(Number(securityData?.cors_origin_count)||0)+" configured origins"],
+    ["Shared login rate limiter",Boolean(securityData?.shared_login_rate_limiter),securityData?.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
+    ["Account session controls",Boolean(securityData?.session_management_enabled),"Tracked sessions and server-side revocation"],
+    ["Security audit trail",Boolean(securityData?.audit_log_enabled),"Platform actions recorded in the audit log"],
+  ];
   return <SiteLayout>
     <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-white shadow-xl sm:px-8 sm:py-10">
       <div className="pointer-events-none absolute -right-16 -top-24 -z-10 size-80 rounded-full bg-blue-500/20 blur-3xl"/>
@@ -295,16 +309,7 @@ export function Superadmin() {
           {securityOverview.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading live platform security configuration…</p>:securityOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(securityOverview.error)}</div>:<>
             <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-3"><ShieldCheck className="size-5 text-primary"/><div><h2 className="font-semibold">Platform security controls</h2><p className="text-sm text-muted-foreground">Live configuration checks from the OneCore API. Secrets are never returned to this page.</p></div></div>
               <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {([
-                  ["Privileged MFA enforcement",Boolean(securityOverview.data.mfa_enforced_for_platform_admins),"Required for every platform administrator role"],
-                  ["MFA encryption key",Boolean(securityOverview.data.mfa_encryption_key_configured),"Server-side encryption for enrolled MFA factors"],
-                  ["HTTPS enforcement",Boolean(securityOverview.data.force_https),"Reject insecure production requests"],
-                  ["Trusted host allowlist",Boolean(securityOverview.data.trusted_hosts_configured),String(Number(securityOverview.data.trusted_host_count)||0)+" configured hostnames"],
-                  ["CORS origin allowlist",Boolean(securityOverview.data.cors_origins_configured),String(Number(securityOverview.data.cors_origin_count)||0)+" configured origins"],
-                  ["Shared login rate limiter",Boolean(securityOverview.data.shared_login_rate_limiter),securityOverview.data.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
-                  ["Account session controls",Boolean(securityOverview.data.session_management_enabled),"Tracked sessions and server-side revocation"],
-                  ["Security audit trail",Boolean(securityOverview.data.audit_log_enabled),"Platform actions recorded in the audit log"],
-                ] as [string, boolean, string][]).map((controls)=><article key={String(controls[0])} className="rounded-lg border p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{String(controls[0])}</h3><span className={"rounded-full px-2 py-1 text-xs "+(controls[1]?"bg-emerald-500/10 text-emerald-700":"bg-amber-500/10 text-amber-700")}>{controls[1]?"Enabled":"Needs attention"}</span></div><p className="mt-2 text-xs text-muted-foreground">{String(controls[2])}</p></article>)}
+                {securityControls.map((controls)=><article key={String(controls[0])} className="rounded-lg border p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{String(controls[0])}</h3><span className={"rounded-full px-2 py-1 text-xs "+(controls[1]?"bg-emerald-500/10 text-emerald-700":"bg-amber-500/10 text-amber-700")}>{controls[1]?"Enabled":"Needs attention"}</span></div><p className="mt-2 text-xs text-muted-foreground">{String(controls[2])}</p></article>)}
               </div>
               <p className="mt-4 text-xs text-muted-foreground">Environment: {String(securityOverview.data.environment||"unknown")} · Login limit: {Number(securityOverview.data.login_rate_limit_attempts)||0} attempts per {Number(securityOverview.data.login_rate_limit_window_seconds)||0} seconds.</p>
             </div>
