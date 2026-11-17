@@ -169,7 +169,15 @@ def active_membership(
         try:
             parsed_origin = urlsplit(origin)
             if parsed_origin.scheme in {"http", "https"} and parsed_origin.hostname:
-                host_org = organization_for_host(db, parsed_origin.hostname)
+                try:
+                    host_org = organization_for_host(db, parsed_origin.hostname)
+                except HTTPException as exc:
+                    # Unregistered preview hosts remain ordinary shared-app
+                    # origins and continue to require explicit membership.
+                    # Only an active custom-domain mapping may pin a tenant.
+                    if exc.status_code != 404:
+                        raise
+                    host_org = None
         except ValueError:
             host_org = None
     if host_org is not None:
