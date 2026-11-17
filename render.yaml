@@ -79,7 +79,6 @@ services:
         generateValue: true
       - key: ONECORE_AI_WORKER_MODE
         value: external
-        generateValue: true
       # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
         value: "false"
