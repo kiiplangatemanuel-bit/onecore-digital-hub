@@ -33,6 +33,9 @@ const TAB_PERMISSIONS: Record<Tab, string> = {
   support: "support.read", partners: "partners.read",
 };
 export const Route = createFileRoute("/superadmin")({
+  // This authenticated administration console depends on browser session state.
+  // Render it on the client so browser-only UI dependencies cannot crash SSR.
+  ssr: false,
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
   component: Superadmin,
   errorComponent: SuperadminRouteError,
