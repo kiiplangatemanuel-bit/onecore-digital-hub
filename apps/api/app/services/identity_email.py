@@ -128,7 +128,7 @@ def queue_verification_email(
     )
     body = (
         f"Hello {full_name},\n\n"
-        "Thank you for creating a OneCore account. "
+        "Thank you for registering your organization with OneCore. "
         f"Verify your email address within {validity_hours} hours using this link:\n\n"
         f"{verify_url}\n\n"
         "If you did not request this registration, you can ignore this email."
