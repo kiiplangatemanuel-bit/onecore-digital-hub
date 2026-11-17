@@ -1,7 +1,7 @@
 import ipaddress
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, ValidationError, model_validator
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -276,13 +276,9 @@ class Settings(BaseSettings):
 # credentials, so never let the default exception representation reach logs.
 try:
     settings = Settings()
-except Exception as exc:
-    from pydantic import ValidationError
-
-    if isinstance(exc, ValidationError):
-        safe_errors = exc.errors(include_input=False, include_context=False)
-        messages = "; ".join(str(item.get("msg", "Invalid configuration")) for item in safe_errors)
-        raise RuntimeError(
-            f"Invalid OneCore configuration: {messages}. Secret values are redacted."
-        ) from None
-    raise
+except ValidationError as exc:
+    safe_errors = exc.errors(include_input=False, include_context=False)
+    messages = "; ".join(str(item.get("msg", "Invalid configuration")) for item in safe_errors)
+    raise RuntimeError(
+        f"Invalid OneCore configuration: {messages}. Secret values are redacted."
+    ) from None
