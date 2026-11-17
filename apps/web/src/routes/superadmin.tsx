@@ -364,7 +364,6 @@ export function Superadmin() {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-4 py-3 text-xs text-muted-foreground"><span><Clock3 className="mr-1 inline size-3"/> Live database metrics · activity from persisted audit records</span><span>Today's audit events: <strong className="text-foreground">{overview.data.recent_audit_events===undefined?"Restricted":Number(overview.data.recent_audit_events).toLocaleString()}</strong> · Active memberships: <strong className="text-foreground">{Number(overview.data.memberships??0).toLocaleString()}</strong></span></div>
             </>}
-          </div>
         </div>}
         {tab==="organizations"&&<div className="space-y-5">
           {can("organizations.manage")&&<form onSubmit={provisionOrganization} className="rounded-xl border bg-card p-5 space-y-3">
