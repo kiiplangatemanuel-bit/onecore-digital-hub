@@ -32,7 +32,7 @@ def test_dedicated_worker_deployment_instructions_cover_api_boundary_and_approva
 
 
 def test_render_blueprint_uses_the_http_worker_and_does_not_pass_database_credentials():
-    blueprint = (Path(__file__).parents[2] / "render.yaml").read_text(encoding="utf-8")
+    blueprint = (Path(__file__).parents[3] / "render.yaml").read_text(encoding="utf-8")
     worker = blueprint.split("name: onecore-ai-agent-worker", 1)[1]
     assert "python -m app.workers.onecore_ai_agent_worker" in worker
     assert "ONECORE_AI_WORKER_API_URL" in worker
