@@ -54,6 +54,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     setErrors({});
     setAccessMessage("");
     challengeSubmitted.current = false;
+    challenge.reset();
     login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer"});
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
