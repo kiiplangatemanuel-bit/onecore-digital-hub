@@ -84,9 +84,7 @@ def can_use_single_admin_override(db, membership, user_id, submitted_by):
 def assert_approval_actor(membership, user_id, creator_id, submitter_id, resource, db=None):
     """Keep maker-checker except for a verified sole-member organisation admin."""
     if user_id in {creator_id, submitter_id}:
-        if db is not None and can_use_single_admin_override(
-            db, membership, user_id, creator_id if creator_id == submitter_id else submitter_id
-        ):
+        if db is not None and (membership.role or "").lower() == "org_admin" and is_single_member_organization(db, membership):
             return
         raise HTTPException(409, f"A different authorized user must approve this {resource}")
 
@@ -490,7 +488,7 @@ def decide_leave(request_id: int, payload: LeaveDecisionIn, membership=Depends(a
         HRLeaveRequest.employee_id==row.employee_id,HRLeaveRequest.id!=row.id,HRLeaveRequest.status=="approved",
         HRLeaveRequest.start_date<=row.end_date,HRLeaveRequest.end_date>=row.start_date).first():
         raise HTTPException(409,"Another approved leave request overlaps this period")
-    if row.requested_by == user.id: raise HTTPException(409, "A requester cannot approve their own leave request")
+    if row.requested_by == user.id and not can_use_single_admin_override(db, membership, user.id, row.requested_by): raise HTTPException(409, "A requester cannot approve their own leave request")
     row.status=payload.decision; row.decision_note=payload.note; row.decided_by=user.id; row.decided_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"hr.leave."+payload.decision,"hr_leave_request",row.id,payload.note)
     db.commit()
@@ -556,7 +554,7 @@ def approve_rule_set(rule_set_id:int,membership=Depends(active_membership),user:
         raise HTTPException(409,"An active statutory rule set already overlaps this effective date")
     row.status="active"; row.approved_by=user.id; row.approved_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"payroll.rules.activated","payroll_rule_set",row.id,
-          "Activation requires independent review of official source evidence")
+          "Activation requires independent review of official source evidence" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, row.created_by) else ""))
     db.commit()
     return {"id":row.id,"version":row.version,"status":row.status,"approved_at":row.approved_at.isoformat()}
 
@@ -739,7 +737,7 @@ def approve_payroll_run(run_id:int,membership=Depends(active_membership),user:Us
     assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "payroll run", db)
     row.status="approved"; row.approved_by=user.id; row.approved_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"payroll.run.approved","payroll_run",row.id,
-          "Approved immutable payroll calculation snapshot")
+          "Approved immutable payroll calculation snapshot" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, row.created_by) else ""))
     db.commit()
     return _run_out(row)
 
@@ -755,12 +753,12 @@ def mark_payroll_paid(run_id:int,payload:PaidIn,membership=Depends(active_member
         organization_id=membership.organization_id, payroll_run_id=row.id
     ).first():
         raise HTTPException(409, "Payroll run is reserved by a payment batch; settle or cancel that batch")
-    if user.id in {row.created_by,row.submitted_by,row.approved_by}:
+    if user.id in {row.created_by,row.submitted_by,row.approved_by} and not can_use_single_admin_override(db, membership, user.id, row.created_by):
         raise HTTPException(409,"Payroll preparer, submitter and approver cannot authorize its payment")
     accounting_link=db.query(PayrollAccountingLink).filter_by(organization_id=membership.organization_id,payroll_run_id=row.id).with_for_update().first()
     if not accounting_link or accounting_link.reversal_journal_id:
         raise HTTPException(409,"Post the approved payroll to accounting before recording payment")
-    if user.id==accounting_link.created_by:
+    if user.id==accounting_link.created_by and not can_use_single_admin_override(db, membership, user.id, row.created_by):
         raise HTTPException(409,"The payroll accounting poster cannot authorize its payment")
     if accounting_link.settlement_journal_id:
         raise HTTPException(409,"Payroll settlement journal already exists")
@@ -1061,7 +1059,7 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
     run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).with_for_update().first()
     if not run or not can_access_branch(membership,run.branch_id):
         raise HTTPException(404,"Payroll run not found")
-    if user.id in {run.created_by,run.submitted_by,run.approved_by}:
+    if user.id in {run.created_by,run.submitted_by,run.approved_by} and not can_use_single_admin_override(db, membership, user.id, run.created_by):
         raise HTTPException(409,"Payroll preparer, submitter and approver cannot post its accounting journal")
     if run.status!="approved":
         raise HTTPException(409,"Only an approved, unpaid payroll run can be posted to accounting")
@@ -1322,7 +1320,7 @@ def decide_attendance(attendance_id: int, payload: AttendanceDecisionIn,
         raise HTTPException(404, "Attendance record not found")
     if row.status != "pending_approval":
         raise HTTPException(409, "Attendance has already been decided")
-    if row.submitted_by == user.id:
+    if row.submitted_by == user.id and not can_use_single_admin_override(db, membership, user.id, row.submitted_by):
         raise HTTPException(409, "Attendance submitter cannot approve their own record")
     row.status = payload.decision
     row.decision_note = payload.note
@@ -1406,7 +1404,7 @@ def decide_payroll_adjustment(adjustment_id: int, payload: PayrollAdjustmentDeci
         raise HTTPException(404, "Payroll adjustment not found")
     if row.status != "pending":
         raise HTTPException(409, "Only pending payroll adjustments can be decided")
-    if row.submitted_by == user.id:
+    if row.submitted_by == user.id and not can_use_single_admin_override(db, membership, user.id, row.submitted_by):
         raise HTTPException(409, "Adjustment submitter cannot approve or reject their own adjustment")
     row.status = payload.decision
     row.decided_by = user.id
@@ -1667,7 +1665,7 @@ def settle_payroll_payment_batch(batch_id: int, payload: PayrollBatchSettlementI
     if not batch or batch.status not in {"approved", "partially_paid"}:
         raise HTTPException(409, "Only approved or partially paid batches can be settled")
     _assert_payment_batch_branch_scope(db, batch, membership)
-    if user.id in {batch.created_by, batch.submitted_by, batch.approved_by}:
+    if user.id in {batch.created_by, batch.submitted_by, batch.approved_by} and not can_use_single_admin_override(db, membership, user.id, batch.created_by):
         raise HTTPException(409, "Batch creator, submitter and approver cannot authorize its payment")
     items_by_run = {x.payroll_run_id: x for x in db.query(PayrollPaymentBatchItem).filter_by(
         organization_id=membership.organization_id, batch_id=batch.id
