@@ -4,9 +4,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api, apiRequest, describeApiError } from "@/lib/api";
 
-type Feature = { key: string; name: string; subscribed: boolean; enabled: boolean };
+type Feature = { key: string; name: string; available: boolean; enabled: boolean };
 type FeatureResponse = {
-  integration: string; standalone_product: false; subscribed: boolean; provider_configured: boolean;
+  integration: string; standalone_product: false; module_access: boolean; provider_configured: boolean;
   features: Feature[];
   settings: { default_language: string; monthly_budget_tokens: number | null; require_agent_approval: boolean };
 };
