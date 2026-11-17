@@ -10,7 +10,7 @@ from app.core.authorization import require_permission, branch_scope_ids
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User
-from app.core.hr_payroll_models import HREmployee
+from app.core.hr_payroll_models import HREmployee, PayrollRun, PayrollPayslip
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.api.hr_payroll import require_hr_read, require_hr_write
 
@@ -40,6 +40,8 @@ class SelfServiceRequest(BaseModel):
     request_type: str = Field(pattern="^(leave|profile_change|document|payslip_query|training|other)$")
     title: str = Field(min_length=2, max_length=180)
     details: str = Field(min_length=3, max_length=2000)
+class FilingPackageIn(BaseModel):
+    authority: str = Field(pattern="^(KRA|NSSF|SHA)$")
 
 def _scope(db, membership, kind, record_id=None):
     q = db.query(HRWorkforceRecord).filter_by(organization_id=membership.organization_id, record_type=kind)
@@ -172,3 +174,48 @@ def self_service_payslips(membership=Depends(active_membership),user: User=Depen
     return [{"id":r.id,"payroll_run_id":r.payroll_run_id,"employee_number":r.employee_number,"employee_name":r.employee_name,
         "currency":r.currency,"gross_pay":str(r.gross_pay),"total_deductions":str(r.total_deductions),"net_pay":str(r.net_pay),
         "snapshot":r.snapshot,"created_at":r.created_at.isoformat()} for r in rows]
+
+@router.post("/statutory-filings/from-payroll/{run_id}",status_code=201)
+def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
+                                   membership=Depends(active_membership),user: User=Depends(current_user),
+                                   db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    role=(membership.role or "").lower()
+    if role not in {"org_admin","accountant","payroll_manager","payroll_approver"}:
+        raise HTTPException(403,"Your role cannot prepare statutory filing packages")
+    run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).first()
+    if not run or run.status not in {"approved","paid"}:
+        raise HTTPException(409,"Only approved or paid payroll runs can produce statutory filing packages")
+    slips=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run.id).order_by(PayrollPayslip.employee_number).all()
+    if not slips:
+        raise HTTPException(409,"Payroll run has no persisted payslips")
+    def amount(row,key):
+        value=row.snapshot.get(key,"0") if isinstance(row.snapshot,dict) else "0"
+        try: return str(value)
+        except Exception: return "0"
+    fields={
+      "KRA":("paye",),
+      "NSSF":("nssf_employee","nssf_employer"),
+      "SHA":("shif_employee",),
+    }[payload.authority]
+    lines=[]
+    totals={key:0 for key in fields}
+    for slip in slips:
+        line={"employee_number":slip.employee_number,"employee_name":slip.employee_name}
+        for key in fields:
+            value=getattr(slip,key,None)
+            line[key]=str(value or 0)
+            totals[key]+=float(value or 0)
+        lines.append(line)
+    package={"authority":payload.authority,"organization_id":membership.organization_id,
+      "payroll_run_id":run.id,"period_start":run.period_start.date().isoformat(),
+      "period_end":run.period_end.date().isoformat(),"currency":run.currency,
+      "employee_count":len(lines),"totals":{k:round(v,2) for k,v in totals.items()},
+      "employee_lines":lines,"submission_mode":"manual_or_configured_provider",
+      "provider_submission_status":"not_submitted"}
+    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=run.branch_id,
+      record_type="statutory_filing",title=payload.authority+" statutory return "+run.period_start.strftime("%Y-%m"),
+      status="draft",payload=package,employee_visible=False,created_by=user.id,updated_by=user.id)
+    db.add(row); db.flush(); _audit(db,user,membership.organization_id,"statutory_filing.package_created","statutory_filing",row.id,
+      "Generated from approved payroll run "+str(run.id))
+    db.commit(); db.refresh(row); return _out(row)
