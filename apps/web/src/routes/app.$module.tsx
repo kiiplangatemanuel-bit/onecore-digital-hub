@@ -224,7 +224,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("invitations","Invitations","/invitations","/invitations",{email:"new.member@example.com",role:"staff",branch_scope:"*"},[
       {label:"Revoke invitation",method:"DELETE",path:"/invitations/{id}"}
     ]),
-    resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""}),
+    resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""},[{label:"Update branch",method:"PUT",path:"/branches/{id}",body:json({code:"BR-01",name:"Updated branch name",address:""})},{label:"Deactivate branch",method:"DELETE",path:"/branches/{id}"}]),
     resource("module-activation","Module Activation","/workspace/modules"),
     resource("domains","Organization Domains","/domains","/domains",{hostname:"portal.example.com"},[
       {label:"Verify DNS",path:"/domains/{id}/verify"},{label:"Set as primary",path:"/domains/{id}/primary"}
