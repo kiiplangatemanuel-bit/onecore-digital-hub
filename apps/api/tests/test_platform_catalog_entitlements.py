@@ -106,3 +106,54 @@ def test_unpublished_catalog_modules_are_not_assignable_at_runtime():
             assert _catalog_module_available(db, module.module_key) == (False, None)
     finally:
         engine.dispose()
+
+
+def test_marking_module_in_development_publishes_global_notice_and_keeps_module_unavailable():
+    from fastapi import HTTPException
+    from app.api.platform_admin import mark_module_in_development
+    from app.core.models import AuditEvent, SystemNotice
+    from app.core.tenancy import _catalog_module_available
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, AuditEvent.__table__, SystemNotice.__table__,
+        PlatformProduct.__table__, PlatformModule.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            actor = User(email="module-release-admin@example.test", full_name="Release Admin", password_hash="x")
+            db.add(actor)
+            db.flush()
+            product = PlatformProduct(product_key="development-suite", name="Development Suite", status="active")
+            db.add(product)
+            db.flush()
+            module = PlatformModule(product_id=product.id, module_key="development-suite.payroll",
+                                    name="Payroll", description="Employee and payroll management",
+                                    status="draft", metadata_json={})
+            db.add(module)
+            db.flush()
+
+            result = mark_module_in_development(module.id, actor, db)
+
+            db.refresh(module)
+            notice = db.get(SystemNotice, result["notice_id"])
+            assert module.status == "development"
+            assert result["notice_status"] == "published"
+            assert result["audience"] == "all_authenticated_users"
+            assert notice.organization_id is None
+            assert notice.status == "published"
+            assert notice.audience == {}
+            assert notice.title == "Payroll is in development"
+            assert _catalog_module_available(db, module.module_key) == (False, None)
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "platform.module_marked_in_development"
+            ).count() == 1
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "platform.module_development_notice_published"
+            ).count() == 1
+
+            with pytest.raises(HTTPException) as duplicate:
+                mark_module_in_development(module.id, actor, db)
+            assert duplicate.value.status_code == 409
+    finally:
+        engine.dispose()
