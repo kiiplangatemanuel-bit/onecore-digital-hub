@@ -57,13 +57,14 @@ def admin_api(monkeypatch):
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[current_user] = lambda: state["user"]
     app.dependency_overrides[active_membership] = lambda: state["membership"]
+    queued_emails = []
     monkeypatch.setattr(
         "app.services.identity_email.queue_organization_invitation_email",
-        lambda **kwargs: None,
+        lambda **kwargs: queued_emails.append(kwargs),
     )
     client = TestClient(app)
     yield SimpleNamespace(
-        client=client, db=db, state=state, admin=admin, invited=invited,
+        client=client, db=db, state=state, queued_emails=queued_emails, admin=admin, invited=invited,
         wrong_email=wrong_email, org_a=org_a, org_b=org_b,
         admin_membership=admin_membership, invited_membership=invited_membership,
         other_tenant_membership=other_tenant_membership,
@@ -84,14 +85,12 @@ def test_invitation_api_create_exact_email_accept_expiry_and_revoke(admin_api):
     invitation = api.db.query(OrganizationInvitation).filter_by(id=created.json()["id"]).one()
     assert invitation.email == "new.member@tenant-a.test"
     assert invitation.branch_scope == api.branch_a.id
-    assert invitation.token_hash != created.json().get("token")
-    # The invitation token is only delivered through the mocked encrypted email queue;
-    # capture it from that queue in the dedicated token-delivery test below.
+    assert invitation.token_hash != api.queued_emails[0]["token"]
     assert created.json()["delivery"] == "queued"
 
-    token = "valid-invitation-token-" + ("x" * 20)
-    invitation.token_hash = hashlib.sha256(token.encode()).hexdigest()
-    api.db.commit()
+    # The token is passed to the encrypted mail queue, never returned by the API.
+    token = api.queued_emails[0]["token"]
+    assert hashlib.sha256(token.encode()).hexdigest() == invitation.token_hash
     api.state["user"] = api.wrong_email
     wrong = api.client.post("/api/v1/invitations/accept", json={"token": token})
     assert wrong.status_code == 403
