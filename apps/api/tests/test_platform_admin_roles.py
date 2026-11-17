@@ -439,3 +439,38 @@ def test_platform_operations_migration_has_state_constraints_and_rls():
     assert "platform_maintenance_admin_access" in migration
     assert "platform_incident_admin_access" in migration
     assert "FORCE ROW LEVEL SECURITY" in migration
+
+
+
+def test_catalogue_create_edit_publish_and_approval_are_separate_role_permissions():
+    from app.core.security import PLATFORM_PERMISSION_CATALOG, platform_permissions_for_role
+
+    platform_admin = platform_permissions_for_role("platform_admin")
+    release_manager = platform_permissions_for_role("release_manager")
+    root = platform_permissions_for_role("root_superadmin")
+
+    for kind in ("products", "modules"):
+        assert {f"{kind}.create", f"{kind}.edit", f"{kind}.publish"} <= platform_admin
+        assert f"{kind}.approve" not in platform_admin
+        assert f"{kind}.approve" in release_manager
+        assert f"{kind}.create" not in release_manager
+        assert f"{kind}.edit" not in release_manager
+        assert f"{kind}.publish" not in release_manager
+        assert f"{kind}.approve" in PLATFORM_PERMISSION_CATALOG
+        assert "*" in root
+
+
+def test_catalogue_publication_approval_and_rejection_routes_are_registered():
+    from app.api.platform_admin import router
+
+    routes = {(route.path, method) for route in router.routes for method in (route.methods or set())}
+    expected = {
+        ("/api/v1/admin/platform/products/{product_id}/publish-request", "POST"),
+        ("/api/v1/admin/platform/products/{product_id}/publish-approval", "POST"),
+        ("/api/v1/admin/platform/products/{product_id}/publish-rejection", "POST"),
+        ("/api/v1/admin/platform/modules/{module_id}/publish-request", "POST"),
+        ("/api/v1/admin/platform/modules/{module_id}/publish-approval", "POST"),
+        ("/api/v1/admin/platform/modules/{module_id}/publish-rejection", "POST"),
+        ("/api/v1/admin/platform/catalog-publication-approvals", "GET"),
+    }
+    assert expected <= routes
