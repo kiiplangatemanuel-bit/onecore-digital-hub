@@ -400,7 +400,7 @@ function RecordReferenceField({ field, value, onChange }: { field: string; value
   if (!source) return null;
   const options = records.data ?? [];
   return <label className="block min-w-0 text-sm">{fieldLabel(field)}
-    <select value={String(value ?? "")} onChange={event => onChange(event.target.value ? Number(event.target.value) : null)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" disabled={records.isPending || records.isError}>
+    <select value={String(value ?? "")} onChange={event => onChange(event.target.value ? (field === "branch_id" ? event.target.value : Number(event.target.value)) : null)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" disabled={records.isPending || records.isError}>
       <option value="">{records.isPending ? "Loading organization records…" : records.isError ? "Could not load records" : "Select a record"}</option>
       {options.map(row => <option key={String(row.id)} value={String(row.id)}>{source.label(row)}</option>)}
     </select>
