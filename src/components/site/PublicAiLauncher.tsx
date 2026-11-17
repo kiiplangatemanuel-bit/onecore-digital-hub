@@ -16,7 +16,7 @@ export function PublicAiLauncher() {
         <section
           id="public-ai-panel"
           aria-label="OneCore public AI assistant"
-          className="pointer-events-auto w-[min( min( calc(100vw-2rem), 22rem), 22rem)] overflow-hidden rounded-xl border bg-background text-foreground shadow-2xl"
+          className="pointer-events-auto w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border bg-background text-foreground shadow-2xl"
         >
           <div className="flex items-start justify-between gap-3 border-b p-4">
             <div>
