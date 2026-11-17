@@ -36,7 +36,7 @@ export function CatalogControls({tab,can,initialOrgId}:Props) {
  const [orgId,setOrgId]=useState(initialOrgId??"");
  useEffect(()=>{if(initialOrgId)setOrgId(initialOrgId);},[initialOrgId]);
  const [ent,setEnt]=useState({key:"",enabled:true,limit:"",source:"manual",reason:"Approved customer entitlement change",starts:"",expires:""});
- const approvals=useQuery({queryKey:["superadmin-publication-approvals"],queryFn:()=>apiRequest<Row[]>("/admin/platform/catalog-publication-approvals"),enabled:(tab==="products"||tab==="modules")&&can("products.approve"),retry:false});
+ const approvals=useQuery({queryKey:["superadmin-publication-approvals"],queryFn:()=>apiRequest<Row[]>("/admin/platform/catalog-publication-approvals"),enabled:(tab==="products"||tab==="modules")&&(can("products.approve")||can("modules.approve")),retry:false});
  const history=useQuery({queryKey:["superadmin-global-config-history",historyKey],queryFn:()=>apiRequest<Row[]>(`/admin/platform/global-config/${encodeURIComponent(historyKey)}/history`),enabled:tab==="globalConfig"&&!!historyKey,retry:false});
  const tenant=useQuery({queryKey:["superadmin-tenant-entitlements",orgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${orgId}/entitlements`),enabled:tab==="entitlements"&&!!orgId,retry:false});
  async function refresh(keys:string[]){await Promise.all(keys.map(k=>qc.invalidateQueries({queryKey:[k]})));}
