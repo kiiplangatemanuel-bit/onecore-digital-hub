@@ -20,16 +20,18 @@ def _stop(*_):
     stopping = True
 
 
-def run():
+def _worker_configuration():
     token = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
     api_url = os.getenv("ONECORE_AI_WORKER_API_URL", "").strip().rstrip("/")
-    api_hostport = os.getenv("ONECORE_AI_WORKER_API_HOSTPORT", "").strip()
-    if not api_url and api_hostport:
-        api_url = "http://" + api_hostport
-    if not token or not api_url.startswith(("https://", "http://")):
-        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and API URL/hostport are required")
+    if not token or not api_url.startswith("https://"):
+        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and an HTTPS ONECORE_AI_WORKER_API_URL are required")
     endpoint = api_url + "/api/v1/ai-platform/internal/agent-worker/tick"
     headers = {"x-onecore-ai-worker-token": token}
+    return endpoint, headers
+
+
+def run():
+    endpoint, headers = _worker_configuration()
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     with httpx.Client(timeout=httpx.Timeout(50.0, connect=8.0)) as client:
