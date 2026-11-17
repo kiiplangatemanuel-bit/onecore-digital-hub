@@ -34,7 +34,7 @@ class ChatIn(BaseModel):
 def _configured_providers():
     providers = []
     for label, enabled, base_url, api_key, model in (
-        ("primary", settings.integration_ai_enabled, settings.ai_base_url, settings.ai_api_key, settings.ai_model),
+        (settings.ai_provider.strip().lower() or "openai", settings.integration_ai_enabled, settings.ai_base_url, settings.ai_api_key, settings.ai_model),
         ("fallback", settings.integration_ai_fallback_enabled, settings.ai_fallback_base_url,
          settings.ai_fallback_api_key, settings.ai_fallback_model),
         ("tertiary", settings.integration_ai_tertiary_enabled, settings.ai_tertiary_base_url,
