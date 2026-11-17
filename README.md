@@ -130,8 +130,8 @@ Before calling a change complete:
 5. Verify an ordinary user receives 403 on platform administration APIs.
 6. Verify organization and branch isolation across representative modules.
 7. Verify real frontend-to-backend operations and cross-module events.
-8. Confirm every browser-facing section uses a path on `onecore.co.ke`.
+8. Confirm every browser-facing section uses the shared application routes on `onecore.co.ke` or an explicitly verified customer-owned hostname.
 9. Confirm custom hostnames resolve through the same frontend deployment and existing tenant-safe API host resolver; no separate portal deployments or identity stores are introduced.
 10. Report any provider integration that still requires credentials, approvals or external certification.
 
-**Product principle:** OneCore is one connected platform. Roles determine access; entitlements determine available modules; workflows connect the modules; the same domain and identity serve everyone.
+**Product principle:** OneCore is one connected platform. Roles determine access; entitlements determine available modules; workflows connect the modules; the same application and identity serve everyone across the canonical OneCore host and verified customer-owned domain aliases.
