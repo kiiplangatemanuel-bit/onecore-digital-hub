@@ -81,7 +81,7 @@ export function SiteHeader() {
     <>
       <a href="/app" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><LayoutDashboard className="size-4"/> Dashboard</a>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
-      {modules.map(key=><a key={key} href={key==="support"?"/app/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]}</a>)}
+      {modules.length>0&&<details className="rounded-lg border px-3 py-2"><summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold">Your modules <span className="text-xs font-normal text-muted-foreground">{modules.length} available</span></summary><div className="mt-2 grid gap-1 border-t pt-2">{modules.map(key=><a key={key} href={key==="support"?"/app/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm font-medium hover:bg-muted">{moduleLabels[key]}</a>)}</div></details>}
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
@@ -115,9 +115,7 @@ export function SiteHeader() {
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
             {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{isDesignatedRootIdentity || role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
-              {modules.some(key=>key!=="customer-admin" && key!=="permissions") && <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-64 overflow-y-auto">{modules.filter(key=>key!=="customer-admin" && key!=="permissions").map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":`/app/${key}`}>{moduleLabels[key]}</a></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
-              {modules.includes("customer-admin") && <Button variant="ghost" asChild><a href="/app/customer-admin"><Settings className="mr-2 size-4"/>Settings</a></Button>}
-              {modules.includes("permissions") && <Button variant="ghost" asChild><a href="/app/permissions"><ShieldCheck className="mr-2 size-4"/>Permissions</a></Button>}
+              {modules.length>0 && <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>Modules <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-64 overflow-y-auto">{modules.map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":`/app/${key}`}>{moduleLabels[key]}</a></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
             </>}
             <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4"/>Log out</Button>
           </div>}
