@@ -200,7 +200,7 @@ def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
         try: return str(value)
         except Exception: return "0"
     fields={
-      "KRA":("paye",),
+      "KRA":("paye","housing_levy_employee","housing_levy_employer"),
       "NSSF":("nssf_employee","nssf_employer"),
       "SHA":("shif_employee",),
     }[payload.authority]
