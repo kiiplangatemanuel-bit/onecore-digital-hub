@@ -5,7 +5,7 @@
 - Frontend: Vercel project connected to the canonical OneCore frontend repository/branch.
 - API: one FastAPI service on Render.
 - Database: PostgreSQL/Supabase with Alembic-managed schema.
-- Background processing: dedicated Render worker services for email, notifications and approved AI agent execution. The Render blueprint sets `ONECORE_AI_WORKER_MODE=external` on the API and runs `python -m app.workers.ai_agent_worker` in the AI worker, sharing the API database connection and worker token through Render service references. Do not enable both the embedded API consumer and the dedicated worker unintentionally.
+- Background processing: the existing restricted email/notification worker handles its narrowly scoped outbox access. The OneCore AI worker is a separate internal HTTP polling process in the same Render project; it runs `python -m app.workers.onecore_ai_agent_worker` and calls the existing API's authenticated worker-tick endpoint over HTTPS. It receives only `ONECORE_AI_WORKER_TOKEN` (linked from the API) and `ONECORE_AI_WORKER_API_URL`—never database, migration, provider or user-signing credentials. The API sets `ONECORE_AI_WORKER_MODE=external`; do not run both embedded and external consumers.
 - Files: private S3-compatible object storage with malware scanning configured before uploads are enabled.
 - Email: verified provider sender/domain and server-side API credentials.
 - Payments: sandbox credentials first; live credentials only after provider approval, callback verification and UAT.
@@ -18,7 +18,7 @@ Configure secrets in the hosting provider's environment manager, not source cont
 
 - API: database URL, signing/encryption keys, allowed CORS origins, public application origin, trusted proxy configuration and environment name.
 - Frontend: the public API origin and public, non-secret feature settings only.
-- Workers: restricted database URL/role where applicable, queue configuration, worker authentication token and provider credentials.
+- Email/notification worker: its dedicated least-privilege outbox database login, encryption key and provider settings only. OneCore AI worker: API URL, shared worker token and non-secret process settings only; no database or AI provider credentials.
 - Email: API key, verified sender, callback/webhook secret and public application URL.
 - Payments: provider base URL, merchant identifiers, callback URL, consumer credentials and webhook verification secret.
 - Storage: endpoint, bucket, access key, secret key, encryption and malware scanner configuration.
@@ -89,9 +89,9 @@ Configure the branch terminal through the authenticated POS workspace. The provi
 
 ## OneCore AI approved-action worker
 
-The API lifespan starts the durable approved-agent worker loop. Set \`ONECORE_AI_WORKER_TOKEN\` to a high-entropy secret in the Render API environment. Without it the worker deliberately remains disabled and logs a warning. The worker claims one approved job at a time using PostgreSQL row locking with \`SKIP LOCKED\`, rechecks the approving administrator, organization, AI feature, module entitlement and current module permission, executes only allow-listed operations, and performs read-after-write verification before marking a job complete. The internal tick route is protected by the same token and returns 404 when unauthorized.
+The API owns the durable approved-agent queue and all database operations. In external mode (\`ONECORE_AI_WORKER_MODE=external\`), the API's embedded consumer is disabled and the internal \`POST /api/v1/ai-platform/internal/agent-worker/tick\` endpoint accepts only the shared \`X-OneCore-AI-Worker-Token\`. The separate \`onecore-ai-agent-worker\` process polls that endpoint over HTTPS using \`ONECORE_AI_WORKER_API_URL\` and the token linked from the API service. It has no database connection and receives no database, migration, AI-provider or user-signing credentials.
 
-Monitor queued, failed and stale jobs through Superadmin AI overview. Do not set the token in frontend variables or commit it to source control. The worker is enabled only after the secret is configured and the API service is restarted/redeployed.
+The API rechecks the approving administrator, organisation membership, organisation status, module entitlement and current permissions before executing allow-listed actions; the API persists and audits results. Keep \`ONECORE_AI_AGENT_EXECUTION_ENABLED=false\` until staging acceptance and explicit rollout approval. Monitor queued, failed and stale jobs through Superadmin AI overview. Never expose the worker token to frontend variables or organisation administrators.
 
 
 ## OneCore AI worker secret
