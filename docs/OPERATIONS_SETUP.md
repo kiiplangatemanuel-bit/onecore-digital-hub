@@ -5,7 +5,7 @@
 - Frontend: Vercel project connected to the canonical OneCore frontend repository/branch.
 - API: one FastAPI service on Render.
 - Database: PostgreSQL/Supabase with Alembic-managed schema.
-- Background processing: dedicated Render worker services for email, notifications, scheduled jobs or approved agent execution as required.
+- Background processing: dedicated Render worker services for email, notifications and approved AI agent execution. The Render blueprint sets `ONECORE_AI_WORKER_MODE=external` on the API and runs `python -m app.workers.ai_agent_worker` in the AI worker, sharing the API database connection and worker token through Render service references. Do not enable both the embedded API consumer and the dedicated worker unintentionally.
 - Files: private S3-compatible object storage with malware scanning configured before uploads are enabled.
 - Email: verified provider sender/domain and server-side API credentials.
 - Payments: sandbox credentials first; live credentials only after provider approval, callback verification and UAT.
@@ -66,3 +66,55 @@ Do not run schema-destructive migrations during an unreviewed release. Use expan
 - Tenant/branch negative authorization tests and restore drill.
 
 A configured variable, green-looking dashboard, successful build or mocked integration alone is not production acceptance.
+
+
+## Card-terminal provider configuration
+
+Set \`ONECORE_CARD_TERMINAL_PROVIDERS\` in the Render API environment manager. Use a JSON object keyed by a short provider slug; each entry must include an HTTPS \`base_url\`, exact \`allowed_hosts\` list, \`api_key\`, \`api_secret\`, and \`merchant_id\`. Optional paths may override the documented OneCore HMAC/JSON adapter defaults. Keep the JSON value in the secret manager; never add it to frontend variables or source control. A sample shape (with placeholders only):
+
+\`\`\`json
+{
+  "provider_slug": {
+    "base_url": "https://gateway.example",
+    "allowed_hosts": ["gateway.example"],
+    "api_key": "SET_IN_RENDER_SECRET_MANAGER",
+    "api_secret": "SET_IN_RENDER_SECRET_MANAGER",
+    "merchant_id": "MERCHANT_ID"
+  }
+}
+\`\`\`
+
+Configure the branch terminal through the authenticated POS workspace. The provider must implement the documented HMAC request and signed webhook contract or be integrated through a dedicated vendor adapter. Do not enable live card processing until the selected acquirer has supplied its terminal API specification, sandbox merchant credentials, webhook signing procedure and physical terminal UAT evidence.
+
+
+## OneCore AI approved-action worker
+
+The API lifespan starts the durable approved-agent worker loop. Set \`ONECORE_AI_WORKER_TOKEN\` to a high-entropy secret in the Render API environment. Without it the worker deliberately remains disabled and logs a warning. The worker claims one approved job at a time using PostgreSQL row locking with \`SKIP LOCKED\`, rechecks the approving administrator, organization, AI feature, module entitlement and current module permission, executes only allow-listed operations, and performs read-after-write verification before marking a job complete. The internal tick route is protected by the same token and returns 404 when unauthorized.
+
+Monitor queued, failed and stale jobs through Superadmin AI overview. Do not set the token in frontend variables or commit it to source control. The worker is enabled only after the secret is configured and the API service is restarted/redeployed.
+
+
+## OneCore AI worker secret
+
+Set ONECORE_AI_WORKER_TOKEN as a high-entropy server-side secret in Render only. The API lifespan worker loop and internal agent-worker tick endpoint remain disabled when this variable is absent. Do not expose it to the frontend, logs, GitHub Actions artifacts or organization administrators. Rotate it after suspected disclosure and restart the API service so the worker reloads the new value.
+
+## Card terminal provider environment example
+
+Set ONECORE_CARD_TERMINAL_PROVIDERS in Render's secret environment manager. The value is JSON keyed by a provider slug. Example shape only; replace the host, paths, merchant and credentials with the acquirer's official sandbox contract:
+
+{
+  "acquirer-sandbox": {
+    "base_url": "https://sandbox.gateway.example",
+    "allowed_hosts": ["sandbox.gateway.example"],
+    "api_key": "SET_IN_RENDER_SECRET_MANAGER",
+    "api_secret": "SET_IN_RENDER_SECRET_MANAGER",
+    "merchant_id": "SANDBOX_MERCHANT_ID",
+    "paths": {
+      "authorize": "/v1/transactions",
+      "status": "/v1/transactions/{transaction_id}",
+      "cancel": "/v1/transactions/{transaction_id}/cancel"
+    }
+  }
+}
+
+The generic adapter signs method, relative path, timestamp and canonical JSON body. A real acquirer may use OAuth, mTLS, a vendor SDK, terminal push protocols or a different signature format; implement a provider-specific adapter instead of forcing an incompatible provider into this example. Never put the JSON or credentials in source control or a VITE_ browser variable. Configure the provider before creating a branch terminal record in the POS module.
