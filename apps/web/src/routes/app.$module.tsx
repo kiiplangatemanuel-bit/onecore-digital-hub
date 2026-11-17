@@ -376,6 +376,38 @@ const choiceFields: Record<string,string[]> = {
   role:["owner","admin","manager","staff","viewer","teacher","registrar","bursar","clinician","nurse","pharmacist","lab_technician","pathologist","teller","credit_officer","credit_committee","finance_officer","property_manager","front_desk","housekeeping","cashier","kitchen","supervisor","technician"],
 
 };
+const referenceSources: Record<string, { endpoint: string; label: (row: Record<string, unknown>) => string }> = {
+  branch_id: { endpoint: "/branches", label: row => String(row.name ?? row.code ?? row.id) },
+  account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  control_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  debit_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  credit_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  payment_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  contact_id: { endpoint: "/accounting/contacts", label: row => String(row.name ?? row.display_name ?? row.email ?? row.id) },
+  bank_account_id: { endpoint: "/accounting/accounts", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => String(row.name ?? row.code ?? row.id) },
+  product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
+};
+function RecordReferenceField({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
+  const source = referenceSources[field];
+  const records = useQuery({
+    queryKey: ["module-reference-options", getActiveOrganizationId(), getActiveBranchId(), source?.endpoint],
+    queryFn: () => apiRequest<Record<string, unknown>[]>(source!.endpoint),
+    enabled: Boolean(source && getActiveOrganizationId()),
+    retry: false,
+  });
+  if (!source) return null;
+  const options = records.data ?? [];
+  return <label className="block min-w-0 text-sm">{fieldLabel(field)}
+    <select value={String(value ?? "")} onChange={event => onChange(event.target.value ? Number(event.target.value) : null)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" disabled={records.isPending || records.isError}>
+      <option value="">{records.isPending ? "Loading organization records…" : records.isError ? "Could not load records" : "Select a record"}</option>
+      {options.map(row => <option key={String(row.id)} value={String(row.id)}>{source.label(row)}</option>)}
+    </select>
+    {records.isError && <span className="mt-1 block text-xs text-destructive">Reference list unavailable: {describeApiError(records.error)}. No manual ID fallback is provided.</span>}
+    {!records.isPending && !records.isError && options.length === 0 && <span className="mt-1 block text-xs text-muted-foreground">No accessible records in the active organization/branch.</span>}
+  </label>;
+}
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
 const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
@@ -383,6 +415,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
   const write = (next:GuidedValue) => onChange(json(next));
   const scalar = (key:string,current:unknown,update:(v:unknown)=>void) => {
     const choices=choiceFields[key];
+    if(referenceSources[key]) return <RecordReferenceField field={key} value={current} onChange={update}/>;
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
     const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
