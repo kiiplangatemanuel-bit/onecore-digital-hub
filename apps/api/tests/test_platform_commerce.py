@@ -262,6 +262,19 @@ def test_document_upload_scans_hashes_versions_and_writes_private_object(monkeyp
 
 
 
+def test_organization_registration_migration_is_chained_and_forces_token_scoped_rls():
+    path = Path(__file__).parents[1] / "migrations" / "versions" / "0090_organization_registration_orders.py"
+    source = path.read_text(encoding="utf-8")
+    assert 'revision = "0090_organization_registration_orders"' in source
+    assert 'down_revision = "0089_qa_tenant_marker"' in source
+    assert "organization_registration_orders" in source
+    assert "registration_payment_hash" in source
+    assert "registration_callback_hash" in source
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "organization_registration" in source
+
+
 def test_product_catalogue_migration_seeds_runtime_rows_and_select_rls():
     from pathlib import Path
     migration = Path(__file__).parents[1] / "migrations" / "versions" / "0088_seed_product_module_entitlements.py"
