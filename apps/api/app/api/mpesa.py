@@ -822,6 +822,23 @@ def _stk_callback(db: Session, token: str, body: dict):
     return True
 
 
+@router.post("/callbacks/registration/{token}")
+async def registration_stk_callback(token: str, request: Request):
+    """Safaricom callback for first-time organization registration payments."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid callback JSON")
+    from app.api.organization_registration import _settle_registration_callback
+    db = SessionLocal()
+    try:
+        if not _settle_registration_callback(db, token, body):
+            raise HTTPException(404, "Unknown or mismatched registration payment callback")
+        return {"ResultCode": 0, "ResultDesc": "Accepted"}
+    finally:
+        db.close()
+
+
 @router.post("/callbacks/stk/{token}")
 async def stk_callback(token: str, request: Request):
     try:
