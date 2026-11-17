@@ -85,6 +85,17 @@ jobs:
               pkg.name = "@onecore/web";
               fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + "\n");
               NODE
+            elif [[ "$source" == "bun.lock" ]]; then
+              node - <<'NODE'
+              const fs = require("node:fs");
+              const lockPath = "apps/web/bun.lock";
+              const lock = fs.readFileSync(lockPath, "utf8");
+              const updated = lock.replace('"name": "tanstack_start_ts"', '"name": "@onecore/web"');
+              if (updated === lock && !lock.includes('"name": "@onecore/web"')) {
+                throw new Error("Could not update the copied Bun workspace name");
+              }
+              fs.writeFileSync(lockPath, updated);
+              NODE
             fi
           done <<< "$changed_files"
 
