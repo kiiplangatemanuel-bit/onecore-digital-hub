@@ -7,11 +7,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.security import create_access_token, current_user
-from app.core.models import AuditEvent, Membership, Organization, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User
+from app.api.platform_routes import AcceptInvitationIn, accept_invitation
 from app.api.portal_workflows import (
     PortalRecordCreate, PortalRecordUpdate, create_portal_record,
     list_portal_records, list_public_portal_content, read_portal_record,
     update_portal_record, PortalPublicContentCreate, publish_public_portal_content,
+    create_partner_team_invitation, partner_workspace,
 )
 
 
@@ -19,7 +21,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        AuditEvent.__table__, PortalWorkflowRecord.__table__,
+        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__,
     ])
     return engine
 
@@ -416,7 +418,7 @@ def test_partner_application_is_private_and_only_platform_admin_can_review_statu
                 "partners", application["id"], PortalRecordUpdate(status="under_review"),
                 partner, db,
             )
-        assert owner_status.value.status_code == 403
+        assert owner_status.value.status_code == 404
 
         reviewed = update_portal_record(
             "partners", application["id"], PortalRecordUpdate(status="under_review"),
@@ -437,4 +439,167 @@ def test_partner_application_is_private_and_only_platform_admin_can_review_statu
 def test_partner_registration_route_is_registered():
     from app.main import app
     assert "/api/v1/auth/register-partner" in set(app.openapi()["paths"])
+
+def test_partner_approval_provisions_isolated_tenant_and_commission_payout_lifecycle():
+    engine = _db()
+    with Session(engine) as db:
+        partner = User(email="approved-partner@example.com", full_name="Partner", password_hash="unused")
+        admin = User(email="platform@example.com", full_name="Platform", password_hash="unused",
+                     platform_role="platform_admin")
+        outsider = User(email="outsider@example.com", full_name="Outsider", password_hash="unused")
+        db.add_all([partner, admin, outsider])
+        db.commit()
+
+        application = create_portal_record(
+            "partners", "partner_profile",
+            PortalRecordCreate(payload={"organization_name": "Approved Partner Ltd"}),
+            partner, db,
+        )
+        update_portal_record(
+            "partners", application["id"],
+            PortalRecordUpdate(payload={"commission_rate_bps": 1000}), admin, db,
+        )
+        update_portal_record(
+            "partners", application["id"], PortalRecordUpdate(status="under_review"), admin, db,
+        )
+        approved = update_portal_record(
+            "partners", application["id"], PortalRecordUpdate(status="approved"), admin, db,
+        )
+        assert approved["status"] == "approved"
+        workspace = partner_workspace(partner, db)
+        org_id = workspace["organization"]["id"]
+        membership = db.query(Membership).filter_by(user_id=partner.id, organization_id=org_id).first()
+        assert membership and membership.role == "partner_manager" and membership.is_active
+
+        lead = create_portal_record(
+            "partners", "lead",
+            PortalRecordCreate(
+                organization_id=org_id, visibility="organization",
+                payload={"company_name": "Customer Ltd", "contact_email": "buyer@example.com",
+                         "deal_value_minor": 100000},
+            ),
+            partner, db,
+        )
+        update_portal_record("partners", lead["id"], PortalRecordUpdate(status="qualified"), partner, db)
+        update_portal_record("partners", lead["id"], PortalRecordUpdate(status="contacted"), partner, db)
+        update_portal_record("partners", lead["id"], PortalRecordUpdate(status="converted"), partner, db)
+        commissions = list_portal_records("partners", "commission", org_id, 50, partner, db)
+        assert len(commissions) == 1
+        assert commissions[0]["payload"]["commission_amount_minor"] == 10000
+        assert commissions[0]["status"] == "pending_approval"
+
+        update_portal_record(
+            "partners", commissions[0]["id"], PortalRecordUpdate(status="approved"), admin, db,
+        )
+        payout = create_portal_record(
+            "partners", "payout",
+            PortalRecordCreate(
+                organization_id=org_id, visibility="organization",
+                payload={"amount_minor": 10000, "currency": "KES",
+                         "bank_account_reference": "verified-destination-ref"},
+            ),
+            partner, db,
+        )
+        assert payout["status"] == "submitted"
+        update_portal_record("partners", payout["id"], PortalRecordUpdate(status="under_review"), admin, db)
+        update_portal_record("partners", payout["id"], PortalRecordUpdate(status="approved"), admin, db)
+        update_portal_record("partners", payout["id"], PortalRecordUpdate(status="paid"), admin, db)
+        assert list_portal_records("partners", "commission", org_id, 50, partner, db)[0]["status"] == "paid"
+        assert list_portal_records("partners", "lead", org_id, 50, outsider, db) == []
+        with pytest.raises(HTTPException) as outsider_workspace:
+            partner_workspace(outsider, db)
+        assert outsider_workspace.value.status_code == 404
+    engine.dispose()
+
+
+def test_partner_financial_records_cannot_be_forged_or_overdrawn():
+    engine = _db()
+    with Session(engine) as db:
+        partner = User(email="partner@example.com", full_name="Partner", password_hash="unused")
+        db.add(partner)
+        db.flush()
+        org = Organization(name="Partner", slug="partner-test", owner_user_id=partner.id,
+                           industry="partner", currency="KES", is_active=True)
+        db.add(org)
+        db.flush()
+        db.add(Membership(user_id=partner.id, organization_id=org.id, role="partner_manager",
+                          branch_scope="*", is_active=True))
+        db.commit()
+
+        with pytest.raises(HTTPException) as forged:
+            create_portal_record(
+                "partners", "commission",
+                PortalRecordCreate(organization_id=org.id, visibility="organization",
+                                   payload={"commission_amount_minor": 999999, "currency": "KES"}),
+                partner, db,
+            )
+        assert forged.value.status_code == 403
+        with pytest.raises(HTTPException) as overdrawn:
+            create_portal_record(
+                "partners", "payout",
+                PortalRecordCreate(organization_id=org.id, visibility="organization",
+                                   payload={"amount_minor": 1, "currency": "KES",
+                                            "bank_account_reference": "destination"}),
+                partner, db,
+            )
+        assert overdrawn.value.status_code == 422
+    engine.dispose()
+
+def test_partner_manager_team_invitation_acceptance_and_staff_restrictions():
+    engine = _db()
+    with Session(engine) as db:
+        owner = User(email="partner-owner@example.com", full_name="Partner Owner", password_hash="unused")
+        admin = User(email="platform-admin@example.com", full_name="Platform Admin", password_hash="unused",
+                     platform_role="root_superadmin")
+        db.add_all([owner, admin])
+        db.commit()
+        application = create_portal_record(
+            "partners", "partner_profile",
+            PortalRecordCreate(payload={"organization_name": "Team Partner Ltd"}),
+            owner, db,
+        )
+        update_portal_record("partners", application["id"],
+                             PortalRecordUpdate(payload={"commission_rate_bps": 500}), admin, db)
+        update_portal_record("partners", application["id"],
+                             PortalRecordUpdate(status="under_review"), admin, db)
+        update_portal_record("partners", application["id"],
+                             PortalRecordUpdate(status="approved"), admin, db)
+        org_id = partner_workspace(owner, db)["organization"]["id"]
+
+        invitation = create_partner_team_invitation(
+            {"email": "partner-staff@example.com", "role": "partner_staff"}, owner, db
+        )
+        invited = User(email="partner-staff@example.com", full_name="Partner Staff",
+                       password_hash="unused", is_active=True)
+        db.add(invited)
+        db.commit()
+        accepted = accept_invitation(
+            AcceptInvitationIn(token=invitation["invitation_token"]), invited, db
+        )
+        assert accepted["organization_id"] == org_id
+        assert accepted["role"] == "partner_staff"
+        assert partner_workspace(invited, db)["organization"]["id"] == org_id
+
+        lead = create_portal_record(
+            "partners", "lead",
+            PortalRecordCreate(organization_id=org_id, visibility="organization",
+                               payload={"company_name": "Staff Lead Ltd", "contact_email": "lead@example.com"}),
+            invited, db,
+        )
+        assert lead["status"] == "new"
+        with pytest.raises(HTTPException) as staff_payout:
+            create_portal_record(
+                "partners", "payout",
+                PortalRecordCreate(organization_id=org_id, visibility="organization",
+                                   payload={"amount_minor": 500, "currency": "KES",
+                                            "bank_account_reference": "destination"}),
+                invited, db,
+            )
+        assert staff_payout.value.status_code == 403
+        with pytest.raises(HTTPException) as staff_invite:
+            create_partner_team_invitation(
+                {"email": "another@example.com", "role": "partner_staff"}, invited, db
+            )
+        assert staff_invite.value.status_code == 403
+    engine.dispose()
 
