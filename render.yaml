@@ -211,10 +211,7 @@ services:
           type: web
           name: onecore-digital-hub
           envVarKey: ONECORE_AI_WORKER_TOKEN
-      - key: ONECORE_AI_WORKER_API_HOSTPORT
-        fromService:
-          type: web
-          name: onecore-digital-hub
-          property: hostport
+      - key: ONECORE_AI_WORKER_API_URL
+        value: https://onecore-digital-hub.onrender.com
       - key: LOG_LEVEL
         value: INFO
