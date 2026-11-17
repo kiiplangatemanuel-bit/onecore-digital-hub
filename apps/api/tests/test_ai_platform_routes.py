@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from app.api.ai_platform_routes import (
     FEATURES, AgentRunIn, ApprovalIn, _normalise_agent_proposal,
     _plan_has_feature, _safe_ai_data, _worker_token_valid, _retrieve_ai_knowledge,
+    run_ai_agent_worker_once,
 )
 
 
