@@ -11,7 +11,8 @@ from app.core.authorization import require_permission, branch_scope_ids
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User
-from app.core.hr_payroll_models import HREmployee, PayrollRun, PayrollPayslip
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
+from app.api.hr_payroll import LeaveIn
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.api.hr_payroll import require_hr_read, require_hr_write
 
@@ -220,3 +221,28 @@ def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
     db.add(row); db.flush(); _audit(db,user,membership.organization_id,"statutory_filing.package_created","statutory_filing",row.id,
       "Generated from approved payroll run "+str(run.id))
     db.commit(); db.refresh(row); return _out(row)
+
+@router.get("/self-service/leave")
+def self_service_leave(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    employee=_employee_for_user(db,membership,user)
+    rows=db.query(HRLeaveRequest).filter_by(organization_id=membership.organization_id,employee_id=employee.id).order_by(HRLeaveRequest.created_at.desc()).limit(100).all()
+    return [{"id":r.id,"leave_type":r.leave_type,"start_date":r.start_date.date().isoformat(),
+      "end_date":r.end_date.date().isoformat(),"days":str(r.days),"reason":r.reason,
+      "status":r.status,"decision_note":r.decision_note} for r in rows]
+
+@router.post("/self-service/leave",status_code=201)
+def self_service_submit_leave(payload: LeaveIn,membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    employee=_employee_for_user(db,membership,user)
+    row=HRLeaveRequest(organization_id=membership.organization_id,branch_id=employee.branch_id,
+      employee_id=employee.id,leave_type=payload.leave_type,
+      start_date=datetime.combine(payload.start_date,datetime.min.time(),tzinfo=timezone.utc),
+      end_date=datetime.combine(payload.end_date,datetime.min.time(),tzinfo=timezone.utc),
+      days=payload.days,reason=payload.reason,status="pending",requested_by=user.id)
+    db.add(row); db.flush()
+    _audit(db,user,membership.organization_id,"hr.leave.self_service_submitted","hr_leave_request",row.id)
+    db.commit(); db.refresh(row)
+    return {"id":row.id,"employee_id":employee.id,"leave_type":row.leave_type,
+      "start_date":row.start_date.date().isoformat(),"end_date":row.end_date.date().isoformat(),
+      "days":str(row.days),"status":row.status}
