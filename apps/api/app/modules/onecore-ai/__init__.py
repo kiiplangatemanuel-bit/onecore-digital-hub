@@ -1,3 +1,4 @@
-"""OneCore module scaffold: OneCore AI (master scope category 16)."""
-MODULE_KEY = "onecore-ai"
-MODULE_NAME = 'OneCore AI'
+"""Shared AI integration scaffold; not an assignable business module."""
+MODULE_KEY = "shared-ai-integration"
+MODULE_NAME = "AI integration layer"
+ASSIGNABLE = False
