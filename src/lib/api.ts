@@ -124,6 +124,7 @@ export const api = {
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
+  websiteHostContext: () => apiRequest<{ custom_domain: boolean; organization_id?: number; organization_name?: string; brand?: { name: string; logo_url: string; primary_color: string; accent_color: string } }>("/website/host-context"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   myPortalRecords: (portal: "careers" | "partners", recordType: "applicant_profile" | "application" | "partner_profile") => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
