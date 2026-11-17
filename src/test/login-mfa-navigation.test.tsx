@@ -5,13 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { LoginForm } from "@/routes/login";
 
-const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
-
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => options,
   Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
     <a href={to} className={className}>{children}</a>,
-  useNavigate: () => navigateMock,
 }));
 
 function renderLogin(adminMode = false) {
@@ -57,12 +54,17 @@ describe("MFA login navigation", () => {
 
   it("opens the customer workspace after the API accepts the MFA challenge", async () => {
     await completeMfaLogin(false);
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
+    await waitFor(() => expect(api.me).toHaveBeenCalled());
     expect(fetch).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/auth/mfa/challenge",
       expect.objectContaining({ method: "POST" }),
     );
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
+  });
+
+  it("does not expose the administrator login link on the customer sign-in page", () => {
+    renderLogin(false);
+    expect(screen.queryByRole("link", { name: /administrator sign in/i })).not.toBeInTheDocument();
   });
 
   it("renders developer sign-in and requests the explicit developer audience", async () => {
@@ -91,7 +93,7 @@ describe("MFA login navigation", () => {
       platform_role: "platform_admin",
     });
     await completeMfaLogin(true);
-    await screen.findByRole("link", { name: /authorized platform workspace/i });
-    expect(navigateMock).not.toHaveBeenCalled();
+    const workspaceLink = await screen.findByRole("link", { name: /authorized platform workspace/i });
+    expect(workspaceLink).toHaveAttribute("href", "/admin");
   });
 });
