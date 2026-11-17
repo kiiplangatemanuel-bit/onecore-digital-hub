@@ -6,13 +6,17 @@ OneCore is a unified, role-driven, multi-tenant business ecosystem operated thro
 
 ## Non-negotiable architecture
 
-- One public domain and one cohesive web application.
-- All public, customer, staff, developer, support and platform-administration experiences use URL paths on `onecore.co.ke`.
-- Do not create separate authenticated portals, portal-specific subdomains, or independent frontend deployments for individual roles, industries or modules.
+- One cohesive web application, one shared identity/session/MFA foundation, one API and one production database.
+- `onecore.co.ke` remains the canonical OneCore platform entry point.
+- Existing organisations may attach verified customer-owned domains to the same Vercel frontend deployment: public marketing hostnames (for example `www.nexus.com`) and staff workspace hostnames (for example `staff.nexus.com`).
+- Custom hostnames are aliases into the same application, not separate portals, deployments, APIs, tenants or databases. Host-to-tenant resolution is permitted only for verified, active, TLS-ready `custom_domains` records.
+- Never create a second staff identity, organization, role catalogue, membership, permission set or subscription for a branded hostname.
 - Use one shared identity, session, MFA and authorization foundation.
 - Render navigation and available modules from the signed-in user's organization, branch, role, granular permissions, subscription and module entitlements.
 - Enforce every permission and tenant boundary in the backend. Hiding a route or navigation item is never a security control.
-- Keep one frontend deployment and one API/backend deployment. The API may run on its hosting service, but users navigate the product through the canonical OneCore domain and path structure.
+- Keep one frontend deployment and one API/backend deployment. Customer-owned domains must be attached to that same frontend project; the existing Render API and production database remain authoritative.
+- Staff sign-in on a verified organization hostname uses the existing OneCore login, MFA, membership, branch, role, permission and subscription checks. The verified host may select its owning organization, but must never override a user's membership or branch authorization.
+- For customer-owned domains, public and authenticated branded pages display only the required footer attribution: `Powered by OneCore Technologies Ltd`. Do not add OneCore header logos, promotional banners or other platform branding to those customer-branded experiences.
 
 ## Canonical URL map
 
@@ -127,7 +131,7 @@ Before calling a change complete:
 6. Verify organization and branch isolation across representative modules.
 7. Verify real frontend-to-backend operations and cross-module events.
 8. Confirm every browser-facing section uses a path on `onecore.co.ke`.
-9. Confirm no individual portal deployments or subdomain dependencies were introduced.
+9. Confirm custom hostnames resolve through the same frontend deployment and existing tenant-safe API host resolver; no separate portal deployments or identity stores are introduced.
 10. Report any provider integration that still requires credentials, approvals or external certification.
 
 **Product principle:** OneCore is one connected platform. Roles determine access; entitlements determine available modules; workflows connect the modules; the same domain and identity serve everyone.
