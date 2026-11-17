@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
+import { Section, EmptyNotice } from "@/components/site/blocks";
 import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
@@ -261,13 +261,13 @@ export function Superadmin() {
         <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/25 bg-emerald-300/10 px-3 py-1.5 text-xs font-medium text-emerald-100"><span className="size-2 rounded-full bg-emerald-300"/> Restricted platform access</span>
       </div>
       <div className="mt-7 max-w-3xl">
-        <p className="text-sm font-medium text-slate-300">Root Superadmin workspace</p>
+        <p className="text-sm font-medium text-slate-300">{role==="root_superadmin"?"Root Superadmin workspace":"Platform administrator workspace"}</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">Platform command centre</h1>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">Govern identity, customer organizations, commercial operations, security and service continuity from one audited control plane.</p>
       </div>
       <div className="mt-7 flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">Identity: {me.data?.email??"Verifying…"}</span>
-        <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">Authority: Root Superadmin</span>
+        <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">Authority: {role||"Verifying"}</span>
         <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">MFA protected</span>
       </div>
     </section>
