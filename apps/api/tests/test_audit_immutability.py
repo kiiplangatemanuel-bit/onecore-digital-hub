@@ -18,6 +18,7 @@ def test_audit_immutability_migration_is_chained_to_current_head():
     assert 'down_revision = "0096_pos_refund_provider_reference_unique"' in source
     assert "BEFORE UPDATE OR DELETE" in source
     assert "onecore_is_root_superadmin()" in source
+    assert "CREATE POLICY audit_event_delete_root" in source
     assert "app.audit_admin_delete" in source
     assert "REVOKE UPDATE, DELETE, TRUNCATE" in source
 
