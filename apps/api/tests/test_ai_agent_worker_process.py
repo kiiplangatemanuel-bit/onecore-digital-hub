@@ -37,6 +37,13 @@ def test_dedicated_worker_deployment_instructions_cover_api_boundary_and_approva
         assert expected in docs
 
 
+def test_platform_ai_deployment_contract_uses_the_registered_https_tick_route():
+    docs = (Path(__file__).parents[3] / "docs" / "ONECORE_AI_DEPLOYMENT.md").read_text(encoding="utf-8")
+    assert "/api/v1/ai-platform/internal/agent-worker/tick" in docs
+    assert "HTTPS" in docs
+    assert "/api/v1/ai-platform/internal/worker/run-once" not in docs
+
+
 def test_render_blueprint_uses_the_http_worker_without_database_or_signing_secrets():
     production_blueprint = (Path(__file__).parents[3] / "render.yaml").read_text(encoding="utf-8")
     production_worker = production_blueprint.split("name: onecore-ai-agent-worker", 1)[1]
