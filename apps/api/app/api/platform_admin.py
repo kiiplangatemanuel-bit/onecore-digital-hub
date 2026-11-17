@@ -247,21 +247,12 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         "organizations": db.query(func.count(Organization.id)).scalar() or 0,
         "active_organizations": db.query(func.count(Organization.id)).filter_by(is_active=True).scalar() or 0,
         "memberships": db.query(func.count(Membership.id)).filter_by(is_active=True).scalar() or 0,
-        "recent_audit_events": db.query(func.count(AuditEvent.id)).filter(AuditEvent.created_at >= day_start).scalar() or 0,
         "enabled_modules": db.query(func.count(PlatformModule.id)).filter(PlatformModule.status.in_(("active", "beta"))).scalar() or 0,
         "total_products": db.query(func.count(PlatformProduct.id)).scalar() or 0,
         "organizations_by_industry": [
             {"industry": str(industry or "general"), "count": int(count)}
             for industry, count in db.query(Organization.industry, func.count(Organization.id))
                 .group_by(Organization.industry).order_by(func.count(Organization.id).desc()).limit(8).all()
-        ],
-        "recent_activity": [
-            {"id": event.id, "action": event.action, "resource_type": event.resource_type,
-             "resource_id": event.resource_id, "detail": event.detail,
-             "actor": actor_name or "System", "created_at": event.created_at.isoformat() if event.created_at else None}
-            for event, actor_name in db.query(AuditEvent, User.full_name)
-                .outerjoin(User, User.id == AuditEvent.actor_user_id)
-                .order_by(AuditEvent.created_at.desc()).limit(8).all()
         ],
     }
 
@@ -284,12 +275,25 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         for offset in range(7)
     ]
 
+    if "*" in permissions or "audit.read" in permissions:
+        result["recent_audit_events"] = db.query(func.count(AuditEvent.id)).filter(
+            AuditEvent.created_at >= day_start
+        ).scalar() or 0
+        result["recent_activity"] = [
+            {"id": event.id, "action": event.action, "resource_type": event.resource_type,
+             "resource_id": event.resource_id,
+             "actor": actor_name or "System", "created_at": event.created_at.isoformat() if event.created_at else None}
+            for event, actor_name in db.query(AuditEvent, User.full_name)
+                .outerjoin(User, User.id == AuditEvent.actor_user_id)
+                .order_by(AuditEvent.created_at.desc()).limit(8).all()
+        ]
+
     # The API is serving this authenticated request and the successful database
     # queries above confirm both services. No worker or external integration is
     # marked healthy without a real heartbeat/connectivity probe.
     result["system_services"] = [
         {"service": "OneCore API", "status": "healthy", "detail": "Authenticated overview request completed"},
-        {"service": "Production database", "status": "healthy", "detail": "Live aggregate queries completed"},
+        {"service": "Connected database", "status": "healthy", "detail": "Live aggregate queries completed"},
         {"service": "AI worker", "status": "unknown", "detail": "No verified platform-wide heartbeat is exposed"},
     ]
 
