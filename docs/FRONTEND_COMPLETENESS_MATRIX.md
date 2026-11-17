@@ -1,5 +1,7 @@
 # Frontend completeness matrix
 
+> Historical baseline: this matrix predates the latest backend/workspace integration. For the current 22-module source audit and actual release blockers, use [Current Release QA Status](./QA_CURRENT_RELEASE_STATUS.md). Do not treat the older “not yet implemented” statements below as current source facts without checking that status register.
+
 This matrix prevents the frontend project from being declared complete based only on route presence or a successful build. The existing OneCore backend repository contains a broader module catalogue than the current Digital Hub frontend. Feature completion requires a working screen, verified API contract, real persistence, authorization, validation, loading/empty/error/success states and tests.
 
 ## Current Digital Hub coverage
