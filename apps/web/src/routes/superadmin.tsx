@@ -23,6 +23,15 @@ const PLATFORM_ADMIN_ROLES = new Set([
   "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
   "analytics_admin", "recruitment_admin",
 ]);
+const TAB_PERMISSIONS: Record<Tab, string> = {
+  overview: "dashboard.read", access: "dashboard.read", organizations: "organizations.read",
+  users: "identity.users.read", roles: "identity.roles.read", subscriptions: "subscriptions.read",
+  payments: "payments.read", plans: "subscriptions.manage", notices: "notices.read",
+  audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
+  incidents: "incidents.read", products: "products.read", modules: "modules.read",
+  globalConfig: "global_config.read", entitlements: "tenant_entitlements.read",
+  support: "support.read", partners: "partners.read",
+};
 export const Route = createFileRoute("/superadmin")({
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
   component: Superadmin,
@@ -52,8 +61,10 @@ export function Superadmin() {
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const grantKey=grants.join(",");
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
-  const tabPermissions:Record<Tab,string>={overview:"dashboard.read",access:"dashboard.read",organizations:"organizations.read",users:"identity.users.read",roles:"identity.roles.read",subscriptions:"subscriptions.read",payments:"payments.read",plans:"subscriptions.manage",notices:"notices.read",audit:"audit.read",featureFlags:"feature_flags.read",maintenance:"maintenance.read",incidents:"incidents.read",products:"products.read",modules:"modules.read",globalConfig:"global_config.read",entitlements:"tenant_entitlements.read",support:"support.read",partners:"partners.read"};
-  const visibleTabs=useMemo(()=>isPlatformAdministrator?tabs.filter(item=>grants.includes("*")||grants.includes(tabPermissions[item.id])):[],[isPlatformAdministrator,grantKey]);
+  const visibleTabs=useMemo(()=>{
+    const effective = new Set(grantKey.split(",").filter(Boolean));
+    return isPlatformAdministrator?tabs.filter(item=>effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
+  },[isPlatformAdministrator,grantKey]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
