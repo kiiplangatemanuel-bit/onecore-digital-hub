@@ -16,7 +16,7 @@ def upgrade():
     bind = op.get_bind()
     products = sa.table(
         "platform_products",
-        sa.column("id", sa.Integer, primary_key=True),
+        sa.column("id", sa.Integer),
         sa.column("product_key", sa.String),
         sa.column("name", sa.String),
         sa.column("description", sa.Text),
@@ -48,8 +48,8 @@ def upgrade():
             status="active",
             current_version="1.0.0",
             metadata={"managed_by": "onecore_catalog_seed"},
-        ))
-        product_id = result.inserted_primary_key[0]
+        ).returning(products.c.id))
+        product_id = result.scalar_one()
     existing = bind.execute(
         sa.select(modules.c.module_key).where(modules.c.module_key == "website")
     ).first()
