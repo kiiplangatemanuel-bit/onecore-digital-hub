@@ -1,6 +1,6 @@
 # OneCore AI execution worker
 
-OneCore AI agent actions execute only after an administrator approves an agent run. The worker rechecks the actor, active organization membership, organization status, AI entitlement, current permissions and each action's read-after-write result. The database queue uses row locking with `SKIP LOCKED`, so multiple worker replicas do not claim the same queued job.
+OneCore AI agent actions execute only after an administrator approves an agent run. The API rechecks the approving actor, active organisation membership, organisation status, AI entitlement, current permissions and each action's read-after-write result. The API owns the database queue and uses row locking with `SKIP LOCKED`; the external worker is only an authenticated HTTP poller and has no database connection.
 
 ## Recommended Render deployment
 
