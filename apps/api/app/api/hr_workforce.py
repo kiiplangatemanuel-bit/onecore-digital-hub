@@ -1,5 +1,6 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -199,18 +200,18 @@ def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
       "SHA":("shif_employee",),
     }[payload.authority]
     lines=[]
-    totals={key:0 for key in fields}
+    totals={key:Decimal("0.00") for key in fields}
     for slip in slips:
         line={"employee_number":slip.employee_number,"employee_name":slip.employee_name}
         for key in fields:
             value=getattr(slip,key,None)
             line[key]=str(value or 0)
-            totals[key]+=float(value or 0)
+            totals[key]+=Decimal(str(value or 0))
         lines.append(line)
     package={"authority":payload.authority,"organization_id":membership.organization_id,
       "payroll_run_id":run.id,"period_start":run.period_start.date().isoformat(),
       "period_end":run.period_end.date().isoformat(),"currency":run.currency,
-      "employee_count":len(lines),"totals":{k:round(v,2) for k,v in totals.items()},
+      "employee_count":len(lines),"totals":{k:str(v.quantize(Decimal("0.01"))) for k,v in totals.items()},
       "employee_lines":lines,"submission_mode":"manual_or_configured_provider",
       "provider_submission_status":"not_submitted"}
     row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=run.branch_id,
