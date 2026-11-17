@@ -72,7 +72,7 @@ def _org(row, members=0):
 
 
 def _user(row, membership_count=0):
-    return {"id": row.id, "email": row.email, "full_name": row.full_name,
+    return {"id": row.id, "email": row.email, "full_name": row.full_name, "phone": row.phone,
             "platform_role": row.platform_role, "is_active": row.is_active,
             "created_at": row.created_at.isoformat(), "organization_count": membership_count}
 
