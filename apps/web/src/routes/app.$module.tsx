@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -15,8 +15,23 @@ type Resource = { id: string; label: string; endpoint: string | ((org: string) =
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+// Resource examples are schemas, never real customer records. Strip illustrative foreign keys
+// so a new transaction cannot silently target database row 1 from a copied template.
+function clearExampleRecordIds(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(clearExampleRecordIds);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => {
+    if (/(^|_)ids$/.test(key)) return [key, []];
+    if (/(^|_)id$/.test(key) && typeof item === "number") return [key, null];
+    return [key, clearExampleRecordIds(item)];
+  }));
+}
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
-  ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
+  ({ id, label, endpoint, createPath, payload: payload ? json(clearExampleRecordIds(payload)) : "{}", actions: actions.map(action => {
+    if (!action.body) return action;
+    try { return { ...action, body: json(clearExampleRecordIds(JSON.parse(action.body))) }; }
+    catch { return action; }
+  }) });
 const modules: Record<string, ModuleConfig> = {
   website: { title:"Website & Digital Presence", description:"Manage your branded public website, pages, SEO and customer-owned domain. Your public visitors see your brand; OneCore attribution is shown only in this staff workspace.", resources:[
     resource("settings","Website identity, branding & SEO","/website/settings",undefined,undefined,[
@@ -361,6 +376,51 @@ const choiceFields: Record<string,string[]> = {
   role:["owner","admin","manager","staff","viewer","teacher","registrar","bursar","clinician","nurse","pharmacist","lab_technician","pathologist","teller","credit_officer","credit_committee","finance_officer","property_manager","front_desk","housekeeping","cashier","kitchen","supervisor","technician"],
 
 };
+const accountReference = { endpoint: "/accounting/accounts", label: (row: Record<string, unknown>) => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) };
+const referenceSources: Record<string, { endpoint: string; label: (row: Record<string, unknown>) => string }> = {
+  branch_id: { endpoint: "/branches", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  account_id: accountReference,
+  control_account_id: accountReference,
+  debit_account_id: accountReference,
+  credit_account_id: accountReference,
+  payment_account_id: accountReference,
+  bank_account_id: accountReference,
+  asset_account_id: accountReference,
+  accumulated_depreciation_account_id: accountReference,
+  depreciation_expense_account_id: accountReference,
+  receivable_account_id: accountReference,
+  revenue_account_id: accountReference,
+  expense_account_id: accountReference,
+  inventory_account_id: accountReference,
+  cogs_account_id: accountReference,
+  payable_account_id: accountReference,
+  tax_account_id: accountReference,
+  clearing_account_id: accountReference,
+  payroll_account_id: accountReference,
+  employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
+  fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
+  product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
+};
+function RecordReferenceField({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
+  const source = referenceSources[field];
+  const records = useQuery({
+    queryKey: ["module-reference-options", getActiveOrganizationId(), getActiveBranchId(), source?.endpoint],
+    queryFn: () => apiRequest<Record<string, unknown>[]>(source!.endpoint),
+    enabled: Boolean(source && getActiveOrganizationId()),
+    retry: false,
+  });
+  if (!source) return null;
+  const options = records.data ?? [];
+  return <label className="block min-w-0 text-sm">{fieldLabel(field)}
+    <select value={String(value ?? "")} onChange={event => onChange(event.target.value ? (field === "branch_id" ? event.target.value : Number(event.target.value)) : null)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" disabled={records.isPending || records.isError}>
+      <option value="">{records.isPending ? "Loading organization records…" : records.isError ? "Could not load records" : "Select a record"}</option>
+      {options.map(row => <option key={String(row.id)} value={String(row.id)}>{source.label(row)}</option>)}
+    </select>
+    {records.isError && <span className="mt-1 block text-xs text-destructive">Reference list unavailable: {describeApiError(records.error)}. No manual ID fallback is provided.</span>}
+    {!records.isPending && !records.isError && options.length === 0 && <span className="mt-1 block text-xs text-muted-foreground">No accessible records in the active organization/branch.</span>}
+  </label>;
+}
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
 const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
@@ -368,6 +428,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
   const write = (next:GuidedValue) => onChange(json(next));
   const scalar = (key:string,current:unknown,update:(v:unknown)=>void) => {
     const choices=choiceFields[key];
+    if(referenceSources[key]) return <RecordReferenceField field={key} value={current} onChange={update}/>;
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
     const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
@@ -390,7 +451,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(current && typeof current==="object") return <fieldset key={prefix+key} className="space-y-3 rounded-lg border p-3 sm:col-span-2"><legend className="px-1 text-sm font-semibold">{fieldLabel(key)}</legend>{renderObject(current as GuidedValue,next=>update({...obj,[key]:next}),prefix+key)}</fieldset>;
     return <div key={prefix+key}>{scalar(key,current,next=>update({...obj,[key]:next}))}</div>;
   })}</div>;
-  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction.</p>{renderObject(data,write,"root")}</div>;
+  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction. Example templates do not contain real customer records: related-record ID fields are deliberately blank. Enter an ID from a record in this organization; never use a guessed ID.</p>{renderObject(data,write,"root")}</div>;
 }
 
 
@@ -553,6 +614,7 @@ function ModulePage() {
   const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
+  const [viewRecord, setViewRecord] = useState<Record<string, unknown> | null>(null);
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
   const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
   const query = useQuery({
@@ -666,9 +728,9 @@ function ModulePage() {
               {query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
                query.isError ? <div role="alert" className="mt-5 rounded-lg border border-destructive/30 p-4"><p className="font-semibold">The API request failed</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p><p className="mt-2 text-xs text-muted-foreground">Check your organization role, module entitlement and API configuration. No sample records are substituted.</p></div> :
                rows.length===0 ? <p className="mt-5 rounded-lg bg-muted/40 p-5 text-sm text-muted-foreground">The OneCore API returned no records for this organization.</p> :
-               <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}</tr>)}</tbody></table></div>}
+               <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}<th className="px-3 py-3 text-right font-semibold">Record</th></tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}<td className="px-3 py-3 text-right"><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(row)}>View record</Button></td></tr>)}</tbody></table></div>}
             </div>
-            {current?.createPath && <div className="rounded-xl border bg-card p-5">
+            {viewRecord && <div role="dialog" aria-modal="true" aria-label="Persisted record details" className="rounded-xl border-2 border-primary/30 bg-card p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">Persisted record details</h3><p className="text-xs text-muted-foreground">Loaded from {endpoint}; changes are not made in this view.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(null)}>Close</Button></div><dl className="mt-4 grid gap-3 sm:grid-cols-2">{Object.entries(viewRecord).map(([key,value])=><div key={key} className="min-w-0 rounded-lg bg-muted/40 p-3"><dt className="text-xs font-medium capitalize text-muted-foreground">{key.replaceAll("_"," ")}</dt><dd className="mt-1 break-words text-sm">{value===null||value===undefined?"—":typeof value==="object"?<pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(value,null,2)}</pre>:String(value)}</dd></div>)}</dl><p className="mt-4 text-xs text-muted-foreground">Edit and delete are intentionally unavailable here until this resource exposes a dedicated, permission-checked API operation. Financial and approval-controlled records must be changed through their domain workflow actions.</p></div>}{current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
               <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
