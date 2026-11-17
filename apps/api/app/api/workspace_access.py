@@ -4,9 +4,10 @@ This endpoint is the UI's source of truth. It does not replace endpoint-level
 authorization; business APIs must continue enforcing their own permissions.
 """
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -54,6 +55,90 @@ def _active_subscription(db: Session, organization_id: int):
             return row, plan
     return None, None
 
+
+
+class OrganizationProfileUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    industry: str | None = Field(default=None, min_length=2, max_length=100)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @field_validator("name", "industry", "country", "currency", "timezone", mode="before")
+    @classmethod
+    def normalize_profile_strings(cls, value):
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("Organization profile fields must be strings")
+        value = value.strip()
+        if not value:
+            raise ValueError("Organization profile fields cannot be blank")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value):
+        if value is None:
+            return value
+        try:
+            ZoneInfo(value)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("Timezone must be a valid IANA timezone") from exc
+        return value
+
+
+@router.get("/organization")
+def get_organization_profile(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    _require_org_admin(membership)
+    organization = db.get(Organization, membership.organization_id)
+    if organization is None or not organization.is_active:
+        raise HTTPException(404, "Organization not found")
+    return {
+        "id": organization.id, "name": organization.name, "slug": organization.slug,
+        "industry": organization.industry, "country": organization.country,
+        "currency": organization.currency, "timezone": organization.timezone,
+        "created_at": organization.created_at.isoformat(),
+    }
+
+
+@router.put("/organization")
+def update_organization_profile(
+    payload: OrganizationProfileUpdateIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_org_admin(membership)
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if organization is None:
+        raise HTTPException(404, "Organization not found")
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if not changes:
+        raise HTTPException(422, "Provide at least one organization profile field to update")
+    before = {key: getattr(organization, key) for key in changes}
+    for key, value in changes.items():
+        setattr(organization, key, value.strip() if isinstance(value, str) else value)
+    db.flush()
+    after = {key: getattr(organization, key) for key in changes}
+    changed = {key: {"from": before[key], "to": after[key]} for key in changes if before[key] != after[key]}
+    if changed:
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=organization.id,
+            action="workspace.organization_profile_updated",
+            resource_type="organization", resource_id=str(organization.id),
+            detail=str(changed),
+        ))
+    db.commit()
+    db.refresh(organization)
+    return {
+        "id": organization.id, "name": organization.name, "slug": organization.slug,
+        "industry": organization.industry, "country": organization.country,
+        "currency": organization.currency, "timezone": organization.timezone,
+        "updated": bool(changed),
+    }
 
 
 class ModuleActivationIn(BaseModel):
