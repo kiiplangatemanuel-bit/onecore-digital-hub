@@ -1,7 +1,7 @@
 """Enforce unique external refund settlement references per organization.
 
 Revision ID: 0096_pos_refund_provider_reference_unique
-Revises: 0095_ai_agent_job_tenant_rls
+Revises: 0095_organization_registration_orders
 Create Date: 2026-11-17
 """
 from alembic import op
