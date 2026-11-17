@@ -145,14 +145,17 @@ export const api = {
 
   listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),
   listPublicProducts: (signal?: AbortSignal) => rootRequest<PublicProduct[]>("/api/v1/catalog/products", signal),
+  listRegistrationOptions: (signal?: AbortSignal) => rootRequest<Array<{product_key:string;name:string;description:string;modules:Array<{module_key:string;name:string;description:string;product_key:string;product_name:string;currency:string;monthly_amount:string;annual_amount:string;dependencies:string[]}>}>>("/api/v1/catalog/registration-options", signal),
+  registrationPaymentDetails: (token:string) => rootRequest<{status:string;organization_name:string;amount:string;currency:string;billing_interval:string;modules:Array<{module_name:string;product_name:string;amount:string;currency:string}>;expires_at:string;checkout_request_id:string|null;message:string}>(`/api/v1/organization-registration/${encodeURIComponent(token)}`),
+  initiateRegistrationPayment: (token:string, phone_number:string) => apiRequest<{status:string;checkout_request_id?:string;customer_message?:string;message?:string}>(`/organization-registration/${encodeURIComponent(token)}/stk-push`,{method:"POST",body:{phone_number}}),
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
 
-  register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
+  register: (body: { name: string; organization: string; email: string; password: string; module_keys:string[]; billing_interval:"monthly"|"annual" }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string }; amount:string; currency:string; billing_interval:string }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
-    country: "KE", currency: "KES", timezone: "Africa/Nairobi",
+    country: "KE", currency: "KES", timezone: "Africa/Nairobi", module_keys:body.module_keys, billing_interval:body.billing_interval,
   }}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
   completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
