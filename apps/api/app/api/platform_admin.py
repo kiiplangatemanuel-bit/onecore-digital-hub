@@ -1855,6 +1855,14 @@ def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
     product_exists = db.query(PlatformProduct).filter_by(product_key=payload.entitlement_key).first()
     if not module_exists and not product_exists:
         raise HTTPException(422, "Entitlement key must reference an existing OneCore product or module")
+    if payload.enabled and module_exists:
+        parent_product = db.get(PlatformProduct, module_exists.product_id)
+        if module_exists.status not in {"active", "beta", "deprecated"}:
+            raise HTTPException(409, "Publish this module before assigning it to an organisation")
+        if not parent_product or parent_product.status not in {"active", "beta", "deprecated"}:
+            raise HTTPException(409, "Publish the parent product before assigning this module")
+    if payload.enabled and product_exists and product_exists.status not in {"active", "beta", "deprecated"}:
+        raise HTTPException(409, "Publish this product before assigning it to an organisation")
     row = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=payload.entitlement_key).with_for_update().first()
     previous = {"enabled": row.enabled, "limit": row.limit_value} if row else None
     values = payload.model_dump()
