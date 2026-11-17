@@ -1,15 +1,23 @@
 name: Sync Lovable frontend into apps/web
 
 on:
-  # The legacy root src/ tree and apps/web/ have diverged. Do not automatically
-  # mirror one over the other until the two frontends are deliberately reconciled.
-  # Manual execution requires an explicit confirmation string.
-  workflow_dispatch:
-    inputs:
-      confirm_sync:
-        description: "Type SYNC_AFTER_RECONCILIATION only after reviewing all frontend differences"
-        required: true
-        type: string
+  push:
+    branches: [main, "feat/**", "qa/**"]
+    paths:
+      - "src/**"
+      - "public/**"
+      - ".env.example"
+      - ".prettierignore"
+      - ".prettierrc"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "components.json"
+      - "eslint.config.js"
+      - "package.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "vitest.config.ts"
+      - ".github/workflows/sync-lovable-frontend.yml"
 
 permissions:
   contents: write
@@ -26,46 +34,68 @@ jobs:
         with:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
-      - name: Mirror the Lovable-managed app into apps/web
+      - name: Mirror changed root frontend files without overwriting divergent app files
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p apps/web
-          if [[ "${{ inputs.confirm_sync }}" != "SYNC_AFTER_RECONCILIATION" ]]; then
-            echo "::error::Frontend mirror is disabled until source trees are reconciled."
-            exit 1
+          git fetch origin main --depth=1
+          BASE="${GITHUB_EVENT_BEFORE}"
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            BASE="$(git merge-base origin/main "$GITHUB_SHA")"
           fi
-          rsync -a src/ apps/web/src/
-          rsync -a public/ apps/web/public/
-          for file in .env.example .prettierignore .prettierrc bun.lock bunfig.toml components.json eslint.config.js package.json tsconfig.json vite.config.ts vitest.config.ts; do
-            cp "$file" "apps/web/$file"
-          done
-          node - <<'NODE'
-          const fs = require("node:fs");
-          const packagePath = "apps/web/package.json";
-          const pkg = JSON.parse(fs.readFileSync(packagePath, "utf8"));
-          pkg.name = "@onecore/web";
-          fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + "\n");
-          const lockPath = "apps/web/bun.lock";
-          const lock = fs.readFileSync(lockPath, "utf8");
-          const updated = lock.replace('"name": "tanstack_start_ts"', '"name": "@onecore/web"');
-          if (updated === lock && !lock.includes('"name": "@onecore/web"')) {
-            throw new Error("Could not update the copied Bun workspace name");
-          }
-          fs.writeFileSync(lockPath, updated);
-          NODE
-      - name: Commit mirrored frontend when changed
-        shell: bash
-        run: |
-          set -euo pipefail
+          changed_files="$(git diff --name-only "$BASE" "$GITHUB_SHA" -- src public .env.example .prettierignore .prettierrc bun.lock bunfig.toml components.json eslint.config.js package.json tsconfig.json vite.config.ts vitest.config.ts)"
+          if [[ -z "$changed_files" ]]; then
+            echo "No root frontend files changed in this push."
+            exit 0
+          fi
+
+          mkdir -p apps/web
+          skipped=0
+          while IFS= read -r source; do
+            [[ -n "$source" ]] || continue
+            destination="apps/web/$source"
+
+            if [[ ! -f "$source" ]]; then
+              echo "::notice::Root file was deleted; preserving destination for manual review: $source"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            if git cat-file -e "$BASE:$destination" 2>/dev/null; then
+              git show "$BASE:$destination" > /tmp/onecore-base-destination
+              if [[ -f "$destination" ]] && ! cmp -s "$destination" /tmp/onecore-base-destination; then
+                echo "::notice::Skipping divergent app file; reconcile explicitly before mirroring: $destination"
+                skipped=$((skipped + 1))
+                continue
+              fi
+            elif [[ -e "$destination" ]]; then
+              echo "::notice::Skipping app-only file with a matching root path; destination was added independently: $destination"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            mkdir -p "$(dirname "$destination")"
+            cp "$source" "$destination"
+
+            if [[ "$source" == "package.json" ]]; then
+              node - <<'NODE'
+              const fs = require("node:fs");
+              const packagePath = "apps/web/package.json";
+              const pkg = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+              pkg.name = "@onecore/web";
+              fs.writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + "\n");
+              NODE
+            fi
+          done <<< "$changed_files"
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add apps/web
           if git diff --cached --quiet; then
-            echo "apps/web is already synchronized"
+            echo "No safe mirror updates were needed; skipped $skipped divergent or deleted file(s)."
             exit 0
           fi
-          git commit -m "Sync Lovable frontend into apps/web"
+          git commit -m "Safely sync changed Lovable frontend files into apps/web"
           git fetch origin "${GITHUB_REF_NAME}"
           git rebase "origin/${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
