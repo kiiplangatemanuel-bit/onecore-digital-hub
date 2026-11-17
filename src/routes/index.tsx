@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getAccessToken } from "@/lib/api";
 import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -36,7 +36,8 @@ type PublicTenantWebsite = {
 function Home() {
   const fintech = getOffering("fintech")!;
   const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
-  const platformHost = !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
+  const staffHost = hostname.startsWith("staff.");
+  const platformHost = staffHost || !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
     hostname === "onecore-digital-hub.vercel.app" || hostname.endsWith(".vercel.app") ||
     hostname === "localhost" || hostname === "127.0.0.1";
   const tenantWebsite = useQuery({
@@ -45,6 +46,9 @@ function Home() {
     enabled: !platformHost,
     retry: false,
   });
+  useEffect(() => {
+    if (staffHost) window.location.replace(getAccessToken() ? "/app" : "/login");
+  }, [staffHost]);
   useEffect(() => {
     if (!platformHost && tenantWebsite.data?.brand) {
       document.title = tenantWebsite.data.brand.seo_title || tenantWebsite.data.brand.name;
