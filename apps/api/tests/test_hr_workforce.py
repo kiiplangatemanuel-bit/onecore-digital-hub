@@ -18,6 +18,7 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/self-service/me",
       "/api/v1/hr/self-service/requests",
       "/api/v1/hr/self-service/payslips",
+      "/api/v1/hr/statutory-filings/from-payroll/{run_id}",
     }
     assert expected.issubset(paths)
 
