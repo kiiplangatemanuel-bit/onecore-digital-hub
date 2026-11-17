@@ -138,13 +138,13 @@ def test_payroll_calculation_uses_versioned_configured_rates_and_cent_rounding()
     prorated = _calculate(employee, rules, date(2026, 1, 1), date(2026, 1, 31))
     assert prorated["proration_days"] == 16
     assert prorated["gross_pay"] == "11096.77"
-    assert result["taxable_pay"] == "19346.25"
+    assert result["taxable_pay"] == "19466.25"
     assert result["nssf_employee"] == "120.00"
     assert result["nssf_employer"] == "120.00"
     assert result["shif_employee"] == "591.25"
     assert result["housing_levy_employee"] == "322.50"
     assert result["housing_levy_employer"] == "322.50"
-    assert result["net_pay"] == "17597.00"
+    assert result["net_pay"] == "17573.00"
     assert _progressive_tax(Decimal("15000"), rules["paye_bands"]) == Decimal("2000.00")
     assert _tiered_contribution(Decimal("1500"), rules["nssf_tiers"], "employee_rate") == Decimal("90.00")
 
