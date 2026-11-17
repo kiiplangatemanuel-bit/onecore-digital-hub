@@ -2,14 +2,14 @@
 import re
 import secrets
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, CustomDomain, Organization, Record, User
+from app.core.models import AuditEvent, CustomDomain, Membership, Organization, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
@@ -101,6 +101,52 @@ def _page_payload(row: Record):
         "summary": data.get("summary", ""), "body": data.get("body", ""),
         "page_type": data.get("page_type", "content"), "published": bool(data.get("published")),
         "sort_order": int(data.get("sort_order") or 0),
+    }
+
+
+@router.get("/host-context")
+def get_website_host_context(
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Resolve the signed-in staff member's organisation from its verified portal origin."""
+    origin = request.headers.get("origin", "")
+    try:
+        origin_host = urlsplit(origin).hostname if origin else None
+    except ValueError:
+        origin_host = None
+    if not origin_host:
+        return {"custom_domain": False}
+    origin_host = origin_host.lower().rstrip(".")
+    if origin_host in RESERVED_HOSTS or origin_host.endswith(".onecore.co.ke") or origin_host.endswith(".vercel.app"):
+        return {"custom_domain": False}
+    hostname = _host(origin_host)
+    domain = db.query(CustomDomain).filter_by(
+        hostname=hostname, status="active", tls_status="active"
+    ).first()
+    if not domain:
+        raise HTTPException(404, "This staff domain is not active in OneCore")
+    organization = db.query(Organization).filter_by(
+        id=domain.organization_id, is_active=True
+    ).first()
+    if not organization:
+        raise HTTPException(404, "Organization is unavailable")
+    membership = db.query(Membership).filter_by(
+        user_id=user.id, organization_id=organization.id, is_active=True
+    ).first()
+    if not membership:
+        raise HTTPException(403, "Your account does not have access to this organization's staff portal")
+    return {
+        "custom_domain": True,
+        "organization_id": organization.id,
+        "organization_name": organization.name,
+        "brand": {
+            "name": str((_settings(db, organization.id).get("site_name") or organization.name))[:160],
+            "logo_url": str(_settings(db, organization.id).get("logo_url") or "")[:1000],
+            "primary_color": str(_settings(db, organization.id).get("primary_color") or "#173b67"),
+            "accent_color": str(_settings(db, organization.id).get("accent_color") or "#e6a23c"),
+        },
     }
 
 
