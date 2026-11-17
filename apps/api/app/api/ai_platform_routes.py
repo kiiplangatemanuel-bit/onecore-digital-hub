@@ -1145,6 +1145,7 @@ def _verify_agent_action_result(db, organization_id: int, result: dict) -> None:
 
 
 @router.post("/internal/worker/run-once")
+@router.post("/internal/agent-worker/tick")
 def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     """Internal authenticated worker tick; actions are re-authorised at execution time."""
     if not _worker_token_valid(request):
