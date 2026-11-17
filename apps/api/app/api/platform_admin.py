@@ -1650,6 +1650,12 @@ def list_catalog_publication_approvals(
             pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
                 "status":row.status,"requested_by":request.get("requested_by"),
                 "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    requester_ids = {int(item["requested_by"]) for item in pending if item.get("requested_by")}
+    requesters = {row.id: row for row in db.query(User).filter(User.id.in_(requester_ids)).all()} if requester_ids else {}
+    for item in pending:
+        requester = requesters.get(item.get("requested_by"))
+        item["requested_by_name"] = requester.full_name if requester else "Unknown user"
+        item["requested_by_email"] = requester.email if requester else ""
     return pending
 
 def _safe_config_value(value: dict):
