@@ -1602,8 +1602,8 @@ def mark_module_in_development(
     if row.status != "draft":
         raise HTTPException(409, "Only draft modules can be moved into development")
     product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
-    if not product or product.status not in {"active", "beta"}:
-        raise HTTPException(409, "The parent product must be published before announcing module development")
+    if not product:
+        raise HTTPException(404, "Parent product not found")
     now = datetime.now(timezone.utc)
     row.status = "development"
     metadata = dict(row.metadata_json or {})
