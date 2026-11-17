@@ -6,7 +6,7 @@ import sys
 
 def test_invalid_configuration_does_not_echo_secret_values():
     api_root = Path(__file__).resolve().parents[1]
-    marker = "onecore-secret-marker-must-not-appear-in-logs"
+    marker = "short-secret"
     env = {
         "PYTHONPATH": str(api_root),
         "APP_ENV": "development",
