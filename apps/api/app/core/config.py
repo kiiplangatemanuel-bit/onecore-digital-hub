@@ -271,4 +271,18 @@ class Settings(BaseSettings):
             raise ValueError("BOOTSTRAP_ADMIN_PASSWORD must contain at least 14 characters")
         return self
 
-settings = Settings()
+# Pydantic's default ValidationError string includes the raw input value for each
+# failed field. Deployment settings contain passwords, signing keys and provider
+# credentials, so never let the default exception representation reach logs.
+try:
+    settings = Settings()
+except Exception as exc:
+    from pydantic import ValidationError
+
+    if isinstance(exc, ValidationError):
+        safe_errors = exc.errors(include_input=False, include_context=False)
+        messages = "; ".join(str(item.get("msg", "Invalid configuration")) for item in safe_errors)
+        raise RuntimeError(
+            f"Invalid OneCore configuration: {messages}. Secret values are redacted."
+        ) from None
+    raise
