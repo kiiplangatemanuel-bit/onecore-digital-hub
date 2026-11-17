@@ -79,3 +79,28 @@ Record device model, firmware, operating system, browser/runtime, driver/bridge 
 ## Current release boundary
 
 The backend queue and device registry are not a substitute for a shipped, signed, installed and tested hardware bridge. The existence of generic card tender records is not a live card-terminal integration. Do not advertise a device model or card provider as supported until its adapter, credentials, sandbox UAT and physical acceptance evidence are complete.
+
+
+## Configurable card-terminal adapter contract
+
+The POS workspace now supports organization/branch-scoped terminal configuration and a provider-confirmed card lifecycle. The server-side provider registry is configured with the secret environment variable \`ONECORE_CARD_TERMINAL_PROVIDERS\`, a JSON object keyed by provider name. Each provider entry contains:
+- \`base_url\`: HTTPS API origin;
+- \`allowed_hosts\`: exact hostname allowlist; the base URL host must match;
+- \`api_key\`, \`api_secret\`, \`merchant_id\`: server-only credentials;
+- optional \`create_path\`, \`status_path\`, \`cancel_path\` overrides.
+
+The default provider contract uses \`POST /v1/transactions\`, \`GET /v1/transactions/{transaction_id}\` and \`POST /v1/transactions/{transaction_id}/cancel\`. Requests use an HMAC-SHA256 signature over the HTTP method, relative path, timestamp and canonical JSON body, plus an idempotency key. Redirects and non-HTTPS/non-allowlisted provider hosts are rejected. Provider responses and signed webhooks must include transaction ID, status, amount, currency, merchant reference and terminal ID. OneCore rejects mismatched amount/currency/terminal/reference and records a payment as settled only on provider-confirmed approval.
+
+Configure a terminal through the authenticated POS workspace after the provider is configured. Endpoints are \`POST/GET /api/v1/pos/card-terminals\`, \`POST /api/v1/pos/payments/{id}/terminal/authorize\`, \`GET /api/v1/pos/payments/{id}/terminal/status\`, \`POST /api/v1/pos/payments/{id}/terminal/cancel\`, and the provider callback \`POST /api/v1/pos/card-terminals/webhook/{provider}\`. Provider credentials are never stored in the tenant record or sent to the browser.
+
+This is a configurable HMAC/JSON gateway adapter contract, not a claim that every Kenyan acquirer or physical card machine implements the same protocol. A production acquirer requires its own vendor-specific adapter or a provider-side compatibility gateway, sandbox credentials, callback registration and successful approval/decline/timeout/reversal/settlement UAT before it is advertised as supported.
+
+
+## POS receipt dispatch
+
+When a sale is committed from a shift bound to an approved POS device, the backend queues a receipt-printer command in the same database transaction as the sale and accounting link. The local bridge polls with its device-scoped token and acknowledges success/failure. Commands expire after 24 hours. An offline or failed printer does not roll back a committed sale; administrators must inspect the device command monitor and avoid blind retries because a physical print can succeed even if its acknowledgement is lost.
+
+
+## Provider adapter configuration
+
+The generic adapter currently expects ONECORE_CARD_TERMINAL_PROVIDERS to contain provider entries with base_url, allowed_hosts, api_key, api_secret, merchant_id and optional relative authorize/status/cancel paths. Provider-initiated refund APIs are not yet wired to the terminal adapter; card/bank refund rows remain pending until an authorized user records the acquirer/bank-confirmed external reference in POS Refunds & Reconciliation. Requests are HTTPS-only, host-allowlisted, redirect-rejected and HMAC-signed over method + path + timestamp + canonical JSON body. This is an internal compatibility contract, not a claim of compatibility with a named Kenyan acquirer. Before production, map the selected acquirer's official protocol, certificate requirements, callback signature, terminal pairing and reversal/settlement flows into a dedicated adapter and pass sandbox certification.
