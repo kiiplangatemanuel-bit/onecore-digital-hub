@@ -543,7 +543,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
             WHERE n.nspname = 'public'
               AND c.relname = 'audit_events'
               AND t.tgname = 'trg_audit_events_immutable'
-              AND t.tgenabled <> 'D'
+              AND t.tgenabled IN ('O', 'A')
               AND NOT t.tgisinternal
         )
     """)).scalar_one()
