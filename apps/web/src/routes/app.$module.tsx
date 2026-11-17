@@ -15,8 +15,19 @@ type Resource = { id: string; label: string; endpoint: string | ((org: string) =
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+// Resource examples are schemas, never real customer records. Strip illustrative foreign keys
+// so a new transaction cannot silently target database row 1 from a copied template.
+function clearExampleRecordIds(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(clearExampleRecordIds);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => {
+    if (/(^|_)ids$/.test(key)) return [key, []];
+    if (/(^|_)id$/.test(key) && typeof item === "number") return [key, null];
+    return [key, clearExampleRecordIds(item)];
+  }));
+}
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
-  ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
+  ({ id, label, endpoint, createPath, payload: payload ? json(clearExampleRecordIds(payload)) : "{}", actions });
 const modules: Record<string, ModuleConfig> = {
   website: { title:"Website & Digital Presence", description:"Manage your branded public website, pages, SEO and customer-owned domain. Your public visitors see your brand; OneCore attribution is shown only in this staff workspace.", resources:[
     resource("settings","Website identity, branding & SEO","/website/settings",undefined,undefined,[
@@ -390,7 +401,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(current && typeof current==="object") return <fieldset key={prefix+key} className="space-y-3 rounded-lg border p-3 sm:col-span-2"><legend className="px-1 text-sm font-semibold">{fieldLabel(key)}</legend>{renderObject(current as GuidedValue,next=>update({...obj,[key]:next}),prefix+key)}</fieldset>;
     return <div key={prefix+key}>{scalar(key,current,next=>update({...obj,[key]:next}))}</div>;
   })}</div>;
-  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction.</p>{renderObject(data,write,"root")}</div>;
+  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction. Example templates do not contain real customer records: related-record ID fields are deliberately blank. Enter an ID from a record in this organization; never use a guessed ID.</p>{renderObject(data,write,"root")}</div>;
 }
 
 
