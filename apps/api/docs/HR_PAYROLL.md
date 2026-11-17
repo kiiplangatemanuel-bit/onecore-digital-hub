@@ -15,7 +15,7 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - Approved unpaid leave is prorated into a gross-pay deduction for the days overlapping the payroll month. Pending/rejected leave and unapproved attendance do not affect payroll. The calculation snapshot records overtime minutes/earnings and unpaid-leave days/deductions.
 - One-off earnings and deductions are submitted with an effective date, reason and idempotency key, then independently approved/rejected by HR. Only approved, unassigned adjustments in the payroll period are applied once; earnings enter taxable gross pay and deductions reduce net pay after statutory deductions. Each item and its reason are retained in the immutable payslip snapshot.
 - PAYE is progressive over the configured bands after the configured deductible pension amount and personal relief. NSSF is calculated by configured tiers. SHIF and Housing Levy use configured rates.
-- Draft payroll calculation snapshots and individual payslip snapshots are persisted. Submitted runs require a different user to approve, including when the preparer is an organization administrator; elevated organization privileges do not bypass maker-checker. The approver cannot also record payment. Payment references are confirmations only and do not initiate transfers.
+- Draft payroll calculation snapshots and individual payslip snapshots are persisted. Multi-member organisations require independent maker-checker approval and a separate payment authorizer. A sole active organisation administrator may complete the approval, accounting and payment-confirmation workflow where no second staff member exists; each such exception is explicitly recorded in the immutable audit history. Payment references are confirmations only and do not initiate transfers.
 - Idempotency key on payroll run creation; database uniqueness for employee numbers, rule versions, payroll idempotency keys and one payslip per employee per run.
 - Payroll-to-accounting mapping validates expense, liability and bank account types against the tenant chart of accounts.
 - Approved payroll posts a balanced accrual journal: gross earnings and employer contributions are debited; net pay and statutory/pension liabilities are credited.
@@ -99,3 +99,47 @@ This payment-batch implementation is a new, focused change against the canonical
 ## Statutory returns and remittance settlement (PR #123)
 
 Statutory remittance batches can now be prepared from approved payroll runs with posted, unreversed accrual journals. Employee-level PAYE, employee/employer NSSF, SHIF, employee/employer Housing Levy and employee pension schedules are retained as a return snapshot. Preparation, submission, independent approval and payment recording are separated by role; re-used payroll runs and payment references are rejected. Recording an externally confirmed payment posts a balanced statutory-liability/bank journal. The return endpoint is a calculation schedule only: KRA/NSSF/SHA filing, authority acknowledgements, provider credentials and direct bank/M-Pesa payment execution are not included or certified. Validate rule rates and filing formats against current official publications and retain authority receipts separately.
+
+
+## Sole-member organisation control model and audit protection
+
+- A sole active `org_admin` membership may prepare, submit, approve, account for and record externally confirmed payroll payment where there is no independent staff member. The API checks the active membership count in the same tenant; the exception does not apply to specialist roles or organisations with multiple active members.
+- Every sole-admin exception is identified in the corresponding HR/payroll audit event. Multi-member organisations retain maker-checker and segregation-of-duties controls.
+- PostgreSQL migration `0097_immutable_audit_events` adds a database trigger that rejects audit-event UPDATE and non-Root DELETE operations, plus an RLS DELETE policy limited to Root Superadmin when the privileged deletion context is set.
+- Root Superadmin exceptional deletion requires a reason and writes a new `platform.audit_event.deleted` event containing the original event metadata and reason. Ordinary platform roles and all organisation roles cannot use this route.
+- The database trigger is the enforcement boundary; hiding controls in the UI is not considered audit protection.
+
+
+## HR workforce lifecycle extension (migration 0098)
+
+The HR workspace now includes tenant- and branch-scoped lifecycle records for:
+- Recruitment and applicant tracking: application, screening, shortlist, interview, offer, hire, rejection and withdrawal stages. An offered candidate can be converted into an employee record; this also creates the onboarding checklist and links the candidate to the employee profile.
+- Employment contracts: draft, signature, active, renewal, expiry and termination stages.
+- Onboarding: task/document readiness and completion stages.
+- Workforce shifts: draft, publish, assignment, completion and cancellation.
+- Performance reviews: self-assessment, manager review, calibration, acknowledgement and closure.
+- Training: planned, enrolment, progress, completion/failure and cancellation.
+- Disciplinary cases: investigation, hearing, decision, warning, appeal and closure.
+- Statutory filing records for KRA, NSSF and SHA, with explicit review, approval, submission, acceptance/rejection, payment and reconciliation states.
+- External payment instruction lifecycle with separate approval and payment-operator roles.
+
+These records are append-audited and lifecycle changes require a reason. No general update/delete endpoint is exposed. Filing and payment approvals enforce separation from the creator. The API generates a statutory package from an approved/paid payroll run using persisted payslips:
+- `POST /api/v1/hr/statutory-filings/from-payroll/{run_id}` with `{"authority":"KRA"}`, `NSSF` or `SHA`.
+- `GET /api/v1/hr/workforce/statutory-filings` and `POST /api/v1/hr/workforce/statutory-filings/{id}/transition` to manage its review/submission record.
+- Other lifecycle collections are available under `/api/v1/hr/workforce/{candidates|contracts|onboarding|shifts|reviews|training|disciplinary|statutory-filings|payment-instructions}`.
+
+Employee self-service:
+- `GET /api/v1/hr/self-service/me` resolves the employee by the authenticated account email and active organisation; clients cannot supply another employee ID.
+- `GET /api/v1/hr/self-service/payslips` returns only the linked employee's payslips.
+- `GET/POST /api/v1/hr/self-service/leave` lists and submits leave requests for the linked employee without accepting a client-supplied employee ID.
+- `POST /api/v1/hr/self-service/requests` submits an employee request into the HR workflow queue.
+
+The guided workspace is available at `/app/hr-workforce` and linked from the HR module.
+
+### External integration release gate
+
+The statutory package and payment-instruction workflows are integration-ready records, not proof of electronic filing or money movement. KRA iTax, NSSF, SHA and bank/M-Pesa integrations require the organisation's approved provider contract/API specification, sandbox credentials, callback/signature details, settlement account configuration and authorised production secrets. No provider endpoint, credentials, filing acceptance, transfer or settlement is fabricated by this implementation. Until those provider details are supplied and sandbox callbacks are tested, filing submission and payment confirmation must be recorded against genuine external receipts/references by an authorised operator. The payroll engine does not silently transfer funds.
+
+### UAT and deployment gate
+
+Migration 0098 and the new API/UI tests must pass on a disposable PostgreSQL database with the same RLS/runtime-role configuration as production. UAT must include two organisations and multiple branches; recruitment-to-hire; contract signature and renewal; onboarding tasks; shift assignment and attendance/payroll handoff; employee self-service with cross-employee denial; performance/training/disciplinary approvals; statutory package reconciliation to payslips; maker-checker denial; payment instruction role checks; audit immutability; and tenant/branch isolation. No production migration is authorised by this PR.

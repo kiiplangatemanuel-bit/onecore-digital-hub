@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field, model_validator
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -852,9 +852,12 @@ def set_user_status(user_id: int, payload: UserStatusIn,
 
 @router.get("/audit")
 def platform_audit(q: str = Query(default="", max_length=120),
+                   organization_id: int | None = Query(default=None, ge=1),
                    limit: int = Query(default=200, ge=1, le=500),
                    user: User = Depends(require_platform_permission("audit.read")), db: Session = Depends(get_db)):
     query = db.query(AuditEvent)
+    if organization_id is not None:
+        query = query.filter(AuditEvent.organization_id == organization_id)
     if q.strip():
         term = f"%{q.strip()}%"
         query = query.filter(or_(AuditEvent.action.ilike(term), AuditEvent.resource_type.ilike(term),
@@ -863,6 +866,38 @@ def platform_audit(q: str = Query(default="", max_length=120),
     return [{"id": x.id, "organization_id": x.organization_id, "actor_user_id": x.actor_user_id,
              "action": x.action, "resource_type": x.resource_type, "resource_id": x.resource_id,
              "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows]
+
+
+class AuditEventDeleteIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@router.delete("/audit/{event_id}")
+def delete_audit_event(event_id: int, payload: AuditEventDeleteIn,
+                       user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    """Exceptional Root-only deletion; the deletion itself is retained as a new audit event."""
+    event = db.query(AuditEvent).filter(AuditEvent.id == event_id).with_for_update().first()
+    if event is None:
+        raise HTTPException(404, "Audit event not found")
+    original = {
+        "organization_id": event.organization_id,
+        "actor_user_id": event.actor_user_id,
+        "action": event.action,
+        "resource_type": event.resource_type,
+        "resource_id": event.resource_id,
+        "created_at": event.created_at.isoformat(),
+    }
+    db.execute(text("SELECT set_config('app.audit_admin_delete', 'on', true)"))
+    db.delete(event)
+    db.flush()
+    _audit(
+        db, user, original["organization_id"], "platform.audit_event.deleted",
+        "audit_event", event_id,
+        f"Root Superadmin exceptional deletion. Reason: {payload.reason.strip()}. "
+        f"Original event: {original}",
+    )
+    db.commit()
+    return {"deleted": True, "event_id": event_id, "audit_recorded": True}
 
 
 @router.get("/subscriptions")
