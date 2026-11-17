@@ -85,3 +85,79 @@ def test_global_configuration_versions_are_append_only_records():
             assert db.query(PlatformGlobalConfig).filter_by(config_key="regional.defaults", is_current=True).one().version == 2
     finally:
         engine.dispose()
+
+
+def test_unpublished_catalog_modules_are_not_assignable_at_runtime():
+    from app.core.tenancy import _catalog_module_available
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[PlatformProduct.__table__, PlatformModule.__table__])
+    try:
+        with Session(engine) as db:
+            product = PlatformProduct(product_key="test-suite", name="Test Suite", status="active")
+            db.add(product); db.flush()
+            module = PlatformModule(product_id=product.id, module_key="test-suite.billing",
+                                    name="Billing", status="draft")
+            db.add(module); db.flush()
+            assert _catalog_module_available(db, module.module_key) == (False, None)
+            module.status = "active"
+            assert _catalog_module_available(db, module.module_key) == (True, "test-suite")
+            product.status = "disabled"
+            assert _catalog_module_available(db, module.module_key) == (False, None)
+    finally:
+        engine.dispose()
+
+
+def test_marking_module_in_development_publishes_global_notice_and_keeps_module_unavailable():
+    from fastapi import HTTPException
+    from app.api.platform_admin import mark_module_in_development
+    from app.core.models import AuditEvent, SystemNotice, NoticeDismissal
+    from app.core.tenancy import _catalog_module_available
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, AuditEvent.__table__, SystemNotice.__table__, NoticeDismissal.__table__,
+        PlatformProduct.__table__, PlatformModule.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            actor = User(email="module-release-admin@example.test", full_name="Release Admin", password_hash="x")
+            recipient = User(email="module-release-user@example.test", full_name="Customer User", password_hash="x")
+            db.add_all([actor, recipient])
+            db.flush()
+            product = PlatformProduct(product_key="development-suite", name="Development Suite", status="active")
+            db.add(product)
+            db.flush()
+            module = PlatformModule(product_id=product.id, module_key="development-suite.payroll",
+                                    name="Payroll", description="Employee and payroll management",
+                                    status="draft", metadata_json={})
+            db.add(module)
+            db.flush()
+
+            result = mark_module_in_development(module.id, actor, db)
+
+            db.refresh(module)
+            notice = db.get(SystemNotice, result["notice_id"])
+            assert module.status == "development"
+            assert result["notice_status"] == "published"
+            assert result["audience"] == "all_authenticated_users"
+            assert notice.organization_id is None
+            assert notice.status == "published"
+            assert notice.audience == {}
+            assert notice.title == "Payroll is in development"
+            from app.api.platform_routes import active_notices
+            assert any(item["id"] == notice.id for item in active_notices(actor, None, db))
+            assert any(item["id"] == notice.id for item in active_notices(recipient, None, db))
+            assert _catalog_module_available(db, module.module_key) == (False, None)
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "platform.module_marked_in_development"
+            ).count() == 1
+            assert db.query(AuditEvent).filter(
+                AuditEvent.action == "platform.module_development_notice_published"
+            ).count() == 1
+
+            with pytest.raises(HTTPException) as duplicate:
+                mark_module_in_development(module.id, actor, db)
+            assert duplicate.value.status_code == 409
+    finally:
+        engine.dispose()

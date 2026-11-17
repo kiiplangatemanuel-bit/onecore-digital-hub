@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -1342,7 +1342,7 @@ class ModuleIn(BaseModel):
     module_key: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
     name: str = Field(min_length=2, max_length=180)
     description: str = Field(default="", max_length=5000)
-    status: Literal["draft", "active", "beta", "deprecated", "disabled"] = "draft"
+    status: Literal["draft", "development", "active", "beta", "deprecated", "disabled"] = "draft"
     version: str = Field(default="1.0.0", min_length=1, max_length=40)
     dependencies: list[str] = Field(default_factory=list, max_length=50)
     metadata: dict = Field(default_factory=dict)
@@ -1585,6 +1585,54 @@ def update_module(module_id: int, payload: ModuleIn, user: User = Depends(requir
     _audit(db, user, None, "platform.module_updated", "module", row.id, payload.module_key)
     db.commit(); db.refresh(row)
     return _module(row)
+
+
+@router.post("/modules/{module_id}/development", status_code=200)
+def mark_module_in_development(
+    module_id: int,
+    user: User = Depends(require_platform_permission("modules.publish")),
+    db: Session = Depends(get_db),
+):
+    """Mark a catalogue module as in development and notify every authenticated user."""
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if row.status == "development":
+        raise HTTPException(409, "Module is already marked as in development")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft modules can be moved into development")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product:
+        raise HTTPException(404, "Parent product not found")
+    now = datetime.now(timezone.utc)
+    row.status = "development"
+    metadata = dict(row.metadata_json or {})
+    metadata["development_announcement"] = {
+        "created_by": user.id, "created_at": now.isoformat(),
+        "notice": "published_to_all_users",
+    }
+    row.metadata_json = metadata
+    notice = SystemNotice(
+        organization_id=None,
+        title=f"{row.name} is in development",
+        message=(f"OneCore is developing {row.name}. {row.description}".strip()
+                 or f"OneCore is developing {row.name}."),
+        severity="info",
+        audience={},
+        status="published",
+        starts_at=now,
+        created_by=user.id,
+    )
+    db.add(notice)
+    _audit(db, user, None, "platform.module_marked_in_development", "module", row.id,
+           f"module_key={row.module_key};global_notice_created")
+    db.flush()
+    _audit(db, user, None, "platform.module_development_notice_published", "system_notice", notice.id,
+           f"module_id={row.id};audience=all_authenticated_users")
+    db.commit()
+    db.refresh(row)
+    return {"module": _module(row), "notice_id": notice.id, "notice_status": notice.status,
+            "audience": "all_authenticated_users"}
 
 
 @router.post("/modules/{module_id}/publish-request", status_code=202)
@@ -1855,6 +1903,14 @@ def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
     product_exists = db.query(PlatformProduct).filter_by(product_key=payload.entitlement_key).first()
     if not module_exists and not product_exists:
         raise HTTPException(422, "Entitlement key must reference an existing OneCore product or module")
+    if payload.enabled and module_exists:
+        parent_product = db.get(PlatformProduct, module_exists.product_id)
+        if module_exists.status not in {"active", "beta", "deprecated"}:
+            raise HTTPException(409, "Publish this module before assigning it to an organisation")
+        if not parent_product or parent_product.status not in {"active", "beta", "deprecated"}:
+            raise HTTPException(409, "Publish the parent product before assigning this module")
+    if payload.enabled and product_exists and product_exists.status not in {"active", "beta", "deprecated"}:
+        raise HTTPException(409, "Publish this product before assigning it to an organisation")
     row = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=payload.entitlement_key).with_for_update().first()
     previous = {"enabled": row.enabled, "limit": row.limit_value} if row else None
     values = payload.model_dump()
