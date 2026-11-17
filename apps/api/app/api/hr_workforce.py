@@ -256,6 +256,8 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     candidate=_scope(db,membership,"candidate",record_id).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status != "offered": raise HTTPException(409,"Only an offered candidate can be hired")
+    if not payload.email:
+        raise HTTPException(422,"A work email is required to link the employee self-service account")
     allowed=branch_scope_ids(membership)
     if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
         raise HTTPException(404,"Branch not found")
