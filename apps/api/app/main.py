@@ -146,22 +146,25 @@ async def _workflow_escalation_loop():
 
 
 def _bootstrap_root_superadmin(db):
-    """Provision the explicitly configured Root account and safely repair its role.
+    """Repair the explicitly designated Root identity without changing credentials.
 
-    The bootstrap email/password pair is an operator-controlled, temporary
-    deployment credential. Existing account passwords are never overwritten.
-    Promoting an existing account invalidates all previously issued sessions;
-    the normal privileged-login flow then requires MFA enrollment/verification.
+    Existing designated accounts are promoted regardless of whether temporary
+    bootstrap credentials are configured. New account creation still requires
+    the separately configured bootstrap email/password pair to match the
+    designated root email. Every promotion invalidates existing sessions.
     """
-    email = settings.bootstrap_admin_email.strip().lower()
-    if not email or not settings.bootstrap_admin_password:
+    root_email = (settings.root_superadmin_email or settings.bootstrap_admin_email).strip().lower()
+    if not root_email:
         return
 
-    user = db.query(User).filter(func.lower(User.email) == email).first()
+    user = db.query(User).filter(func.lower(User.email) == root_email).first()
     if user is None:
+        bootstrap_email = settings.bootstrap_admin_email.strip().lower()
+        if bootstrap_email != root_email or not settings.bootstrap_admin_password:
+            return
         user = User(
-            email=email,
-            full_name="OneCore Bootstrap Administrator",
+            email=root_email,
+            full_name="OneCore Root Superadmin",
             password_hash=hash_password(settings.bootstrap_admin_password),
             platform_role="root_superadmin",
         )
@@ -191,11 +194,10 @@ def _bootstrap_root_superadmin(db):
             action="platform.root_superadmin.role_repaired",
             resource_type="user",
             resource_id=str(user.id),
-            detail=f"Configured bootstrap account role changed from {previous_role!r} to 'root_superadmin'; prior sessions invalidated.",
+            detail=f"Designated Root Superadmin role repaired from {previous_role!r}; prior sessions invalidated.",
         ))
         db.commit()
-        logger.warning("Repaired configured Root Superadmin role; prior sessions invalidated")
-
+        logger.warning("Repaired designated Root Superadmin role; prior sessions invalidated")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
