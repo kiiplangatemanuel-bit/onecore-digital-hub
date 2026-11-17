@@ -77,7 +77,8 @@ services:
         sync: false
       - key: ONECORE_AI_WORKER_TOKEN
         generateValue: true
-      # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
+      - key: ONECORE_AI_WORKER_MODE
+        value: external
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
         value: "false"
       - key: INTEGRATION_AI_ENABLED
@@ -210,5 +211,10 @@ services:
           type: web
           name: onecore-digital-hub
           envVarKey: ONECORE_AI_WORKER_TOKEN
-      - key: ONECORE_AI_WORKER_API_URL
-        value: https://onecore-digital-hub.onrender.com
+      - key: ONECORE_AI_WORKER_API_HOSTPORT
+        fromService:
+          type: web
+          name: onecore-digital-hub
+          property: hostport
+      - key: LOG_LEVEL
+        value: INFO
