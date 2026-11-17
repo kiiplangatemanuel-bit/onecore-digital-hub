@@ -4,7 +4,10 @@ This API intentionally keeps public discovery separate from authenticated write 
 Every organization record is selected through an active membership; confidential trust
 and applicant records are always private to their owner.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,7 +46,7 @@ ALLOWED_TYPES = {
     "trust": {"security_report"},
     "events": {"registration", "booking", "attendance"},
     "careers": {"applicant_profile", "application"},
-    "partners": {"partner_profile", "referral", "lead", "agreement", "partner_resource"},
+    "partners": {"partner_profile", "referral", "lead", "agreement", "partner_resource", "commission", "payout"},
 }
 REQUIRED_FIELDS = {
     ("status", "alert_subscription"): {"service"},
@@ -67,19 +70,20 @@ REQUIRED_FIELDS = {
     ("partners", "lead"): {"company_name", "contact_email"},
     ("partners", "agreement"): {"title"},
     ("partners", "partner_resource"): {"title", "body"},
+    ("partners", "payout"): {"amount_minor", "currency", "bank_account_reference"},
 }
 WRITE_ROLES = {
     "developers": {"org_admin", "developer", "manager"},
     "docs": {"org_admin", "manager", "school_admin", "teacher"},
     "community": {"org_admin", "branch_admin", "manager", "staff", "teacher"},
     "events": {"org_admin", "event_manager", "manager"},
-    "partners": {"org_admin", "partner_manager", "manager"},
+    "partners": {"org_admin", "partner_manager", "partner_staff", "manager"},
 }
 MANAGER_ONLY = {
     ("developers", "application"), ("developers", "webhook"),
     ("developers", "sandbox_environment"), ("docs", "organization_guide"),
     ("community", "group"), ("events", "attendance"),
-    ("partners", "partner_profile"), ("partners", "agreement"), ("partners", "partner_resource"),
+    ("partners", "partner_profile"), ("partners", "agreement"), ("partners", "partner_resource"), ("partners", "commission"),
 }
 STATUS_TRANSITIONS = {
     ("status", "alert_subscription"): {
@@ -101,10 +105,9 @@ STATUS_TRANSITIONS = {
     },
     ("events", "booking"): {"booked": {"cancelled", "attended"}},
     ("partners", "partner_profile"): {"submitted": {"under_review", "rejected"}, "under_review": {"approved", "rejected"}, "approved": {"suspended"}, "suspended": {"approved"}},
-    ("partners", "lead"): {
-        "new": {"qualified", "rejected"}, "qualified": {"contacted", "rejected"},
-        "contacted": {"converted", "rejected"},
-    },
+    ("partners", "lead"): {"new": {"qualified", "rejected"}, "qualified": {"contacted", "rejected"}, "contacted": {"converted", "rejected"}},
+    ("partners", "commission"): {"pending_approval": {"approved", "rejected"}, "approved": {"paid"}},
+    ("partners", "payout"): {"submitted": {"under_review", "rejected"}, "under_review": {"approved", "rejected"}, "approved": {"paid"}},
     ("partners", "referral"): {
         "submitted": {"accepted", "rejected"}, "accepted": {"converted", "rejected"},
     },
@@ -137,6 +140,8 @@ def _membership(db: Session, user: User, organization_id: int) -> Membership:
 
 
 def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
+    if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
+        return True
     if row.organization_id is None:
         if row.owner_user_id == user.id:
             return True
@@ -158,14 +163,16 @@ def _can_read(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
 
 
 def _can_manage(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
+    if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
+        return True
     if row.organization_id is None:
         if row.owner_user_id == user.id:
-            return True
+            return not (row.portal_key == "partners" and row.record_type == "partner_profile")
         if row.portal_key == "trust" and user.platform_role in {"root_superadmin", "security_admin"}:
             return True
         if row.portal_key == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
             return True
-        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
+        if row.portal_key == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
             return True
         return False
     membership = db.query(Membership).filter_by(
@@ -179,7 +186,7 @@ def _can_manage(row: PortalWorkflowRecord, user: User, db: Session) -> bool:
         return False
     if (row.portal_key, row.record_type) in MANAGER_ONLY:
         return membership.role in {"org_admin", "manager", "school_admin", "partner_manager", "developer", "event_manager"}
-    return membership.role in {"org_admin", "manager"}
+    return membership.role in {"org_admin", "manager", "partner_manager", "partner_staff"}
 
 
 def _queue_status_alert_deliveries(db: Session, incident: PortalWorkflowRecord, event_key: str) -> None:
@@ -246,6 +253,48 @@ def _out(row: PortalWorkflowRecord) -> dict:
     }
 
 
+def _partner_org_for_application(db: Session, application: PortalWorkflowRecord) -> Organization | None:
+    org_id = (application.payload or {}).get("partner_organization_id")
+    if not org_id:
+        return None
+    return db.query(Organization).filter_by(id=int(org_id)).first()
+
+
+def _provision_partner_organization(db: Session, application: PortalWorkflowRecord, active: bool) -> None:
+    """Provision or suspend a dedicated partner tenant after privileged review."""
+    owner = db.query(User).filter_by(id=application.owner_user_id).first()
+    if owner is None or not owner.is_active:
+        raise HTTPException(409, "The partner must verify their email before approval")
+    org = _partner_org_for_application(db, application)
+    if org is None and active:
+        org = Organization(
+            name=str((application.payload or {}).get("organization_name") or "OneCore Partner").strip(),
+            slug=f"onecore-partner-{application.id}",
+            owner_user_id=owner.id,
+            industry="partner",
+            country="KE",
+            currency="KES",
+            timezone="Africa/Nairobi",
+            is_active=True,
+        )
+        db.add(org)
+        db.flush()
+        db.add(Membership(user_id=owner.id, organization_id=org.id, role="partner_manager", branch_scope="*", is_active=True))
+        application.payload = {
+            **(application.payload or {}),
+            "partner_organization_id": org.id,
+            "partner_code": f"OC-P-{application.id:06d}",
+            "commission_rate_bps": int((application.payload or {}).get("commission_rate_bps", 0)),
+        }
+    elif org is not None:
+        org.is_active = active
+        membership = db.query(Membership).filter_by(user_id=owner.id, organization_id=org.id).first()
+        if membership:
+            membership.is_active = active
+        elif active:
+            db.add(Membership(user_id=owner.id, organization_id=org.id, role="partner_manager", branch_scope="*", is_active=True))
+
+
 def _audit(db: Session, user: User, row: PortalWorkflowRecord, action: str):
     db.add(AuditEvent(
         organization_id=row.organization_id, actor_user_id=user.id, action=action,
@@ -280,6 +329,26 @@ def _validate_related_records(portal: str, record_type: str, payload: dict,
             ).first()
             if not attendee:
                 raise HTTPException(404, "Attendee is not an active member of this organization")
+    if portal == "partners" and record_type == "payout":
+        org = db.query(Organization).filter_by(id=payload.organization_id, is_active=True, industry="partner").first()
+        if not org or org.owner_user_id is None:
+            raise HTTPException(404, "Partner account not found")
+        records = db.query(PortalWorkflowRecord).filter(
+            PortalWorkflowRecord.portal_key == "partners",
+            PortalWorkflowRecord.organization_id == org.id,
+            PortalWorkflowRecord.record_type.in_({"commission", "payout"}),
+        ).all()
+        approved = sum(int((row.payload or {}).get("commission_amount_minor", 0)) for row in records
+                       if row.record_type == "commission" and row.status == "approved")
+        requested = sum(int((row.payload or {}).get("amount_minor", 0)) for row in records
+                        if row.record_type == "payout" and row.status in {"submitted", "under_review", "approved"})
+        amount = int(payload.payload.get("amount_minor", 0))
+        if requested > 0:
+            raise HTTPException(409, "Another payout request is already active for this partner")
+        if amount <= 0 or amount != approved:
+            raise HTTPException(422, "A payout request must equal the complete available approved commission balance")
+        if str(payload.payload.get("currency", "")).upper() != org.currency:
+            raise HTTPException(422, "Payout currency must match the partner account currency")
     if portal == "careers" and record_type == "application":
         vacancy = db.query(PortalWorkflowRecord).filter_by(
             id=payload["vacancy_id"], portal_key="careers", record_type="vacancy",
@@ -347,6 +416,121 @@ def list_public_portal_content(
     return [_out(row) for row in rows]
 
 
+@router.get("/partners/workspace")
+def partner_workspace(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    application = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="partners", record_type="partner_profile", owner_user_id=user.id
+    ).order_by(PortalWorkflowRecord.id.desc()).first()
+    membership = None
+    org = None
+    if application is not None:
+        org = _partner_org_for_application(db, application)
+    else:
+        membership = db.query(Membership).join(Organization, Organization.id == Membership.organization_id).filter(
+            Membership.user_id == user.id, Membership.is_active.is_(True),
+            Organization.industry == "partner", Organization.is_active.is_(True),
+        ).first()
+        if membership:
+            org = db.query(Organization).filter_by(id=membership.organization_id).first()
+            application = db.query(PortalWorkflowRecord).filter_by(
+                portal_key="partners", record_type="partner_profile", owner_user_id=org.owner_user_id
+            ).order_by(PortalWorkflowRecord.id.desc()).first()
+    if application is None:
+        raise HTTPException(404, "Partner application or team membership not found")
+    if application.status != "approved" or org is None or not org.is_active:
+        return {"application": _out(application), "organization": None, "membership": None}
+    if membership is None:
+        membership = db.query(Membership).filter_by(
+            user_id=user.id, organization_id=org.id, is_active=True
+        ).first()
+    if membership is None:
+        raise HTTPException(403, "Partner organization membership is inactive")
+    return {"application": _out(application), "organization": {"id": org.id, "name": org.name, "currency": org.currency},
+            "membership": {"role": membership.role, "is_active": membership.is_active}}
+
+
+@router.get("/partners/team")
+def partner_team(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    workspace = partner_workspace(user, db)
+    if workspace["organization"] is None or workspace["membership"]["role"] not in {"partner_manager", "partner_staff"}:
+        raise HTTPException(403, "Partner team membership is required")
+    org_id = workspace["organization"]["id"]
+    rows = db.query(Membership, User).join(User, User.id == Membership.user_id).filter(
+        Membership.organization_id == org_id, Membership.is_active.is_(True)
+    ).order_by(User.full_name.asc()).all()
+    return [{"user_id": member.user_id, "name": person.full_name, "email": person.email,
+             "role": member.role, "is_active": member.is_active} for member, person in rows]
+
+
+@router.get("/partners/team/invitations")
+def partner_team_invitations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    workspace = partner_workspace(user, db)
+    if workspace["organization"] is None or workspace["membership"]["role"] != "partner_manager":
+        raise HTTPException(403, "Partner manager access is required")
+    rows = db.query(OrganizationInvitation).filter_by(
+        organization_id=workspace["organization"]["id"]
+    ).order_by(OrganizationInvitation.id.desc()).limit(100).all()
+    return [{"id": row.id, "email": row.email, "role": row.role, "expires_at": row.expires_at.isoformat(),
+             "accepted_at": row.accepted_at.isoformat() if row.accepted_at else None,
+             "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None} for row in rows]
+
+
+@router.post("/partners/team/invitations", status_code=201)
+def create_partner_team_invitation(payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from pydantic import EmailStr, TypeAdapter
+    workspace = partner_workspace(user, db)
+    if workspace["organization"] is None or workspace["membership"]["role"] != "partner_manager":
+        raise HTTPException(403, "Partner manager access is required")
+    try:
+        email = TypeAdapter(EmailStr).validate_python(str(payload.get("email", ""))).lower()
+    except Exception as exc:
+        raise HTTPException(422, "A valid team member email is required") from exc
+    role = str(payload.get("role", "partner_staff"))
+    if role not in {"partner_manager", "partner_staff"}:
+        raise HTTPException(422, "Partner team role must be partner_manager or partner_staff")
+    org_id = workspace["organization"]["id"]
+    pending = db.query(OrganizationInvitation).filter_by(
+        organization_id=org_id, email=email, accepted_at=None, revoked_at=None
+    ).first()
+    if pending:
+        raise HTTPException(409, "An active invitation already exists for this email")
+    token = secrets.token_urlsafe(32)
+    row = OrganizationInvitation(
+        organization_id=org_id, email=email, role=role, branch_scope="*",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7), created_by=user.id,
+    )
+    db.add(row)
+    db.flush()
+    db.add(AuditEvent(organization_id=org_id, actor_user_id=user.id,
+                      action="partners.team.invitation.created", resource_type="organization_invitation",
+                      resource_id=str(row.id), detail=f"{email}:{role}"))
+    db.commit()
+    return {"id": row.id, "email": email, "role": role, "expires_at": row.expires_at.isoformat(),
+            "invitation_token": token, "acceptance_endpoint": "/api/v1/invitations/accept",
+            "delivery": "Copy the one-time token and share it securely with the invited account holder."}
+
+
+@router.delete("/partners/team/invitations/{invitation_id}")
+def revoke_partner_team_invitation(invitation_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    workspace = partner_workspace(user, db)
+    if workspace["organization"] is None or workspace["membership"]["role"] != "partner_manager":
+        raise HTTPException(403, "Partner manager access is required")
+    row = db.query(OrganizationInvitation).filter_by(
+        id=invitation_id, organization_id=workspace["organization"]["id"]
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Invitation not found")
+    if row.accepted_at:
+        raise HTTPException(409, "An accepted invitation cannot be revoked")
+    row.revoked_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(organization_id=row.organization_id, actor_user_id=user.id,
+                      action="partners.team.invitation.revoked", resource_type="organization_invitation",
+                      resource_id=str(row.id), detail=row.email))
+    db.commit()
+    return {"status": "revoked", "id": row.id}
+
+
 @router.get("/{portal}/records")
 def list_portal_records(
     portal: str, record_type: str = Query(min_length=2, max_length=48),
@@ -361,7 +545,7 @@ def list_portal_records(
         pass
     elif portal == "careers" and user.platform_role in {"root_superadmin", "recruitment_admin"}:
         pass
-    elif portal == "partners" and user.platform_role in {"root_superadmin", "platform_admin", "partner_admin"}:
+    elif portal == "partners" and user.platform_role in {"root_superadmin", "platform_admin"}:
         pass
     elif (portal, record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}:
         query = query.filter_by(owner_user_id=user.id)
@@ -415,6 +599,8 @@ def create_portal_record(
 ):
     if portal not in PORTALS or record_type not in ALLOWED_TYPES.get(portal, set()):
         raise HTTPException(404, "Portal resource not found")
+    if portal == "partners" and record_type == "commission":
+        raise HTTPException(403, "Commission records are generated by verified conversion workflows")
     _validate_payload(portal, record_type, payload.payload)
     personal = (portal, record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}
     if personal and payload.organization_id is not None:
@@ -425,6 +611,8 @@ def create_portal_record(
         raise HTTPException(422, "An organization is required for this portal workflow")
     if payload.organization_id is not None:
         membership = _membership(db, user, payload.organization_id)
+        if portal == "partners" and record_type == "payout" and membership.role != "partner_manager":
+            raise HTTPException(403, "Partner manager approval is required to request a payout")
         allowed_roles = WRITE_ROLES.get(portal, {"org_admin", "manager", "staff"})
         if (portal, record_type) in MANAGER_ONLY:
             allowed_roles = {"org_admin", "manager", "school_admin", "partner_manager", "developer", "event_manager"}
@@ -448,6 +636,7 @@ def create_portal_record(
         ("events", "booking"): "booked",
         ("partners", "partner_profile"): "submitted",
         ("partners", "lead"): "new",
+        ("partners", "payout"): "submitted",
         ("partners", "referral"): "submitted",
         ("status", "alert_subscription"): "active",
         ("status", "notification_preference"): "active",
@@ -497,6 +686,8 @@ def update_portal_record(
     if not row or not _can_manage(row, user, db):
         raise HTTPException(404, "Portal record not found")
     if payload.payload is not None:
+        if portal == "partners" and row.record_type in {"commission", "payout"}:
+            raise HTTPException(403, "Partner financial records are immutable after submission")
         if portal == "developers" and row.record_type == "webhook" and {"endpoint_url", "events"} & set(payload.payload):
             raise HTTPException(409, "Use the authenticated webhook endpoint configuration API to change its destination or subscriptions")
         if (portal, row.record_type) in PERSONAL_TYPES or portal in {"trust", "careers"}:
@@ -505,6 +696,8 @@ def update_portal_record(
         _validate_payload(portal, row.record_type, {**row.payload, **payload.payload})
         row.payload = {**row.payload, **payload.payload}
     if payload.status is not None:
+        if portal == "partners" and row.record_type in {"commission", "payout"} and user.platform_role not in {"root_superadmin", "platform_admin"}:
+            raise HTTPException(403, "Only platform administrators can review partner financial records")
         if row.record_type in {"security_report", "application", "partner_profile"} and row.owner_user_id == user.id:
             raise HTTPException(403, "Submitted records are reviewed by authorized staff; owners cannot change case status")
         if row.owner_user_id != user.id and not _can_manage(row, user, db):
@@ -512,7 +705,47 @@ def update_portal_record(
         allowed = STATUS_TRANSITIONS.get((portal, row.record_type), {})
         if payload.status not in allowed.get(row.status, set()):
             raise HTTPException(422, "Unsupported status transition")
+        if portal == "partners" and row.record_type == "lead" and payload.status == "converted":
+            membership = db.query(Membership).filter_by(user_id=user.id, organization_id=row.organization_id, is_active=True).first()
+            if not membership or membership.role != "partner_manager":
+                raise HTTPException(403, "Only a partner manager can convert a lead")
+            deal_value = int((row.payload or {}).get("deal_value_minor", 0))
+            if deal_value <= 0:
+                raise HTTPException(422, "Set the confirmed deal value in minor currency units before conversion")
+            org = db.query(Organization).filter_by(id=row.organization_id, is_active=True, industry="partner").first()
+            profile = db.query(PortalWorkflowRecord).filter_by(
+                portal_key="partners", record_type="partner_profile", owner_user_id=org.owner_user_id if org else None
+            ).first() if org else None
+            rate = int((profile.payload or {}).get("commission_rate_bps", 0)) if profile else 0
+            if rate <= 0 or rate > 10000:
+                raise HTTPException(409, "A Superadmin must configure the partner commission rate before converting this lead")
+            commission_minor = int((Decimal(deal_value) * Decimal(rate) / Decimal(10000)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            db.add(PortalWorkflowRecord(
+                portal_key="partners", record_type="commission", organization_id=org.id,
+                owner_user_id=row.owner_user_id, visibility="organization", status="pending_approval",
+                payload={"lead_id": row.id, "deal_value_minor": deal_value, "commission_rate_bps": rate,
+                         "commission_amount_minor": commission_minor, "currency": org.currency},
+            ))
+        if portal == "partners" and row.record_type == "payout" and payload.status == "paid":
+            commissions = db.query(PortalWorkflowRecord).filter_by(
+                portal_key="partners", record_type="commission", organization_id=row.organization_id, status="approved"
+            ).all()
+            amount = int((row.payload or {}).get("amount_minor", 0))
+            if sum(int((item.payload or {}).get("commission_amount_minor", 0)) for item in commissions) != amount:
+                raise HTTPException(409, "Payout must settle the complete approved commission balance")
+            for item in commissions:
+                item.status = "paid"
+                item.updated_at = datetime.now(timezone.utc)
+                _audit(db, user, item, "portal.partners.commission.paid")
         row.status = payload.status
+        if portal == "partners" and row.record_type == "partner_profile":
+            if payload.status == "approved":
+                rate = int((row.payload or {}).get("commission_rate_bps", 0))
+                if rate <= 0 or rate > 10000:
+                    raise HTTPException(422, "Set a commission rate between 1 and 10000 basis points before approving this partner")
+                _provision_partner_organization(db, row, True)
+            elif payload.status == "suspended":
+                _provision_partner_organization(db, row, False)
     row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, row, f"portal.{portal}.{row.record_type}.updated")
     if portal == "status" and row.record_type == "incident" and row.organization_id is None:
