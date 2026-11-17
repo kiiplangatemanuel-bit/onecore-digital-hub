@@ -522,3 +522,26 @@ def test_mfa_challenge_is_invalidated_when_factor_is_removed(monkeypatch):
         assert invalid.value.status_code == 401
         assert "no longer valid" in invalid.value.detail.lower()
     engine.dispose()
+
+
+
+def test_failed_mfa_attempt_is_audited_under_verified_user_context(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        fixed_now = mfa._now() + timedelta(seconds=30)
+        monkeypatch.setattr(mfa, "_now", lambda: fixed_now)
+        challenge = issue_mfa_challenge(db, user)
+        monkeypatch.setattr(mfa, "_verify_and_consume_code", lambda *args, **kwargs: None)
+        with pytest.raises(HTTPException) as invalid:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="000000"
+            ), db)
+        assert invalid.value.status_code == 401
+        assert db.info.get("onecore_user_id") == user.id
+        assert db.query(AuditEvent).filter_by(
+            actor_user_id=user.id, action="account.mfa.challenge_failed"
+        ).count() == 1
+    engine.dispose()
