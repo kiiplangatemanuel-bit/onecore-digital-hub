@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
@@ -27,11 +27,22 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
+  const challengeSubmitted = useRef(false);
   const login = useMutation({ mutationFn: api.login, onSuccess: () => { queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
       // The profile and audience checks below choose the correct destination.
+    },
+    onError: (error) => {
+      challengeSubmitted.current = false;
+      setCode("");
+      // A consumed/expired challenge cannot be retried. Return to password sign-in
+      // so the next attempt receives a fresh server-issued challenge.
+      if (error instanceof ApiError && error.status === 401) {
+        api.logout();
+        login.reset();
+      }
     },
   });
 
@@ -42,12 +53,17 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setAccessMessage("");
+    challengeSubmitted.current = false;
     login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer"});
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const token = login.data?.challenge_token;
-    if (typeof token === "string" && code.trim()) challenge.mutate({ token, value: code.trim() });
+    if (challengeSubmitted.current || challenge.isPending) return;
+    if (typeof token === "string" && code.trim()) {
+      challengeSubmitted.current = true;
+      challenge.mutate({ token, value: code.trim() });
+    }
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
   const profile = useQuery({ queryKey: ["login-account-profile"], queryFn: api.me, enabled: signedIn, retry: false });
