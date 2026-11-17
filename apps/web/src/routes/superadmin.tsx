@@ -41,7 +41,6 @@ export function Superadmin() {
   const [token,setToken]=useState<string|null>(null);
   const qc = useQueryClient();
   const [tab,setTab]=useState<Tab>("overview");
-  useEffect(()=>{setToken(getAccessToken());},[]);
   const [reason,setReason]=useState("Administrative action approved");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
@@ -54,6 +53,7 @@ export function Superadmin() {
   const [featureFlag,setFeatureFlag]=useState({flag_key:"",name:"",description:"",scope_type:"global",scope_id:"",is_enabled:false,rollout_percentage:"100",conditions:"{}",reason:"Approved controlled feature rollout"});
   const [maintenance,setMaintenance]=useState({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
   const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
+  useEffect(()=>{setToken(getAccessToken());},[]);
   useEffect(()=>{if(typeof window==="undefined")return;const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;if(requested&&tabs.some(item=>item.id===requested))setTab(requested);},[]);
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
