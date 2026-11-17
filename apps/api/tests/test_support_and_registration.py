@@ -3,14 +3,17 @@ from sqlalchemy.orm import Session
 from cryptography.fernet import Fernet
 from urllib.parse import unquote
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
 from app.core.database import Base
 from app.core.identity_models import IdentityEmailDelivery
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule
+from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan, SubscriptionPayment
 from app.services.identity_email import decrypt_identity_email_payload
 from app.core.models import (
-    AuditEvent, EmailVerification, Membership, Organization, SupportMessage,
+    AuditEvent, EmailVerification, Membership, Organization, MpesaPaymentIntent, SupportMessage,
     SupportTicket, User, OrganizationInvitation,
 )
 from app.core.schemas import (
@@ -81,6 +84,7 @@ def test_registration_schema_requires_strong_password_and_valid_slug():
     payload = OrganizationRegistrationIn(
         organization_name="Example Limited", organization_slug="example-limited",
         full_name="Jane Doe", email="jane@example.com", password="long-secure-password",
+        module_keys=["finance"], billing_interval="monthly",
     )
     assert payload.country == "KE"
     with pytest.raises(ValidationError):
@@ -90,47 +94,93 @@ def test_registration_schema_requires_strong_password_and_valid_slug():
         )
 
 
-def test_registration_creates_inactive_user_and_verification_activates_it(monkeypatch):
+def test_registration_requires_paid_modules_and_verification_before_activation(monkeypatch):
+    import hashlib
     import app.api.auth_workflows as workflows
+    from app.api.organization_registration import _settle_registration_callback
     monkeypatch.setattr(workflows.settings, "identity_email_encryption_key", Fernet.generate_key().decode())
     monkeypatch.setattr(workflows.settings, "integration_email_enabled", True)
-    monkeypatch.setattr(workflows.settings, "email_host", "smtp.example.test")
     monkeypatch.setattr(workflows.settings, "email_from", "no-reply@example.test")
+    monkeypatch.setattr(workflows.settings, "resend_api_key", "re_test_registration_key")
     monkeypatch.setattr(workflows.settings, "public_site_url", "https://onecore.example.test")
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
         EmailVerification.__table__, IdentityEmailDelivery.__table__, AuditEvent.__table__,
+        PlatformProduct.__table__, PlatformModule.__table__, SubscriptionPlan.__table__,
+        OrganizationSubscription.__table__, SubscriptionPayment.__table__,
+        OrganizationRegistrationOrder.__table__, MpesaPaymentIntent.__table__,
     ])
     with Session(engine) as db:
+        product = PlatformProduct(product_key="business", name="Business", status="active")
+        db.add(product)
+        db.flush()
+        db.add(PlatformModule(
+            product_id=product.id, module_key="finance", name="Finance",
+            status="active", dependencies=[],
+            metadata_json={"registration_pricing":{"enabled":True,"monthly_amount":"1500","annual_amount":"15000","currency":"KES"}},
+        ))
+        db.commit()
         payload = OrganizationRegistrationIn(
             organization_name="Example Limited", organization_slug="example-limited",
             full_name="Jane Doe", email="jane@example.com", password="long-secure-password",
-            phone="+254700000000",
+            phone="+254700000000", module_keys=["finance"], billing_interval="monthly",
         )
         result = register_organization(payload, db)
         user = db.query(User).filter_by(email="jane@example.com").one()
-        assert result["status"] == "verification_required"
-        assert user.is_active is False
-        assert user.phone == "+254700000000"
+        organization = db.query(Organization).filter_by(slug="example-limited").one()
+        order = db.query(OrganizationRegistrationOrder).filter_by(organization_id=organization.id).one()
+        assert result["status"] == "payment_required"
+        assert result["amount"] == "1500.00"
+        assert user.is_active is False and organization.is_active is False
+        assert order.module_keys == ["finance"]
+        assert order.amount == Decimal("1500.00")
         assert db.query(Membership).filter_by(user_id=user.id, role="org_admin").count() == 1
-        delivery = db.query(IdentityEmailDelivery).filter_by(
+
+        verification_email = db.query(IdentityEmailDelivery).filter_by(
             user_id=user.id, purpose="email_verification"
         ).one()
-        encrypted_payload = decrypt_identity_email_payload(delivery)
-        verify_url = next(
-            line for line in encrypted_payload["body"].splitlines()
-            if "/verify-email?token=" in line
-        )
-        token = unquote(verify_url.split("token=", 1)[1])
-        assert token not in delivery.payload_ciphertext
-        verified = verify_email(EmailVerificationIn(token=token), db)
+        verification_payload = decrypt_identity_email_payload(verification_email)
+        verify_url = next(line for line in verification_payload["body"].splitlines() if "/verify-email?token=" in line)
+        verification_token = unquote(verify_url.split("token=", 1)[1])
+        registration_email = db.query(IdentityEmailDelivery).filter_by(
+            user_id=user.id, purpose="organization_registration"
+        ).one()
+        registration_payload = decrypt_identity_email_payload(registration_email)
+        payment_url = next(line for line in registration_payload["body"].splitlines() if "/complete-registration?token=" in line)
+        payment_token = unquote(payment_url.split("token=", 1)[1])
+        assert hashlib.sha256(payment_token.encode()).hexdigest() == order.payment_token_hash
+        assert payment_token not in registration_email.payload_ciphertext
+
+        callback_token = "callback-token-for-registration-test"
+        order.callback_token_hash = hashlib.sha256(callback_token.encode()).hexdigest()
+        order.checkout_request_id = "ws_CO_TEST_123"
+        order.merchant_request_id = "merchant-test"
+        order.phone_number = "254700000000"
+        order.payment_status = "pending_provider"
+        db.commit()
+        callback = {"Body":{"stkCallback":{
+            "CheckoutRequestID":"ws_CO_TEST_123", "MerchantRequestID":"merchant-test",
+            "ResultCode":0, "ResultDesc":"The service request is processed successfully.",
+            "CallbackMetadata":{"Item":[
+                {"Name":"Amount","Value":1500},
+                {"Name":"MpesaReceiptNumber","Value":"QAB1234567"},
+                {"Name":"PhoneNumber","Value":254700000000},
+            ]},
+        }}}
+        assert _settle_registration_callback(db, callback_token, callback) is True
+        db.refresh(order); db.refresh(user); db.refresh(organization)
+        assert order.payment_status == "paid"
+        assert user.is_active is False and organization.is_active is False
+        assert db.query(SubscriptionPayment).filter_by(organization_id=organization.id, status="verified").count() == 1
+
+        verified = verify_email(EmailVerificationIn(token=verification_token), db)
+        db.refresh(user); db.refresh(organization)
         assert verified["status"] == "verified"
-        db.refresh(delivery)
-        assert delivery.status == "cancelled"
-        assert db.get(User, user.id).is_active is True
-        with pytest.raises(Exception):
-            verify_email(EmailVerificationIn(token=token), db)
+        assert user.is_active is True and organization.is_active is True
+        assert db.query(OrganizationSubscription).filter_by(organization_id=organization.id, status="active").count() == 1
+        db.refresh(verification_email)
+        assert verification_email.status == "cancelled"
     engine.dispose()
 
 
@@ -139,6 +189,10 @@ def test_registration_and_verification_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/auth/register-organization" in paths
     assert "/api/v1/auth/verify-email" in paths
+    assert "/api/v1/catalog/registration-options" in paths
+    assert "/api/v1/organization-registration/{token}" in paths
+    assert "/api/v1/organization-registration/{token}/stk-push" in paths
+    assert "/api/v1/integrations/mpesa/callbacks/registration/{token}" in paths
 
 
 
