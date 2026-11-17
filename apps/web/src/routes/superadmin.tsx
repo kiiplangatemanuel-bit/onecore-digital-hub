@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, RefreshCw, ShieldAlert, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
+import { Activity, Building2, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -11,10 +11,10 @@ import { toast } from "sonner";
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 
-type Tab = "overview"|"access"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners";
+type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners";
 type Row = Record<string,unknown>;
 const tabs: {id:Tab;label:string}[] = [
-  {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
+  {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
   {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"}
 ];
@@ -24,7 +24,7 @@ const PLATFORM_ADMIN_ROLES = new Set([
   "analytics_admin", "recruitment_admin",
 ]);
 const TAB_PERMISSIONS: Record<Tab, string> = {
-  overview: "dashboard.read", access: "dashboard.read", organizations: "organizations.read",
+  overview: "dashboard.read", access: "dashboard.read", security: "security.read", organizations: "organizations.read",
   users: "identity.users.read", roles: "identity.roles.read", subscriptions: "subscriptions.read",
   payments: "payments.read", plans: "subscriptions.manage", notices: "notices.read",
   audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
@@ -57,6 +57,12 @@ export function Superadmin() {
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
   const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role);
+  useEffect(()=>{
+    if(!me.data)return;
+    const path=window.location.pathname.replace(/\/$/,"")||"/";
+    if(role==="root_superadmin"&&path==="/admin")window.location.replace("/superadmin");
+    else if(role!=="root_superadmin"&&path==="/superadmin")window.location.replace("/admin");
+  },[me.data?.id,role]);
   const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&isPlatformAdministrator&&me.isSuccess,retry:false});
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const grantKey=grants.join(",");
@@ -67,6 +73,7 @@ export function Superadmin() {
   },[isPlatformAdministrator,grantKey]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
+  const securityOverview=useQuery({queryKey:["superadmin-security-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/security/overview"),enabled:!!token&&tab==="security"&&can("security.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
   const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
   const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
@@ -86,7 +93,7 @@ export function Superadmin() {
   const globalConfig=useQuery({queryKey:["superadmin-global-config"],queryFn:()=>apiRequest<Row[]>("/admin/platform/global-config"),enabled:!!token&&tab==="globalConfig"&&can("global_config.read"),retry:false});
   const [tenantOrgId,setTenantOrgId]=useState("");
   const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId&&can("tenant_entitlements.read"),retry:false});
-  const busy=overview.isFetching||access.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
+  const busy=overview.isFetching||access.isFetching||securityOverview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
   async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
 
   async function provisionOrganization(event:React.FormEvent<HTMLFormElement>){
@@ -258,6 +265,26 @@ export function Superadmin() {
         <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform database · privileged operations are audited</p><Button variant="outline" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
         <nav className="flex flex-wrap gap-2" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"rounded-lg border px-3 py-2 text-sm "+(tab===item.id?"border-primary bg-primary text-primary-foreground":"bg-card hover:bg-muted")}>{item.label}</button>)}</nav>
         {tab==="access"&&<div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Your platform access</h2><p className="mt-2 text-sm text-muted-foreground">Role: <span className="font-mono">{role||"unknown"}</span>. Privileged access is protected by server-verified MFA.</p>{access.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading effective permissions…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<div className="mt-4 flex flex-wrap gap-2">{grants.map(permission=><span key={permission} className="rounded-md border px-2 py-1 text-xs font-mono">{permission==="*"?"All platform permissions":permission}</span>)}</div>}</div>}
+        {tab==="security"&&<section className="space-y-5">
+          {securityOverview.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading live platform security configuration…</p>:securityOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(securityOverview.error)}</div>:<>
+            <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-3"><ShieldCheck className="size-5 text-primary"/><div><h2 className="font-semibold">Platform security controls</h2><p className="text-sm text-muted-foreground">Live configuration checks from the OneCore API. Secrets are never returned to this page.</p></div></div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {([
+                  ["Privileged MFA enforcement",Boolean(securityOverview.data.mfa_enforced_for_platform_admins),"Required for every platform administrator role"],
+                  ["MFA encryption key",Boolean(securityOverview.data.mfa_encryption_key_configured),"Server-side encryption for enrolled MFA factors"],
+                  ["HTTPS enforcement",Boolean(securityOverview.data.force_https),"Reject insecure production requests"],
+                  ["Trusted host allowlist",Boolean(securityOverview.data.trusted_hosts_configured),String(Number(securityOverview.data.trusted_host_count)||0)+" configured hostnames"],
+                  ["CORS origin allowlist",Boolean(securityOverview.data.cors_origins_configured),String(Number(securityOverview.data.cors_origin_count)||0)+" configured origins"],
+                  ["Shared login rate limiter",Boolean(securityOverview.data.shared_login_rate_limiter),securityOverview.data.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
+                  ["Account session controls",Boolean(securityOverview.data.session_management_enabled),"Tracked sessions and server-side revocation"],
+                  ["Security audit trail",Boolean(securityOverview.data.audit_log_enabled),"Platform actions recorded in the audit log"],
+                ] as controls=><article key={String(controls[0])} className="rounded-lg border p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{String(controls[0])}</h3><span className={"rounded-full px-2 py-1 text-xs "+(controls[1]?"bg-emerald-500/10 text-emerald-700":"bg-amber-500/10 text-amber-700")}>{controls[1]?"Enabled":"Needs attention"}</span></div><p className="mt-2 text-xs text-muted-foreground">{String(controls[2])}</p></article>)}
+              </div>
+              <p className="mt-4 text-xs text-muted-foreground">Environment: {String(securityOverview.data.environment||"unknown")} · Login limit: {Number(securityOverview.data.login_rate_limit_attempts)||0} attempts per {Number(securityOverview.data.login_rate_limit_window_seconds)||0} seconds.</p>
+            </div>
+            <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Security administration</h2><p className="mt-2 text-sm text-muted-foreground">Only Root Superadmin can assign or revoke subordinate platform administrator roles. Security Admin accounts receive only the security permissions granted by their role and any Root-approved overrides.</p><Button className="mt-3" variant="outline" onClick={()=>setTab("users")}>Manage administrator accounts</Button></div>
+          </>}
+        </section>}
         {tab==="overview"&&<>{overview.isPending?<p className="rounded-lg border p-5 text-sm text-muted-foreground">Loading authorized platform overview…</p>:overview.isError?<p role="alert" className="rounded-lg border p-5 text-sm text-destructive">{describeApiError(overview.error)}</p>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>

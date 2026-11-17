@@ -590,3 +590,33 @@ def test_configured_bootstrap_repairs_existing_root_account_and_invalidates_sess
         db.close()
         engine.dispose()
 
+
+
+def test_platform_security_overview_exposes_only_safe_configuration(monkeypatch):
+    from app.api.platform_admin import platform_security_overview
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "mfa_encryption_key", "configured-secret")
+    monkeypatch.setattr(settings, "force_https", True)
+    monkeypatch.setattr(settings, "trusted_hosts", "api.onecore.co.ke,onecore.co.ke")
+    monkeypatch.setattr(settings, "cors_origins", "https://onecore-digital-hub.vercel.app")
+    monkeypatch.setattr(settings, "redis_url", "redis://private.example")
+    monkeypatch.setattr(settings, "login_rate_limit_attempts", 5)
+    monkeypatch.setattr(settings, "login_rate_limit_window_seconds", 60)
+
+    result = platform_security_overview(user=None)
+
+    assert result["environment"] == "production"
+    assert result["mfa_enforced_for_platform_admins"] is True
+    assert result["mfa_encryption_key_configured"] is True
+    assert result["force_https"] is True
+    assert result["trusted_hosts_configured"] is True
+    assert result["trusted_host_count"] == 2
+    assert result["cors_origins_configured"] is True
+    assert result["cors_origin_count"] == 1
+    assert result["shared_login_rate_limiter"] is True
+    assert result["login_rate_limit_attempts"] == 5
+    assert result["login_rate_limit_window_seconds"] == 60
+    assert "configured-secret" not in str(result)
+    assert "redis://private.example" not in str(result)

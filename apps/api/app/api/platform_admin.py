@@ -13,6 +13,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
@@ -91,6 +92,30 @@ def get_my_platform_permissions(
     """Return the authenticated administrator role and its effective allow-list."""
     permissions = sorted(platform_permissions_for_user(user, db))
     return {"platform_role": user.platform_role, "permissions": permissions, "root": "*" in permissions}
+
+
+@router.get("/security/overview")
+def platform_security_overview(
+    user: User = Depends(require_platform_permission("security.read")),
+):
+    """Expose safe security posture metadata; never return secrets or raw credentials."""
+    trusted_hosts = [item.strip() for item in settings.trusted_hosts.split(",") if item.strip()]
+    cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()]
+    return {
+        "environment": settings.app_env,
+        "mfa_enforced_for_platform_admins": True,
+        "mfa_encryption_key_configured": bool(settings.mfa_encryption_key.strip()),
+        "force_https": bool(settings.force_https),
+        "trusted_hosts_configured": bool(trusted_hosts) and "*" not in trusted_hosts,
+        "trusted_host_count": len(trusted_hosts),
+        "cors_origins_configured": bool(cors_origins) and "*" not in cors_origins,
+        "cors_origin_count": len(cors_origins),
+        "shared_login_rate_limiter": bool(settings.redis_url.strip()),
+        "login_rate_limit_attempts": settings.login_rate_limit_attempts,
+        "login_rate_limit_window_seconds": settings.login_rate_limit_window_seconds,
+        "session_management_enabled": True,
+        "audit_log_enabled": True,
+    }
 
 
 @router.get("/users/{user_id}/permissions")
