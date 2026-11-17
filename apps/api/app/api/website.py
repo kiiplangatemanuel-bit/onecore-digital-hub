@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -105,10 +105,22 @@ def _page_payload(row: Record):
 
 
 @router.get("/public")
-def get_public_website(host: str = Query(min_length=1, max_length=253), db: Session = Depends(get_db)):
-    """Public, allow-listed website response. Only verified, active domains are served."""
-    hostname = _host(host)
-    domain = db.query(CustomDomain).filter_by(hostname=hostname, status="active").first()
+def get_public_website(
+    request: Request,
+    host: str | None = Query(default=None, min_length=1, max_length=253),
+    db: Session = Depends(get_db),
+):
+    """Return published content for a verified customer hostname.
+
+    The explicit host query remains supported for the shared OneCore frontend,
+    which calls the shared API origin. Direct same-origin deployments may omit
+    it and use the request Host header. The hostname is never accepted as an
+    organization ID and must resolve to an active, TLS-ready CustomDomain.
+    """
+    hostname = _host(host or request.headers.get("host", ""))
+    domain = db.query(CustomDomain).filter_by(
+        hostname=hostname, status="active", tls_status="active"
+    ).first()
     if not domain:
         raise HTTPException(404, "No published website is connected to this domain")
     org = db.query(Organization).filter_by(id=domain.organization_id, is_active=True).first()
@@ -122,7 +134,8 @@ def get_public_website(host: str = Query(min_length=1, max_length=253), db: Sess
     ).all()
     public_pages = [_page_payload(row) for row in pages if isinstance(row.data, dict) and row.data.get("published") is True]
     public_pages.sort(key=lambda page: (page["sort_order"], page["title"].lower()))
-    # Strict public allow-list: no tenant IDs, internal records, staff, subscription or OneCore attribution.
+    # Strict public allow-list: no tenant IDs, internal records, staff or subscription data.
+    # Customer-owned domains retain the contractual OneCore footer attribution.
     return {
         "brand": {
             "name": str(settings.get("site_name") or org.name)[:160],
@@ -141,6 +154,7 @@ def get_public_website(host: str = Query(min_length=1, max_length=253), db: Sess
             "seo_description": str(settings.get("seo_description") or settings.get("tagline") or "")[:320],
         },
         "pages": public_pages,
+        "footer_attribution": "Powered by OneCore Technologies Ltd",
     }
 
 
