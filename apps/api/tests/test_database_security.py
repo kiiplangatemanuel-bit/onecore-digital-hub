@@ -73,7 +73,7 @@ def _tables():
         "accounting_fx_rates", "accounting_fx_postings",
         "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "organization_role_permissions", "membership_permission_overrides",
         "users", "organizations", "notice_dismissals", "email_verifications",
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
