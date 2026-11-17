@@ -17,6 +17,8 @@ import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AdminLoginRouteImport } from './routes/admin.login'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
@@ -77,6 +79,8 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminRoute = AdminRouteImport.update({ id: '/admin', path: '/admin', getParentRoute: () => rootRouteImport } as any)
+const AdminLoginRoute = AdminLoginRouteImport.update({ id: '/admin/login', path: '/admin/login', getParentRoute: () => rootRouteImport } as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -142,6 +146,8 @@ const DevelopersLoginRoute = DevelopersLoginRouteImport.update({ id: '/developer
 const DevelopersRegisterRoute = DevelopersRegisterRouteImport.update({ id: '/developers/register', path: '/developers/register', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
@@ -171,6 +177,8 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
@@ -199,6 +207,8 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
   '/app': typeof AppRoute
   '/accept-invitation': typeof AcceptInvitationRoute
   '/app/organization-admin': typeof AppOrganizationAdminRoute
@@ -231,6 +241,8 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin'
+    | '/admin/login'
     | '/accept-invitation'
     | '/app'
     | '/app/organization-admin'
@@ -260,6 +272,8 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/admin'
+    | '/admin/login'
     | '/accept-invitation'
     | '/app/organization-admin'
     | '/careers/login'
@@ -286,6 +300,8 @@ export interface FileRouteTypes {
     | '/products/$slug'
     | '/products'
   id:
+    | '/admin'
+    | '/admin/login'
     | '/accept-invitation'
     | '/app/organization-admin'
     | '/careers/login'
@@ -316,6 +332,8 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminRoute: typeof AdminRoute
+  AdminLoginRoute: typeof AdminLoginRoute
   AppRoute: typeof AppRoute
   AcceptInvitationRoute: typeof AcceptInvitationRoute
   AppOrganizationAdminRoute: typeof AppOrganizationAdminRoute
@@ -402,6 +420,8 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': { id: '/admin'; path: '/admin'; fullPath: '/admin'; preLoaderRoute: typeof AdminRouteImport; parentRoute: typeof rootRouteImport }
+    '/admin/login': { id: '/admin/login'; path: '/admin/login'; fullPath: '/admin/login'; preLoaderRoute: typeof AdminLoginRouteImport; parentRoute: typeof rootRouteImport }
     '/login': {
       id: '/login'
       path: '/login'
@@ -504,6 +524,8 @@ const ProductsRouteWithChildren = ProductsRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
+  AdminRoute: AdminRoute,
+  AdminLoginRoute: AdminLoginRoute,
   AppRoute: AppRoute,
   AcceptInvitationRoute: AcceptInvitationRoute,
   AppOrganizationAdminRoute: AppOrganizationAdminRoute,
