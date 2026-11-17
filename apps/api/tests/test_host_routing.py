@@ -31,7 +31,7 @@ def test_operator_configured_shared_host_is_not_a_tenant(monkeypatch):
     assert organization_for_host(object(), "PREVIEW.ONECORE.EXAMPLE:443") is None
 
 
-def test_unknown_non_shared_host_remains_rejected():
+def test_unknown_non_shared_host_remains_rejected(caplog):
     from app.core.host_routing import organization_for_host
 
     class Query:
@@ -50,11 +50,15 @@ def test_unknown_non_shared_host_remains_rejected():
         def query(self, _model):
             return Query()
 
-    with pytest.raises(HTTPException) as error:
-        organization_for_host(Database(), "unverified.example")
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="app.core.host_routing"):
+        with pytest.raises(HTTPException) as error:
+            organization_for_host(Database(), "unverified.example")
 
     assert error.value.status_code == 404
     assert error.value.detail == "Unknown or inactive host"
+    assert "unverified.example" in caplog.text
 
 
 def test_inactive_custom_domain_organization_remains_rejected():

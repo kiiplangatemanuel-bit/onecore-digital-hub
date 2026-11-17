@@ -2,15 +2,18 @@
 
 The public application and its API are shared hosts: they must not select a
 tenant from the Host header. Shared-host requests still require an authenticated
-X-Organization-ID and an active membership in active_membership().
-Customer-owned custom domains continue to require an active, TLS-ready domain
-record and are bound to that domain's organization.
+X-Organization-ID and an active membership in active_membership(). Customer-owned
+custom domains continue to require an active, TLS-ready domain record and are
+bound to that domain's organization.
 """
+import logging
 import os
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from app.core.models import CustomDomain, Organization
+
+logger = logging.getLogger(__name__)
 
 
 # These are platform entry points, not tenant aliases. Keep this list narrow;
@@ -48,8 +51,12 @@ def organization_for_host(db: Session, hostname: str):
         hostname=host, status="active", tls_status="active"
     ).first()
     if not domain:
+        # Log the normalized host so production diagnostics can identify a
+        # missing shared-host allowlist entry without weakening tenant routing.
+        logger.warning("Rejected request for unknown or inactive tenant host: %r", host)
         raise HTTPException(404, "Unknown or inactive host")
     org = db.get(Organization, domain.organization_id)
     if not org or not org.is_active:
+        logger.warning("Rejected request for inactive tenant organization on host: %r", host)
         raise HTTPException(404, "Unknown or inactive host")
     return org
