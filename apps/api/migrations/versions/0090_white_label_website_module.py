@@ -16,7 +16,7 @@ def upgrade():
     bind = op.get_bind()
     products = sa.table(
         "platform_products",
-        sa.column("id", sa.Integer),
+        sa.column("id", sa.Integer, primary_key=True),
         sa.column("product_key", sa.String),
         sa.column("name", sa.String),
         sa.column("description", sa.Text),
