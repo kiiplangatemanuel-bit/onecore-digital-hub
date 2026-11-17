@@ -161,3 +161,32 @@ def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
             unguarded.append(f"{','.join(sorted(route.methods or []))} {route.path}")
     assert not unclassified, "Business routes missing module entitlement classification: " + ", ".join(unclassified)
     assert not unguarded, "Business routes missing server-side entitlement dependency: " + ", ".join(unguarded)
+
+
+def test_dashboard_workflow_query_applies_branch_scope_before_limit():
+    from types import SimpleNamespace
+    from app.api.workspace_dashboard import _workflow_task_query
+
+    calls = []
+
+    class Query:
+        def filter_by(self, **kwargs):
+            calls.append("filter_by")
+            return self
+
+        def filter(self, expression):
+            calls.append("filter")
+            return self
+
+        def order_by(self, expression):
+            calls.append("order_by")
+            return self
+
+        def limit(self, value):
+            calls.append(("limit", value))
+            return self
+
+    db = SimpleNamespace(query=lambda model: Query())
+    query = _workflow_task_query(db, 42, ["branch-a"])
+    assert isinstance(query, Query)
+    assert calls == ["filter_by", "filter", "order_by", ("limit", 500)]
