@@ -88,6 +88,33 @@ function Workspace() {
               <div className="rounded-xl border bg-card p-5"><h3 className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4 text-primary"/> Alerts & notices</h3>{dashboard.data.alerts.length ? <ul className="mt-3 space-y-2">{dashboard.data.alerts.slice(0,6).map(alert=><li key={alert.key} className="rounded-lg border p-3"><div className="flex items-center gap-2"><span className={"size-2 rounded-full "+(alert.severity==="critical"||alert.severity==="warning"?"bg-destructive":"bg-primary")}/><p className="text-sm font-medium">{alert.title}</p></div><p className="mt-1 text-xs text-muted-foreground">{alert.message}</p></li>)}</ul> : <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4"/> No active alerts.</p>}</div>
             </div>
           </section>}
+        {dashboard.data?.role === "org_admin" && access.data && (
+          <section aria-label="Organization administration" className="space-y-4 rounded-xl border border-primary/20 bg-card p-6">
+            <div>
+              <p className="eyebrow text-primary">Owner & administrator tools</p>
+              <h2 className="mt-2 text-xl font-semibold">Manage your organization</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Open the administration areas available to your organization. Changes are saved through the secured OneCore API and recorded in the audit trail.</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <a href="/app/customer-admin" className="rounded-lg border p-4 transition-colors hover:border-primary/60 hover:bg-muted/30">
+                <h3 className="font-semibold">Organization profile & members</h3>
+                <p className="mt-1 text-sm text-muted-foreground">Update organization details, manage staff, invitations, branches and domains.</p>
+                <span className="mt-3 inline-block text-sm font-semibold text-primary">Open administration →</span>
+              </a>
+              <a href="/app/permissions" className="rounded-lg border p-4 transition-colors hover:border-primary/60 hover:bg-muted/30">
+                <h3 className="font-semibold">Roles & permissions</h3>
+                <p className="mt-1 text-sm text-muted-foreground">Configure role permissions and individual member access overrides.</p>
+                <span className="mt-3 inline-block text-sm font-semibold text-primary">Manage access →</span>
+              </a>
+              <a href="/app/customer-admin" className="rounded-lg border p-4 transition-colors hover:border-primary/60 hover:bg-muted/30">
+                <h3 className="font-semibold">Subscriptions & modules</h3>
+                <p className="mt-1 text-sm text-muted-foreground">Review enabled modules and the organization’s subscription entitlements.</p>
+                <span className="mt-3 inline-block text-sm font-semibold text-primary">Review modules →</span>
+              </a>
+            </div>
+            <p className="text-xs text-muted-foreground">Your administrator role does not bypass subscription limits or API permissions. Staff access is still checked on every request.</p>
+          </section>
+        )}
         <div><div className="mb-4 flex items-end justify-between gap-3"><div><p className="eyebrow text-primary">Business operations</p><h2 className="mt-2 text-2xl font-semibold">Your connected modules</h2><p className="mt-1 text-sm text-muted-foreground">Each module loads records from the live OneCore API for your selected organization.</p></div></div>
           {access.isPending ? <p className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Resolving your organization entitlements and permissions…</p> : access.isError ? <p role="alert" className="rounded-xl border border-destructive/40 bg-card p-6 text-sm text-destructive">{describeApiError(access.error)} Your modules are hidden until access can be verified.</p> : <><p className="mb-3 text-xs text-muted-foreground">{access.data.module_count} modules available · {access.data.role} · subscription: {access.data.subscription.status}</p><div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]"><nav aria-label="Workspace modules" className="space-y-1 rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Modules</p>{workspaceModules.filter(item=>access.data.modules.includes(item.slug)).map(item=><a key={item.slug} href={item.slug==="support"?"/support":"/app/"+item.slug} className="block rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted">{item.title}</a>)}</nav><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{workspaceModules.filter(item=>access.data.modules.includes(item.slug)).map(item=>{const Icon=item.icon;return <a key={item.slug} href={"/app/"+item.slug} className="group rounded-xl border bg-card p-5 transition-colors hover:border-primary/60 hover:bg-muted/30"><div className="flex items-center gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Icon className="size-5"/></span><h3 className="font-semibold">{item.title}</h3></div><p className="mt-3 text-sm text-muted-foreground">{item.description}</p><span className="mt-5 inline-block text-sm font-semibold text-primary">Open module →</span></a>;})}</div></div>{access.data.module_count===0 && <p className="mt-4 rounded-xl border bg-card p-6 text-sm text-muted-foreground">No business modules are currently enabled for this organization. Ask your organization administrator to review its subscription entitlements.</p>}</>}
         </div>
