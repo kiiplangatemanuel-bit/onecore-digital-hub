@@ -8,7 +8,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
-from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy
+from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
 from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
 from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, set_verified_user_context
@@ -1897,8 +1897,8 @@ def sync_pos_sale(payload: POSSaleSyncIn, membership=Depends(active_membership),
         db.add(POSPayment(
             organization_id=membership.organization_id, sale_id=sale.id,
             method=payment.method, amount=money(payment.amount),
-            provider_reference=payment.provider_reference,
-            status="unsettled" if payment.method in {"credit", "mpesa"} else "recorded"
+            provider_reference=payment.provider_reference if payment.method != "card" else "",
+            status="unsettled" if payment.method in {"credit", "mpesa", "card", "bank"} else "recorded"
         ))
     # Auto-post the source and journal in the same transaction. Missing mappings
     # create a durable pending bridge item without blocking checkout.
@@ -1906,6 +1906,42 @@ def sync_pos_sale(payload: POSSaleSyncIn, membership=Depends(active_membership),
     accounting_link = post_pos_source(
         db, membership.organization_id, sale.branch_id, "sale", sale.id, user.id
     )
+    # Queue the receipt in the same transaction as the posted sale. The trusted
+    # local bridge owns physical printing; no browser-supplied device path is used.
+    if shift.device_id:
+        receipt_lines = [
+            "OneCore POS",
+            f"Sale {sale.client_transaction_id}",
+            f"Branch {sale.branch_id}",
+            "------------------------------",
+        ]
+        for line, unit_price, subtotal, discount, tax_rate, tax, line_total, loyalty_share in prepared[:100]:
+            product = next((item for item in products if item.id == line.product_id), None)
+            label = (product.name if product else f"Item {line.product_id}")[:48]
+            receipt_lines.append(f"{label} x{line.quantity} {line_total}")
+        receipt_lines.extend([
+            "------------------------------",
+            f"TOTAL {sale.currency} {sale.total_amount}",
+        ])
+        for tender in payload.payments:
+            receipt_lines.append(f"{tender.method.upper()} {sale.currency} {money(tender.amount)}")
+        receipt_lines.append("Thank you")
+        db.add(POSPeripheralCommand(
+            organization_id=membership.organization_id, branch_id=sale.branch_id,
+            device_id=shift.device_id, sale_id=sale.id,
+            peripheral_type="receipt_printer", command="print_receipt",
+            payload={"lines": receipt_lines, "cut": True,
+                     "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()},
+            status="queued",
+        ))
+        if any(tender.method == "cash" for tender in payload.payments):
+            db.add(POSPeripheralCommand(
+                organization_id=membership.organization_id, branch_id=sale.branch_id,
+                device_id=shift.device_id, sale_id=sale.id,
+                peripheral_type="cash_drawer", command="open_drawer",
+                payload={"expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()},
+                status="queued",
+            ))
     try:
         db.commit()
     except IntegrityError:
@@ -2136,7 +2172,7 @@ def create_pos_return(sale_id: int, payload: POSReturnIn,
     for item in payload.refunds:
         db.add(POSRefund(organization_id=membership.organization_id, return_id=result.id,
             method=item.method, amount=money(item.amount), provider_reference=item.provider_reference,
-            status="pending" if item.method == "mpesa" else "recorded"))
+            status="recorded" if item.method == "cash" else "pending"))
     customer_sale=db.query(POSCustomerSale).filter_by(organization_id=membership.organization_id,sale_id=sale.id).first()
     if customer_sale:
         earned=db.query(func.coalesce(func.sum(POSLoyaltyEntry.points_delta),0)).filter_by(
