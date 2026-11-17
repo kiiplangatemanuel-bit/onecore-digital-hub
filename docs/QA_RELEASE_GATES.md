@@ -50,3 +50,11 @@ Do not assume the current 22 workspace routes equal the full 75-category product
 - **NOT RUN:** no execution evidence exists.
 
 Production release requires no unresolved critical/high security defect, successful migration and restore checks, passing CI, authorized UAT, health/readiness checks, monitoring, rollback plan and sign-off. CI infrastructure failure is not a test pass. Provider credentials or live transactions must never be fabricated to obtain a green result.
+
+
+## New completion-branch acceptance cases
+
+- Payroll PDF: approved/paid-only export, correct attachment and \`%PDF-\` signature, content extraction, employee data access denial, cross-tenant denial, branch-scope denial, and physical print preview on Windows/macOS/Android supported browsers.
+- POS bridge: queue a receipt atomically with a device-bound posted sale; verify local bridge poll, text-only receipt output, ESC/POS cut, acknowledgement, expired command rejection, device revocation and no human JWT requirement for device poll/ack.
+- Card terminal: sandbox provider configuration, provider host allowlist, HMAC signature, idempotency, pending/approved/declined/timeout/cancel, amount/currency/terminal/reference mismatch, duplicate/out-of-order callbacks, and tenant/branch callback scoping. Never use live cardholder data in CI.
+- AI execution: protected worker route, worker secret disabled/enabled behavior, approved job claim with SKIP LOCKED, actor/membership/entitlement/permission revalidation, read-after-write verification, failure state and Superadmin job monitoring.
