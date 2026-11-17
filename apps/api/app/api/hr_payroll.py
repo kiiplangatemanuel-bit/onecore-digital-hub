@@ -12,14 +12,14 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
-from app.core.models import AuditEvent, Branch, Organization, User, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
+from app.core.models import AuditEvent, Branch, Organization, User, Membership, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
@@ -63,13 +63,31 @@ def require_hr_write(membership):
         raise HTTPException(403,"Employee and leave administration requires an authorized HR role")
 
 
-def assert_approval_actor(membership, user_id, creator_id, submitter_id, resource):
-    """Enforce maker-checker for every role, including organization administrators.
+def is_single_member_organization(db, membership):
+    """True only when exactly one active membership exists in the tenant."""
+    count = db.query(func.count(Membership.id)).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+    ).scalar() or 0
+    return count == 1
 
-    Payroll approvals are a financial control: elevated tenant privileges must not
-    permit a preparer or submitter to approve their own work.
-    """
+
+def can_use_single_admin_override(db, membership, user_id, submitted_by):
+    """Permit self-approval only for the sole active org_admin."""
+    return (
+        (membership.role or "").lower() == "org_admin"
+        and user_id == submitted_by
+        and is_single_member_organization(db, membership)
+    )
+
+
+def assert_approval_actor(membership, user_id, creator_id, submitter_id, resource, db=None):
+    """Keep maker-checker except for a verified sole-member organisation admin."""
     if user_id in {creator_id, submitter_id}:
+        if db is not None and can_use_single_admin_override(
+            db, membership, user_id, creator_id if creator_id == submitter_id else submitter_id
+        ):
+            return
         raise HTTPException(409, f"A different authorized user must approve this {resource}")
 
 
@@ -530,7 +548,7 @@ def approve_rule_set(rule_set_id:int,membership=Depends(active_membership),user:
     row=db.query(PayrollRuleSet).filter_by(id=rule_set_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Payroll rule set not found")
     if row.status!="pending_approval": raise HTTPException(409,"Rule set is not awaiting approval")
-    assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "rule set")
+    assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "rule set", db)
     row_end = row.effective_to or datetime.max.replace(tzinfo=timezone.utc)
     if db.query(PayrollRuleSet).filter(PayrollRuleSet.organization_id==membership.organization_id,
         PayrollRuleSet.status=="active", PayrollRuleSet.effective_from<=row_end,
@@ -718,7 +736,7 @@ def approve_payroll_run(run_id:int,membership=Depends(active_membership),user:Us
     row=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership,row.branch_id): raise HTTPException(404,"Payroll run not found")
     if row.status!="pending_approval": raise HTTPException(409,"Payroll run is not awaiting approval")
-    assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "payroll run")
+    assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "payroll run", db)
     row.status="approved"; row.approved_by=user.id; row.approved_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"payroll.run.approved","payroll_run",row.id,
           "Approved immutable payroll calculation snapshot")
@@ -1614,7 +1632,7 @@ def approve_payroll_payment_batch(batch_id: int, membership=Depends(active_membe
     _assert_payment_batch_branch_scope(db, batch, membership)
     if batch.status != "pending_approval":
         raise HTTPException(409, "Only submitted payment batches can be approved")
-    assert_approval_actor(membership, user.id, batch.created_by, batch.submitted_by, "payment batch")
+    assert_approval_actor(membership, user.id, batch.created_by, batch.submitted_by, "payment batch", db)
     items = db.query(PayrollPaymentBatchItem).filter_by(
         organization_id=membership.organization_id, batch_id=batch.id
     ).all()
