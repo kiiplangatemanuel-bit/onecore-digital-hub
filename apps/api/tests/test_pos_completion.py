@@ -199,7 +199,7 @@ def test_pos_card_and_bank_refunds_wait_for_external_settlement():
 
 def test_refund_settlement_reference_has_partial_unique_database_index():
     from pathlib import Path
-    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0094_pos_refund_provider_reference_unique.py"
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0096_pos_refund_provider_reference_unique.py"
     source = migration.read_text(encoding="utf-8")
     assert "CREATE UNIQUE INDEX" in source
     assert "organization_id, provider_reference" in source
@@ -213,7 +213,7 @@ def test_device_polling_sets_tenant_and_branch_rls_context():
 
 def test_pos_refund_rls_policy_enforces_parent_return_branch_scope():
     from pathlib import Path
-    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0095_pos_refund_branch_scope.py"
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0097_pos_refund_branch_scope.py"
     source = migration.read_text(encoding="utf-8")
     assert "CREATE POLICY onecore_pos_refund_branch_scope" in source
     assert "ON pos_refunds AS RESTRICTIVE" in source
