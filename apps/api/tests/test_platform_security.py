@@ -663,3 +663,40 @@ def test_designated_root_account_is_repaired_without_bootstrap_password(monkeypa
     finally:
         db.close()
         engine.dispose()
+
+
+def test_catalogue_permissions_are_split_by_action_and_maker_checker_role():
+    from app.core.security import PLATFORM_PERMISSION_CATALOG, platform_permissions_for_role
+
+    product_actions = {
+        "products.create", "products.edit", "products.publish", "products.approve",
+    }
+    module_actions = {
+        "modules.create", "modules.edit", "modules.publish", "modules.approve",
+    }
+    assert product_actions | module_actions <= PLATFORM_PERMISSION_CATALOG
+
+    platform_admin = platform_permissions_for_role("platform_admin")
+    release_manager = platform_permissions_for_role("release_manager")
+    root = platform_permissions_for_role("root_superadmin")
+
+    assert {"products.create", "products.edit", "products.publish",
+            "modules.create", "modules.edit", "modules.publish"} <= platform_admin
+    assert not ({"products.approve", "modules.approve"} & platform_admin)
+    assert {"products.approve", "modules.approve"} <= release_manager
+    assert "*" in root
+
+
+def test_catalogue_publication_routes_require_independent_approval_and_rejection():
+    from app.api.platform_admin import router
+
+    routes = {
+        route.path: route for route in router.routes
+        if getattr(route, "methods", None)
+    }
+    assert "/api/v1/admin/platform/products/{product_id}/publish-request" in routes
+    assert "/api/v1/admin/platform/products/{product_id}/publish-approval" in routes
+    assert "/api/v1/admin/platform/products/{product_id}/publish-rejection" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-request" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-approval" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-rejection" in routes
