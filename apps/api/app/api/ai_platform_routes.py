@@ -1101,7 +1101,6 @@ def provider_status(membership=Depends(active_membership), user: User = Depends(
     ], "secret_values_exposed": False}
 
 
-@router.post("/internal/worker/run-once")
 def _verify_agent_action_result(db, organization_id: int, result: dict) -> None:
     """Read-after-write verification; a job is never marked complete on an unverified result."""
     operation = result.get("operation")
@@ -1144,6 +1143,7 @@ def _verify_agent_action_result(db, organization_id: int, result: dict) -> None:
         raise RuntimeError("No verifier is registered for this action")
 
 
+@router.post("/internal/worker/run-once")
 def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     """Internal authenticated worker tick; actions are re-authorised at execution time."""
     if not _worker_token_valid(request):
