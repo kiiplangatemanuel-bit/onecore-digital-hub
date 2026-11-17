@@ -109,6 +109,7 @@ def _audit(db: Session, user: User, action: str, detail: str = "") -> None:
     set_verified_user_context(db, user.id)
     db.add(AuditEvent(
         actor_user_id=user.id,
+        organization_id=None,
         action=action,
         resource_type="user_security",
         resource_id=str(user.id),
