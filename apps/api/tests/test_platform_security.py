@@ -620,3 +620,46 @@ def test_platform_security_overview_exposes_only_safe_configuration(monkeypatch)
     assert result["login_rate_limit_window_seconds"] == 60
     assert "configured-secret" not in str(result)
     assert "redis://private.example" not in str(result)
+
+
+def test_designated_root_account_is_repaired_without_bootstrap_password(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.models import Base, User, AuditEvent
+    from app.core.config import settings
+    from app.main import _bootstrap_root_superadmin
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    original_password_hash = "preserve-this-existing-password-hash"
+    user = User(
+        email="emanuelkirui1@gmail.com",
+        full_name="Existing account",
+        password_hash=original_password_hash,
+        platform_role="platform_admin",
+        auth_version=12,
+    )
+    db.add(user)
+    db.commit()
+
+    monkeypatch.setattr(settings, "root_superadmin_email", " EmanuelKirui1@gmail.com ")
+    monkeypatch.setattr(settings, "bootstrap_admin_email", "")
+    monkeypatch.setattr(settings, "bootstrap_admin_password", "")
+
+    try:
+        _bootstrap_root_superadmin(db)
+        db.refresh(user)
+        assert user.platform_role == "root_superadmin"
+        assert user.auth_version == 13
+        assert user.password_hash == original_password_hash
+        event = db.query(AuditEvent).filter_by(
+            action="platform.root_superadmin.role_repaired",
+            resource_id=str(user.id),
+        ).one()
+        assert "prior sessions invalidated" in event.detail
+    finally:
+        db.close()
+        engine.dispose()
