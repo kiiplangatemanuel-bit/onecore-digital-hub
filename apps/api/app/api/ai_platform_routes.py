@@ -1144,6 +1144,7 @@ def _verify_agent_action_result(db, organization_id: int, result: dict) -> None:
         raise RuntimeError("No verifier is registered for this action")
 
 
+@router.post("/internal/agent-worker/tick")
 @router.post("/internal/worker/run-once")
 def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     """Internal authenticated worker tick; actions are re-authorised at execution time."""
