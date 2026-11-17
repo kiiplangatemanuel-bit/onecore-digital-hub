@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, getApiBaseUrl } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -120,6 +120,19 @@ const modules: Record<string, ModuleConfig> = {
     resource("report","POS Operations Report","/pos/operations/report"),
     resource("devices","POS Devices","/pos/devices","/pos/devices/register",{device_key:"REPLACE-WITH-UNIQUE-DEVICE-KEY",branch_id:"REPLACE-WITH-BRANCH-ID",name:"POS Terminal",platform:"browser"},[
       {label:"Approve device",path:"/pos/devices/{id}/approve"},{label:"Revoke device",path:"/pos/devices/{id}/revoke"}
+    ]),
+    resource("card-terminals","Card Payment Terminals","/pos/card-terminals","/pos/card-terminals",{branch_id:"REPLACE-WITH-BRANCH-ID",name:"Main card terminal",provider:"REPLACE-WITH-CONFIGURED_PROVIDER",terminal_id:"PROVIDER-TERMINAL-ID",currency:"KES",active:true},[
+      {label:"Deactivate terminal",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({active:false})},
+      {label:"Reactivate terminal",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({active:true})}
+    ]),
+    resource("refunds","POS Refunds & Reconciliation","/pos/refunds","",{},[
+      {label:"Verify card/bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",evidence_note:"Verified against acquirer or bank statement"})}
+    ]),
+    resource("payments","POS Payments & Settlement","/pos/payments","",{},[
+      {label:"Authorize at card terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({})},
+      {label:"Check card terminal status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
+      {label:"Cancel pending card transaction",path:"/pos/payments/{id}/terminal/cancel"},
+      {label:"Manually verify bank/card settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",evidence_note:"Verified against provider statement"})}
     ]),
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
@@ -577,6 +590,65 @@ function ModulePage() {
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
   }
+  async function fetchPayslipsPdf() {
+    const base = getApiBaseUrl();
+    const token = getAccessToken();
+    const organizationId = getActiveOrganizationId();
+    if (!base || !token || !organizationId || !targetId.trim()) {
+      throw new Error("Select an organization, sign in and enter the approved payroll run ID");
+    }
+    const headers: Record<string,string> = {
+      Accept: "application/pdf",
+      Authorization: `Bearer ${token}`,
+      "X-Organization-ID": organizationId,
+    };
+    const branchId = getActiveBranchId();
+    if (branchId) headers["X-Branch-ID"] = branchId;
+    const response = await fetch(`${base}/api/v1/payroll/runs/${encodeURIComponent(targetId.trim())}/payslips.pdf`, {
+      headers, cache: "no-store",
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as {detail?:string}|null;
+      throw new Error(payload?.detail || `Payslip PDF request failed (${response.status})`);
+    }
+    if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
+      throw new Error("The payroll service did not return a PDF document");
+    }
+    const blob = await response.blob();
+    if (blob.size < 8) throw new Error("The payroll service returned an empty PDF");
+    const signature = new Uint8Array(await blob.slice(0,5).arrayBuffer());
+    if (String.fromCharCode(...signature) !== "%PDF-") throw new Error("The downloaded document is not a valid PDF");
+    return blob;
+  }
+  async function downloadPayslipsPdf() {
+    try {
+      const blob = await fetchPayslipsPdf();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `onecore-payslips-run-${targetId.trim()}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast.success("Payslip PDF downloaded");
+    } catch (error) { toast.error(error instanceof Error ? error.message : describeApiError(error)); }
+  }
+  async function printPayslipsPdf() {
+    try {
+      const blob = await fetchPayslipsPdf();
+      const url = URL.createObjectURL(blob);
+      const opened = window.open(url, "_blank");
+      if (!opened) {
+        URL.revokeObjectURL(url);
+        toast.error("Allow pop-ups to open the payslip PDF for printing");
+        return;
+      }
+      opened.opener = null;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) { toast.error(describeApiError(error)); }
+  }
+
   function printPayslips() {
     let parsed: unknown;
     try { parsed = JSON.parse(resultText); } catch { toast.error("Load payslips from the API before printing"); return; }
@@ -679,7 +751,7 @@ function ModulePage() {
             </div>}
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code.</p></div>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
-            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <Button variant="outline" size="sm" className="mt-3" onClick={printPayslips}>Print / Save payslips as PDF</Button>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
+            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={downloadPayslipsPdf}>Download PDF</Button><Button variant="outline" size="sm" onClick={printPayslipsPdf}>Print PDF</Button><Button variant="ghost" size="sm" onClick={printPayslips}>Print API preview</Button></div>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>
           </div>
         </div>
