@@ -85,7 +85,7 @@ describe("MFA login navigation", () => {
     fireEvent.submit(verifyForm);
     expect(completeChallenge).toHaveBeenCalledTimes(1);
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
-    await waitFor(() => expect(window.location.pathname).toBe("/superadmin"));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
   });
 
   it("discards an already-consumed challenge and returns to password sign-in", async () => {
@@ -98,7 +98,7 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBeNull();
   });
 
-  it("does not redirect an authenticated administrator without a superadmin role", async () => {
+  it("routes support administrators to the restricted workspace after MFA", async () => {
     vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
       token_type: "bearer",
@@ -110,11 +110,10 @@ describe("MFA login navigation", () => {
       platform_role: "support_admin",
     });
     await completeMfaLogin(true);
-    await screen.findByText(/does not have an authorized platform administrator role/i);
-    expect(navigateMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
   });
 
-  it("does not allow platform_admin to enter the Root Superadmin dashboard", async () => {
+  it("routes platform administrators to the permission-scoped platform workspace", async () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
       token_type: "bearer",
@@ -126,9 +125,14 @@ describe("MFA login navigation", () => {
       platform_role: "platform_admin",
     });
     await completeMfaLogin(true);
-    await screen.findByText(/does not have an authorized platform administrator role/i);
-    expect(window.location.pathname).not.toBe("/superadmin");
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
     expect(completeChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
     expect(currentUser).toHaveBeenCalled();
   });
+
+  it("hides the administrator sign-in link on the public customer sign-in page", () => {
+    renderLogin(false);
+    expect(screen.queryByRole("link", { name: /administrator sign in/i })).not.toBeInTheDocument();
+  });
+
 });
