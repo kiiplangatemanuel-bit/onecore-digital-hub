@@ -54,7 +54,10 @@ describe("MFA login navigation", () => {
 
   it("opens the customer workspace after the API accepts the MFA challenge", async () => {
     await completeMfaLogin(false);
-    await waitFor(() => expect(api.me).toHaveBeenCalled());
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      "https://api.onecore.test/api/v1/auth/me",
+      expect.objectContaining({ method: "GET" }),
+    ));
     expect(fetch).toHaveBeenCalledWith(
       "https://api.onecore.test/api/v1/auth/mfa/challenge",
       expect.objectContaining({ method: "POST" }),
