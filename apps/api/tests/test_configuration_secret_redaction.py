@@ -8,9 +8,9 @@ def test_invalid_configuration_does_not_echo_secret_values():
     marker = "short-secret"
     env = {
         "PYTHONPATH": str(api_root),
-        "APP_ENV": "development",
-        "BOOTSTRAP_ADMIN_EMAIL": "admin@example.test",
-        "BOOTSTRAP_ADMIN_PASSWORD": marker,
+        "APP_ENV": "production",
+        "SECRET_KEY": marker,
+        "DEBUG": "false",
     }
     result = subprocess.run(
         [sys.executable, "-c", "import app.core.config"],
@@ -22,7 +22,7 @@ def test_invalid_configuration_does_not_echo_secret_values():
     )
     output = result.stdout + result.stderr
     assert result.returncode != 0
-    assert "BOOTSTRAP_ADMIN_PASSWORD" in output
+    assert "SECRET_KEY must be a unique random value" in output
     assert "Secret values are redacted" in output
     assert marker not in output
     assert "input_value=" not in output
