@@ -332,14 +332,8 @@ export function Superadmin() {
             <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Security administration</h2><p className="mt-2 text-sm text-muted-foreground">Only Root Superadmin can assign or revoke subordinate platform administrator roles. Security Admin accounts receive only the security permissions granted by their role and any Root-approved overrides.</p><Button className="mt-3" variant="outline" onClick={()=>setTab("users")}>Manage administrator accounts</Button></div>
           </>}
         </section>}
-        {tab==="overview"&&<div className="grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
-          <aside className="h-fit rounded-2xl bg-[#101d3b] p-3 text-white shadow-lg lg:sticky lg:top-24">
-            <div className="mb-4 flex items-center gap-3 border-b border-white/10 px-2 pb-4"><div className="grid size-10 place-items-center rounded-xl bg-blue-600"><ShieldCheck className="size-6"/></div><div><p className="font-bold tracking-wide">OneCore</p><p className="text-xs text-blue-200">Digital Hub</p></div></div>
-            <div className="mb-2 rounded-lg bg-blue-600/20 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-blue-200">♛ Superadmin Console</div>
-            <div className="mt-3"><SuperadminFeatureMenu items={visibleTabs} activeTab={tab} onSelect={setTab} dark/></div>
-            <div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center gap-2 px-2"><div className="grid size-8 place-items-center rounded-full bg-blue-500 text-xs font-bold">{String(me.data?.full_name??"SA").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-semibold">{String(me.data?.full_name??"Superadmin")}</p><p className="text-[11px] capitalize text-blue-200">{String(role||"platform administrator").replaceAll("_"," ")}</p></div></div></div>
-          </aside>
-          <div className="min-w-0 space-y-4">
+        {tab==="overview"&&<div className="min-w-0 space-y-4">
+          <div className="rounded-xl border bg-card p-2 shadow-sm"><SuperadminFeatureMenu items={visibleTabs} activeTab={tab} onSelect={setTab}/></div>
             {overview.isPending?<div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading live platform metrics…</div>:overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6 text-sm text-destructive">{describeApiError(overview.error)}</div>:<>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3"><div><p className="text-sm font-semibold">Platform overview</p><p className="text-xs text-muted-foreground">Live records from the connected OneCore database · refreshed on demand</p></div><Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/>Refresh data</Button></div>
               <section className="relative isolate overflow-hidden rounded-2xl bg-gradient-to-r from-[#dceaff] via-[#eef4ff] to-[#d8e5ff] p-5 text-[#10234d] shadow-sm sm:p-7">
