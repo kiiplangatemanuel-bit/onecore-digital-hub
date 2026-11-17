@@ -40,7 +40,7 @@ export const Route = createFileRoute("/superadmin")({
 export function Superadmin() {
   const token = getAccessToken();
   const qc = useQueryClient();
-  const [tab,setTab]=useState<Tab>(()=>{const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
+  const [tab,setTab]=useState<Tab>(()=>{if(typeof window==="undefined")return "overview";const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
   const [reason,setReason]=useState("Administrative action approved");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
@@ -304,7 +304,7 @@ export function Superadmin() {
                   ["Shared login rate limiter",Boolean(securityOverview.data.shared_login_rate_limiter),securityOverview.data.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
                   ["Account session controls",Boolean(securityOverview.data.session_management_enabled),"Tracked sessions and server-side revocation"],
                   ["Security audit trail",Boolean(securityOverview.data.audit_log_enabled),"Platform actions recorded in the audit log"],
-                ] as controls=><article key={String(controls[0])} className="rounded-lg border p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{String(controls[0])}</h3><span className={"rounded-full px-2 py-1 text-xs "+(controls[1]?"bg-emerald-500/10 text-emerald-700":"bg-amber-500/10 text-amber-700")}>{controls[1]?"Enabled":"Needs attention"}</span></div><p className="mt-2 text-xs text-muted-foreground">{String(controls[2])}</p></article>)}
+                ] as [string, boolean, string][]).map((controls)=><article key={String(controls[0])} className="rounded-lg border p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{String(controls[0])}</h3><span className={"rounded-full px-2 py-1 text-xs "+(controls[1]?"bg-emerald-500/10 text-emerald-700":"bg-amber-500/10 text-amber-700")}>{controls[1]?"Enabled":"Needs attention"}</span></div><p className="mt-2 text-xs text-muted-foreground">{String(controls[2])}</p></article>)}
               </div>
               <p className="mt-4 text-xs text-muted-foreground">Environment: {String(securityOverview.data.environment||"unknown")} · Login limit: {Number(securityOverview.data.login_rate_limit_attempts)||0} attempts per {Number(securityOverview.data.login_rate_limit_window_seconds)||0} seconds.</p>
             </div>
@@ -339,7 +339,7 @@ export function Superadmin() {
             <Button type="submit">Create organization</Button>
           </form>}
           {lastInvitation&&<div className="rounded-lg border p-4"><p className="text-sm font-medium">One-time invitation token — copy it now</p><code className="mt-2 block break-all text-xs">{lastInvitation}</code><Button className="mt-2" size="sm" variant="outline" onClick={()=>navigator.clipboard.writeText(lastInvitation)}>Copy invitation token</Button></div>}
-          <DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.manage")?(row)=><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button><Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Open organization profile</Button></div>:undefined}/>
+          <DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.read")?(row)=><div className="flex flex-wrap gap-2">{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}<Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Open organization profile</Button></div>:undefined}/>
           {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
             <OrganizationProfileSummary query={organizationProfile}/>
