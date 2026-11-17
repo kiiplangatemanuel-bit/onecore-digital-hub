@@ -104,6 +104,7 @@ class Settings(BaseSettings):
     mfa_encryption_key: str = ""
 
     integration_ai_enabled: bool = False
+    ai_provider: str = Field(default="openai", validation_alias=AliasChoices("AI_PROVIDER", "ONECORE_AI_PROVIDER"))
     ai_base_url: str = ""
     # Accept the provider conventional secret name without exposing it to clients.
     ai_api_key: str = Field(default="", validation_alias=AliasChoices("AI_API_KEY", "OPENAI_API_KEY"))
