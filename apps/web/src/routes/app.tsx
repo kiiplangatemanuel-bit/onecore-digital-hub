@@ -106,10 +106,10 @@ function Workspace() {
                 <p className="mt-1 text-sm text-muted-foreground">Configure role permissions and individual member access overrides.</p>
                 <span className="mt-3 inline-block text-sm font-semibold text-primary">Manage access →</span>
               </a>
-              <a href="/app/customer-admin" className="rounded-lg border p-4 transition-colors hover:border-primary/60 hover:bg-muted/30">
-                <h3 className="font-semibold">Subscriptions & modules</h3>
-                <p className="mt-1 text-sm text-muted-foreground">Review enabled modules and the organization’s subscription entitlements.</p>
-                <span className="mt-3 inline-block text-sm font-semibold text-primary">Review modules →</span>
+              <a href="/app/billing" className="rounded-lg border p-4 transition-colors hover:border-primary/60 hover:bg-muted/30">
+                <h3 className="font-semibold">Subscription & billing</h3>
+                <p className="mt-1 text-sm text-muted-foreground">Review the current subscription, invoices and payment records.</p>
+                <span className="mt-3 inline-block text-sm font-semibold text-primary">Open billing →</span>
               </a>
             </div>
             <p className="text-xs text-muted-foreground">Your administrator role does not bypass subscription limits or API permissions. Staff access is still checked on every request.</p>
