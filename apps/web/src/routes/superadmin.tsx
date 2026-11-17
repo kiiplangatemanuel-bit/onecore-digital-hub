@@ -257,6 +257,7 @@ export function Superadmin() {
   }
 
   return <SiteLayout>
+    {tab!=="overview"&&<>
     <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-white shadow-xl sm:px-8 sm:py-10">
       <div className="pointer-events-none absolute -right-16 -top-24 -z-10 size-80 rounded-full bg-blue-500/20 blur-3xl"/>
       <div className="pointer-events-none absolute -bottom-28 left-1/3 -z-10 size-72 rounded-full bg-cyan-400/10 blur-3xl"/>
@@ -275,6 +276,7 @@ export function Superadmin() {
         <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">MFA protected</span>
       </div>
     </section>
+    </>}
     <Section>
       {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
@@ -283,10 +285,10 @@ export function Superadmin() {
       tab==="overview"&&overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading platform analytics…</div>:
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
       <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
+        {tab!=="overview"&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
           <div><p className="text-sm font-semibold">Platform operations</p><p className="text-xs text-muted-foreground">Live database · changes are permission-checked and audited</p></div>
           <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
-        </div>
+        </div>}
         {tab!=="overview"&&<nav className="sticky top-16 z-30 -mx-1 flex gap-2 overflow-x-auto rounded-xl border bg-background/95 p-2 shadow-sm backdrop-blur" aria-label="Platform administration sections">
           {visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} aria-current={tab===item.id?"page":undefined} className={"shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition-colors "+(tab===item.id?"bg-slate-950 text-white shadow-sm":"text-muted-foreground hover:bg-muted hover:text-foreground")}>{item.label}</button>)}
         </nav>}
@@ -325,7 +327,7 @@ export function Superadmin() {
                 <span>{item.label==="Overview"?"Dashboard":item.label==="My permissions"?"Access & permissions":item.label==="Platform roles"?"Roles & access":item.label}</span>
               </button>)}
             </nav>
-            <div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center gap-2 px-2"><div className="grid size-8 place-items-center rounded-full bg-blue-500 text-xs font-bold">{String(me.data?.full_name??"SA").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-semibold">{String(me.data?.full_name??"Superadmin")}</p><p className="text-[11px] text-blue-200">Root Superadmin</p></div></div></div>
+            <div className="mt-5 border-t border-white/10 pt-4"><div className="flex items-center gap-2 px-2"><div className="grid size-8 place-items-center rounded-full bg-blue-500 text-xs font-bold">{String(me.data?.full_name??"SA").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-semibold">{String(me.data?.full_name??"Superadmin")}</p><p className="text-[11px] capitalize text-blue-200">{String(role||"platform administrator").replaceAll("_"," ")}</p></div></div></div>
           </aside>
           <div className="min-w-0 space-y-4">
             {overview.isPending?<div className="rounded-xl border bg-card p-8 text-sm text-muted-foreground">Loading live platform metrics…</div>:overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6 text-sm text-destructive">{describeApiError(overview.error)}</div>:<>
