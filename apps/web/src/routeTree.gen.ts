@@ -17,6 +17,9 @@ import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AdminLoginRouteImport } from './routes/admin.login'
+import { Route as SuperadminRouteImport } from './routes/superadmin'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
@@ -76,6 +79,9 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminRoute = AdminRouteImport.update({ id: '/admin', path: '/admin', getParentRoute: () => rootRouteImport } as any)
+const AdminLoginRoute = AdminLoginRouteImport.update({ id: '/admin/login', path: '/admin/login', getParentRoute: () => rootRouteImport } as any)
+const SuperadminRoute = SuperadminRouteImport.update({ id: '/superadmin', path: '/superadmin', getParentRoute: () => rootRouteImport } as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -140,6 +146,9 @@ const PartnersLoginRoute = PartnersLoginRouteImport.update({ id: '/partners/logi
 const PartnersRegisterRoute = PartnersRegisterRouteImport.update({ id: '/partners/register', path: '/partners/register', getParentRoute: () => rootRouteImport } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
+  '/superadmin': typeof SuperadminRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -168,6 +177,9 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
+  '/superadmin': typeof SuperadminRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -193,6 +205,9 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/admin': typeof AdminRoute
+  '/admin/login': typeof AdminLoginRoute
+  '/superadmin': typeof SuperadminRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -222,6 +237,9 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin'
+    | '/admin/login'
+    | '/superadmin'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -250,6 +268,9 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/admin'
+    | '/admin/login'
+    | '/superadmin'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -274,6 +295,9 @@ export interface FileRouteTypes {
     | '/products/$slug'
     | '/products'
   id:
+    | '/admin'
+    | '/admin/login'
+    | '/superadmin'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -302,6 +326,9 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminRoute: typeof AdminRoute
+  AdminLoginRoute: typeof AdminLoginRoute
+  SuperadminRoute: typeof SuperadminRoute
   CareersLoginRoute: typeof CareersLoginRoute
   CareersRegisterRoute: typeof CareersRegisterRoute
   DevelopersLoginRoute: typeof DevelopersLoginRoute
@@ -416,6 +443,9 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': { id: '/admin'; path: '/admin'; fullPath: '/admin'; preLoaderRoute: typeof AdminRouteImport; parentRoute: typeof rootRouteImport }
+    '/admin/login': { id: '/admin/login'; path: '/admin/login'; fullPath: '/admin/login'; preLoaderRoute: typeof AdminLoginRouteImport; parentRoute: typeof rootRouteImport }
+    '/superadmin': { id: '/superadmin'; path: '/superadmin'; fullPath: '/superadmin'; preLoaderRoute: typeof SuperadminRouteImport; parentRoute: typeof rootRouteImport }
     '/login': {
       id: '/login'
       path: '/login'
@@ -518,6 +548,9 @@ const ProductsRouteWithChildren = ProductsRoute._addFileChildren(
 )
 
 const rootRouteChildren: RootRouteChildren = {
+  AdminRoute: AdminRoute,
+  AdminLoginRoute: AdminLoginRoute,
+  SuperadminRoute: SuperadminRoute,
   CareersLoginRoute: CareersLoginRoute,
   CareersRegisterRoute: CareersRegisterRoute,
   DevelopersLoginRoute: DevelopersLoginRoute,

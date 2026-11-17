@@ -55,6 +55,24 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
+  it("clears cached identity before a new account is routed", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(["current-user"], { platform_role: "root_superadmin" });
+    client.setQueryData(["login-account-profile"], { platform_role: "root_superadmin" });
+    render(
+      <QueryClientProvider client={client}>
+        <LoginForm />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "customer@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => {
+      expect(client.getQueryData(["current-user"])).toBeUndefined();
+      expect(client.getQueryData(["login-account-profile"])).toBeUndefined();
+    });
+  });
+
   it("opens the customer workspace after the API accepts the MFA challenge", async () => {
     await completeMfaLogin(false);
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
