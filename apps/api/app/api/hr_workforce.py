@@ -125,6 +125,18 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     }
     if payload.status not in graph[kind].get(row.status,set()):
         raise HTTPException(409,f"Invalid transition from {row.status} to {payload.status}")
+    role=(membership.role or "").lower()
+    if kind in {"statutory_filing","payment_instruction"} and payload.status == "approved":
+        if user.id == row.created_by:
+            raise HTTPException(409,"A different authorized reviewer must approve this filing or payment instruction")
+        if role not in {"org_admin","payroll_approver","accountant","payroll_manager"}:
+            raise HTTPException(403,"Your role cannot approve statutory filings or payment instructions")
+    if kind == "statutory_filing" and payload.status in {"ready_to_submit","submitted","accepted","rejected","paid","reconciled"}:
+        if role not in {"org_admin","payroll_payment","accountant","payroll_manager"}:
+            raise HTTPException(403,"A payroll/compliance operator must record statutory submission and settlement")
+    if kind == "payment_instruction" and payload.status in {"queued","sent","confirmed","failed","reversed"}:
+        if role not in {"org_admin","payroll_payment"}:
+            raise HTTPException(403,"Only an authorized payroll payment operator may process payment instructions")
     row.status=payload.status; row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason)
     db.commit(); db.refresh(row); return _out(row)
