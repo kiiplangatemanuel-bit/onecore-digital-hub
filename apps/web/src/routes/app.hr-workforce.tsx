@@ -35,7 +35,7 @@ function HRWorkforcePage(){
  const slips=useQuery({queryKey:["hr-self-payslips"],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/payslips")});
  const request=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/self-service/requests",{method:"POST",body:JSON.stringify({request_type:"other",title:requestTitle,details:requestDetails})}),onSuccess:()=>{toast.success("Request submitted");setRequestTitle("");setRequestDetails("");},onError:e=>toast.error(describeApiError(e))});
  return <SiteLayout><main className="mx-auto max-w-7xl space-y-6 px-4 py-8">
-  <PageHero title="HR & Workforce" description="Guided recruitment, contracts, onboarding, shifts, performance, training, discipline, statutory workflows and employee self-service."/>
+  <PageHero title="HR & Workforce" intro="Guided recruitment, contracts, onboarding, shifts, performance, training, discipline, statutory workflows and employee self-service."/>
   <div className="grid gap-4 lg:grid-cols-2">
    <Section title="Create HR workflow" description="Choose a process and complete its fields. All records are scoped to the active organisation and branch.">
     <div className="grid gap-3 sm:grid-cols-2">
