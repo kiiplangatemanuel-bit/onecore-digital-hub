@@ -1649,7 +1649,8 @@ def approve_payroll_payment_batch(batch_id: int, membership=Depends(active_membe
     batch.approved_by = user.id
     batch.approved_at = datetime.now(timezone.utc)
     audit(db, user, membership.organization_id, "payroll.payment_batch.approved",
-          "payroll_payment_batch", batch.id)
+          "payroll_payment_batch", batch.id,
+          "Approved payment batch" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, batch.created_by) else ""))
     db.commit()
     return _payment_batch_out(db, batch)
 
@@ -1751,7 +1752,8 @@ def settle_payroll_payment_batch(batch_id: int, payload: PayrollBatchSettlementI
     remaining = sum(1 for x in items_by_run.values() if x.status == "pending")
     batch.status = "paid" if remaining == 0 else "partially_paid"
     audit(db, user, membership.organization_id, "payroll.payment_batch.settled",
-          "payroll_payment_batch", batch.id, f"Settled {len(settled)} item(s); {remaining} remain")
+          "payroll_payment_batch", batch.id,
+          f"Settled {len(settled)} item(s); {remaining} remain" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, batch.created_by) else ""))
     db.commit()
     return {"batch": _payment_batch_out(db, batch), "settled": settled}
 
