@@ -14,7 +14,7 @@ from app.core.models import AuditEvent, User
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404
+from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
 KINDS = {
@@ -132,8 +132,10 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if payload.status not in graph[kind].get(row.status,set()):
         raise HTTPException(409,f"Invalid transition from {row.status} to {payload.status}")
     role=(membership.role or "").lower()
+    sole_admin_exception = False
     if kind in {"statutory_filing","payment_instruction"} and payload.status == "approved":
-        if user.id == row.created_by:
+        sole_admin_exception = role == "org_admin" and is_single_member_organization(db,membership)
+        if user.id == row.created_by and not sole_admin_exception:
             raise HTTPException(409,"A different authorized reviewer must approve this filing or payment instruction")
         if role not in {"org_admin","payroll_approver","accountant","payroll_manager"}:
             raise HTTPException(403,"Your role cannot approve statutory filings or payment instructions")
@@ -144,7 +146,7 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
         if role not in {"org_admin","payroll_payment"}:
             raise HTTPException(403,"Only an authorized payroll payment operator may process payment instructions")
     row.status=payload.status; row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
-    _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason)
+    _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason + ("; sole-member organisation-admin exception" if sole_admin_exception else ""))
     db.commit(); db.refresh(row); return _out(row)
 
 @router.get("/self-service/me")
