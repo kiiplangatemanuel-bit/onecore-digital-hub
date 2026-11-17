@@ -1300,6 +1300,9 @@ class ModuleIn(BaseModel):
 class PublicationRequestIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
+class PublicationDecisionIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
 
 class GlobalConfigIn(BaseModel):
     value: dict
@@ -1428,6 +1431,29 @@ def approve_product_publication(product_id: int,
     row.metadata_json = metadata
     _audit(db, user, None, "platform.product_publication_approved", "product", row.id,
            f"requested_by={request.get('requested_by')};reason={request.get('reason','')}")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/publish-rejection")
+def reject_product_publication(product_id: int, payload: PublicationDecisionIn,
+                               user: User = Depends(require_platform_permission("products.approve")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending product publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot reject their own publication")
+    metadata["publication_approval"] = {**request, "status": "rejected",
+        "rejected_by": user.id, "rejected_at": datetime.now(timezone.utc).isoformat(),
+        "rejection_reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_rejected", "product", row.id,
+           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
     db.commit(); db.refresh(row)
     return _product(row)
 
@@ -1561,6 +1587,29 @@ def approve_module_publication(module_id: int,
     row.metadata_json = metadata
     _audit(db, user, None, "platform.module_publication_approved", "module", row.id,
            f"requested_by={request.get('requested_by')};reason={request.get('reason','')}")
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/publish-rejection")
+def reject_module_publication(module_id: int, payload: PublicationDecisionIn,
+                              user: User = Depends(require_platform_permission("modules.approve")),
+                              db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending module publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot reject their own publication")
+    metadata["publication_approval"] = {**request, "status": "rejected",
+        "rejected_by": user.id, "rejected_at": datetime.now(timezone.utc).isoformat(),
+        "rejection_reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_rejected", "module", row.id,
+           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
     db.commit(); db.refresh(row)
     return _module(row)
 
