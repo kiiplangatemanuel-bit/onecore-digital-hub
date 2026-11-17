@@ -490,7 +490,7 @@ def decide_leave(request_id: int, payload: LeaveDecisionIn, membership=Depends(a
         raise HTTPException(409,"Another approved leave request overlaps this period")
     if row.requested_by == user.id and not can_use_single_admin_override(db, membership, user.id, row.requested_by): raise HTTPException(409, "A requester cannot approve their own leave request")
     row.status=payload.decision; row.decision_note=payload.note; row.decided_by=user.id; row.decided_at=datetime.now(timezone.utc)
-    audit(db,user,membership.organization_id,"hr.leave."+payload.decision,"hr_leave_request",row.id,payload.note)
+    audit(db,user,membership.organization_id,"hr.leave."+payload.decision,"hr_leave_request",row.id,payload.note + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, row.requested_by) else ""))
     db.commit()
     return {"id":row.id,"status":row.status,"decided_by":row.decided_by}
 
@@ -794,7 +794,7 @@ def mark_payroll_paid(run_id:int,payload:PaidIn,membership=Depends(active_member
     accounting_link.settlement_journal_id=journal.id
     row.status="paid"; row.paid_by=user.id; row.paid_at=datetime.now(timezone.utc); row.payment_reference=payload.payment_reference
     audit(db,user,membership.organization_id,"payroll.run.marked_paid","payroll_run",row.id,
-          f"External payment confirmed; settlement journal {journal.journal_number}; no transfer initiated by this API")
+          f"External payment confirmed; settlement journal {journal.journal_number}; no transfer initiated by this API" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, row.created_by) else ""))
     db.commit()
     result=_run_out(row); result["settlement_journal_id"]=journal.id
     return result
@@ -1120,7 +1120,7 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
         created_by=user.id)
     db.add(link)
     audit(db,user,membership.organization_id,"payroll.run.posted_to_accounting","payroll_run",run.id,
-          f"Accounting journal {journal.journal_number}")
+          f"Accounting journal {journal.journal_number}" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, run.created_by) else ""))
     try:
         db.commit()
     except IntegrityError:
@@ -1328,7 +1328,7 @@ def decide_attendance(attendance_id: int, payload: AttendanceDecisionIn,
         row.approved_by = user.id
         row.approved_at = datetime.now(timezone.utc)
     audit(db, user, membership.organization_id, "hr.attendance." + payload.decision,
-          "hr_attendance", row.id, payload.note)
+          "hr_attendance", row.id, payload.note + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, row.submitted_by) else ""))
     db.commit()
     return attendance_out(row)
 
@@ -1410,7 +1410,7 @@ def decide_payroll_adjustment(adjustment_id: int, payload: PayrollAdjustmentDeci
     row.decided_by = user.id
     row.decided_at = datetime.now(timezone.utc)
     audit(db, user, membership.organization_id, "payroll.adjustment." + payload.decision,
-          "payroll_adjustment", row.id, payload.note)
+          "payroll_adjustment", row.id, payload.note + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, row.submitted_by) else ""))
     db.commit()
     return payroll_adjustment_out(row)
 
