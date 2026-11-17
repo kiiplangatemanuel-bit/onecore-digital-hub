@@ -34,6 +34,15 @@ def _branch_filter(query, model, branch_ids):
     return query.filter(or_(model.branch_id.is_(None), model.branch_id.in_(branch_ids)))
 
 
+def _workflow_task_query(db, organization_id: int, branch_ids):
+    """Build the workflow query with branch filtering before its row limit."""
+    query = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
+    )
+    query = _branch_filter(query, Record, branch_ids)
+    return query.order_by(Record.id.desc()).limit(500)
+
+
 def _count(query) -> int:
     return int(query.scalar() or 0)
 
@@ -142,13 +151,8 @@ def workspace_dashboard(
     tasks = []
     overdue = []
     if "workflows" in modules:
-        task_query = db.query(Record).filter_by(
-            organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
-        )
-        # Apply tenant branch scope before LIMIT/OFFSET: SQLAlchemy rejects
-        # Query.filter() after a limit has been applied.
-        task_query = _branch_filter(task_query, Record, branch_ids)
-        task_query = task_query.order_by(Record.id.desc()).limit(500)
+        # Branch scope is applied before the row limit (SQLAlchemy requires this).
+        task_query = _workflow_task_query(db, organization_id, branch_ids)
         for row in task_query.all():
             data = row.data or {}
             if data.get("status") != "pending":
