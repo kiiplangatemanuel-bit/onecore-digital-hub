@@ -2,14 +2,14 @@
 import re
 import secrets
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, CustomDomain, Organization, Record, User
+from app.core.models import AuditEvent, CustomDomain, Membership, Organization, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
@@ -104,11 +104,69 @@ def _page_payload(row: Record):
     }
 
 
+@router.get("/host-context")
+def get_website_host_context(
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Resolve the signed-in staff member's organisation from its verified portal origin."""
+    origin = request.headers.get("origin", "")
+    try:
+        origin_host = urlsplit(origin).hostname if origin else None
+    except ValueError:
+        origin_host = None
+    if not origin_host:
+        return {"custom_domain": False}
+    origin_host = origin_host.lower().rstrip(".")
+    if origin_host in RESERVED_HOSTS or origin_host.endswith(".onecore.co.ke") or origin_host.endswith(".vercel.app"):
+        return {"custom_domain": False}
+    hostname = _host(origin_host)
+    domain = db.query(CustomDomain).filter_by(
+        hostname=hostname, status="active", tls_status="active"
+    ).first()
+    if not domain:
+        raise HTTPException(404, "This staff domain is not active in OneCore")
+    organization = db.query(Organization).filter_by(
+        id=domain.organization_id, is_active=True
+    ).first()
+    if not organization:
+        raise HTTPException(404, "Organization is unavailable")
+    membership = db.query(Membership).filter_by(
+        user_id=user.id, organization_id=organization.id, is_active=True
+    ).first()
+    if not membership:
+        raise HTTPException(403, "Your account does not have access to this organization's staff portal")
+    return {
+        "custom_domain": True,
+        "organization_id": organization.id,
+        "organization_name": organization.name,
+        "brand": {
+            "name": str((_settings(db, organization.id).get("site_name") or organization.name))[:160],
+            "logo_url": str(_settings(db, organization.id).get("logo_url") or "")[:1000],
+            "primary_color": str(_settings(db, organization.id).get("primary_color") or "#173b67"),
+            "accent_color": str(_settings(db, organization.id).get("accent_color") or "#e6a23c"),
+        },
+    }
+
+
 @router.get("/public")
-def get_public_website(host: str = Query(min_length=1, max_length=253), db: Session = Depends(get_db)):
-    """Public, allow-listed website response. Only verified, active domains are served."""
-    hostname = _host(host)
-    domain = db.query(CustomDomain).filter_by(hostname=hostname, status="active").first()
+def get_public_website(
+    request: Request,
+    host: str | None = Query(default=None, min_length=1, max_length=253),
+    db: Session = Depends(get_db),
+):
+    """Return published content for a verified customer hostname.
+
+    The explicit host query remains supported for the shared OneCore frontend,
+    which calls the shared API origin. Direct same-origin deployments may omit
+    it and use the request Host header. The hostname is never accepted as an
+    organization ID and must resolve to an active, TLS-ready CustomDomain.
+    """
+    hostname = _host(host or request.headers.get("host", ""))
+    domain = db.query(CustomDomain).filter_by(
+        hostname=hostname, status="active", tls_status="active"
+    ).first()
     if not domain:
         raise HTTPException(404, "No published website is connected to this domain")
     org = db.query(Organization).filter_by(id=domain.organization_id, is_active=True).first()
@@ -122,7 +180,8 @@ def get_public_website(host: str = Query(min_length=1, max_length=253), db: Sess
     ).all()
     public_pages = [_page_payload(row) for row in pages if isinstance(row.data, dict) and row.data.get("published") is True]
     public_pages.sort(key=lambda page: (page["sort_order"], page["title"].lower()))
-    # Strict public allow-list: no tenant IDs, internal records, staff, subscription or OneCore attribution.
+    # Strict public allow-list: no tenant IDs, internal records, staff or subscription data.
+    # Customer-owned domains retain the contractual OneCore footer attribution.
     return {
         "brand": {
             "name": str(settings.get("site_name") or org.name)[:160],
@@ -141,6 +200,7 @@ def get_public_website(host: str = Query(min_length=1, max_length=253), db: Sess
             "seo_description": str(settings.get("seo_description") or settings.get("tagline") or "")[:320],
         },
         "pages": public_pages,
+        "footer_attribution": "Powered by OneCore Technologies Ltd",
     }
 
 
