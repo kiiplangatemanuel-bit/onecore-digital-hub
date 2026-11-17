@@ -105,7 +105,7 @@ export function SiteHeader() {
     window.location.assign("/");
   }
 
-  const notificationMenu = {authenticated && <DropdownMenu>
+  const notificationMenu = authenticated && <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Notifications${notices.data?.length ? `, ${notices.data.length} unread` : ""}`} className="relative">
               <Bell className="size-5"/>
               {!!notices.data?.length && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">{notices.data.length>99?"99+":notices.data.length}</span>}
@@ -115,7 +115,7 @@ export function SiteHeader() {
               {notices.isPending ? <p className="px-2 py-4 text-xs text-muted-foreground">Loading notifications…</p> : notices.isError ? <p role="alert" className="px-2 py-4 text-xs text-destructive">Notifications could not be loaded.</p> : !notices.data?.length ? <p className="px-2 py-4 text-xs text-muted-foreground">You’re all caught up.</p> :
                 <div className="max-h-96 space-y-2 overflow-y-auto pt-2">{notices.data.map(notice=><article key={notice.id} className="rounded-md bg-muted/60 p-2"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{notice.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{notice.message}</p><p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">{notice.severity}</p></div><button type="button" aria-label={`Dismiss ${notice.title}`} onClick={()=>void dismissSiteNotice(notice.id)} className="rounded p-1 hover:bg-background"><X className="size-3.5"/></button></div></article>)}</div>}
             </DropdownMenuContent>
-          </DropdownMenu>};
+          </DropdownMenu>;
 
   const workspaceLinks = (
     <>
