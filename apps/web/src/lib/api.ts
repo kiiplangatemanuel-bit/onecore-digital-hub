@@ -142,26 +142,20 @@ export const api = {
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
   registerPartner: (body: { full_name: string; organization_name: string; email: string; password: string; partner_type: string; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { ...body, full_name: body.full_name.trim(), organization_name: body.organization_name.trim(), email: body.email.trim().toLowerCase(), website: body.website?.trim() || null, overview: body.overview.trim() } }),
   myPartnerApplications: () => apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string }>>("/portals/partners/records?record_type=partner_profile"),
-  partnerWorkspace: () => apiRequest<{ application: { id: number; status: string; payload: Record<string, unknown> }; organization: { id: number; name: string; currency: string } | null; membership: { role: string; is_active: boolean } | null }>("/portals/partners/workspace"),
-  partnerRecords: (recordType: string, organizationId: number) => apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string }>>(`/portals/partners/records?record_type=${encodeURIComponent(recordType)}&organization_id=${organizationId}`),
-  createPartnerRecord: (recordType: string, organizationId: number, payload: Record<string, unknown>) => apiRequest<{ id: number; payload: Record<string, unknown>; status: string }>(`/portals/partners/records/${encodeURIComponent(recordType)}`, { method: "POST", body: { organization_id: organizationId, visibility: "organization", payload } }),
-  partnerTeam: () => apiRequest<Array<{ user_id: number; name: string; email: string; role: string; is_active: boolean }>>("/portals/partners/team"),
-  partnerInvitations: () => apiRequest<Array<{ id: number; email: string; role: string; expires_at: string; accepted_at: string | null; revoked_at: string | null }>>("/portals/partners/team/invitations"),
-  createPartnerInvitation: (email: string, role: "partner_manager" | "partner_staff") => apiRequest<{ id: number; email: string; role: string; expires_at: string; invitation_token: string; acceptance_endpoint: string }>("/portals/partners/team/invitations", { method: "POST", body: { email, role } }),
-  revokePartnerInvitation: (id: number) => apiRequest<{ status: string; id: number }>(`/portals/partners/team/invitations/${id}`, { method: "DELETE" }),
-  acceptOrganizationInvitation: (token: string) => apiRequest<{ status: string; organization_id: number; role: string }>("/invitations/accept", { method: "POST", body: { token } }),
-
 
   listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),
   listPublicProducts: (signal?: AbortSignal) => rootRequest<PublicProduct[]>("/api/v1/catalog/products", signal),
+  listRegistrationOptions: (signal?: AbortSignal) => rootRequest<Array<{product_key:string;name:string;description:string;modules:Array<{module_key:string;name:string;description:string;product_key:string;product_name:string;currency:string;monthly_amount:string;annual_amount:string;dependencies:string[]}>}>>("/api/v1/catalog/registration-options", signal),
+  registrationPaymentDetails: (token:string) => rootRequest<{status:string;organization_name:string;amount:string;currency:string;billing_interval:string;modules:Array<{module_name:string;product_name:string;amount:string;currency:string}>;expires_at:string;checkout_request_id:string|null;message:string}>(`/api/v1/organization-registration/${encodeURIComponent(token)}`),
+  initiateRegistrationPayment: (token:string, phone_number:string) => apiRequest<{status:string;checkout_request_id?:string;customer_message?:string;message?:string}>(`/organization-registration/${encodeURIComponent(token)}/stk-push`,{method:"POST",body:{phone_number}}),
   listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
   myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
   applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
 
-  register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
+  register: (body: { name: string; organization: string; email: string; password: string; module_keys:string[]; billing_interval:"monthly"|"annual" }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string }; amount:string; currency:string; billing_interval:string }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
-    country: "KE", currency: "KES", timezone: "Africa/Nairobi",
+    country: "KE", currency: "KES", timezone: "Africa/Nairobi", module_keys:body.module_keys, billing_interval:body.billing_interval,
   }}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
   completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
