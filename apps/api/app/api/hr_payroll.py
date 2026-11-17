@@ -181,7 +181,7 @@ class RuleSetIn(BaseModel):
             url = str(item.get("url", ""))
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower()
-            allowed = {"KRA": ("kra.go.ke",), "NSSF": ("nssf.or.ke",), "SHA": ("sha.go.ke",)}
+            allowed = {"KRA": ("kra.go.ke",), "NSSF": ("nssf.or.ke", "mygov.go.ke"), "SHA": ("sha.go.ke",)}
             if authority not in allowed or parsed.scheme != "https" or not any(host == d or host.endswith("." + d) for d in allowed.get(authority, ())):
                 raise ValueError("Evidence must link to official HTTPS KRA, NSSF or SHA sources")
             if not item.get("title") or not item.get("effective_date") or not item.get("checked_on"):
