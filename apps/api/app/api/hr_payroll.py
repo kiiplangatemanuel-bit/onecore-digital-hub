@@ -64,9 +64,13 @@ def require_hr_write(membership):
 
 
 def assert_approval_actor(membership, user_id, creator_id, submitter_id, resource):
-    """Enforce maker-checker for specialist roles; organization admins may approve."""
-    if user_id in {creator_id, submitter_id} and (membership.role or "").lower() != "org_admin":
-        raise HTTPException(409, f"Only an organization administrator may approve a {resource} they created or submitted")
+    """Enforce maker-checker for every role, including organization administrators.
+
+    Payroll approvals are a financial control: elevated tenant privileges must not
+    permit a preparer or submitter to approve their own work.
+    """
+    if user_id in {creator_id, submitter_id}:
+        raise HTTPException(409, f"A different authorized user must approve this {resource}")
 
 
 def require_payroll_action(membership, action):
