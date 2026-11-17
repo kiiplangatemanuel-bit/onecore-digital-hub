@@ -1,18 +1,19 @@
-"""Merge the POS refund branch-scope and immutable audit migration branches.
+"""Merge all currently independent POS, audit, module, HR and AI migration branches.
 
-Revision ID: 0098_merge_pos_refund_and_audit_heads
-Revises: 0097_pos_refund_branch_scope, 0097_immutable_audit_events
+Revision ID: 0099_merge_current_feature_heads
+Revises: 0098_module_development_status, 0098_hr_workforce_lifecycle, 0098_ai_shared_integration_layer
 Create Date: 2026-11-17
 
-This is a graph-only Alembic merge. Both parent migrations have already
-performed their schema/security changes; this revision intentionally performs
-no DDL or data mutation. It allows subsequent migrations to descend from one
-canonical head without rewriting already-applied migration history.
+The three feature migrations were already merged into main before this
+stability repair began. Preserve their immutable revision history and join
+their resulting heads here. This revision intentionally performs no DDL or
+data mutation; subsequent migrations must descend from this single head.
 """
-revision = "0098_merge_pos_refund_and_audit_heads"
+revision = "0099_merge_current_feature_heads"
 down_revision = (
-    "0097_pos_refund_branch_scope",
-    "0097_immutable_audit_events",
+    "0098_module_development_status",
+    "0098_hr_workforce_lifecycle",
+    "0098_ai_shared_integration_layer",
 )
 branch_labels = None
 depends_on = None
@@ -23,6 +24,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Alembic downgrade re-exposes the two parent heads; it does not reverse
-    # either parent's security changes.
+    # Downgrade only re-exposes the three parent heads; it does not reverse
+    # their schema or data changes.
     pass
