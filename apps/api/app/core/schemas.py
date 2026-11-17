@@ -729,6 +729,8 @@ class OrganizationRegistrationIn(BaseModel):
     country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
     timezone: str = Field(default="Africa/Nairobi", min_length=2, max_length=80)
+    module_keys: list[str] = Field(min_length=1, max_length=100)
+    billing_interval: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
 
 
 class ApplicantRegistrationIn(BaseModel):
