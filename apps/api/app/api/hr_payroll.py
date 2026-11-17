@@ -797,6 +797,137 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
 
 
 
+@router.get("/payroll/runs/{run_id}/payslips.pdf")
+def download_payroll_payslips_pdf(
+    run_id: int,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return an authenticated, tenant/branch-scoped PDF of an approved payroll snapshot."""
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+
+    from fastapi import HTTPException
+    from fastapi.responses import StreamingResponse
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+    if run.status not in {"approved", "paid"}:
+        raise HTTPException(409, "Payslips can be downloaded only after payroll approval")
+    slips = db.query(PayrollPayslip).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run_id
+    ).order_by(PayrollPayslip.employee_number).all()
+    if not slips:
+        raise HTTPException(404, "No payslips exist for this payroll run")
+
+    org = db.query(Organization).filter_by(id=membership.organization_id).first()
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm,
+        title=f"Payroll payslips {run_id}", author="OneCore Technologies Ltd.",
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "OneCorePayslipTitle", parent=styles["Title"], alignment=TA_CENTER,
+        fontSize=16, leading=20, spaceAfter=5 * mm,
+    )
+    muted_style = ParagraphStyle(
+        "OneCorePayslipMuted", parent=styles["Normal"],
+        textColor=colors.HexColor("#555555"), fontSize=8, leading=10,
+    )
+    story = []
+    period = f"{run.period_start.isoformat()} to {run.period_end.isoformat()}"
+    for index, slip in enumerate(slips):
+        if index:
+            story.append(PageBreak())
+        story.extend([
+            Paragraph(escape(org.name if org else "OneCore organisation"), title_style),
+            Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
+            Paragraph(f"Pay period: {escape(period)}", muted_style),
+            Spacer(1, 5 * mm),
+        ])
+        rows = [
+            ["Employee number", str(slip.employee_number or "")],
+            ["Employee name", str(slip.employee_name or "")],
+            ["Currency", str(slip.currency or "")],
+            ["Gross pay", str(slip.gross_pay)],
+            ["Taxable pay", str(slip.taxable_pay)],
+            ["PAYE", str(slip.paye)],
+            ["Employee NSSF", str(slip.nssf_employee)],
+            ["Employee SHIF", str(slip.shif_employee)],
+            ["Employee Housing Levy", str(slip.housing_levy_employee)],
+            ["Employee pension", str(slip.pension_employee)],
+            ["Total deductions", str(slip.total_deductions)],
+            ["Net pay", str(slip.net_pay)],
+            ["Employer NSSF", str(slip.nssf_employer)],
+            ["Employer Housing Levy", str(slip.housing_levy_employer)],
+        ]
+        table = Table(
+            [[Paragraph(escape(label), styles["BodyText"]),
+              Paragraph(escape(value), styles["BodyText"])] for label, value in rows],
+            colWidths=[68 * mm, 94 * mm],
+        )
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F1F5F9")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ]))
+        story.extend([table, Spacer(1, 5 * mm)])
+        snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
+        details = [
+            [label, str(snapshot[key])] for label, key in (
+                ("Overtime minutes", "overtime_minutes"),
+                ("Overtime earnings", "overtime_earnings"),
+                ("One-off earnings", "one_off_earnings"),
+                ("One-off deductions", "one_off_deductions"),
+            ) if key in snapshot
+        ]
+        if details:
+            story.append(Paragraph("Calculation snapshot", styles["Heading3"]))
+            detail_table = Table(details, colWidths=[68 * mm, 94 * mm])
+            detail_table.setStyle(TableStyle([
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            story.append(detail_table)
+        story.extend([
+            Spacer(1, 8 * mm),
+            Paragraph(
+                "Generated from the approved OneCore payroll calculation snapshot. Keep this document confidential.",
+                muted_style,
+            ),
+        ])
+
+    document.build(story)
+    output.seek(0)
+    return StreamingResponse(
+        output, media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="onecore-payslips-run-{run_id}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+
 class PayrollAccountingMappingIn(BaseModel):
     salary_expense_account_id: int = Field(gt=0)
     employer_contribution_expense_account_id: int = Field(gt=0)
