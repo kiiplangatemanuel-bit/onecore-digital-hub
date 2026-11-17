@@ -76,6 +76,7 @@ services:
       - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
         sync: false
       - key: ONECORE_AI_WORKER_TOKEN
+        generateValue: true
       - key: ONECORE_AI_WORKER_MODE
         value: external
         generateValue: true
