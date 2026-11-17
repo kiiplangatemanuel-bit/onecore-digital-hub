@@ -14,7 +14,7 @@ from app.core.models import AuditEvent, User
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_payroll import require_hr_read, require_hr_write
+from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
 KINDS = {
@@ -65,14 +65,16 @@ def _audit(db,user,org,action,kind,row,detail=""):
 
 def _employee_for_user(db, membership, user):
     # Self-service identity is deliberately matched by verified account email; never accept employee_id from the client.
-    employee = db.query(HREmployee).filter(
+    matches = db.query(HREmployee).filter(
         HREmployee.organization_id == membership.organization_id,
         HREmployee.employment_status == "active",
         HREmployee.email.ilike(user.email),
-    ).first()
-    if not employee:
+    ).limit(2).all()
+    if not matches:
         raise HTTPException(404,"No active employee profile is linked to this account")
-    return employee
+    if len(matches) > 1:
+        raise HTTPException(409,"More than one employee profile uses this account email; ask an administrator to resolve the link")
+    return matches[0]
 
 @router.get("/workforce/{collection}")
 def list_workforce_records(collection: str, membership=Depends(active_membership), db: Session=Depends(get_db),
@@ -117,7 +119,7 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if not row: raise HTTPException(404,"HR record not found")
     # Explicit transition graph prevents arbitrary lifecycle jumps.
     graph={
-      "candidate":{"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"offered","rejected"},"offered":{"hired","rejected"},"hired":set(),"rejected":set(),"withdrawn":set()},
+      "candidate":{"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"offered","rejected"},"offered":{"rejected"},"hired":set(),"rejected":set(),"withdrawn":set()},
       "contract":{"draft":{"pending_signature"},"pending_signature":{"active","draft"},"active":{"renewal_due","terminated","expired"},"renewal_due":{"pending_signature","expired","terminated"},"expired":set(),"terminated":set()},
       "onboarding":{"not_started":{"in_progress","cancelled"},"in_progress":{"awaiting_documents","ready_for_work","cancelled"},"awaiting_documents":{"in_progress","ready_for_work","cancelled"},"ready_for_work":{"completed"},"completed":set(),"cancelled":set()},
       "shift":{"draft":{"published","cancelled"},"published":{"assigned","cancelled"},"assigned":{"completed","cancelled"},"completed":set(),"cancelled":set()},
@@ -258,6 +260,7 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
         raise HTTPException(404,"Branch not found")
     branch_id=payload.branch_id or candidate.branch_id
+    branch_or_404(db,membership,branch_id)
     employee=HREmployee(organization_id=membership.organization_id,branch_id=branch_id,
       employee_number=payload.employee_number,first_name=payload.first_name,last_name=payload.last_name,
       email=payload.email,phone=payload.phone,department=payload.department,job_title=payload.job_title,
@@ -274,8 +277,15 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
         candidate.status="hired"
         candidate.updated_by=user.id
         candidate.updated_at=datetime.now(timezone.utc)
+        onboarding=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=branch_id,
+          employee_id=employee.id,record_type="onboarding",
+          title="Onboarding - "+payload.first_name+" "+payload.last_name,status="not_started",
+          payload={"checklist":["Employment contract","Identity and statutory documents","Payroll and bank details",
+            "Policy acknowledgement","Equipment and system access","Induction and role training"]},
+          employee_visible=True,created_by=user.id,updated_by=user.id)
+        db.add(onboarding); db.flush()
         _audit(db,user,membership.organization_id,"candidate.hired","candidate",candidate.id,
-          "Created employee profile "+str(employee.id))
+          "Created employee profile "+str(employee.id)+" and onboarding record "+str(onboarding.id))
         _audit(db,user,membership.organization_id,"hr.employee.created_from_recruitment","hr_employee",employee.id,
           "Hired from applicant record "+str(candidate.id))
         db.commit()
