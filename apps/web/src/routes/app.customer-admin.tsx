@@ -13,8 +13,8 @@ type Branch = { id: string; name: string; code: string; is_active?: boolean };
 type Member = { id: number; user_id: number; email: string; full_name: string; role: string; branch_scope: string; is_active: boolean; user_is_active: boolean };
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
 type MemberEdit = { role: string; branch_scope: string };
-const MEMBER_ROLES = ["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","developer"];
-const INVITATION_ROLES = ["branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"];
+export const MEMBER_ROLES = ["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","developer"];
+export const INVITATION_ROLES = ["branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"];
 
 export const Route = createFileRoute("/app/customer-admin")({
   head: () => pageHead({ title: "Organization administration", description: "Manage staff membership, roles, branch access and invitations.", path: "/app/customer-admin", noindex: true }),
