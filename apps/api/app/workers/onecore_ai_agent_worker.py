@@ -42,26 +42,47 @@ def _worker_configuration():
     return endpoint, headers
 
 
+def _retry_delay(response, failure_count: int) -> int:
+    retry_after = response.headers.get("retry-after") if response is not None else None
+    if retry_after:
+        try:
+            return max(1, min(60, int(float(retry_after))))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return min(60, 2 ** min(max(failure_count - 1, 0), 6))
+
+
 def run():
     endpoint, headers = _worker_configuration()
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
+    failure_count = 0
     with httpx.Client(timeout=httpx.Timeout(50.0, connect=8.0), follow_redirects=False, trust_env=False) as client:
         while not stopping:
+            response = None
             try:
                 response = client.post(endpoint, headers=headers)
-                if response.status_code == 404:
-                    raise RuntimeError("AI worker endpoint rejected its configuration")
+                status = response.status_code
+                if 300 <= status < 400 or (400 <= status < 500 and status != 429):
+                    raise RuntimeError(f"AI worker API rejected request (HTTP {status})")
                 response.raise_for_status()
                 result = response.json()
+                failure_count = 0
                 if result.get("processed"):
                     log.info("AI agent job processed: job_id=%s status=%s",
                              result.get("job_id"), result.get("status"))
                 else:
                     time.sleep(4)
+            except RuntimeError:
+                # Authentication, authorization and contract errors are
+                # configuration failures; retrying them would hide the fault.
+                raise
             except Exception as exc:
-                log.warning("AI agent worker request failed: %s", type(exc).__name__)
-                time.sleep(8)
+                failure_count += 1
+                delay = _retry_delay(response, failure_count)
+                log.warning("AI agent worker request failed: %s; retry_in=%ss",
+                            type(exc).__name__, delay)
+                time.sleep(delay)
 
 
 if __name__ == "__main__":
