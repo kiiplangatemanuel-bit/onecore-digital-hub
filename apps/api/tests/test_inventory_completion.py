@@ -110,6 +110,9 @@ def test_inventory_quantities_reject_silent_precision_loss():
         BatchReceiptIn(warehouse_id=1, product_id=1, quantity="1.0001",
             unit_cost="10", idempotency_key="batch-precision-1")
     with pytest.raises(ValidationError):
+        BatchReceiptIn(warehouse_id=1, product_id=1, quantity="1.000",
+            unit_cost="10.00001", idempotency_key="batch-cost-precision-1")
+    with pytest.raises(ValidationError):
         BatchIssueIn(warehouse_id=1, product_id=1, quantity="0.0001",
             idempotency_key="issue-precision-1")
     with pytest.raises(ValidationError):
