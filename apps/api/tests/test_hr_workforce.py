@@ -186,7 +186,7 @@ def test_candidate_interview_input_requires_timezone_future_date_unique_intervie
         CandidateInterviewIn(**{**valid, "interviewer_user_ids": [10, 10]})
     with pytest.raises(ValidationError):
         CandidateInterviewIn(**{**valid, "meeting_url": "http://meet.example.test/room/one"})
-    with __import__("pytest").raises(ValidationError):
+    with pytest.raises(ValidationError):
         CandidateInterviewIn(**{**valid, "scheduled_at": "2035-01-01T10:00:00"})
     with __import__("pytest").raises(ValidationError):
         CandidateInterviewOutcomeIn(outcome="unknown", feedback="Candidate feedback")
