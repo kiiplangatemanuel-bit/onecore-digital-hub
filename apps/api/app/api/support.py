@@ -836,6 +836,8 @@ def update_support_ticket(
                                   reason=payload.reason.strip()))
         ticket.assigned_to_user_id = assignee.id
         if ticket.status == "open":
+            db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="status",
+                                      previous_value="open", new_value="assigned", reason=payload.reason.strip()))
             ticket.status = "assigned"
     ticket.updated_at = now
     _audit(db, user.id, ticket.organization_id, "support.ticket.updated", ticket,
