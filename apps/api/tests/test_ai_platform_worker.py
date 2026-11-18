@@ -60,6 +60,9 @@ def test_embedded_ai_worker_is_opt_in_and_expired_leases_are_recovered():
     assert 'OneCoreAIAgentJob.status == "running"' in section
     assert "OneCoreAIAgentJob.locked_at <= stale_before" in section
     assert "int(job.attempts or 0) >= 3" in section
+    assert '"execution_status": "failed"' in section
+    assert '"onecore_ai.agent_run.failed"' in section
+    assert "Execution lease expired after three attempts" in section
 
 
 def test_render_ai_workers_have_no_database_or_application_signing_secrets():
