@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record, SupportTicket, SupportMessage
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -428,6 +428,34 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         result["modules_by_status"] = {str(status): int(count) for status, count in db.query(
             PlatformModule.status, func.count(PlatformModule.id)
         ).group_by(PlatformModule.status).all()}
+
+    if "*" in permissions or "support.read" in permissions:
+        open_support_statuses = ("open", "in_progress", "waiting_on_customer", "reopened")
+        result["open_support_tickets"] = db.query(func.count(SupportTicket.id)).filter(
+            SupportTicket.status.in_(open_support_statuses)
+        ).scalar() or 0
+        result["unassigned_support_tickets"] = db.query(func.count(SupportTicket.id)).filter(
+            SupportTicket.status.in_(open_support_statuses),
+            SupportTicket.assigned_to_user_id.is_(None),
+        ).scalar() or 0
+        last_message_at = db.query(
+            SupportMessage.ticket_id.label("ticket_id"),
+            func.max(SupportMessage.created_at).label("last_at"),
+        ).group_by(SupportMessage.ticket_id).subquery()
+        last_message = db.query(
+            SupportMessage.ticket_id.label("ticket_id"),
+            SupportMessage.is_staff.label("is_staff"),
+        ).join(
+            last_message_at,
+            (SupportMessage.ticket_id == last_message_at.c.ticket_id)
+            & (SupportMessage.created_at == last_message_at.c.last_at),
+        ).subquery()
+        result["unanswered_support_tickets"] = db.query(func.count(SupportTicket.id)).join(
+            last_message, last_message.c.ticket_id == SupportTicket.id
+        ).filter(
+            SupportTicket.status.in_(open_support_statuses),
+            last_message.c.is_staff.is_(False),
+        ).scalar() or 0
 
     if "*" in permissions or "security.read" in permissions or "audit.read" in permissions:
         security_filters = or_(
