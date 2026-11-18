@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Layers3 } from "lucide-react";
@@ -18,6 +18,7 @@ export const Route = createFileRoute("/register")({
 export function Register() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
+  const submissionGuard = useRef(false);
   const [name, setName] = useState("");
   const [organization, setOrganization] = useState("");
   const [email, setEmail] = useState("");
@@ -28,13 +29,14 @@ export function Register() {
   const allKeys = useMemo(() => (catalogue.data ?? []).flatMap(p => p.modules.map(m => m.module_key)), [catalogue.data]);
   const selectedRows = useMemo(() => (catalogue.data ?? []).flatMap(p => p.modules).filter(m => selectedModules.includes(m.module_key)), [catalogue.data, selectedModules]);
   const total = selectedRows.reduce((sum, m) => sum + Number(billingInterval === "annual" ? m.annual_amount : m.monthly_amount), 0);
-  const mutation = useMutation({ mutationFn: api.register });
+  const mutation = useMutation({ mutationFn: api.register, onSettled: () => { submissionGuard.current = false; } });
   const toggle = (key: string) => setSelectedModules(current => current.includes(key) ? current.filter(x => x !== key) : [...current, key]);
   const submitRegistration = () => {
-    if (mutation.isPending) return;
+    if (submissionGuard.current || mutation.isPending) return;
     const parsed = registerSchema.safeParse({ name, organization, email, password });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     if (!selectedModules.length) return setErrors({ modules: "Select at least one module to continue." });
+    submissionGuard.current = true;
     setErrors({});
     mutation.mutate({ ...parsed.data, module_keys: selectedModules, billing_interval: billingInterval });
   };

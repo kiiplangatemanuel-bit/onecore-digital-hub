@@ -101,4 +101,26 @@ describe("business registration submission", () => {
     fireEvent.keyDown(screen.getByLabelText("Password"), { key: "Enter" });
     await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
   });
+
+  it("ignores repeated Enter submissions while the registration request is pending", async () => {
+    let finish!: (value: Awaited<ReturnType<typeof api.register>>) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof api.register>>>((resolve) => { finish = resolve; });
+    vi.spyOn(api, "register").mockReturnValue(pending);
+    renderRegistration();
+    await completeDetails();
+    const password = screen.getByLabelText("Password");
+    fireEvent.keyDown(password, { key: "Enter" });
+    fireEvent.keyDown(password, { key: "Enter" });
+    expect(api.register).toHaveBeenCalledTimes(1);
+    finish({
+      status: "payment_required",
+      message: "Registration request received.",
+      organization: { name: "Example Limited", slug: "example-limited" },
+      amount: "1500.00",
+      currency: "KES",
+      billing_interval: "monthly",
+    });
+    await screen.findByText("Your business account request has been received");
+  });
+
 });
