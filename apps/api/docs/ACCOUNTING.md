@@ -393,3 +393,22 @@ full database-backed maker-checker regression, and finance UAT remain release ga
 ## Budget actuals and branch approval controls
 
 Approved budget performance counts posted general-ledger journals only; draft, pending and rejected journals are excluded. Journal headers and lines are both tenant-filtered. Branch-scoped approvers cannot approve budgets containing organisation-wide or out-of-scope branch lines. A budget may contain multiple lines, but the same account/branch pair may appear only once to prevent duplicated actuals and ambiguous variances.
+
+
+## Bank statement CSV import and report export
+
+The finance workspace supports a guided bank-statement CSV import at
+`POST /api/v1/accounting/bank-statements/import-csv`. The request includes the
+bank ledger account, statement reference, branch where required, statement
+period and opening/closing balances. CSV headers are `transaction_date`,
+`description`, `amount`, and optional `reference`. Dates use ISO
+`YYYY-MM-DD`; deposits are positive and withdrawals negative. The parser rejects
+duplicate headers, repeated dated references, invalid rows, empty files and
+files exceeding 5,000 transaction rows. The existing bank statement service then
+validates tenant/account ownership, branch scope, date range and the opening plus
+movement equals closing invariant before persistence.
+
+Finance API result tables can be exported as CSV from the workspace. Print /
+Save PDF uses the browser print workflow against the currently loaded live API
+result; it does not fabricate report values. CSV and print output remain subject
+to the same API read permissions as the underlying report.
