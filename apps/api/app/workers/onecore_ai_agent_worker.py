@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -20,15 +21,26 @@ def _stop(*_):
     stopping = True
 
 
+def _valid_api_origin(api_url: str) -> bool:
+    try:
+        parsed = urlsplit(api_url)
+        has_host = bool(parsed.hostname) and parsed.username is None and parsed.password is None
+        return has_host and (
+            parsed.scheme == "https"
+            or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"})
+        )
+    except ValueError:
+        return False
+
+
 def run():
     token = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
     api_url = os.getenv("ONECORE_AI_WORKER_API_URL", "").strip().rstrip("/")
     api_hostport = os.getenv("ONECORE_AI_WORKER_API_HOSTPORT", "").strip()
     if not api_url and api_hostport:
         api_url = "http://" + api_hostport
-    local_http = api_url.startswith(("http://127.0.0.1", "http://localhost"))
-    if not token or not (api_url.startswith("https://") or local_http):
-        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and an HTTPS API URL are required")
+    if not token or not _valid_api_origin(api_url):
+        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and a valid HTTPS API URL are required")
     endpoint = api_url + "/api/v1/ai-platform/internal/agent-worker/tick"
     headers = {"x-onecore-ai-worker-token": token}
     signal.signal(signal.SIGTERM, _stop)
