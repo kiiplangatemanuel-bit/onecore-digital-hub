@@ -480,12 +480,16 @@ def _validate_employee_manager(db, organization_id: int, branch_id: str | None,
     while cursor:
         if cursor.id in seen:
             raise HTTPException(409, "Reporting manager assignment would create an organizational cycle")
+        if cursor.branch_id not in {None, branch_id} or cursor.employment_status not in {"active", "on_probation"}:
+            raise HTTPException(409, "Every reporting manager in the chain must be active and within the employee branch or organization-wide scope")
         seen.add(cursor.id)
         if not cursor.manager_employee_id:
             break
         cursor = db.query(HREmployee).filter_by(
             id=cursor.manager_employee_id, organization_id=organization_id,
         ).first()
+        if cursor is None:
+            raise HTTPException(409, "Reporting manager chain must remain within the same organization")
 
 
 def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
