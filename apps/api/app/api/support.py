@@ -4,6 +4,7 @@ import uuid
 import re
 import socket
 import struct
+import httpx
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -15,9 +16,9 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User,
+    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, User,
 )
-from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
+from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn
 from app.core.security import current_user, require_platform_admin, require_platform_permission
 from app.core.public_rate_limit import enforce_public_write_limit
 
@@ -49,6 +50,10 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "created_by_user_id": ticket.created_by_user_id,
         "source": "public" if ticket.created_by_user_id is None else ("organization" if ticket.organization_id is not None else "authenticated"),
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
+        "sla_due_at": ticket.sla_due_at.isoformat() if ticket.sla_due_at else None,
+        "first_response_at": ticket.first_response_at.isoformat() if ticket.first_response_at else None,
+        "resolved_at": ticket.resolved_at.isoformat() if ticket.resolved_at else None,
+        "closed_at": ticket.closed_at.isoformat() if ticket.closed_at else None,
     }
     attachments = db.query(SupportAttachment).filter_by(ticket_id=ticket.id).order_by(
         SupportAttachment.created_at.asc(), SupportAttachment.id.asc()
@@ -340,15 +345,121 @@ def _attachment_download(attachment: SupportAttachment) -> dict:
     return {"download_url": url, "expires_in": 120}
 
 
+def _send_support_verification_email(ticket: SupportTicket, raw_token: str, verification: SupportTicketVerification) -> bool:
+    if not (settings.integration_email_enabled and settings.resend_api_key.strip() and
+            settings.email_from.strip() and settings.public_site_url.strip()):
+        verification.last_error = "email_provider_not_configured"
+        return False
+    verify_url = settings.public_site_url.rstrip("/") + "/support/verify?ticket=" + ticket.ticket_number + "&token=" + raw_token
+    body = (
+        f"Hello {ticket.contact_name},\n\n"
+        f"We received your OneCore support request ({ticket.ticket_number}). "
+        "Verify that you own this email address to access the conversation.\n\n"
+        f"Verify your support request: {verify_url}\n\n"
+        "This single-use link expires in 30 minutes. If you did not submit this request, ignore this email."
+    )
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {settings.resend_api_key.strip()}",
+                     "Idempotency-Key": f"onecore-support-verify-{verification.id}"},
+            json={"from": settings.email_from.strip(), "to": [ticket.contact_email],
+                  "subject": f"Verify OneCore support request {ticket.ticket_number}", "text": body},
+            timeout=15.0,
+        )
+        if response.is_error or not response.json().get("id"):
+            verification.last_error = f"provider_http_{response.status_code}"
+            return False
+        verification.last_sent_at = datetime.now(timezone.utc)
+        verification.last_error = ""
+        return True
+    except Exception as exc:
+        verification.last_error = type(exc).__name__[:120]
+        return False
+
+
+def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[SupportTicketVerification, str]:
+    now = datetime.now(timezone.utc)
+    raw_token = secrets.token_urlsafe(40)
+    verification = SupportTicketVerification(
+        ticket_id=ticket.id, email=ticket.contact_email.lower(),
+        token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
+    )
+    db.add(verification)
+    db.flush()
+    _send_support_verification_email(ticket, raw_token, verification)
+    db.commit()
+    db.refresh(verification)
+    return verification, raw_token
+
+
 @router.post("/public/tickets", status_code=201)
 def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: Session = Depends(get_db)):
     enforce_public_write_limit(request, "support-ticket-create")
-    access_token = secrets.token_urlsafe(36)
-    _set_guest_context(db, access_token)
-    ticket = _create_ticket(payload, db, guest_token_hash=_hash_token(access_token))
-    _set_guest_context(db, access_token)
-    return {**_ticket_out(ticket, db, include_messages=True), "access_token": access_token}
+    ticket = _create_ticket(payload, db)
+    ticket.status = "pending_verification"
+    verification, _raw_token = _issue_support_verification(ticket, db)
+    return {"ticket_number": ticket.ticket_number, "status": ticket.status,
+            "verification_required": True, "verification_expires_at": verification.expires_at.isoformat()}
 
+
+@router.post("/public/tickets/verification/resend", status_code=202)
+def resend_public_ticket_verification(payload: PublicSupportResendIn, request: Request, db: Session = Depends(get_db)):
+    enforce_public_write_limit(request, "support-ticket-verification-resend")
+    # Always return the same response so references and email addresses cannot be enumerated.
+    ticket = db.query(SupportTicket).filter(
+        SupportTicket.ticket_number == payload.ticket_number,
+        SupportTicket.contact_email == payload.email.strip().lower(),
+        SupportTicket.created_by_user_id.is_(None),
+    ).first()
+    if ticket and ticket.status == "pending_verification":
+        now = datetime.now(timezone.utc)
+        latest = db.query(SupportTicketVerification).filter_by(ticket_id=ticket.id).order_by(
+            SupportTicketVerification.created_at.desc()
+        ).first()
+        if not latest or (now - (latest.last_sent_at or latest.created_at)).total_seconds() >= 60:
+            if latest and latest.consumed_at is None:
+                latest.consumed_at = now
+            raw_token = secrets.token_urlsafe(40)
+            verification = SupportTicketVerification(
+                ticket_id=ticket.id, email=ticket.contact_email.lower(),
+                token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
+            )
+            db.add(verification)
+            db.flush()
+            _send_support_verification_email(ticket, raw_token, verification)
+            db.commit()
+    return {"message": "If the ticket and email match, verification instructions will be sent."}
+
+
+@router.post("/public/tickets/verify")
+def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request, db: Session = Depends(get_db)):
+    enforce_public_write_limit(request, "support-ticket-verify")
+    now = datetime.now(timezone.utc)
+    verification = db.query(SupportTicketVerification).filter_by(
+        token_hash=_hash_token(payload.token)
+    ).with_for_update().first()
+    if not verification or verification.ticket_id is None:
+        raise HTTPException(404, "Support verification request not found")
+    if verification.consumed_at is not None or verification.expires_at <= now or verification.attempts >= 5:
+        raise HTTPException(410, "Support verification link is expired or already used")
+    ticket = db.query(SupportTicket).filter_by(id=verification.ticket_id, ticket_number=payload.ticket_number).with_for_update().first()
+    verification.attempts += 1
+    if not ticket or ticket.contact_email.lower() != verification.email.lower() or ticket.status != "pending_verification":
+        db.commit()
+        raise HTTPException(404, "Support verification request not found")
+    verification.consumed_at = now
+    access_token = secrets.token_urlsafe(36)
+    ticket.guest_token_hash = _hash_token(access_token)
+    ticket.status = "open"
+    ticket.updated_at = now
+    db.add(SupportTicketEvent(ticket_id=ticket.id, event_type="verified", previous_value="pending_verification",
+                              new_value="open", reason="Requester email ownership verified"))
+    db.commit()
+    return {"ticket_number": ticket.ticket_number, "status": ticket.status, "access_token": access_token}
+
+
+@router.get("/public/tickets/{ticket_number}")
 
 @router.get("/public/tickets/{ticket_number}")
 def read_public_ticket(
@@ -631,16 +742,50 @@ def update_support_ticket(
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
         raise HTTPException(404, "Support ticket not found")
-    ticket.status = payload.status
-    if payload.priority is not None:
+    now = datetime.now(timezone.utc)
+    previous_status = ticket.status
+    allowed = {
+        "pending_verification": {"open", "rejected"},
+        "open": {"assigned", "in_progress", "waiting_on_customer", "waiting_on_internal", "escalated", "resolved", "rejected"},
+        "assigned": {"in_progress", "waiting_on_customer", "waiting_on_internal", "escalated", "resolved", "open"},
+        "in_progress": {"waiting_on_customer", "waiting_on_internal", "escalated", "resolved", "open"},
+        "waiting_on_customer": {"in_progress", "escalated", "resolved", "closed"},
+        "waiting_on_internal": {"in_progress", "escalated", "resolved"},
+        "escalated": {"assigned", "in_progress", "waiting_on_customer", "resolved"},
+        "resolved": {"closed", "reopened"},
+        "closed": {"reopened"},
+        "reopened": {"assigned", "in_progress", "waiting_on_customer", "resolved"},
+        "rejected": set(),
+    }
+    if payload.status != previous_status and payload.status not in allowed.get(previous_status, set()):
+        raise HTTPException(409, f"Invalid support status transition: {previous_status} -> {payload.status}")
+    if payload.status != previous_status:
+        db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="status",
+                                  previous_value=previous_status, new_value=payload.status, reason=payload.reason.strip()))
+        ticket.status = payload.status
+        if payload.status == "resolved":
+            ticket.resolved_at = now
+        elif payload.status == "closed":
+            ticket.closed_at = now
+        elif payload.status == "reopened":
+            ticket.resolved_at = None
+            ticket.closed_at = None
+    if payload.priority is not None and payload.priority != ticket.priority:
+        db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="priority",
+                                  previous_value=ticket.priority, new_value=payload.priority, reason=payload.reason.strip()))
         ticket.priority = payload.priority
-    if payload.assigned_to_user_id is not None:
+    if payload.assigned_to_user_id is not None and payload.assigned_to_user_id != ticket.assigned_to_user_id:
         assignee = db.get(User, payload.assigned_to_user_id)
         if not assignee or not assignee.is_active or assignee.platform_role not in {"root_superadmin", "platform_admin"}:
             raise HTTPException(422, "Assignee must be an active platform administrator")
+        db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="assignment",
+                                  previous_value=str(ticket.assigned_to_user_id or ""), new_value=str(assignee.id),
+                                  reason=payload.reason.strip()))
         ticket.assigned_to_user_id = assignee.id
-    ticket.updated_at = datetime.now(timezone.utc)
+        if ticket.status == "open":
+            ticket.status = "assigned"
+    ticket.updated_at = now
     _audit(db, user.id, ticket.organization_id, "support.ticket.updated", ticket,
-           f"status={ticket.status};priority={ticket.priority}")
+           f"status={ticket.status};priority={ticket.priority};assigned_to={ticket.assigned_to_user_id}")
     db.commit()
-    return _ticket_out(ticket, db, include_messages=True)
+    return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
