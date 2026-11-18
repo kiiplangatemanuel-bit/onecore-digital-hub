@@ -3197,6 +3197,12 @@ def create_accounting_budget(payload:AccountingBudgetIn,membership=Depends(activ
     return {"id":row.id,"name":row.name,"status":row.status}
 
 
+def _require_distinct_budget_approver(creator_user_id: int, approver_user_id: int) -> None:
+    """Enforce maker/checker separation for budget approval."""
+    if creator_user_id == approver_user_id:
+        raise HTTPException(403, "The budget creator cannot approve their own budget")
+
+
 @router.post("/accounting/budgets/{budget_id}/approve")
 def approve_accounting_budget(budget_id:int,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -3204,6 +3210,7 @@ def approve_accounting_budget(budget_id:int,membership=Depends(active_membership
     row=db.query(AccountingBudget).filter_by(
         id=budget_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Budget not found")
+    _require_distinct_budget_approver(row.created_by, user.id)
     if row.status!="draft": raise HTTPException(409,"Only draft budgets can be approved")
     period=db.query(AccountingFiscalPeriod).filter_by(
         id=row.fiscal_period_id,organization_id=membership.organization_id,status="open").first()

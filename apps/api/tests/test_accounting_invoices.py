@@ -83,6 +83,17 @@ def test_period_budget_fixed_asset_models_and_routes_are_registered():
     assert "/api/v1/accounting/financial-statements" in paths
 
 
+def test_budget_approval_requires_a_distinct_checker():
+    from fastapi import HTTPException
+    from app.api.routes import _require_distinct_budget_approver
+
+    _require_distinct_budget_approver(creator_user_id=10, approver_user_id=11)
+    with pytest.raises(HTTPException) as error:
+        _require_distinct_budget_approver(creator_user_id=10, approver_user_id=10)
+    assert error.value.status_code == 403
+    assert "cannot approve their own budget" in error.value.detail
+
+
 def test_bank_statement_reconciliation_contract_and_routes():
     from app.core.models import AccountingBankStatement, AccountingBankStatementLine
     from app.core.schemas import AccountingBankStatementIn, AccountingBankMatchIn
