@@ -215,7 +215,9 @@ export const api = {
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", {
+  verifySupportTicket: (ticket_number: string, token: string) => publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>("/support/public/tickets/verify", { ticket_number, token }),
+  resendSupportVerification: (ticket_number: string, email: string) => publicJsonRequest<{ message: string }>("/support/public/tickets/verification/resend", { ticket_number, email }),
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; access_token?: string }>("/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
   }),
