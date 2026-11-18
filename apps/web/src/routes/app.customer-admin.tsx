@@ -141,6 +141,35 @@ function OrganizationAdministration() {
     {!organizationId && <div role="alert" className="mt-6 rounded-lg border p-4 text-sm">Select an organization before managing staff access.</div>}
     {(members.isError || branches.isError || invitations.isError) && <div role="alert" className="mt-4 rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{describeApiError(members.error ?? branches.error ?? invitations.error)}</div>}
 
+
+    <Section title="Organization profile" intro="Maintain the organization's official identity and regional settings. The workspace slug remains immutable.">
+      {profile.isPending ? <p className="text-sm text-muted-foreground">Loading organization profile…</p> : profile.isError ? <div role="alert" className="text-sm text-destructive">{describeApiError(profile.error)}</div> :
+      <form className="grid gap-3 rounded-lg border p-4 md:grid-cols-2" onSubmit={event => { event.preventDefault(); saveProfile.mutate(); }}>
+        <label className="text-sm font-medium">Organization name<input required minLength={2} value={profileDraft.name} onChange={event => setProfileDraft(value => ({ ...value, name: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium">Industry<input required minLength={2} value={profileDraft.industry} onChange={event => setProfileDraft(value => ({ ...value, industry: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium">Country code<input required pattern="[A-Z]{2}" maxLength={2} value={profileDraft.country} onChange={event => setProfileDraft(value => ({ ...value, country: event.target.value.toUpperCase() }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium">Base currency<input required pattern="[A-Z]{3}" maxLength={3} value={profileDraft.currency} onChange={event => setProfileDraft(value => ({ ...value, currency: event.target.value.toUpperCase() }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <label className="text-sm font-medium md:col-span-2">IANA timezone<input required value={profileDraft.timezone} onChange={event => setProfileDraft(value => ({ ...value, timezone: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="Africa/Nairobi"/></label>
+        <p className="text-xs text-muted-foreground md:col-span-2">Workspace slug: {profile.data.slug} · Profile changes are persisted and audited by the API.</p>
+        <div className="md:col-span-2"><Button type="submit" disabled={saveProfile.isPending}>{saveProfile.isPending ? "Saving…" : "Save organization profile"}</Button></div>
+      </form>}
+    </Section>
+
+    <Section title="Assigned modules" intro="Enable only modules included in the organization's active subscription. There is no fixed module-count limit; the API validates every entitlement.">
+      {moduleSettings.isPending ? <p className="text-sm text-muted-foreground">Loading module entitlements…</p> : moduleSettings.isError ? <div role="alert" className="text-sm text-destructive">{describeApiError(moduleSettings.error)}</div> :
+      <div className="space-y-4 rounded-lg border p-4">
+        <div className="flex flex-wrap gap-2 text-xs text-muted-foreground"><span>Plan: {moduleSettings.data.plan_code ?? "No active plan"}</span><span>·</span><span>Subscription: {moduleSettings.data.subscription_status}</span><span>·</span><span>{selectedModules.length} enabled</span></div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {moduleSettings.data.entitled_modules.map(module => <label key={module} className="flex items-center gap-2 rounded-md border p-3 text-sm">
+            <input type="checkbox" checked={selectedModules.includes(module)} onChange={event => setSelectedModules(current => event.target.checked ? [...new Set([...current, module])].sort() : current.filter(value => value !== module))}/>
+            <span>{moduleLabels[module] ?? module.split(/[-_]/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")}</span>
+          </label>)}
+        </div>
+        {moduleSettings.data.not_entitled.length > 0 && <p className="text-xs text-muted-foreground">Not included in the current subscription: {moduleSettings.data.not_entitled.join(", ")}. Contact the platform administrator to change the subscription.</p>}
+        <Button disabled={saveModules.isPending || selectedModules.some(module => !moduleSettings.data.entitled_modules.includes(module))} onClick={() => saveModules.mutate()}>{saveModules.isPending ? "Saving…" : "Save assigned modules"}</Button>
+      </div>}
+    </Section>
+
     <Section title="Staff and access" intro="Edit each member's role, assign one or more active branches, or deactivate membership. The API protects tenant boundaries and prevents removal of the last organization administrator.">
       {members.isPending ? <p className="text-sm text-muted-foreground">Loading organization members…</p> : !members.data?.length ? <EmptyNotice title="No members found" body="Invite staff to grant them access to this organization." /> :
       <div className="space-y-4">{members.data.map(member => {
