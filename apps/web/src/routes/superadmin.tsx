@@ -300,7 +300,7 @@ export function Superadmin() {
     event.preventDefault();
     try{
       await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
-      toast.success(maintenance.mode==="announcement_only"?"Maintenance notice scheduled":"Maintenance window submitted for independent approval");
+      toast.success(me.data?.platform_role==="root_superadmin"||maintenance.mode==="announcement_only"?"Maintenance update published to all OneCore users":"Maintenance window submitted for independent approval");
       await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
