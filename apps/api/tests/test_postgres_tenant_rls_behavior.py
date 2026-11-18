@@ -168,15 +168,15 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         for resource_type in industry_resource_types:
             industry_record_ids_a.append(connection.execute(
                 insert(Record).values(
-                    organization_id=org_a_id, module_key="industry",
-                    record_type=resource_type, data={"tenant": "a", "resource": resource_type},
+                    organization_id=org_a_id, module_key="industry_operations",
+                    record_type=f"services.{resource_type}", data={"tenant": "a", "resource": resource_type},
                     branch_id=None, created_by=user_a_id, created_at=now, updated_at=now,
                 ).returning(Record.id)
             ).scalar_one())
             industry_record_ids_b.append(connection.execute(
                 insert(Record).values(
-                    organization_id=org_b_id, module_key="industry",
-                    record_type=resource_type, data={"tenant": "b", "resource": resource_type},
+                    organization_id=org_b_id, module_key="industry_operations",
+                    record_type=f"services.{resource_type}", data={"tenant": "b", "resource": resource_type},
                     branch_id=None, created_by=user_b_id, created_at=now, updated_at=now,
                 ).returning(Record.id)
             ).scalar_one())
