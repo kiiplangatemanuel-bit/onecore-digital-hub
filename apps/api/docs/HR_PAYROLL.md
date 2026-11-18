@@ -3,18 +3,18 @@
 This implementation replaces the former HR/Payroll scaffold with the first database-backed domain slice.
 
 ## Implemented
-- Tenant- and branch-scoped employee profiles with unique employee numbers, monthly base salary, recurring allowance/benefit components, pension contribution, scheduled daily minutes, optional employer-configured overtime multiplier and employment status.
+- Tenant- and branch-scoped employee profiles with unique employee numbers, monthly base salary, recurring allowance/benefit components, pension contribution, scheduled daily minutes and configured contractual workdays per month, optional employer-configured overtime multiplier and controlled draft/approval/active/probation/leave/suspension/resignation/termination/retirement/archive lifecycle.
 - Leave requests with employee/branch ownership checks, decision audit events and requester-versus-approver separation.
 - Daily attendance submissions with timezone-aware clock timestamps, break and scheduled-minute validation, derived worked/overtime minutes, tenant/branch scope, idempotent retries, one record per employee/day, and independent HR approval/rejection.
-- Versioned statutory rule sets with effective dates, progressive PAYE bands, personal relief, pension deduction limit, NSSF contribution tiers, SHIF rate and employee/employer Housing Levy rates.
+- Versioned statutory rule sets with effective dates, progressive PAYE bands, resident personal relief, pension deduction limit, NSSF contribution tiers, SHIF rate and minimum, employee/employer Housing Levy rates, insurance relief rate/cap, mortgage-interest cap and post-retirement medical-fund cap.
 - Rule-set submission and independent approval. Activation is blocked when an active rule set overlaps the proposed effective date range.
 - Official HTTPS source references are required for KRA, NSSF and SHA. The API validates the official host names and evidence metadata; it does not scrape or independently certify the contents. An authorized reviewer must check the source publications and dates before activation. No statutory rates are shipped as defaults.
 - Monthly payroll runs use only an approved rule set covering the entire month and active employees in the selected tenant/branch/currency.
 - Gross pay includes configured recurring allowances and benefits. Base salary, recurring components and employee pension are prorated by eligible calendar days for hires/terminations during the month.
-- Approved attendance overtime minutes are included in payroll only when the employee has an explicit overtime multiplier configured. Hourly pay is derived from monthly base salary and the employee's scheduled daily minutes using a documented 26-day payroll divisor; the multiplier is employer policy, not a statutory rate.
+- Approved attendance overtime minutes are included only when both an explicit employer-approved overtime multiplier and the employee's contractual scheduled workdays per month are configured. Hourly pay uses the employee's monthly base salary, scheduled daily minutes and contractual workdays; no 26-day divisor is assumed.
 - Approved unpaid leave is prorated into a gross-pay deduction for the days overlapping the payroll month. Pending/rejected leave and unapproved attendance do not affect payroll. The calculation snapshot records overtime minutes/earnings and unpaid-leave days/deductions.
 - One-off earnings and deductions are submitted with an effective date, reason and idempotency key, then independently approved/rejected by HR. Only approved, unassigned adjustments in the payroll period are applied once; earnings enter taxable gross pay and deductions reduce net pay after statutory deductions. Each item and its reason are retained in the immutable payslip snapshot.
-- PAYE is progressive over the configured bands after the configured deductible pension amount and personal relief. NSSF is calculated by configured tiers. SHIF and Housing Levy use configured rates.
+- PAYE is progressive over configured bands after eligible configured deductions and resident personal relief. Employee tax profiles support evidence-referenced insurance premiums, mortgage interest, post-retirement medical fund contributions and PAYE-exempt allowance/benefit components. NSSF is calculated by configured tiers; SHIF, its minimum and Housing Levy use effective-dated configured values. Relief caps are persisted in the approved rule-set snapshot, not hardcoded in the calculation engine.
 - Draft payroll calculation snapshots and individual payslip snapshots are persisted. Every organisation requires independent maker-checker approval, including when the preparer is an organisation administrator. Preparers, submitters and approvers cannot authorize their own payment or accounting actions. Organisations must assign a second authorized user for approvals; payment references are confirmations only and do not initiate transfers.
 - Idempotency key on payroll run creation; database uniqueness for employee numbers, rule versions, payroll idempotency keys and one payslip per employee per run.
 - Payroll-to-accounting mapping validates expense, liability and bank account types against the tenant chart of accounts.
@@ -26,6 +26,7 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 ## API paths
 - `GET/POST /api/v1/hr/employees`
 - `POST /api/v1/hr/employees/{employee_id}/employment-status`
+- `GET/PUT /api/v1/hr/employees/{employee_id}/tax-profile`
 - `POST /api/v1/hr/employees/{employee_id}/leave`
 - `GET /api/v1/hr/leave-requests`
 - `POST /api/v1/hr/leave-requests/{request_id}/decision`
@@ -48,9 +49,9 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - `POST /api/v1/payroll/runs/{run_id}/reverse-accounting-journal`
 
 ## Calculation and release limitations
-This slice is not yet a complete statutory payroll product or a production compliance certification. The current calculation model covers recurring monthly salary/allowances/benefits, configured pension, PAYE, NSSF, SHIF and Housing Levy. Attendance capture, review and overtime-minute calculation are implemented, and approved overtime and unpaid leave now feed the immutable payroll calculation snapshot. Shift differentials, additional tax relief variants, employee self-service access, statutory return generation/filing, statutory remittance integrations, payment reversals and direct bank/M-Pesa transfer integrations remain follow-on work. The accrual journal, pre-payment accrual reversal and externally confirmed net-pay settlement journal are implemented; direct money movement is not.
+This slice is not yet a production compliance certification. The calculation supports monthly salary/allowances/benefits, evidence-referenced PAYE-exempt components, configured pension, PAYE reliefs/deductions, NSSF, SHIF and Housing Levy. Approved overtime requires employee-specific contractual workdays and multiplier configuration. Statutory rule values and source evidence still require independent HR/finance verification for each effective period. Shift differentials, statutory authority filing/remittance integrations, provider-side payroll transfers, payroll payment reversals and multi-period payroll frequencies remain release dependencies. The accrual journal, pre-payment accrual reversal and externally confirmed net-pay settlement journal are implemented; direct money movement is not.
 
-Before production use, OneCore must run migrations 0037–0044 against a controlled database, validate rule sets against the applicable official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
+Before production use, OneCore must run the full migration chain through `0107_hr_employee_workdays` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
 
 
 ## Integration reconciliation (legacy HR PR #69)
