@@ -40,6 +40,8 @@ type SupportTicket = {
   contact_name: string;
   contact_email: string;
   organization_id: number | null;
+  branch_id?: string | null;
+  module_key?: string | null;
   created_at: string;
   updated_at: string;
   messages?: SupportMessage[];
@@ -68,6 +70,7 @@ function SupportWorkspace() {
     retry: false,
   });
   const notifications = useQuery({queryKey:["my-support-notifications"],queryFn:api.mySupportNotifications,enabled:!!token&&session.isSuccess,retry:false});
+  const branches = useQuery({queryKey:["support-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!token&&!!organizationId&&session.isSuccess,retry:false});
   const tickets = useQuery({
     queryKey: ["my-support-tickets", organizationId],
     queryFn: api.mySupportTickets,
@@ -77,6 +80,8 @@ function SupportWorkspace() {
 
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("technical");
+  const [moduleKey,setModuleKey] = useState("general");
+  const [branchId,setBranchId] = useState("");
   const [message, setMessage] = useState("");
   const [selectedTicket, setSelectedTicket] = useState("");
   const [reply, setReply] = useState("");
@@ -101,6 +106,8 @@ function SupportWorkspace() {
         body: {
           subject: subject.trim(),
           category,
+          module_key: moduleKey,
+          branch_id: branchId || null,
           message: message.trim(),
           contact_name:
             session.data?.full_name || session.data?.email || "OneCore customer",
