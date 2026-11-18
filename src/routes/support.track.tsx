@@ -15,6 +15,9 @@ function TrackSupportTicket() {
   const [ticket,setTicket]=useState<Ticket|null>(null);
   const [reply,setReply]=useState("");
   const [attachment,setAttachment]=useState<File|null>(null);
+  const [rating,setRating]=useState(5);
+  const [feedback,setFeedback]=useState("");
+  const [reopenReason,setReopenReason]=useState("");
   const [busy,setBusy]=useState(false);
   async function load(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();setBusy(true);
@@ -33,6 +36,16 @@ function TrackSupportTicket() {
       setTicket(data);setAttachment(null);toast.success("Attachment uploaded and submitted for security scanning.");
     }catch(error){toast.error(error instanceof Error?error.message:describeApiError(error));}
     finally{setBusy(false);}
+  }
+  async function submitFeedback(){
+    if(!ticket)return;setBusy(true);
+    try{const data=await api.submitPublicSupportFeedback(ticket.ticket_number,accessKey.trim(),rating,feedback) as Ticket;setTicket(data);toast.success("Thank you for your feedback.");}
+    catch(error){toast.error(describeApiError(error));}finally{setBusy(false);}
+  }
+  async function reopenTicket(){
+    if(!ticket||reopenReason.trim().length<5)return;setBusy(true);
+    try{const data=await api.reopenPublicSupportTicket(ticket.ticket_number,accessKey.trim(),reopenReason.trim()) as Ticket;setTicket(data);setReopenReason("");toast.success("Ticket reopened.");}
+    catch(error){toast.error(describeApiError(error));}finally{setBusy(false);}
   }
   async function sendReply(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();if(!ticket||!reply.trim())return;setBusy(true);
@@ -53,6 +66,7 @@ function TrackSupportTicket() {
         <div className="rounded-lg bg-muted/40 p-4"><h2 className="font-semibold">{ticket.subject}</h2><p className="mt-1 text-xs text-muted-foreground">{ticket.ticket_number} · {ticket.status.replaceAll("_"," ")}</p></div>
         <div className="space-y-3">{(ticket.messages??[]).map(message=><article key={message.id} className="rounded-lg border p-3"><p className="text-xs font-medium text-muted-foreground">{message.author_name}{message.is_staff?" · OneCore Support":" · You"}</p><p className="mt-2 whitespace-pre-wrap text-sm">{message.body}</p></article>)}</div>
         {(ticket.attachments??[]).length>0&&<div className="rounded-lg border p-3"><h3 className="text-sm font-semibold">Attachments</h3>{ticket.attachments?.map(file=><p key={file.id} className="mt-1 text-xs text-muted-foreground">{file.file_name} · {file.status.replaceAll("_"," ")}</p>)}</div>}
+        {["resolved","closed"].includes(ticket.status)&&<div className="space-y-3 rounded-lg border p-3"><h3 className="text-sm font-semibold">Was your issue resolved?</h3><div className="flex flex-wrap items-center gap-2"><label className="text-sm">Rating<select value={rating} onChange={e=>setRating(Number(e.target.value))} className="ml-2 h-9 rounded-md border bg-background px-2">{[5,4,3,2,1].map(x=><option key={x} value={x}>{x} / 5</option>)}</select></label><input value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="Optional feedback" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/><Button type="button" variant="outline" onClick={submitFeedback} disabled={busy}>Submit feedback</Button></div><label className="block text-sm">Need more help? Reopen reason<textarea value={reopenReason} onChange={e=>setReopenReason(e.target.value)} rows={2} className="mt-1 w-full rounded-md border bg-background p-2"/></label><Button type="button" variant="outline" onClick={reopenTicket} disabled={busy||reopenReason.trim().length<5}>Request reopening</Button></div>}
         {!["resolved","closed","rejected"].includes(ticket.status)&&<div className="space-y-3"><div className="flex flex-wrap items-center gap-2"><input type="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.csv" onChange={e=>setAttachment(e.target.files?.[0]??null)} className="min-w-0 flex-1 text-xs"/><Button type="button" variant="outline" disabled={busy||!attachment} onClick={uploadAttachment}>Upload attachment</Button></div><form onSubmit={sendReply} className="space-y-2"><label className="block text-sm font-medium">Your reply<textarea required minLength={2} maxLength={10000} rows={4} value={reply} onChange={e=>setReply(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label><Button type="submit" disabled={busy||!reply.trim()}>Send reply</Button></form></div>}
       </div>}
     </section>
