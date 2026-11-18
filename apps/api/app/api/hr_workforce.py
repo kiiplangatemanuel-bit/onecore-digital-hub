@@ -503,7 +503,7 @@ def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
     # Lock interviewer identities in deterministic order so overlapping bookings
     # across different candidates cannot race each other.
     locked_users=db.query(User).filter(User.id.in_(sorted(payload.interviewer_user_ids))).order_by(User.id).with_for_update().all()
-    if len(locked_users) != len(payload.interviewer_user_ids):
+    if len(locked_users) != len(payload.interviewer_user_ids) or any(not interviewer.is_active for interviewer in locked_users):
         raise HTTPException(422,"Every interviewer must be an active user")
     for interviewer_id in payload.interviewer_user_ids:
         member=db.query(Membership).filter_by(organization_id=membership.organization_id,user_id=interviewer_id,is_active=True).first()
