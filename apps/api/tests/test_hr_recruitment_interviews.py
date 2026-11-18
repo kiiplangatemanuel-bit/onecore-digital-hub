@@ -559,3 +559,37 @@ def test_onboarding_checklist_assignment_and_completion_are_tenant_scoped(recrui
         json={"completed": False, "notes": "Attempt from another tenant."},
     )
     assert foreign_update.status_code == 404
+
+
+def test_hiring_candidate_creates_employee_structured_onboarding_and_draft_contract(recruitment_api):
+    api = recruitment_api
+    api.candidate.status = "offered"
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/hire",
+        json={
+            "employee_number": "EMP-HIRE-001", "first_name": "Amina", "last_name": "Candidate",
+            "email": "amina.employee@tenant-a.test", "phone": "+254700000111",
+            "department": "Finance", "job_title": "Finance Officer", "employment_type": "permanent",
+            "hire_date": "2026-12-01", "base_salary": "85000.00", "currency": "KES",
+        },
+    )
+    assert response.status_code == 201, response.text
+    employee_id = response.json()["employee_id"]
+    api.db.refresh(api.candidate)
+    assert api.candidate.status == "hired"
+    assert api.candidate.employee_id == employee_id
+
+    onboarding = api.db.query(HRWorkforceRecord).filter_by(
+        organization_id=api.org_a.id, record_type="onboarding", employee_id=employee_id,
+    ).one()
+    checklist = onboarding.payload["checklist"]
+    assert len(checklist) == 6
+    assert all(isinstance(item, dict) and item.get("id") and item.get("title") for item in checklist)
+    assert all(item["completed"] is False for item in checklist)
+
+    contract = api.db.query(HRWorkforceRecord).filter_by(
+        organization_id=api.org_a.id, record_type="contract", employee_id=employee_id,
+    ).one()
+    assert contract.status == "draft"
+    assert contract.employee_visible is False
