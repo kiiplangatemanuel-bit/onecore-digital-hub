@@ -209,6 +209,52 @@ def active_notices(user:User=Depends(current_user),x_organization_id:int|None=He
                        "starts_at":x.starts_at.isoformat(),"expires_at":x.expires_at.isoformat() if x.expires_at else None})
     return result
 
+@router.get("/notices/history")
+def notice_history(
+    status: str = Query(default="all", pattern="^(all|read|unread)$"),
+    limit: int = Query(default=100, ge=1, le=250),
+    user: User = Depends(current_user),
+    x_organization_id: int | None = Header(default=None, alias="X-Organization-ID"),
+    db: Session = Depends(get_db),
+):
+    if x_organization_id is not None and not db.query(Membership).filter_by(
+        user_id=user.id, organization_id=x_organization_id, is_active=True
+    ).first():
+        raise HTTPException(404, "Organization not found")
+    now = datetime.now(timezone.utc)
+    query = db.query(SystemNotice).filter(
+        SystemNotice.status == "published",
+        SystemNotice.starts_at <= now,
+        (SystemNotice.expires_at.is_(None)) | (SystemNotice.expires_at > now),
+        SystemNotice.organization_id.is_(None) if x_organization_id is None
+        else ((SystemNotice.organization_id.is_(None)) | (SystemNotice.organization_id == x_organization_id)),
+    ).order_by(SystemNotice.created_at.desc()).limit(limit)
+    rows = query.all()
+    dismissals = {
+        row.notice_id: row.dismissed_at
+        for row in db.query(NoticeDismissal).filter_by(user_id=user.id).all()
+    }
+    items = []
+    for row in rows:
+        audience = row.audience or {}
+        if audience.get("user_ids") and user.id not in audience["user_ids"]:
+            continue
+        if audience.get("platform_roles") and user.platform_role not in audience["platform_roles"]:
+            continue
+        read_at = dismissals.get(row.id)
+        if status == "read" and read_at is None:
+            continue
+        if status == "unread" and read_at is not None:
+            continue
+        items.append({
+            "id": row.id, "title": row.title, "message": row.message, "severity": row.severity,
+            "organization_id": row.organization_id, "created_at": row.created_at.isoformat(),
+            "starts_at": row.starts_at.isoformat(), "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            "is_read": read_at is not None, "read_at": read_at.isoformat() if read_at else None,
+        })
+    return {"items": items, "status": status, "limit": limit}
+
+
 @router.post("/notices/{notice_id}/dismiss",status_code=204)
 def dismiss_notice(notice_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
@@ -219,6 +265,40 @@ def dismiss_notice(notice_id:int,user:User=Depends(current_user),db:Session=Depe
     if not db.query(NoticeDismissal).filter_by(notice_id=notice_id,user_id=user.id).first():
         db.add(NoticeDismissal(notice_id=notice_id,user_id=user.id));db.commit()
     return
+
+
+@router.post("/notices/{notice_id}/read", status_code=204)
+def mark_notice_read(
+    notice_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return dismiss_notice(notice_id, user, db)
+
+
+@router.post("/notices/read-all", status_code=204)
+def mark_all_notices_read(
+    user: User = Depends(current_user),
+    x_organization_id: int | None = Header(default=None, alias="X-Organization-ID"),
+    db: Session = Depends(get_db),
+):
+    unread = active_notices(user, x_organization_id, db)
+    notice_ids = {item["id"] for item in unread}
+    if not notice_ids:
+        return
+    existing = {
+        row.notice_id for row in db.query(NoticeDismissal).filter(
+            NoticeDismissal.user_id == user.id,
+            NoticeDismissal.notice_id.in_(notice_ids),
+        ).all()
+    }
+    db.add_all(
+        NoticeDismissal(notice_id=notice_id, user_id=user.id)
+        for notice_id in notice_ids - existing
+    )
+    db.commit()
+    return
+
 
 @router.post("/admin/notices/{notice_id}/withdraw")
 def withdraw_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
@@ -376,10 +456,65 @@ def _require_org_admin_permission(membership, action: str) -> None:
     require_permission(membership, action)
 
 
+class OrganizationNoticeIn(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    message: str = Field(min_length=1, max_length=5000)
+    severity: str = Field(default="info", pattern=r"^(info|success|warning|critical)$")
+    user_ids: list[int] = Field(default_factory=list, max_length=500)
+
+
 class OrganizationMemberUpdateIn(BaseModel):
     role: str = Field(min_length=2, max_length=50)
     branch_scope: str = Field(default="*", max_length=500)
     is_active: bool = True
+
+
+@router.post("/workspace/notices", status_code=201)
+def create_organization_notice(
+    payload: OrganizationNoticeIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Publish an organization-scoped notice to all or selected active members."""
+    _require_org_admin_permission(membership, "manage")
+    recipient_ids = sorted(set(payload.user_ids))
+    if recipient_ids:
+        matched = {
+            row.user_id for row in db.query(Membership).filter(
+                Membership.organization_id == membership.organization_id,
+                Membership.user_id.in_(recipient_ids),
+                Membership.is_active.is_(True),
+            ).all()
+        }
+        if matched != set(recipient_ids):
+            raise HTTPException(422, "Every selected recipient must be an active member of this organization")
+    now = datetime.now(timezone.utc)
+    row = SystemNotice(
+        organization_id=membership.organization_id,
+        title=payload.title.strip(),
+        message=payload.message.strip(),
+        severity=payload.severity,
+        audience={"user_ids": recipient_ids} if recipient_ids else {},
+        status="published",
+        starts_at=now,
+        created_by=user.id,
+        approved_by=user.id,
+    )
+    db.add(row)
+    db.flush()
+    db.add(AuditEvent(
+        actor_user_id=user.id,
+        organization_id=membership.organization_id,
+        action="organization.notice_published",
+        resource_type="system_notice",
+        resource_id=str(row.id),
+        detail=f"severity={payload.severity};recipient_count={len(recipient_ids) if recipient_ids else 'all'}",
+    ))
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "title": row.title, "message": row.message, "severity": row.severity,
+            "status": row.status, "organization_id": row.organization_id, "created_at": row.created_at.isoformat()}
 
 
 @router.get("/audit-history")
