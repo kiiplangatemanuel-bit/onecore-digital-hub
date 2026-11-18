@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field, field_validator
+import csv, io
 import json, re, uuid, hashlib, secrets
 from decimal import Decimal
 from sqlalchemy import func, and_, or_
@@ -11,7 +12,7 @@ from app.core.database import get_db
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
-from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
+from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
 from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, set_verified_user_context
 from app.api.auth_mfa import issue_mfa_challenge
 from app.core.tenancy import active_membership
@@ -3628,6 +3629,47 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
     db.refresh(statement);audit(db,user.id,membership.organization_id,"accounting.bank_statement.imported","bank_statement",statement.id)
     return {"id":statement.id,"statement_reference":statement.statement_reference,
         "line_count":len(payload.lines),"status":statement.status}
+
+
+
+def _parse_accounting_bank_statement_csv(csv_text: str):
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\\ufeff")))
+    if not reader.fieldnames:
+        raise HTTPException(422, "CSV must include a header row")
+    normalized = {name.strip().lower(): name for name in reader.fieldnames if name}
+    required = {"transaction_date", "description", "amount"}
+    if not required.issubset(normalized):
+        raise HTTPException(422, "CSV requires transaction_date, description and amount columns")
+    lines = []
+    for row_number, row in enumerate(reader, start=2):
+        if row_number > 5001:
+            raise HTTPException(422, "CSV exceeds the 5,000 transaction limit")
+        try:
+            date_value = date.fromisoformat((row.get(normalized["transaction_date"]) or "").strip())
+            description = (row.get(normalized["description"]) or "").strip()
+            amount = Decimal((row.get(normalized["amount"]) or "").replace(",", "").strip())
+            reference_key = normalized.get("reference")
+            reference = (row.get(reference_key) or "").strip() if reference_key else ""
+            lines.append({"transaction_date": date_value, "description": description,
+                          "reference": reference, "amount": amount})
+        except (ValueError, ArithmeticError, TypeError):
+            raise HTTPException(422, f"Invalid CSV transaction on row {row_number}")
+        if not description:
+            raise HTTPException(422, f"CSV description is required on row {row_number}")
+    return lines
+
+
+@router.post("/accounting/bank-statements/import-csv", status_code=201)
+def import_accounting_bank_statement_csv(payload: AccountingBankStatementCsvIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db:Session=Depends(get_db)):
+    lines = _parse_accounting_bank_statement_csv(payload.csv_text)
+    statement_payload = AccountingBankStatementIn(
+        bank_account_id=payload.bank_account_id, branch_id=payload.branch_id,
+        statement_reference=payload.statement_reference, start_date=payload.start_date,
+        end_date=payload.end_date, opening_balance=payload.opening_balance,
+        closing_balance=payload.closing_balance, lines=lines,
+    )
+    return import_accounting_bank_statement(statement_payload, membership, user, db)
 
 
 @router.get("/accounting/bank-statements")
