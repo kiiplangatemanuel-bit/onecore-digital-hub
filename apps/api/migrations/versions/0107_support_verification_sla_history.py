@@ -102,6 +102,14 @@ def upgrade() -> None:
             )
         """)
         op.execute("""
+            CREATE POLICY support_ticket_resend_select ON support_tickets
+            FOR SELECT USING (
+                created_by_user_id IS NULL
+                AND ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
+                AND lower(contact_email) = lower(NULLIF(current_setting('app.support_ticket_email', true), ''))
+            )
+        """)
+        op.execute("""
             CREATE POLICY support_ticket_verify_select ON support_tickets
             FOR SELECT USING (
                 EXISTS (SELECT 1 FROM support_ticket_verifications v
@@ -122,6 +130,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         for policy, table in (
+            ("support_ticket_resend_select", "support_tickets"),
             ("support_ticket_verify_update", "support_tickets"),
             ("support_ticket_verify_select", "support_tickets"),
             ("support_ticket_events_insert", "support_ticket_events"),
