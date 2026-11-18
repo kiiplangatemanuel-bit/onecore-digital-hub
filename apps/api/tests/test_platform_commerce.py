@@ -914,3 +914,15 @@ def test_platform_subscription_reactivation_preserves_trialing_and_pending_payme
                 assert result["status"] == expected
     finally:
         engine.dispose()
+
+
+def test_platform_subscription_lifecycle_reason_is_normalized_and_nonblank():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn
+
+    with pytest.raises(ValueError):
+        PlatformSubscriptionLifecycleIn(action="suspend", reason="   ")
+    with pytest.raises(ValueError):
+        PlatformSubscriptionLifecycleIn(action="cancel", reason="  x  ")
+
+    payload = PlatformSubscriptionLifecycleIn(action="suspend", reason="  Compliance review  ")
+    assert payload.reason == "Compliance review"
