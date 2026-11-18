@@ -8,6 +8,12 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
+
+/** Keep persisted tenant selection inside the user's current membership set. */
+export function resolveActiveOrganizationId(currentId: string | null | undefined, organizations: Organization[]): string | null {
+  if (currentId && organizations.some((organization) => String(organization.id) === currentId)) return currentId;
+  return organizations.length ? String(organizations[0].id) : null;
+}
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
