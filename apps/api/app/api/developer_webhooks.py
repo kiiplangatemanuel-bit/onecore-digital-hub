@@ -82,7 +82,15 @@ def _resolve_public_endpoint(url: str) -> tuple[str, list[str]]:
         raise HTTPException(422, "Webhook destination must use the standard HTTPS port")
     if len(url) > 2048 or parsed.fragment:
         raise HTTPException(422, "Webhook destination URL is invalid")
-    host = parsed.hostname.rstrip(".").lower()
+    raw_host = parsed.hostname.rstrip(".")
+    try:
+        try:
+            ipaddress.ip_address(raw_host)
+            host = raw_host.lower()
+        except ValueError:
+            host = raw_host.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        raise HTTPException(422, "Webhook destination hostname is invalid")
     if host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal")):
         raise HTTPException(422, "Private and local webhook destinations are not allowed")
     try:
@@ -455,6 +463,12 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
     delivery.attempts += 1
     delivery.response_status = None
     try:
+        try:
+        ipaddress.ip_address(host)
+        tls_extensions = {}
+    except ValueError:
+        tls_extensions = {"sni_hostname": host.encode("ascii")}
+    try:
         with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=False, trust_env=False) as client:
             response = client.request("POST", pinned_url, content=body, headers={
                 "Host": host,
@@ -464,7 +478,7 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
                 "X-OneCore-Event-Id": delivery.event_id,
                 "X-OneCore-Timestamp": timestamp,
                 "X-OneCore-Signature": "sha256=" + signature,
-            }, extensions={"sni_hostname": host.encode("ascii")})
+            }, extensions=tls_extensions)
         delivery.response_status = response.status_code
         if 200 <= response.status_code < 300:
             delivery.status = "delivered"
