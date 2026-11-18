@@ -3636,11 +3636,14 @@ def _parse_accounting_bank_statement_csv(csv_text: str):
     reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
     if not reader.fieldnames:
         raise HTTPException(422, "CSV must include a header row")
-    normalized = {name.strip().lower(): name for name in reader.fieldnames if name}
+    normalized = {name.strip().lower(): name for name in reader.fieldnames if name and name.strip()}
+    if len(normalized) != len([name for name in reader.fieldnames if name and name.strip()]):
+        raise HTTPException(422, "CSV contains duplicate column names")
     required = {"transaction_date", "description", "amount"}
     if not required.issubset(normalized):
         raise HTTPException(422, "CSV requires transaction_date, description and amount columns")
     lines = []
+    seen_references = set()
     for row_number, row in enumerate(reader, start=2):
         if row_number > 5001:
             raise HTTPException(422, "CSV exceeds the 5,000 transaction limit")
@@ -3650,6 +3653,11 @@ def _parse_accounting_bank_statement_csv(csv_text: str):
             amount = Decimal((row.get(normalized["amount"]) or "").replace(",", "").strip())
             reference_key = normalized.get("reference")
             reference = (row.get(reference_key) or "").strip() if reference_key else ""
+            fingerprint = (date_value.isoformat(), reference, amount) if reference else None
+            if fingerprint and fingerprint in seen_references:
+                raise HTTPException(422, f"Duplicate bank reference on CSV row {row_number}")
+            if fingerprint:
+                seen_references.add(fingerprint)
             lines.append({"transaction_date": date_value, "description": description,
                           "reference": reference, "amount": amount})
         except (ValueError, ArithmeticError, TypeError):
