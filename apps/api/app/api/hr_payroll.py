@@ -1742,7 +1742,7 @@ def settle_payroll_payment_batch(batch_id: int, payload: PayrollBatchSettlementI
     require_payroll_action(membership, "pay")
     batch=db.query(PayrollPaymentBatch).filter_by(
         id=batch_id,organization_id=membership.organization_id).with_for_update().first()
-    if not batch or batch.status not in {"approved","partially_submitted"}:
+    if not batch or batch.status not in {"approved","partially_submitted","partially_paid"}:
         raise HTTPException(409,"Only approved or partially submitted batches can receive payment instructions")
     _assert_payment_batch_branch_scope(db,batch,membership)
     if user.id in {batch.created_by,batch.submitted_by,batch.approved_by} and not can_use_single_admin_override(db,membership,user.id,batch.created_by):
@@ -1766,7 +1766,10 @@ def settle_payroll_payment_batch(batch_id: int, payload: PayrollBatchSettlementI
             "payroll_payment_batch_item",item.id,
             f"Payment instruction recorded for {item.amount} {item.currency}; provider confirmation pending")
     all_items=list(items_by_run.values())
-    batch.status="submitted" if all(x.status=="submitted" for x in all_items) else "partially_submitted"
+    if any(x.status=="paid" for x in all_items):
+        batch.status="paid" if all(x.status=="paid" for x in all_items) else "partially_paid"
+    else:
+        batch.status="submitted" if all(x.status=="submitted" for x in all_items) else "partially_submitted"
     db.commit()
     return {"batch":_payment_batch_out(db,batch),"instructions":instructions,
         "message":"Payment instructions recorded; no funds movement or settlement is asserted. Import and reconcile the bank statement to confirm payment."}
