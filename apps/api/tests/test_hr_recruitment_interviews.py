@@ -24,15 +24,17 @@ def recruitment_api(monkeypatch):
     db = Session(engine)
     hr_admin = User(email="hr-admin@tenant-a.test", full_name="HR Admin", password_hash="x")
     interviewer = User(email="interviewer@tenant-a.test", full_name="Interviewer", password_hash="x")
+    general_manager = User(email="manager@tenant-a.test", full_name="General Manager", password_hash="x")
     foreign = User(email="foreign@tenant-b.test", full_name="Foreign", password_hash="x")
-    db.add_all([hr_admin, interviewer, foreign]); db.flush()
+    db.add_all([hr_admin, interviewer, general_manager, foreign]); db.flush()
     org_a = Organization(name="Tenant A", slug="hr-interview-a", owner_user_id=hr_admin.id)
     org_b = Organization(name="Tenant B", slug="hr-interview-b", owner_user_id=foreign.id)
     db.add_all([org_a, org_b]); db.flush()
     admin_membership = Membership(user_id=hr_admin.id, organization_id=org_a.id, role="hr_admin", branch_scope="*", is_active=True)
     interviewer_membership = Membership(user_id=interviewer.id, organization_id=org_a.id, role="hr_manager", branch_scope="*", is_active=True)
+    general_manager_membership = Membership(user_id=general_manager.id, organization_id=org_a.id, role="manager", branch_scope="*", is_active=True)
     foreign_membership = Membership(user_id=foreign.id, organization_id=org_b.id, role="hr_manager", branch_scope="*", is_active=True)
-    db.add_all([admin_membership, interviewer_membership, foreign_membership]); db.flush()
+    db.add_all([admin_membership, interviewer_membership, general_manager_membership, foreign_membership]); db.flush()
     candidate = HRWorkforceRecord(
         organization_id=org_a.id, record_type="candidate", title="Senior Finance Officer",
         status="shortlisted", payload={"candidate_name": "A. Candidate"},
@@ -55,8 +57,9 @@ def recruitment_api(monkeypatch):
     client = TestClient(app)
     yield type("RecruitmentApi", (), {
         "client": client, "db": db, "state": state, "org_a": org_a, "org_b": org_b,
-        "admin": hr_admin, "interviewer": interviewer, "foreign": foreign,
+        "admin": hr_admin, "interviewer": interviewer, "general_manager": general_manager, "foreign": foreign,
         "admin_membership": admin_membership, "interviewer_membership": interviewer_membership,
+        "general_manager_membership": general_manager_membership,
         "foreign_membership": foreign_membership, "candidate": candidate,
     })()
     app.dependency_overrides.clear()
@@ -71,6 +74,7 @@ def test_candidate_interview_schedule_persists_notifies_and_records_outcome(recr
     visible_ids = {item["user_id"] for item in interviewers.json()}
     assert api.admin.id in visible_ids
     assert api.interviewer.id in visible_ids
+    assert api.general_manager.id not in visible_ids
     assert api.foreign.id not in visible_ids
     response = api.client.post(
         f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
