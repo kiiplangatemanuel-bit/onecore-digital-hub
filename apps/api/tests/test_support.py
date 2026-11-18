@@ -592,6 +592,8 @@ def test_public_email_verification_grants_ticket_scoped_access_once(monkeypatch)
             assert result["access_token"]
             assert ticket.guest_token_hash==support_api._hash_token(result["access_token"])
             assert verification.consumed_at is not None
+            accessible=support_api._guest_ticket(db,ticket.ticket_number,result["access_token"])
+            assert accessible.id==ticket.id
             with pytest.raises(HTTPException) as reused:
                 support_api.verify_public_ticket(
                     PublicSupportVerificationIn(ticket_number=ticket.ticket_number,token=raw),request,db)
