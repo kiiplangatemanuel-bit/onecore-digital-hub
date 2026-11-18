@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Mail, ShieldCheck, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { SiteLayout } from "@/components/site/SiteLayout";
+import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
+import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { pageHead } from "@/lib/site";
+import { toast } from "sonner";
+
+type Branch = { id: string; name: string; code: string; is_active?: boolean };
+type Member = { id: number; user_id: number; email: string; full_name: string; role: string; branch_scope: string; is_active: boolean; user_is_active: boolean };
+type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
+type MemberEdit = { role: string; branch_scope: string };
+const MEMBER_ROLES = ["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","developer"];
+const INVITATION_ROLES = ["branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"];
+
+export const Route = createFileRoute("/app/customer-admin")({
+  head: () => pageHead({ title: "Organization administration", description: "Manage staff membership, roles, branch access and invitations.", path: "/app/customer-admin", noindex: true }),
+  component: OrganizationAdministration,
+});
+
+function OrganizationAdministration() {
+  const token = getAccessToken();
+  const organizationId = getActiveOrganizationId();
+  const client = useQueryClient();
+  const [edits, setEdits] = useState<Record<number, MemberEdit>>({});
+  const [email, setEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("staff");
+  const [inviteScope, setInviteScope] = useState("*");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const branches = useQuery({ queryKey: ["organization-admin-branches", organizationId], queryFn: () => apiRequest<Branch[]>("/branches"), enabled: !!token && !!organizationId, retry: false });
+  const members = useQuery({ queryKey: ["organization-admin-members", organizationId], queryFn: () => apiRequest<Member[]>("/members"), enabled: !!token && !!organizationId, retry: false });
+  const invitations = useQuery({ queryKey: ["organization-admin-invitations", organizationId], queryFn: () => apiRequest<Invitation[]>("/invitations"), enabled: !!token && !!organizationId, retry: false });
+  const refresh = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["organization-admin-members", organizationId] }),
+      client.invalidateQueries({ queryKey: ["organization-admin-invitations", organizationId] }),
+    ]);
+  };
+
+  const updateMember = useMutation({
+    mutationFn: (value: { id: number; role: string; branch_scope: string; is_active: boolean }) =>
+      apiRequest<Member>(`/members/${value.id}`, { method: "PATCH", body: { role: value.role, branch_scope: value.branch_scope, is_active: value.is_active } }),
+    onSuccess: async () => { toast.success("Staff access updated"); await refresh(); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const invite = useMutation({
+    mutationFn: () => apiRequest<Invitation>("/invitations", { method: "POST", body: { email: email.trim().toLowerCase(), role: inviteRole, branch_scope: inviteScope } }),
+    onSuccess: async () => { setEmail(""); toast.success("Invitation email queued"); await refresh(); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+  const revoke = useMutation({
+    mutationFn: (id: number) => apiRequest<void>(`/invitations/${id}`, { method: "DELETE" }),
+    onSuccess: async () => { toast.success("Invitation revoked"); await refresh(); },
+    onError: (error) => toast.error(describeApiError(error)),
+  });
+
+  function setMemberBranch(m: Member, branchId: string, checked: boolean) {
+    const current = edits[m.id] ?? { role: m.role, branch_scope: m.branch_scope };
+    if (current.branch_scope === "*") return;
+    const ids = new Set(current.branch_scope.split(",").map(x => x.trim()).filter(Boolean));
+    if (checked) ids.add(branchId); else ids.delete(branchId);
+    if (ids.size) setEdits(value => ({ ...value, [m.id]: { ...current, branch_scope: [...ids].sort().join(",") } }));
+  }
+  function setMemberAllBranches(m: Member, checked: boolean) {
+    const current = edits[m.id] ?? { role: m.role, branch_scope: m.branch_scope };
+    const activeIds = (branches.data ?? []).filter(b => b.is_active !== false).map(b => b.id);
+    setEdits(value => ({ ...value, [m.id]: { ...current, branch_scope: checked || activeIds.length === 0 ? "*" : activeIds[0] } }));
+  }
+  function setInviteBranch(branchId: string, checked: boolean) {
+    if (inviteScope === "*") return;
+    const ids = new Set(inviteScope.split(",").map(x => x.trim()).filter(Boolean));
+    if (checked) ids.add(branchId); else ids.delete(branchId);
+    if (ids.size) setInviteScope([...ids].sort().join(","));
+  }
+
+  const activeBranches = (branches.data ?? []).filter(branch => branch.is_active !== false);
+  return <SiteLayout><div className="mx-auto max-w-6xl px-4 py-8">
+    <PageHero eyebrow="Organization controls" title="Staff, roles & branch access" description="Manage who can access this organization. Branch assignments and role changes are enforced again by the OneCore API." />
+    {!organizationId && <div role="alert" className="mt-6 rounded-lg border p-4 text-sm">Select an organization before managing staff access.</div>}
+    {(members.isError || branches.isError || invitations.isError) && <div role="alert" className="mt-4 rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{describeApiError(members.error ?? branches.error ?? invitations.error)}</div>}
+
+    <Section title="Staff and access" description="Edit each member's role, assign one or more active branches, or deactivate membership. The API protects tenant boundaries and prevents removal of the last organization administrator.">
+      {members.isPending ? <p className="text-sm text-muted-foreground">Loading organization members…</p> : !members.data?.length ? <EmptyNotice title="No members found" description="Invite staff to grant them access to this organization." /> :
+      <div className="space-y-4">{members.data.map(member => {
+        const edit = edits[member.id] ?? { role: member.role, branch_scope: member.branch_scope };
+        const active = member.is_active && member.user_is_active;
+        return <article key={member.id} className="rounded-lg border p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><p className="font-semibold">{member.full_name || member.email}</p><p className="text-xs text-muted-foreground">{member.email} · {active ? "Active" : "Inactive"}</p></div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={updateMember.isPending} onClick={() => updateMember.mutate({ id: member.id, role: edit.role, branch_scope: edit.branch_scope, is_active: member.is_active })}>Save access</Button>
+              <Button size="sm" variant="outline" disabled={updateMember.isPending} onClick={() => updateMember.mutate({ id: member.id, role: edit.role, branch_scope: edit.branch_scope, is_active: !member.is_active })}>{member.is_active ? "Deactivate" : "Reactivate"}</Button>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-4 md:grid-cols-2">
+            <label className="block text-sm font-medium">Organization role
+              <select aria-label={`Role for ${member.email}`} value={edit.role} onChange={e => setEdits(value => ({ ...value, [member.id]: { ...edit, role: e.target.value } }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3">
+                {[...new Set([...MEMBER_ROLES, member.role])].map(role => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
+              </select>
+            </label>
+            <fieldset className="space-y-2"><legend className="text-sm font-medium">Branch access</legend>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.branch_scope === "*"} onChange={e => setMemberAllBranches(member, e.target.checked)} /> All active branches</label>
+              <div className="grid gap-1 sm:grid-cols-2">{activeBranches.map(branch => <label key={branch.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.branch_scope === "*" || edit.branch_scope.split(",").includes(branch.id)} disabled={edit.branch_scope === "*"} onChange={e => setMemberBranch(member, branch.id, e.target.checked)} /> {branch.name}</label>)}</div>
+              {activeBranches.length === 0 && <p className="text-xs text-muted-foreground">No active branches are configured; organization-wide scope is retained.</p>}
+            </fieldset>
+          </div>
+        </article>;
+      })}</div>}
+    </Section>
+
+    <Section title="Invite staff" description="Invitations are sent to the exact email address entered. Invitees must sign in with that address to accept.">
+      <form className="grid gap-3 rounded-lg border p-4 md:grid-cols-2" onSubmit={e => { e.preventDefault(); invite.mutate(); }}>
+        <label className="text-sm font-medium">Staff email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="staff@example.com" /></label>
+        <label className="text-sm font-medium">Invitation role<select value={inviteRole} onChange={e => setInviteRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{INVITATION_ROLES.map(role => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}</select></label>
+        <fieldset className="space-y-2 md:col-span-2"><legend className="text-sm font-medium">Initial branch access</legend>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inviteScope === "*"} onChange={e => setInviteScope(e.target.checked || activeBranches.length === 0 ? "*" : activeBranches[0].id)} /> All active branches</label>
+          <div className="grid gap-1 sm:grid-cols-2">{activeBranches.map(branch => <label key={branch.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inviteScope === "*" || inviteScope.split(",").includes(branch.id)} disabled={inviteScope === "*"} onChange={e => setInviteBranch(branch.id, e.target.checked)} /> {branch.name}</label>)}</div>
+        </fieldset>
+        <div className="md:col-span-2"><Button type="submit" disabled={invite.isPending || !organizationId}>{invite.isPending ? "Sending invitation…" : "Send invitation"}</Button></div>
+      </form>
+      <div className="mt-4 space-y-2">{invitations.data?.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.email}</p><p className="text-xs text-muted-foreground">{item.role.replaceAll("_", " ")} · {item.accepted_at ? "Accepted" : item.revoked_at ? "Revoked" : `Expires ${new Date(item.expires_at).toLocaleDateString()}`}</p></div>{!item.accepted_at && !item.revoked_at && <Button size="sm" variant="outline" disabled={revoke.isPending} onClick={() => revoke.mutate(item.id)}>Revoke</Button>}</div>)}</div>
+    </Section>
+    <p className="mt-4 text-xs text-muted-foreground">Role and branch changes are audited by the API. Hiding a module or changing a menu does not grant or revoke server-side permissions.</p>
+  </div></SiteLayout>;
+}
