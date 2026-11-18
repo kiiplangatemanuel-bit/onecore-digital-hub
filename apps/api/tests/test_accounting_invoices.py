@@ -172,17 +172,15 @@ def test_fiscal_period_close_check_endpoint_is_registered():
 def test_accounting_bank_statement_csv_parser_handles_quoted_fields_and_rejects_bad_rows():
     from fastapi import HTTPException
     from app.api.routes import _parse_accounting_bank_statement_csv
-    # CSV thousands separators must be quoted to avoid splitting a numeric cell.
-    parsed = _parse_accounting_bank_statement_csv(
-        'transaction_date,description,reference,amount\\n'
-        '2026-11-05,"Customer, retail deposit",DEP-001,"1250.00"\\n'
-    )
+    csv_text = """transaction_date,description,reference,amount
+2026-11-05,"Customer, retail deposit",DEP-001,1250.00
+"""
+    parsed = _parse_accounting_bank_statement_csv(csv_text)
     assert parsed[0]["description"] == "Customer, retail deposit"
     assert parsed[0]["amount"] == Decimal("1250.00")
     with pytest.raises(HTTPException) as invalid:
-        _parse_accounting_bank_statement_csv("date,description,amount\\n2026-11-05,Deposit,100\\n")
+        _parse_accounting_bank_statement_csv("date,description,amount\n2026-11-05,Deposit,100\n")
     assert invalid.value.status_code == 422
-
 
 def test_accounting_bank_statement_csv_import_route_is_registered():
     assert "/api/v1/accounting/bank-statements/import-csv" in app.openapi()["paths"]
