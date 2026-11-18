@@ -720,7 +720,13 @@ def schedule_candidate_interview(
         organization_id=membership.organization_id, record_type="candidate",
     ).all()
     for other_candidate in other_candidates:
-        for existing in (other_candidate.payload or {}).get("interviews", []):
+        other_payload = other_candidate.payload
+        if not isinstance(other_payload, dict):
+            continue
+        existing_interviews = other_payload.get("interviews", [])
+        if not isinstance(existing_interviews, list):
+            continue
+        for existing in existing_interviews:
             if not isinstance(existing, dict) or existing.get("status") != "scheduled":
                 continue
             if not set(existing.get("interviewer_user_ids", [])) & set(payload.interviewer_user_ids):
