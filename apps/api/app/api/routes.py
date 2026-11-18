@@ -109,7 +109,11 @@ def integrations(user: User = Depends(current_user)):
 def list_branches(membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
     query=db.query(Branch).filter_by(organization_id=membership.organization_id,is_active=True)
-    allowed=branch_scope_ids(membership)
+    # Branch administration needs the full set of branches the member is
+    # entitled to manage, not only the currently selected working branch.
+    # Still enforce the membership allow-list so branch-scoped staff cannot
+    # enumerate branches outside their assigned scope.
+    allowed=branch_scope_ids(membership, include_selected=False)
     if allowed is not None:
         if not allowed: return []
         query=query.filter(Branch.id.in_(allowed))
