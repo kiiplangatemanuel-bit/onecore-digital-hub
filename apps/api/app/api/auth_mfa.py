@@ -102,8 +102,13 @@ def _decrypt_secret(factor: UserMFAFactor) -> str:
 
 
 def _audit(db: Session, user: User, action: str, detail: str = "") -> None:
+    # MFA challenge requests begin before a bearer-authenticated dependency can
+    # establish RLS identity. Reassert the password/challenge-verified subject
+    # immediately before every audit insert, including failed-code attempts.
+    set_verified_user_context(db, user.id)
     db.add(AuditEvent(
         actor_user_id=user.id,
+        organization_id=None,
         action=action,
         resource_type="user_security",
         resource_id=str(user.id),
