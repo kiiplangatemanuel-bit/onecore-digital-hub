@@ -128,6 +128,7 @@ class EmployeeIn(BaseModel):
     recurring_benefits: dict[str, Decimal] = Field(default_factory=dict)
     pension_contribution: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
     scheduled_minutes_per_day: int = Field(default=480, ge=60, le=1440)
+    scheduled_workdays_per_month: Decimal | None = Field(default=None, ge=1, le=31, max_digits=5, decimal_places=2)
     overtime_multiplier: Decimal | None = Field(default=None, ge=1, le=5, max_digits=5, decimal_places=2)
 
     @field_validator("recurring_allowances", "recurring_benefits")
@@ -150,6 +151,7 @@ class EmployeeUpdateIn(BaseModel):
     department: str | None = Field(default=None, max_length=120)
     job_title: str | None = Field(default=None, max_length=120)
     scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
+    scheduled_workdays_per_month: Decimal | None = Field(default=None, ge=1, le=31, max_digits=5, decimal_places=2)
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self):
@@ -306,6 +308,7 @@ def employee_out(x):
             "hire_date": x.hire_date.date().isoformat(), "base_salary": str(x.base_salary),
             "currency": x.currency, "recurring_allowances": x.recurring_allowances,
             "recurring_benefits": x.recurring_benefits, "pension_contribution": str(x.pension_contribution), "scheduled_minutes_per_day": x.scheduled_minutes_per_day,
+            "scheduled_workdays_per_month": str(x.scheduled_workdays_per_month) if x.scheduled_workdays_per_month is not None else None,
             "overtime_multiplier": str(x.overtime_multiplier) if x.overtime_multiplier is not None else None}
 
 
@@ -352,7 +355,10 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     if overtime_minutes:
         if employee.overtime_multiplier is None:
             raise HTTPException(409, f"Configure an approved overtime multiplier for employee {employee.employee_number}")
-        monthly_work_minutes = Decimal(26) * Decimal(employee.scheduled_minutes_per_day or 480)
+        scheduled_workdays = dec(employee.scheduled_workdays_per_month or ZERO)
+        if scheduled_workdays <= ZERO:
+            raise HTTPException(409, f"Configure contractual scheduled workdays per month for employee {employee.employee_number}")
+        monthly_work_minutes = scheduled_workdays * Decimal(employee.scheduled_minutes_per_day or 480)
         minute_rate = dec(employee.base_salary) / monthly_work_minutes
         overtime_earnings = rounded(minute_rate * Decimal(overtime_minutes) * dec(employee.overtime_multiplier))
     one_off_earnings = rounded(one_off_earnings)
@@ -379,7 +385,13 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
         dec(tax_profile.get("monthly_post_retirement_medical_fund", ZERO)),
         dec(rules.get("post_retirement_medical_monthly_limit", ZERO)),
     )
-    taxable = max(ZERO, gross - shif - housing_employee - deductible_pension
+    non_taxable_names = set(tax_profile.get("non_taxable_for_paye_components") or [])
+    non_taxable_earnings = rounded(
+        sum((amount for name, amount in allowances.items() if name in non_taxable_names), ZERO)
+        + sum((amount for name, amount in benefits.items() if name in non_taxable_names), ZERO)
+    )
+    taxable_earnings = max(ZERO, gross - non_taxable_earnings)
+    taxable = max(ZERO, taxable_earnings - shif - housing_employee - deductible_pension
                   - mortgage_interest - post_retirement_medical)
     resident = tax_profile.get("tax_residency", "resident") == "resident"
     personal_relief = dec(rules["personal_relief"]) if resident else ZERO
@@ -398,7 +410,8 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
         raise HTTPException(422, f"Payroll deductions exceed gross pay for employee {employee.employee_number}")
     return {"employee_id": employee.id, "employee_number": employee.employee_number,
             "employee_name": (employee.first_name + " " + employee.last_name).strip(),
-            "gross_pay": str(gross), "taxable_pay": str(taxable), "paye": str(paye),
+            "gross_pay": str(gross), "taxable_earnings": str(taxable_earnings),
+            "non_taxable_earnings": str(non_taxable_earnings), "taxable_pay": str(taxable), "paye": str(paye),
             "overtime_minutes": int(overtime_minutes), "overtime_earnings": str(overtime_earnings),
             "one_off_earnings": str(one_off_earnings), "one_off_deductions": str(one_off_deductions),
             "one_off_adjustments": one_off_items or [],
@@ -441,6 +454,7 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
         recurring_allowances={k: str(v) for k,v in payload.recurring_allowances.items()},
         recurring_benefits={k: str(v) for k,v in payload.recurring_benefits.items()},
         pension_contribution=payload.pension_contribution, scheduled_minutes_per_day=payload.scheduled_minutes_per_day,
+        scheduled_workdays_per_month=payload.scheduled_workdays_per_month,
         overtime_multiplier=payload.overtime_multiplier, created_by=user.id)
     db.add(row)
     try:
@@ -511,6 +525,8 @@ class EmployeeTaxProfileIn(BaseModel):
     insurance_evidence_reference: str = Field(default="", max_length=500)
     mortgage_evidence_reference: str = Field(default="", max_length=500)
     post_retirement_medical_evidence_reference: str = Field(default="", max_length=500)
+    non_taxable_for_paye_components: list[str] = Field(default_factory=list, max_length=30)
+    paye_exemption_evidence_reference: str = Field(default="", max_length=500)
 
     @model_validator(mode="after")
     def require_evidence_for_claimed_reliefs(self):
@@ -520,6 +536,12 @@ class EmployeeTaxProfileIn(BaseModel):
             raise ValueError("Mortgage interest deduction requires a supporting evidence reference")
         if self.monthly_post_retirement_medical_fund > ZERO and not self.post_retirement_medical_evidence_reference.strip():
             raise ValueError("Post-retirement medical fund deduction requires a supporting evidence reference")
+        if len(set(self.non_taxable_for_paye_components)) != len(self.non_taxable_for_paye_components):
+            raise ValueError("PAYE-exempt component names must be unique")
+        if any(not name.strip() or len(name) > 80 for name in self.non_taxable_for_paye_components):
+            raise ValueError("PAYE-exempt component names must be non-empty and at most 80 characters")
+        if self.non_taxable_for_paye_components and not self.paye_exemption_evidence_reference.strip():
+            raise ValueError("PAYE-exempt earnings require an approved exemption evidence reference")
         return self
 
 
@@ -549,6 +571,10 @@ def put_employee_tax_profile(employee_id: int, payload: EmployeeTaxProfileIn,
     ).with_for_update().first()
     if not row or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Employee not found")
+    known_components = set((row.recurring_allowances or {}).keys()) | set((row.recurring_benefits or {}).keys())
+    unknown_components = set(payload.non_taxable_for_paye_components) - known_components
+    if unknown_components:
+        raise HTTPException(422, "PAYE-exempt component names must match configured employee allowances or benefits")
     row.tax_profile = payload.model_dump(mode="json")
     audit(db, user, membership.organization_id, "hr.employee.tax_profile_updated",
           "hr_employee", row.id, "Tax residency and evidenced deduction declarations updated")
