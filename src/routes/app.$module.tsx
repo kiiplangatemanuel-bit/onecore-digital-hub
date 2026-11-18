@@ -86,6 +86,9 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
       {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
     ]),
+    resource("my-offboarding","My Offboarding Requests","/hr/self-service/offboarding",undefined,undefined,[
+      {label:"Submit resignation for HR approval",path:"/hr/self-service/offboarding",body:json({final_working_date:"2027-01-15",reason:"I am submitting my formal resignation"})}
+    ]),
     resource("offboarding","Employee Offboarding","/hr/offboarding",undefined,undefined,[
       {label:"Approve or reject offboarding (independent approver)",path:"/hr/offboarding/{id}/decision",body:json({decision:"approved",note:"Reviewed independently and approved"})},
       {label:"Complete offboarding after final payroll is paid",path:"/hr/offboarding/{id}/complete",body:json({final_payroll_run_id:1,leave_balance_reviewed:true,leave_balance_note:"Checked against approved leave policy",assets_returned:true,asset_return_note:"All listed assets returned or cleared",final_documents_reference:"private-file:employee-exit-pack"})}
