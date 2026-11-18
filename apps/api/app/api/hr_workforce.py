@@ -1,5 +1,7 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import datetime, timezone
+from typing import Literal
+from uuid import uuid4
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,7 +12,7 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User, Organization
+from app.core.models import AuditEvent, User, Organization, Membership
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord
@@ -44,6 +46,36 @@ class SelfServiceRequest(BaseModel):
     details: str = Field(min_length=3, max_length=2000)
 class FilingPackageIn(BaseModel):
     authority: str = Field(pattern="^(KRA|NSSF|SHA)$")
+
+class CandidateInterviewIn(BaseModel):
+    scheduled_at: datetime
+    interviewer_user_ids: list[int] = Field(min_length=1, max_length=10)
+    interview_type: Literal["phone", "video", "onsite", "technical", "panel"] = "panel"
+    location: str = Field(default="", max_length=250)
+    meeting_url: str | None = Field(default=None, max_length=1000)
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("interviewer_user_ids")
+    @classmethod
+    def unique_interviewers(cls, value):
+        if len(value) != len(set(value)) or any(item < 1 for item in value):
+            raise ValueError("Interviewers must be unique valid user IDs")
+        return value
+
+    @field_validator("scheduled_at")
+    @classmethod
+    def require_timezone(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Interview time must include a timezone")
+        if value <= datetime.now(timezone.utc):
+            raise ValueError("Interview must be scheduled in the future")
+        return value
+
+
+class CandidateInterviewOutcomeIn(BaseModel):
+    outcome: Literal["passed", "failed", "follow_up"]
+    feedback: str = Field(min_length=3, max_length=2000)
+
 
 def _scope(db, membership, kind, record_id=None):
     q = db.query(HRWorkforceRecord).filter_by(organization_id=membership.organization_id, record_type=kind)
@@ -376,6 +408,104 @@ def self_service_submit_leave(payload: LeaveIn,membership=Depends(active_members
     return {"id":row.id,"employee_id":employee.id,"leave_type":row.leave_type,
       "start_date":row.start_date.date().isoformat(),"end_date":row.end_date.date().isoformat(),
       "days":str(row.days),"status":row.status}
+
+@router.post("/workforce/candidates/{record_id}/interviews", status_code=201)
+def schedule_candidate_interview(
+    record_id: int,
+    payload: CandidateInterviewIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_hr_write(membership)
+    candidate = _scope(db, membership, "candidate", record_id).with_for_update().first()
+    if candidate is None:
+        raise HTTPException(404, "Candidate not found")
+    if candidate.status not in {"shortlisted", "interview"}:
+        raise HTTPException(409, "Only shortlisted or interviewing candidates can be scheduled")
+    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager", "manager"}
+    interviewers = db.query(Membership).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.user_id.in_(payload.interviewer_user_ids),
+        Membership.is_active.is_(True),
+        Membership.role.in_(eligible_roles),
+    ).all()
+    if {item.user_id for item in interviewers} != set(payload.interviewer_user_ids):
+        raise HTTPException(422, "Every interviewer must be an active authorized member of this organization")
+    for interviewer in interviewers:
+        if candidate.branch_id is not None and not can_access_branch(interviewer, candidate.branch_id):
+            raise HTTPException(422, "An interviewer is not assigned to the candidate's branch")
+    interviews = list((candidate.payload or {}).get("interviews", []))
+    interview = {
+        "id": str(uuid4()),
+        "scheduled_at": payload.scheduled_at.astimezone(timezone.utc).isoformat(),
+        "interviewer_user_ids": sorted(payload.interviewer_user_ids),
+        "interview_type": payload.interview_type,
+        "location": payload.location.strip(),
+        "meeting_url": str(payload.meeting_url or "").strip(),
+        "notes": payload.notes.strip(),
+        "status": "scheduled",
+        "outcome": None,
+        "feedback": "",
+        "created_by": user.id,
+    }
+    interviews.append(interview)
+    candidate.payload = {**(candidate.payload or {}), "interviews": interviews}
+    if candidate.status == "shortlisted":
+        candidate.status = "interview"
+    candidate.updated_by = user.id
+    candidate.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "candidate.interview_scheduled", "candidate", candidate.id,
+           f"interview_id={interview['id']};interviewers={payload.interviewer_user_ids}")
+    from app.api.workflow_engine import _queue_notification
+    _queue_notification(
+        db, organization_id=membership.organization_id, branch_id=candidate.branch_id,
+        created_by=user.id, notification_type="hr_candidate_interview_scheduled",
+        title="Candidate interview scheduled",
+        message=f"{candidate.title}: interview scheduled for {interview['scheduled_at']}",
+        recipient_user_ids=payload.interviewer_user_ids, instance_id=None, module_key="hr",
+    )
+    db.commit()
+    db.refresh(candidate)
+    return _out(candidate)
+
+
+@router.post("/workforce/candidates/{record_id}/interviews/{interview_id}/outcome")
+def record_candidate_interview_outcome(
+    record_id: int,
+    interview_id: str,
+    payload: CandidateInterviewOutcomeIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_hr_write(membership)
+    candidate = _scope(db, membership, "candidate", record_id).with_for_update().first()
+    if candidate is None:
+        raise HTTPException(404, "Candidate not found")
+    interviews = list((candidate.payload or {}).get("interviews", []))
+    interview = next((item for item in interviews if item.get("id") == interview_id), None)
+    if interview is None:
+        raise HTTPException(404, "Candidate interview not found")
+    if interview.get("status") != "scheduled":
+        raise HTTPException(409, "Only scheduled interviews can receive an outcome")
+    if user.id not in interview.get("interviewer_user_ids", []) and membership.role not in {"org_admin", "hr_admin", "hr_manager"}:
+        raise HTTPException(403, "Only an assigned interviewer or HR administrator can record the outcome")
+    interview["status"] = "completed"
+    interview["outcome"] = payload.outcome
+    interview["feedback"] = payload.feedback.strip()
+    interview["completed_at"] = datetime.now(timezone.utc).isoformat()
+    candidate.payload = {**(candidate.payload or {}), "interviews": interviews}
+    if payload.outcome == "failed" and candidate.status == "interview":
+        candidate.status = "rejected"
+    candidate.updated_by = user.id
+    candidate.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "candidate.interview_outcome_recorded", "candidate", candidate.id,
+           f"interview_id={interview_id};outcome={payload.outcome};feedback={payload.feedback.strip()}")
+    db.commit()
+    db.refresh(candidate)
+    return _out(candidate)
+
 
 @router.post("/workforce/candidates/{record_id}/hire",status_code=201)
 def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_membership),
