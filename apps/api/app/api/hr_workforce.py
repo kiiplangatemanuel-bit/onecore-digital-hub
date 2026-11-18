@@ -737,7 +737,7 @@ def record_interview_attendance(interview_id: int,payload: InterviewAttendanceIn
         "attendance_status":panelist.attendance_status}
 
 
-@router.get("/hr/employees/{employee_id}/onboarding/tasks")
+@router.get("/employees/{employee_id}/onboarding/tasks")
 def list_employee_onboarding_tasks(employee_id:int,membership=Depends(active_membership),
     db:Session=Depends(get_db)):
     require_hr_read(membership); require_permission(membership,"read")
@@ -756,7 +756,7 @@ def list_employee_onboarding_tasks(employee_id:int,membership=Depends(active_mem
         "completion_note":row.completion_note,"evidence_reference":row.evidence_reference} for row in rows]
 
 
-@router.post("/hr/employees/{employee_id}/onboarding/tasks/{task_id}/complete")
+@router.post("/employees/{employee_id}/onboarding/tasks/{task_id}/complete")
 def complete_employee_onboarding_task(employee_id:int,task_id:int,payload:OnboardingTaskCompleteIn,
     membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_hr_write(membership)
@@ -781,7 +781,7 @@ def complete_employee_onboarding_task(employee_id:int,task_id:int,payload:Onboar
     return {"id":task.id,"employee_id":employee.id,"task_code":task.task_code,"status":task.status}
 
 
-@router.post("/hr/employees/{employee_id}/onboarding/activate")
+@router.post("/employees/{employee_id}/onboarding/activate")
 def activate_employee_after_onboarding(employee_id:int,payload:OnboardingActivateIn,
     membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_hr_write(membership)
