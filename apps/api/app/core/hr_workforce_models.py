@@ -31,7 +31,7 @@ class HRWorkforceRecord(Base):
 
 
 from decimal import Decimal
-from sqlalchemy import Numeric, Text, UniqueConstraint, CheckConstraint
+from sqlalchemy import Numeric, UniqueConstraint, CheckConstraint
 
 
 class HRInterview(Base):
