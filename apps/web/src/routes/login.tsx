@@ -29,6 +29,22 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
   const challengeSubmitted = useRef(false);
+
+  // Older cached clients may have submitted credentials through a native GET.
+  // Strip them from the address bar immediately and do not retain them in history.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const currentUrl = new URL(window.location.href);
+    const credentialKeys = ["email", "password", "username"];
+    const hasCredentials = credentialKeys.some((key) => currentUrl.searchParams.has(key));
+    if (!hasCredentials) return;
+    credentialKeys.forEach((key) => currentUrl.searchParams.delete(key));
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+    );
+  }, []);
   const login = useMutation({ mutationFn: api.login, onSuccess: () => { setLoginStatus(""); queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
@@ -123,7 +139,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
         </div>
       )}
       {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
-        <form onSubmit={onMfaSubmit} className="space-y-4">
+        <form method="post" onSubmit={onMfaSubmit} className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
           <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
           <Button type="submit" className="w-full" disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
@@ -160,7 +176,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           )}
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-4">
+        <form method="post" onSubmit={onSubmit} noValidate className="space-y-4">
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
