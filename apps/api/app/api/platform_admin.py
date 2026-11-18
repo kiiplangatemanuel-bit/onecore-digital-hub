@@ -663,6 +663,12 @@ class PlatformInvitationIn(BaseModel):
     branch_scope: str = Field(default="*", max_length=500)
     reason: str = Field(min_length=3, max_length=500)
 
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
+
 
 def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str:
     normalized = scope.strip()
@@ -688,6 +694,12 @@ class PlatformOrganizationMemberUpdateIn(BaseModel):
     branch_scope: str = Field(min_length=1, max_length=500)
     is_active: bool
     reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
 
     @field_validator("role", "branch_scope", "reason", mode="before")
     @classmethod
