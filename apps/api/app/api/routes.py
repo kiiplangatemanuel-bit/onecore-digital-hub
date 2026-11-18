@@ -1,3 +1,4 @@
+from pydantic import BaseModel, Field, field_validator
 import json, re, uuid, hashlib, secrets
 from decimal import Decimal
 from sqlalchemy import func, and_, or_
@@ -8,7 +9,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
-from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy
+from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
 from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
 from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, set_verified_user_context
@@ -44,6 +45,15 @@ def login(
     user = db.query(User).filter(User.email == form.username.lower()).first()
     if not user or not verify_password(form.password, user.password_hash) or not user.is_active:
         raise HTTPException(401, "Incorrect email or password")
+    # The OAuth2 scope field carries the requested OneCore login audience.
+    # Requests without an explicit audience default to the customer login boundary.
+    audiences = set(getattr(form, "scopes", []) or []) or {"customer"}
+    if "customer" in audiences and platform_role_requires_mfa(user.platform_role):
+        raise HTTPException(403, "Platform administrator accounts must use the administrator sign-in page")
+    if "developer" in audiences and platform_role_requires_mfa(user.platform_role):
+        raise HTTPException(403, "Platform administrator accounts must use the administrator sign-in page")
+    if "admin" in audiences and not platform_role_requires_mfa(user.platform_role):
+        raise HTTPException(403, "This account is not assigned an authorized platform administrator role")
     # Login has no authenticated-user dependency, so bind the password-verified
     # identity explicitly before any RLS-protected audit write.
     set_verified_user_context(db, user.id)
@@ -96,11 +106,21 @@ def integrations(user: User = Depends(current_user)):
     return public_provider_status()
 
 
+@router.get("/branches/admin")
+def list_organization_branches_for_admin(membership=Depends(active_membership), db:Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    rows=db.query(Branch).filter_by(organization_id=membership.organization_id).order_by(Branch.name).all()
+    return [{"id":b.id,"code":b.code,"name":b.name,"address":b.address,"is_active":b.is_active} for b in rows]
+
 @router.get("/branches")
 def list_branches(membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
     query=db.query(Branch).filter_by(organization_id=membership.organization_id,is_active=True)
-    allowed=branch_scope_ids(membership)
+    # Branch administration needs the full set of branches the member is
+    # entitled to manage, not only the currently selected working branch.
+    # Still enforce the membership allow-list so branch-scoped staff cannot
+    # enumerate branches outside their assigned scope.
+    allowed=branch_scope_ids(membership, include_selected=False)
     if allowed is not None:
         if not allowed: return []
         query=query.filter(Branch.id.in_(allowed))
@@ -126,6 +146,26 @@ def update_branch(branch_id:str,payload:BranchIn,membership=Depends(active_membe
     row.code=payload.code;row.name=payload.name;row.address=payload.address;db.commit()
     audit(db,user.id,membership.organization_id,"branch.updated","branch",row.id)
     return {"id":row.id,"code":row.code,"name":row.name,"address":row.address}
+
+class BranchStatusIn(BaseModel):
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.patch("/branches/{branch_id}/status")
+def set_organization_branch_status(branch_id:str,payload:BranchStatusIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    row=db.query(Branch).filter_by(id=branch_id,organization_id=membership.organization_id).with_for_update().first()
+    if not row: raise HTTPException(404,"Branch not found")
+    if row.is_active == payload.is_active:
+        return {"id":row.id,"is_active":row.is_active,"updated":False}
+    row.is_active=payload.is_active
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
+                      action="organization.branch_status_updated",resource_type="branch",resource_id=row.id,
+                      detail=f"is_active={row.is_active};reason={payload.reason.strip()}"))
+    db.commit()
+    return {"id":row.id,"is_active":row.is_active,"updated":True}
+
 
 @router.delete("/branches/{branch_id}",status_code=204)
 def deactivate_branch(branch_id:str,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -454,8 +494,19 @@ def post_accounting_journal(payload: AccountingJournalIn,
     branch_ids = {line.branch_id for line in payload.lines if line.branch_id}
     if payload.branch_id:
         branch_ids.add(payload.branch_id)
-    if allowed is not None and (not allowed or any(b not in allowed for b in branch_ids)):
-        raise HTTPException(403, "Journal contains a branch outside your membership scope")
+    journal_branch_id = payload.branch_id
+    if allowed is not None:
+        if not allowed:
+            raise HTTPException(403, "No active branch is assigned to your membership")
+        if len(branch_ids) > 1:
+            raise HTTPException(403, "A branch-scoped journal cannot span multiple branches")
+        if journal_branch_id and any(branch_id != journal_branch_id for branch_id in branch_ids):
+            raise HTTPException(403, "Journal lines must belong to the journal branch")
+        if journal_branch_id is None:
+            journal_branch_id = next(iter(branch_ids), None)
+        if journal_branch_id is None or journal_branch_id not in allowed:
+            raise HTTPException(403, "A branch-scoped journal must be assigned to an authorized branch")
+        branch_ids.add(journal_branch_id)
     if branch_ids:
         valid = {b.id for b in db.query(Branch).filter(
             Branch.organization_id == membership.organization_id,
@@ -472,50 +523,150 @@ def post_accounting_journal(payload: AccountingJournalIn,
     if {a.id for a in accounts} != account_ids:
         raise HTTPException(404, "Journal account not found")
     journal = AccountingJournal(
-        organization_id=membership.organization_id, branch_id=payload.branch_id,
+        organization_id=membership.organization_id, branch_id=journal_branch_id,
         journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
-        reference=payload.reference, memo=payload.memo, status="posted",
+        reference=payload.reference, memo=payload.memo, status="pending_approval",
         entry_date=datetime.combine(payload.entry_date, time.min, tzinfo=timezone.utc),
-        created_by=user.id, posted_by=user.id, posted_at=datetime.now(timezone.utc)
+        created_by=user.id, posted_by=None, posted_at=None
     )
     db.add(journal)
     db.flush()
     for line in payload.lines:
         db.add(AccountingJournalLine(
             organization_id=membership.organization_id, journal_id=journal.id,
-            account_id=line.account_id, branch_id=line.branch_id or payload.branch_id,
+            account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
             description=line.description, debit=line.debit, credit=line.credit
         ))
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.submitted", resource_type="accounting_journal",
+        resource_id=str(journal.id), detail=journal.journal_number,
+    ))
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Journal could not be posted due to a conflicting request")
     db.refresh(journal)
-    audit(db, user.id, membership.organization_id, "accounting.journal.posted",
-          "accounting_journal", journal.id, journal.journal_number)
     return {"id": journal.id, "journal_number": journal.journal_number,
             "status": journal.status, "entry_date": payload.entry_date.isoformat()}
-
 
 @router.get("/accounting/journals")
 def list_accounting_journals(membership=Depends(active_membership), db: Session = Depends(get_db),
                              limit: int = Query(default=100, ge=1, le=500)):
     require_permission(membership, "read")
-    query = db.query(AccountingJournal).filter_by(
-        organization_id=membership.organization_id, status="posted"
+    query = db.query(AccountingJournal).filter(
+        AccountingJournal.organization_id == membership.organization_id,
+        AccountingJournal.status.in_(("pending_approval", "posted", "rejected")),
     )
     allowed = branch_scope_ids(membership)
     if allowed is not None:
         if not allowed:
             return []
-        query = query.filter((AccountingJournal.branch_id == None) |
-                             (AccountingJournal.branch_id.in_(allowed)))
+        outside_branch_lines = db.query(AccountingJournalLine.id).filter(
+            AccountingJournalLine.organization_id == membership.organization_id,
+            AccountingJournalLine.journal_id == AccountingJournal.id,
+            AccountingJournalLine.branch_id.isnot(None),
+            ~AccountingJournalLine.branch_id.in_(allowed),
+        ).exists()
+        query = query.filter(
+            or_(AccountingJournal.branch_id.is_(None), AccountingJournal.branch_id.in_(allowed)),
+            ~outside_branch_lines,
+        )
     rows = query.order_by(AccountingJournal.id.desc()).limit(limit).all()
     return [{"id": j.id, "journal_number": j.journal_number, "reference": j.reference,
              "memo": j.memo, "entry_date": j.entry_date.date().isoformat(),
              "status": j.status} for j in rows]
 
+@router.post("/accounting/journals/{journal_id}/approve")
+def approve_accounting_journal(journal_id: int,membership=Depends(active_membership),
+    user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    journal=db.query(AccountingJournal).filter_by(
+        id=journal_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not journal: raise HTTPException(404,"Journal not found")
+    if journal.status!="pending_approval": raise HTTPException(409,"Only pending journals can be approved")
+    if journal.created_by==user.id: raise HTTPException(409,"The journal creator cannot approve their own journal")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None and (journal.branch_id is None or journal.branch_id not in allowed):
+        raise HTTPException(404,"Journal not found")
+    _accounting_assert_period_open(db,membership.organization_id,journal.entry_date.date())
+    lines=db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id,journal_id=journal.id
+    ).order_by(AccountingJournalLine.id.asc()).all()
+    if not lines: raise HTTPException(409,"Journal has no lines")
+    if allowed is not None and any(line.branch_id is None or line.branch_id not in allowed for line in lines):
+        raise HTTPException(404,"Journal not found")
+    journal_branch_ids = {branch_id for branch_id in [journal.branch_id, *(line.branch_id for line in lines)] if branch_id is not None}
+    if journal_branch_ids:
+        active_branch_ids = {
+            branch.id for branch in db.query(Branch).filter(
+                Branch.organization_id == membership.organization_id,
+                Branch.is_active.is_(True),
+                Branch.id.in_(journal_branch_ids),
+            ).all()
+        }
+        if active_branch_ids != journal_branch_ids:
+            raise HTTPException(409, "A journal branch is no longer active in this organization")
+    validate_journal_lines(lines)
+    account_ids={line.account_id for line in lines}
+    accounts=db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id==membership.organization_id,
+        AccountingAccount.is_active.is_(True),AccountingAccount.id.in_(account_ids)
+    ).all()
+    if {account.id for account in accounts}!=account_ids:
+        raise HTTPException(409,"A journal account is no longer active or available")
+    journal.status="posted";journal.posted_by=user.id;journal.posted_at=datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.posted", resource_type="accounting_journal",
+        resource_id=str(journal.id), detail=journal.journal_number,
+    ))
+    db.commit();db.refresh(journal)
+    return {"id":journal.id,"journal_number":journal.journal_number,"status":journal.status,
+        "posted_by":journal.posted_by,"posted_at":journal.posted_at.isoformat()}
+
+
+class AccountingJournalRejectIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("A rejection reason of at least three non-space characters is required")
+        return value
+
+
+@router.post("/accounting/journals/{journal_id}/reject")
+def reject_accounting_journal(journal_id: int,payload: AccountingJournalRejectIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    journal=db.query(AccountingJournal).filter_by(
+        id=journal_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not journal or not can_access_branch(membership,journal.branch_id):
+        raise HTTPException(404,"Journal not found")
+    if journal.status!="pending_approval": raise HTTPException(409,"Only pending journals can be rejected")
+    if journal.created_by==user.id: raise HTTPException(409,"The journal creator cannot reject their own journal")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        if journal.branch_id is None or journal.branch_id not in allowed:
+            raise HTTPException(404,"Journal not found")
+        lines=db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,journal_id=journal.id).all()
+        if any(line.branch_id is None or line.branch_id not in allowed for line in lines):
+            raise HTTPException(404,"Journal not found")
+    journal.status="rejected"
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.rejected", resource_type="accounting_journal",
+        resource_id=str(journal.id), detail=payload.reason,
+    ))
+    db.commit();db.refresh(journal)
+    return {"id":journal.id,"status":journal.status}
 
 @router.get("/accounting/trial-balance")
 def accounting_trial_balance(membership=Depends(active_membership), db: Session = Depends(get_db)):
@@ -527,7 +678,11 @@ def accounting_trial_balance(membership=Depends(active_membership), db: Session 
         func.coalesce(func.sum(AccountingJournalLine.credit), 0).label("credit")
     ).outerjoin(AccountingJournalLine, (
         (AccountingJournalLine.account_id == AccountingAccount.id) &
-        (AccountingJournalLine.organization_id == membership.organization_id)
+        (AccountingJournalLine.organization_id == membership.organization_id) &
+        (AccountingJournalLine.journal_id.in_(db.query(AccountingJournal.id).filter(
+            AccountingJournal.organization_id == membership.organization_id,
+            AccountingJournal.status == "posted",
+        )))
     )).filter(AccountingAccount.organization_id == membership.organization_id,
               AccountingAccount.is_active == True)
     allowed = branch_scope_ids(membership)
@@ -544,7 +699,6 @@ def accounting_trial_balance(membership=Depends(active_membership), db: Session 
     total_credits = sum((Decimal(str(r.credit)) for r in rows), Decimal("0"))
     return {"accounts": accounts, "total_debits": str(total_debits),
             "total_credits": str(total_credits), "balanced": total_debits == total_credits}
-
 
 # CRM: tenant-scoped contacts, qualified pipeline and auditable activities.
 def _crm_branch_check(db, membership, branch_id):
@@ -1888,8 +2042,8 @@ def sync_pos_sale(payload: POSSaleSyncIn, membership=Depends(active_membership),
         db.add(POSPayment(
             organization_id=membership.organization_id, sale_id=sale.id,
             method=payment.method, amount=money(payment.amount),
-            provider_reference=payment.provider_reference,
-            status="unsettled" if payment.method in {"credit", "mpesa"} else "recorded"
+            provider_reference=payment.provider_reference if payment.method != "card" else "",
+            status="unsettled" if payment.method in {"credit", "mpesa", "card", "bank"} else "recorded"
         ))
     # Auto-post the source and journal in the same transaction. Missing mappings
     # create a durable pending bridge item without blocking checkout.
@@ -1897,6 +2051,42 @@ def sync_pos_sale(payload: POSSaleSyncIn, membership=Depends(active_membership),
     accounting_link = post_pos_source(
         db, membership.organization_id, sale.branch_id, "sale", sale.id, user.id
     )
+    # Queue the receipt in the same transaction as the posted sale. The trusted
+    # local bridge owns physical printing; no browser-supplied device path is used.
+    if shift.device_id:
+        receipt_lines = [
+            "OneCore POS",
+            f"Sale {sale.client_transaction_id}",
+            f"Branch {sale.branch_id}",
+            "------------------------------",
+        ]
+        for line, unit_price, subtotal, discount, tax_rate, tax, line_total, loyalty_share in prepared[:100]:
+            product = next((item for item in products if item.id == line.product_id), None)
+            label = (product.name if product else f"Item {line.product_id}")[:48]
+            receipt_lines.append(f"{label} x{line.quantity} {line_total}")
+        receipt_lines.extend([
+            "------------------------------",
+            f"TOTAL {sale.currency} {sale.total_amount}",
+        ])
+        for tender in payload.payments:
+            receipt_lines.append(f"{tender.method.upper()} {sale.currency} {money(tender.amount)}")
+        receipt_lines.append("Thank you")
+        db.add(POSPeripheralCommand(
+            organization_id=membership.organization_id, branch_id=sale.branch_id,
+            device_id=shift.device_id, sale_id=sale.id,
+            peripheral_type="receipt_printer", command="print_receipt",
+            payload={"lines": receipt_lines, "cut": True,
+                     "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()},
+            status="queued",
+        ))
+        if any(tender.method == "cash" for tender in payload.payments):
+            db.add(POSPeripheralCommand(
+                organization_id=membership.organization_id, branch_id=sale.branch_id,
+                device_id=shift.device_id, sale_id=sale.id,
+                peripheral_type="cash_drawer", command="open_drawer",
+                payload={"expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()},
+                status="queued",
+            ))
     try:
         db.commit()
     except IntegrityError:
@@ -2127,7 +2317,7 @@ def create_pos_return(sale_id: int, payload: POSReturnIn,
     for item in payload.refunds:
         db.add(POSRefund(organization_id=membership.organization_id, return_id=result.id,
             method=item.method, amount=money(item.amount), provider_reference=item.provider_reference,
-            status="pending" if item.method == "mpesa" else "recorded"))
+            status="recorded" if item.method == "cash" else "pending"))
     customer_sale=db.query(POSCustomerSale).filter_by(organization_id=membership.organization_id,sale_id=sale.id).first()
     if customer_sale:
         earned=db.query(func.coalesce(func.sum(POSLoyaltyEntry.points_delta),0)).filter_by(
@@ -3152,6 +3342,12 @@ def create_accounting_budget(payload:AccountingBudgetIn,membership=Depends(activ
     return {"id":row.id,"name":row.name,"status":row.status}
 
 
+def _require_distinct_budget_approver(creator_user_id: int, approver_user_id: int) -> None:
+    """Enforce maker/checker separation for budget approval."""
+    if creator_user_id == approver_user_id:
+        raise HTTPException(403, "The budget creator cannot approve their own budget")
+
+
 @router.post("/accounting/budgets/{budget_id}/approve")
 def approve_accounting_budget(budget_id:int,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -3159,14 +3355,20 @@ def approve_accounting_budget(budget_id:int,membership=Depends(active_membership
     row=db.query(AccountingBudget).filter_by(
         id=budget_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Budget not found")
+    _require_distinct_budget_approver(row.created_by, user.id)
     if row.status!="draft": raise HTTPException(409,"Only draft budgets can be approved")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        budget_lines=db.query(AccountingBudgetLine).filter_by(
+            organization_id=membership.organization_id,budget_id=row.id).all()
+        if any(line.branch_id is None or line.branch_id not in allowed for line in budget_lines):
+            raise HTTPException(404,"Budget not found")
     period=db.query(AccountingFiscalPeriod).filter_by(
         id=row.fiscal_period_id,organization_id=membership.organization_id,status="open").first()
     if not period: raise HTTPException(409,"Budget fiscal period is closed")
     row.status="approved";row.approved_by=user.id;row.approved_at=datetime.now(timezone.utc)
     db.commit();audit(db,user.id,membership.organization_id,"accounting.budget.approved","accounting_budget",row.id)
     return {"id":row.id,"status":row.status}
-
 
 @router.get("/accounting/budgets/{budget_id}/performance")
 def accounting_budget_performance(budget_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -3186,7 +3388,9 @@ def accounting_budget_performance(budget_id:int,membership=Depends(active_member
         q=db.query(func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)).join(
             AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
             AccountingJournalLine.organization_id==membership.organization_id,
+            AccountingJournal.organization_id==membership.organization_id,
             AccountingJournalLine.account_id==item.account_id,
+            AccountingJournal.status=="posted",
             AccountingJournal.entry_date>=period.start_date,AccountingJournal.entry_date<=period.end_date)
         if item.branch_id is not None:
             q=q.filter(AccountingJournalLine.branch_id==item.branch_id)
@@ -3200,7 +3404,6 @@ def accounting_budget_performance(budget_id:int,membership=Depends(active_member
             "branch_id":item.branch_id,"budget":str(item.amount),"actual":str(actual),
             "variance":str(Decimal(item.amount)-actual)})
     return {"budget_id":budget.id,"period":period.code,"status":budget.status,"lines":output}
-
 
 @router.post("/accounting/fixed-assets",status_code=201)
 def create_accounting_fixed_asset(payload:AccountingFixedAssetIn,membership=Depends(active_membership),

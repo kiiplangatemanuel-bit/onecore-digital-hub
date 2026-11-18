@@ -1,12 +1,12 @@
 """Dedicated least-privilege worker for encrypted identity email delivery."""
 import logging
-import signal
-import smtplib
+import os
+import threading
 import time
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from pathlib import Path
 
+import httpx
 from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import sessionmaker
 
@@ -19,41 +19,40 @@ logger = logging.getLogger("onecore.identity_email_delivery")
 _shutdown_requested = False
 
 
-def _handle_shutdown(signum, _frame) -> None:
-    """Stop after the current bounded batch so SMTP and DB state can settle."""
-    global _shutdown_requested
-    _shutdown_requested = True
-    logger.info("Worker received signal %s; draining the current batch", signum)
 MAX_ATTEMPTS = 8
 BATCH_SIZE = 10
 STALE_SENDING_AFTER = timedelta(minutes=10)
-
-
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+RESEND_API_URL = "https://api.resend.com/emails"
 
 
 def _send_email(payload: dict[str, str], delivery_id: int) -> None:
-    if not (
-        settings.integration_email_enabled
-        and settings.email_host.strip()
-        and settings.email_from.strip()
-    ):
-        raise RuntimeError("Identity email SMTP delivery is not configured")
-    if settings.app_env.strip().lower() in {"production", "prod"} and not settings.email_use_starttls:
-        raise RuntimeError("Production identity email delivery requires STARTTLS")
-    message = EmailMessage()
-    message["Subject"] = payload["subject"]
-    message["From"] = settings.email_from
-    message["To"] = payload["recipient_email"]
-    message["X-OneCore-Delivery-ID"] = str(delivery_id)
-    message.set_content(payload["body"])
-    with smtplib.SMTP(settings.email_host, settings.email_port, timeout=20) as smtp:
-        if settings.email_use_starttls:
-            smtp.starttls()
-        if settings.email_username:
-            smtp.login(settings.email_username, settings.email_password)
-        smtp.send_message(message)
+    """Send through Resend's HTTPS API; credentials never enter logs."""
+    api_key = settings.resend_api_key.strip()
+    sender = settings.email_from.strip() or "onboarding@resend.dev"
+    if not settings.integration_email_enabled or not api_key:
+        raise RuntimeError("Identity email Resend API is not configured")
+
+    response = httpx.post(
+        RESEND_API_URL,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": f"onecore-identity-email-{delivery_id}",
+        },
+        json={
+            "from": sender,
+            "to": [payload["recipient_email"]],
+            "subject": payload["subject"],
+            "text": payload["body"],
+        },
+        timeout=20.0,
+    )
+    if response.is_error:
+        # Avoid logging response bodies: providers may echo recipient data.
+        raise RuntimeError(f"Resend API request failed with HTTP {response.status_code}")
+    result = response.json()
+    if not isinstance(result, dict) or not result.get("id"):
+        raise RuntimeError("Resend API response did not contain an email ID")
 
 
 def _worker_engine():
@@ -64,10 +63,8 @@ def _worker_engine():
         raise RuntimeError(
             "IDENTITY_EMAIL_WORKER_DATABASE_URL must use the dedicated NOBYPASSRLS worker role"
         )
-    if hosted and __import__("os").getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip() != "onecore_identity_email_worker":
-        raise RuntimeError(
-            "ONECORE_DATABASE_RUNTIME_ROLE must be onecore_identity_email_worker for this worker"
-        )
+    # The API process keeps its normal onecore_api runtime role. This
+    # dedicated worker engine assumes the email-only role per session below.
     if not database_url:
         database_url = settings.database_connection_url
     return create_worker_engine(database_url, "onecore-identity-email-worker")
@@ -171,6 +168,10 @@ def run_identity_email_worker(limit: int = BATCH_SIZE) -> int:
         engine.dispose()
 
 
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def _write_heartbeat() -> None:
     try:
         Path("/tmp/identity-email-worker-heartbeat").touch()
@@ -178,11 +179,8 @@ def _write_heartbeat() -> None:
         logger.warning("Could not write identity email worker heartbeat")
 
 
-def main() -> None:
+def _worker_loop() -> None:
     global _shutdown_requested
-    logging.basicConfig(level=logging.INFO)
-    signal.signal(signal.SIGTERM, _handle_shutdown)
-    signal.signal(signal.SIGINT, _handle_shutdown)
     from app.workers.workflow_escalation_scheduler import run_workflow_escalation_scheduler
 
     last_escalation_scan = 0.0
@@ -215,6 +213,53 @@ def main() -> None:
     logger.info("Identity email worker stopped cleanly")
 
 
+def main() -> None:
+    """Run the queue consumer with a tiny HTTP health endpoint for Render web services.
+
+    The existing Render resource is a web service, not a background worker. Binding
+    a health port keeps that service deployable while the actual queue consumer runs
+    in a managed thread. The endpoint exposes health only; no queue or delivery data.
+    """
+    global _shutdown_requested
+    import uvicorn
+    from contextlib import asynccontextmanager
+    from fastapi import FastAPI
+
+    logging.basicConfig(level=logging.INFO)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        global _shutdown_requested
+        _shutdown_requested = False
+        consumer = threading.Thread(
+            target=_worker_loop,
+            name="identity-email-consumer",
+            daemon=True,
+        )
+        consumer.start()
+        try:
+            yield
+        finally:
+            _shutdown_requested = True
+            consumer.join(timeout=45)
+            if consumer.is_alive():
+                logger.error("Identity email worker did not stop within the shutdown grace period")
+
+    app = FastAPI(title="OneCore identity email worker", lifespan=lifespan)
+
+    @app.get("/health")
+    @app.get("/ready")
+    def health():
+        return {"status": "ok", "service": "identity-email-worker"}
+
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8000")),
+        log_level=os.getenv("LOG_LEVEL", "info").lower(),
+        access_log=False,
+    )
+
+
 if __name__ == "__main__":
-    import logging
     main()

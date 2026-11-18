@@ -65,8 +65,12 @@ def _enabled():
     if not settings.integration_mpesa_enabled or not all(required):
         raise HTTPException(503, "M-Pesa integration is not enabled or its Daraja configuration is incomplete")
     provider = urlparse(settings.mpesa_base_url)
-    if provider.scheme != "https" or not provider.hostname or not (provider.hostname == "safaricom.co.ke" or provider.hostname.endswith(".safaricom.co.ke")):
-        raise HTTPException(503, "Daraja base URL must use an HTTPS Safaricom host")
+    if provider.scheme != "https" or provider.hostname not in {
+        "sandbox.safaricom.co.ke", "api.safaricom.co.ke"
+    }:
+        raise HTTPException(503, "Daraja base URL must be the official HTTPS sandbox or production host")
+    if provider.hostname == "api.safaricom.co.ke" and not settings.mpesa_allow_live_transactions:
+        raise HTTPException(503, "Live M-Pesa transactions are disabled until sandbox UAT and explicit go-live approval are complete")
     if not settings.mpesa_callback_url.startswith("https://"):
         raise HTTPException(503, "M-Pesa callback base URL must use public HTTPS")
     if settings.mpesa_transaction_type not in {"CustomerPayBillOnline", "CustomerBuyGoodsOnline"}:
@@ -816,6 +820,23 @@ def _stk_callback(db: Session, token: str, body: dict):
                    f"result_code:{intent.result_code};{intent.result_description}")
     db.commit()
     return True
+
+
+@router.post("/callbacks/registration/{token}")
+async def registration_stk_callback(token: str, request: Request):
+    """Safaricom callback for first-time organization registration payments."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid callback JSON")
+    from app.api.organization_registration import _settle_registration_callback
+    db = SessionLocal()
+    try:
+        if not _settle_registration_callback(db, token, body):
+            raise HTTPException(404, "Unknown or mismatched registration payment callback")
+        return {"ResultCode": 0, "ResultDesc": "Accepted"}
+    finally:
+        db.close()
 
 
 @router.post("/callbacks/stk/{token}")

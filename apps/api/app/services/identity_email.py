@@ -49,18 +49,18 @@ def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
 
 
 def _validate_delivery_configuration() -> None:
+    # Identity verification and password-reset messages are delivered through
+    # Resend's HTTPS API; SMTP settings are intentionally not required.
     if not (
         settings.integration_email_enabled
-        and settings.email_host.strip()
+        and settings.resend_api_key.strip()
         and settings.email_from.strip()
         and settings.public_site_url.strip()
     ):
-        raise RuntimeError("Transactional email delivery is not configured")
+        raise RuntimeError("Transactional email delivery is not configured for Resend")
     production = settings.app_env.strip().lower() in {"production", "prod"}
     if production and not settings.public_site_url.strip().startswith("https://"):
         raise RuntimeError("Production transactional email links must use HTTPS")
-    if production and not settings.email_use_starttls:
-        raise RuntimeError("Production SMTP delivery requires STARTTLS")
 
 
 def _enqueue(
@@ -74,7 +74,7 @@ def _enqueue(
     body: str,
     expires_at: datetime,
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -119,6 +119,7 @@ def queue_verification_email(
     token: str,
     token_hash: str,
     expires_at: datetime,
+    validity_hours: int = 24,
 ) -> IdentityEmailDelivery:
     verify_url = (
         settings.public_site_url.rstrip("/")
@@ -128,7 +129,7 @@ def queue_verification_email(
     body = (
         f"Hello {full_name},\n\n"
         "Thank you for registering your organization with OneCore. "
-        "Verify your email address within 24 hours using this link:\n\n"
+        f"Verify your email address within {validity_hours} hours using this link:\n\n"
         f"{verify_url}\n\n"
         "If you did not request this registration, you can ignore this email."
     )
@@ -141,6 +142,67 @@ def queue_verification_email(
         subject="Verify your OneCore account",
         body=body,
         expires_at=expires_at,
+    )
+
+
+def queue_organization_invitation_email(
+    db,
+    *,
+    user_id: int,
+    email: str,
+    full_name: str,
+    organization_name: str,
+    token: str,
+    token_hash: str,
+    expires_at: datetime,
+) -> IdentityEmailDelivery:
+    """Queue an encrypted, single-use organization invitation email."""
+    invite_url = (
+        settings.public_site_url.rstrip("/")
+        + "/accept-invitation?token="
+        + quote(token, safe="")
+    )
+    body = (
+        f"Hello {full_name or 'there'},\n\n"
+        f"You have been invited to join {organization_name} on OneCore. "
+        "The invitation expires in seven days. Open the secure link below, "
+        "If you are new to OneCore, create your account on that page using this invited email address and verify it. "
+        "If you already have an account, sign in with this email address to accept your role:\n\n"
+        f"{invite_url}\n\n"
+        "If you were not expecting this invitation, you can ignore this email."
+    )
+    # Reuse the existing encrypted transactional outbox delivery class and worker.
+    # The event key is tied to the invitation token digest for idempotency.
+    return _enqueue(
+        db,
+        user_id=user_id,
+        purpose="workflow_assignment",
+        token_hash=token_hash,
+        recipient_email=email,
+        subject=f"You are invited to {organization_name} on OneCore",
+        body=body,
+        expires_at=expires_at,
+    )
+
+
+def queue_organization_registration_email(
+    db, *, user_id: int, email: str, full_name: str, payment_token: str,
+    amount: str, currency: str, interval: str, expires_at: datetime,
+) -> IdentityEmailDelivery:
+    payment_url = settings.public_site_url.rstrip("/") + "/complete-registration?token=" + quote(payment_token, safe="")
+    body = (
+        f"Hello {full_name},\n\n"
+        "Your request for a OneCore business account has been received.\n\n"
+        f"Selected modules total: {currency} {amount} ({interval}).\n\n"
+        "Open the secure payment link below and complete the M-Pesa prompt to activate your business account and selected modules.\n\n"
+        f"Continue to payment: {payment_url}\n\n"
+        "This secure link expires in 48 hours. If you did not request this account, ignore this email."
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="organization_registration",
+        token_hash=hashlib.sha256(payment_token.encode("utf-8")).hexdigest(),
+        recipient_email=email, subject="OneCore business account request received",
+        body=body, expires_at=expires_at,
     )
 
 

@@ -55,6 +55,24 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
+  it("clears cached identity before a new account is routed", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(["current-user"], { platform_role: "root_superadmin" });
+    client.setQueryData(["login-account-profile"], { platform_role: "root_superadmin" });
+    render(
+      <QueryClientProvider client={client}>
+        <LoginForm />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "customer@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await waitFor(() => {
+      expect(client.getQueryData(["current-user"])).toBeUndefined();
+      expect(client.getQueryData(["login-account-profile"])).toBeUndefined();
+    });
+  });
+
   it("opens the customer workspace after the API accepts the MFA challenge", async () => {
     await completeMfaLogin(false);
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
@@ -63,6 +81,30 @@ describe("MFA login navigation", () => {
       expect.objectContaining({ method: "POST" }),
     );
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
+  });
+
+  it("lets a customer retry a failed account profile check after MFA", async () => {
+    const profile = vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError("Profile temporarily unavailable.", 503))
+      .mockResolvedValue({ id: 7, email: "customer@example.test", full_name: "Customer", platform_role: "customer" });
+
+    await completeMfaLogin(false);
+    await screen.findByText("Profile temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
+    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets an administrator retry a failed profile check before opening the console", async () => {
+    const profile = vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError("Administrator profile temporarily unavailable.", 503))
+      .mockResolvedValue({ id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin" });
+
+    await completeMfaLogin(true);
+    await screen.findByText("Administrator profile temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+    expect(profile).toHaveBeenCalledTimes(2);
   });
 
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
@@ -98,7 +140,7 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBeNull();
   });
 
-  it("does not redirect an authenticated administrator without a superadmin role", async () => {
+  it("routes support administrators to the restricted workspace after MFA", async () => {
     vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
       token_type: "bearer",
@@ -110,11 +152,10 @@ describe("MFA login navigation", () => {
       platform_role: "support_admin",
     });
     await completeMfaLogin(true);
-    await screen.findByText(/does not have access to the Superadmin workspace/i);
-    expect(navigateMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
   });
 
-  it("does not send administrator MFA sessions to the customer workspace", async () => {
+  it("routes platform administrators to the permission-scoped platform workspace", async () => {
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
       access_token: "verified-admin-access-token",
       token_type: "bearer",
@@ -126,8 +167,14 @@ describe("MFA login navigation", () => {
       platform_role: "platform_admin",
     });
     await completeMfaLogin(true);
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
     expect(completeChallenge).toHaveBeenCalledWith("test-challenge-token", "123456");
     expect(currentUser).toHaveBeenCalled();
   });
+
+  it("hides the administrator sign-in link on the public customer sign-in page", () => {
+    renderLogin(false);
+    expect(screen.queryByRole("link", { name: /administrator sign in/i })).not.toBeInTheDocument();
+  });
+
 });

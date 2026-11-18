@@ -35,13 +35,13 @@ For each category, record evidence for:
 | 6 | Organization administration workflow | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 7 | Superadmin and OneCore operations workflows | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 8 | Complete 75-category master feature register | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 9 | Pharmacy and Laboratory Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 10 | Finance, SACCO, Microfinance and Chama | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
+| 9 | Pharmacy and Laboratory Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; implementation/test evidence in docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md; PostgreSQL/RLS; staging; integration sandbox; monitoring; backup recovery; customer UAT |
+| 10 | Finance, SACCO, Microfinance and Chama | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; implementation/test evidence in docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md; PostgreSQL/RLS; staging; integration sandbox; monitoring; backup recovery; customer UAT |
 | 11 | HR and Payroll | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 12 | Property Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 13 | Hotel Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 14 | Restaurant Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
-| 15 | Services Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
+| 12 | Property Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; implementation/test evidence in docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md; PostgreSQL/RLS; staging; integration sandbox; monitoring; backup recovery; customer UAT |
+| 13 | Hotel Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; implementation/test evidence in docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md; PostgreSQL/RLS; staging; integration sandbox; monitoring; backup recovery; customer UAT |
+| 14 | Restaurant Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; implementation/test evidence in docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md; PostgreSQL/RLS; staging; integration sandbox; monitoring; backup recovery; customer UAT |
+| 15 | Services Management | In progress | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; implementation/test evidence in docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md; PostgreSQL/RLS; staging; integration sandbox; monitoring; backup recovery; customer UAT |
 | 16 | OneCore AI | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 17 | OneCore Cloud | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
 | 18 | OneCore Connect | Not yet evidenced | Database/schema; backend APIs; frontend workflow; server-side permissions; validation/audit; integration; automated tests; operational monitoring; documentation; staging evidence; customer UAT |
@@ -124,42 +124,6 @@ For each category, record evidence for:
 - Do not claim provider transactions, production-backup restoration, category completion or customer UAT without corresponding evidence.
 
 
-## Feature-branch evidence update — PR #25
+## Current implementation evidence — categories 9, 10, 12–15
 
-As of the current feature-branch increment, categories 9 and 10 are **In progress**, not accepted.
-
-- **Category 9 — Pharmacy and Laboratory Management:** branch-scoped stock movement and batch reconciliation; pharmacy dispensing-to-inventory and COGS posting; validated laboratory order billing; lab clinical/billing reconciliation; branch-scoped hospital admission, transfer and discharge regression. Evidence is being added in `apps/api/tests/test_healthcare_accounting_and_admissions.py`, `apps/api/tests/test_pharmacy_lab_operations.py`, and `docs/HEALTHCARE_ACCOUNTING_AND_LIFECYCLE_ACCEPTANCE.md`.
-- **Category 10 — Finance, SACCO, Microfinance and Chama:** SACCO repayment mapping, balanced shared general-ledger posting, immutable repayment journal linkage and subledger reconciliation. Evidence is in `apps/api/tests/test_sacco_loans.py` and migrations `0077`–`0078`.
-
-Automated backend and frontend CI passed on feature commit `8d54b327191260348ef1ca4352201143b342acce`, including clean PostgreSQL migration application, NOBYPASSRLS tenant-isolation tests, PostgreSQL backup/checksum/isolated-restore rehearsal and frontend API-client verification. Customer UAT, production-like staging evidence, target-customer backup restoration and customer sign-off remain explicit acceptance gates. The remaining 73 categories retain their previous statuses; no category is marked Accepted on the basis of code presence or unit tests alone.
-
-
-
-## Current implementation evidence — feature branch only
-
-The following evidence is available on `feat/onecore-workflow-security-delivery`. It is implementation and automated-test evidence, not production acceptance:
-
-| Area | Evidence | Remaining acceptance gates |
-|---|---|---|
-| Pharmacy and laboratory accounting | `apps/api/app/services/healthcare_accounting.py`; `apps/api/app/api/pharmacy_lab.py`; `apps/api/tests/test_healthcare_accounting_and_admissions.py` | PostgreSQL/RLS integration tests, provider/payment reconciliation, live monitoring, frontend UAT and customer sign-off |
-| Hospital billing and shared GL | Healthcare accounting mapping/posting migrations and invoice/payment posting tests in `test_healthcare_accounting_and_admissions.py` | Production-like PostgreSQL migration/restore test, payment-provider settlement evidence, billing role/branch UAT |
-| Hospital admissions | Admission, bed occupancy, cross-branch transfer rejection, transfer and discharge API journey in `test_healthcare_accounting_and_admissions.py` | Concurrent transfer/load test, clinical and billing UAT, audit review |
-| SACCO repayment accounting | SACCO repayment-to-GL link migration and reconciliation tests in `apps/api/tests/test_sacco_loans.py` | Disbursement accounting, live bank/M-Pesa settlement, PostgreSQL migration/restore, finance UAT |
-| Property, hotel and restaurant | Domain resource/lifecycle and linked room/unit/table transitions in `apps/api/tests/test_industry_workflows.py` | Full payment, inventory/procurement, tax, reporting and frontend journeys; tenant/branch PostgreSQL tests and UAT |
-| Services | Service catalogue, bookings, appointments, job cards, projects, tasks, quotations, contracts, recurring billing, support and equipment resources/lifecycles | End-to-end scheduling, technician assignment, contract billing, service history, customer portal and UAT |
-| Industry branch isolation | Branch-scoped property, hotel, restaurant, industry and services records now require branch ownership on creation; list queries exclude organization-wide and foreign-branch rows for branch-scoped memberships. Regression coverage in `apps/api/tests/test_industry_workflows.py`. | PostgreSQL/RLS and selected-branch integration tests, domain-specific operational validation and frontend UAT |
-
-### CI evidence
-
-- Backend and frontend CI passed on commit `e7d53f29be7dc909e9d1d5f8ae40bf9100da1c69` (workflow runs `43701297741` and `43701297732`).
-- Additional branch-scope and journal-integrity regression tests were then committed as `538caa77be99364f82466205046108cbb0d47ee9`; CI for this newer commit must pass before it is treated as the current verified head.
-- No production deployment, backup restoration, external-provider settlement, or customer UAT is claimed by this register update.
-
-
-### Latest in-progress increment
-
-- Pharmacy stock reconciliation now includes every stock-ledger movement for the selected tenant and branch, including products with no remaining batch rows; it compares batch balances with the full movement ledger.
-- Pharmacy and laboratory billing reconciliation now validates posted journal status, tenant-owned accounts, exact mapped account IDs, branch, debit/credit equality and expected total—not merely the presence of a posting link.
-- Hospital admission, transfer and discharge end-to-end API journey remains covered by the healthcare acceptance tests.
-- Property/hotel/restaurant/services operational records now enforce branch ownership at create, list, update and transition boundaries. Organization-wide records are no longer exposed to branch-scoped members through the generic industry list.
-- Backend and frontend CI for the latest feature head `95bb820b3dbd40284c57e1c794c5f6f712e73f91` is running; no pass is claimed until that exact commit completes.
+The current implementation branch has a linked evidence note at `docs/INDUSTRY_WORKFLOW_ACCEPTANCE_EVIDENCE.md`. The six categories above are marked **In progress**, not accepted. Their code and automated test coverage are partial evidence only; staging, external-provider sandbox, PostgreSQL/RLS, operational recovery and customer UAT gates remain open. The implementation branch subsequently passed backend CI with 601 tests and frontend CI at commit `12aac785ac063af46e59b8fbf8328f2055434b58`. That CI applied all Alembic heads to clean PostgreSQL, passed tenant-isolation tests, completed isolated backup/checksum/restore rehearsal and passed the frontend API-client integration check. These remain automated CI evidence, not production or customer acceptance.

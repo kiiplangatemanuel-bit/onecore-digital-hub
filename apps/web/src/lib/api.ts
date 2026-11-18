@@ -8,6 +8,17 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
+
+/** Keep persisted tenant selection inside the user's current membership set. */
+export function resolveActiveOrganizationId(currentId: string | null | undefined, organizations: Organization[]): string | null {
+  if (currentId && organizations.some((organization) => String(organization.id) === currentId)) return currentId;
+  return organizations.length ? String(organizations[0].id) : null;
+}
+
+/** A saved branch is valid only while it remains in the selected membership's scope. */
+export function resolveActiveBranchId(currentId: string | null | undefined, branches: Array<{ id: string }>): string | null {
+  return currentId && branches.some((branch) => String(branch.id) === currentId) ? currentId : null;
+}
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
@@ -31,6 +42,10 @@ export function setActiveBranchId(value: string | null) {
 }
 export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
+  const previous = window.sessionStorage.getItem("onecore_active_organization_id");
+  // A branch ID is meaningful only inside its parent organization. Never carry
+  // a previous tenant's branch into a new organization or a different login.
+  if (value === null || previous !== value) setActiveBranchId(null);
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
 }
@@ -67,6 +82,28 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
+export async function apiDownload(path: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string, string> = { Accept: "application/pdf" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  if (!response.ok) {
+    await parseResponse<never>(response);
+    throw new ApiError("The requested file could not be downloaded.", response.status);
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
+    throw new ApiError("The server returned an unexpected file type.", 502);
+  }
+  return response.blob();
+}
+
 export async function apiUpload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -88,11 +125,64 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
 }
+const API_READY_RETRY_DELAYS_MS = [0, 3000, 6000, 9000, 12000, 12000] as const;
+
+/**
+ * Render free instances may sleep between requests. Probe the public readiness
+ * endpoint before sending credentials, so login is not lost to a cold start.
+ * The login POST itself is never retried: a lost response must not create
+ * duplicate authentication/MFA challenges.
+ */
+async function waitForApiReady(base: string, onStatus?: (message: string) => void): Promise<void> {
+  onStatus?.("Waking up the OneCore sign-in service. This can take up to a minute…");
+  for (const delayMs of API_READY_RETRY_DELAYS_MS) {
+    if (delayMs) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(`${base}/ready`, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        const result = await response.json().catch(() => null) as { status?: string } | null;
+        if (result?.status === "ready") {
+          onStatus?.("OneCore is ready. Signing you in…");
+          return;
+        }
+      }
+    } catch {
+      // The instance may still be starting or its network listener may not be
+      // available yet. Retry only the safe, unauthenticated readiness GET.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw new ApiError(
+    "The OneCore sign-in service is still starting or is not ready. Please wait a moment and try again.",
+    503,
+  );
+}
+
+async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  return parseResponse<T>(await fetch(`${base}${path}`, {
+    method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body), cache: "no-store",
+  }));
+}
 export function describeApiError(err: unknown): string {
   if (err instanceof ApiNotConfiguredError || err instanceof ApiError) return err.message;
   if (err instanceof TypeError) return "We couldn't reach the OneCore service. Check your connection and try again.";
   return "Something went wrong. Please try again.";
 }
+export type PublicPortalRecord = { id: number; portal: string; record_type: string; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string };
+export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
+export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
+export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
+export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; messages: PublicSupportMessage[] };
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
 const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
@@ -106,23 +196,55 @@ const categoryFor = (topic: string) => {
   return "general";
 };
 export const api = {
-  login: async (body: { email: string; password: string }) => {
+  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer"; onStatus?: (message: string) => void }) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
-    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password });
-    const res = await fetch(`${base}/api/v1/auth/login`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
-    return persistAuth(await parseResponse<AuthResponse>(res));
+    await waitForApiReady(base, body.onStatus);
+    // Keep both authentication contracts aligned during the backend rollout:
+    // the deployed API reads the audience query parameter (workplace/admin),
+    // while the newer API reads the OAuth2 scope field (customer/admin).
+    const audience = body.audience === "admin" ? "admin" : "workplace";
+    const scope = body.audience === "admin" ? "admin" : body.audience === "developer" ? "developer" : "customer";
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
+    const url = new URL(`${base}/api/v1/auth/login`);
+    url.searchParams.set("audience", audience);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store", signal: controller.signal });
+      return persistAuth(await parseResponse<AuthResponse>(res));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new ApiError("The OneCore sign-in service did not respond within 20 seconds. Please try again.", 408);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
-  register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
+  registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
+  registerPartner: (body: { full_name: string; organization_name: string; email: string; password: string; partner_type: string; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { ...body, full_name: body.full_name.trim(), organization_name: body.organization_name.trim(), email: body.email.trim().toLowerCase(), website: body.website?.trim() || null, overview: body.overview.trim() } }),
+  myPartnerApplications: () => apiRequest<Array<{ id: number; payload: Record<string, unknown>; status: string; created_at: string; updated_at: string }>>("/portals/partners/records?record_type=partner_profile"),
+
+  listPublicPortalContent: (portal: string, recordType: string, signal?: AbortSignal) => rootRequest<PublicPortalRecord[]>(`/api/v1/portals/${encodeURIComponent(portal)}/public/${encodeURIComponent(recordType)}`, signal),
+  listPublicProducts: (signal?: AbortSignal) => rootRequest<PublicProduct[]>("/api/v1/catalog/products", signal),
+  listRegistrationOptions: (signal?: AbortSignal) => rootRequest<Array<{product_key:string;name:string;description:string;modules:Array<{module_key:string;name:string;description:string;product_key:string;product_name:string;currency:string;monthly_amount:string;annual_amount:string;dependencies:string[]}>}>>("/api/v1/catalog/registration-options", signal),
+  registrationPaymentDetails: (token:string) => rootRequest<{status:string;organization_name:string;amount:string;currency:string;billing_interval:string;modules:Array<{module_name:string;product_name:string;amount:string;currency:string}>;expires_at:string;checkout_request_id:string|null;message:string}>(`/api/v1/organization-registration/${encodeURIComponent(token)}`),
+  initiateRegistrationPayment: (token:string, phone_number:string) => apiRequest<{status:string;checkout_request_id?:string;customer_message?:string;message?:string}>(`/organization-registration/${encodeURIComponent(token)}/stk-push`,{method:"POST",body:{phone_number}}),
+  listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
+  myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
+  applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
+
+  register: (body: { name: string; organization: string; email: string; password: string; module_keys:string[]; billing_interval:"monthly"|"annual" }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string }; amount:string; currency:string; billing_interval:string }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
-    country: "KE", currency: "KES", timezone: "Africa/Nairobi",
+    country: "KE", currency: "KES", timezone: "Africa/Nairobi", module_keys:body.module_keys, billing_interval:body.billing_interval,
   }}),
   verifyEmail: (token: string) => apiRequest<{ status: string; message: string }>("/auth/verify-email", { method: "POST", body: { token } }),
   completeMfaChallenge: (challengeToken: string, code: string) => apiRequest<AuthResponse>("/auth/mfa/challenge", { method: "POST", body: { challenge_token: challengeToken, code } }).then(persistAuth),
@@ -130,6 +252,8 @@ export const api = {
   confirmMfaEnrollment: (code: string) => apiRequest<{ status: string; recovery_codes: string[]; message: string }>("/auth/mfa/confirm", { method: "POST", body: { code } }),
   requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
   confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
+  listPublicIncidents: (signal?: AbortSignal) => rootRequest<PublicIncident[]>("/api/v1/portals/status/public/incident", signal),
+  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
   status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
     const [health, ready] = await Promise.allSettled([rootRequest<Health>("/health", signal), rootRequest<Health>("/ready", signal)]);
     const ok = health.status === "fulfilled" && health.value.status === "ok";
@@ -137,10 +261,30 @@ export const api = {
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => apiRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", { method: "POST", body: {
+  getPublicSupportTicket: async (ticketNumber: string, accessToken: string) => {
+    const base = getApiBaseUrl();
+    if (!base) throw new ApiNotConfiguredError();
+    if (accessToken.trim().length < 32) throw new ApiError("Enter the private access key issued with this ticket.", 401);
+    return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}`, {
+      headers: { Accept: "application/json", "X-Support-Access-Token": accessToken.trim() },
+      cache: "no-store",
+    }));
+  },
+  replyPublicSupportTicket: async (ticketNumber: string, accessToken: string, body: string) => {
+    const base = getApiBaseUrl();
+    if (!base) throw new ApiNotConfiguredError();
+    if (accessToken.trim().length < 32) throw new ApiError("Enter the private access key issued with this ticket.", 401);
+    return parseResponse<PublicSupportTicket>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticketNumber.trim())}/messages`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Support-Access-Token": accessToken.trim() },
+      body: JSON.stringify({ body: body.trim() }),
+      cache: "no-store",
+    }));
+  },
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/api/v1/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
-  }}),
+  }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },

@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import WorkflowNotificationDelivery
+from app.services.provider_receipts import read_bounded_body as _read_bounded_body, receipt_is_stale as _receipt_is_stale, receipt_time as _receipt_time
+
 from app.core.security import (
     set_provider_callback_token_context,
     set_verified_branch_scope,
@@ -70,18 +72,6 @@ def _twilio_signature(request_url: str, raw_body: bytes, auth_token: str) -> str
     ).decode("ascii")
 
 
-def _receipt_time(value) -> datetime:
-    try:
-        if value is not None:
-            if isinstance(value, (int, float)):
-                return datetime.fromtimestamp(value, tz=timezone.utc)
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    except (ValueError, TypeError, OverflowError):
-        pass
-    return datetime.now(timezone.utc)
-
-
 def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_channel: str):
     token, provider_status, provider_message_id, timestamp = _extract_provider_receipt(
         payload, callback_token
@@ -94,22 +84,28 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
     if row is None or row.channel != expected_channel:
         raise HTTPException(404, "Unknown workflow notification receipt token")
 
-    now = _receipt_time(timestamp)
+    # Expiry is a server-side security boundary. Never trust the provider's
+    # event timestamp to decide whether a bearer callback token is still valid.
+    received_at = datetime.now(timezone.utc)
+    event_at = _receipt_time(timestamp)
     expires_at = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
-    if expires_at <= now:
+    if expires_at <= received_at:
         raise HTTPException(410, "Workflow notification receipt token has expired")
     if row.provider_message_id and provider_message_id and row.provider_message_id != provider_message_id:
         raise HTTPException(409, "Provider message ID does not match the queued delivery")
+
+    if _receipt_is_stale(row, provider_status, event_at):
+        return {"accepted": True, "delivery_id": row.id, "status": row.status, "ignored": "stale"}
 
     set_verified_organization_context(db, row.organization_id)
     set_verified_branch_scope(db, row.branch_id or "*")
     if provider_message_id and not row.provider_message_id:
         row.provider_message_id = provider_message_id
     row.provider_status = provider_status
-    row.provider_updated_at = now
+    row.provider_updated_at = event_at
     if provider_status in {"delivered", "read"}:
         row.status = "delivered"
-        row.delivered_at = row.delivered_at or now
+        row.delivered_at = row.delivered_at or event_at
         row.last_error = ""
     elif provider_status in {"failed", "undelivered", "rejected"}:
         if row.status != "delivered":
@@ -117,7 +113,7 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
             row.last_error = f"provider_{provider_status}"
     elif row.status not in {"delivered", "failed", "cancelled"}:
         row.status = "accepted"
-    row.updated_at = now
+    row.updated_at = received_at
     delivery_id = row.id
     final_status = row.status
     db.commit()
@@ -145,7 +141,7 @@ def verify_whatsapp_webhook(
 async def _receive_provider_receipt(
     request: Request, callback_token: str | None, db: Session, expected_channel: str
 ):
-    raw = await request.body()
+    raw = await _read_bounded_body(request)
     content_type = request.headers.get("content-type", "").lower()
     if "application/x-www-form-urlencoded" in content_type:
         if not callback_token or settings.sms_provider.strip().lower() != "twilio":

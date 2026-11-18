@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId, getApiBaseUrl } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -15,9 +15,30 @@ type Resource = { id: string; label: string; endpoint: string | ((org: string) =
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+export function resolveWorkflowActionPath(template: string, targetId: string): string {
+  const ids = targetId.split(",").map(value => value.trim());
+  if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
+  if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
+  if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+}
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
 const modules: Record<string, ModuleConfig> = {
+  website: { title: "Website & Digital Presence", description: "Manage your branded public website, pages, SEO and customer-owned public and staff domains. Existing OneCore staff, roles, permissions, branches and subscriptions remain unchanged.", resources: [
+    resource("settings", "Website identity, branding & SEO", "/website/settings", undefined, undefined, [
+      { label: "Save website settings and publish state", method: "PUT", path: "/website/settings", body: json({ site_name: "", tagline: "", logo_url: "", favicon_url: "", primary_color: "#173b67", accent_color: "#e6a23c", font_family: "system", contact_email: "", contact_phone: "", address: "", about: "", social_links: {}, seo_title: "", seo_description: "", published: false }) }
+    ]),
+    resource("pages", "Website pages & landing pages", "/website/pages", "/website/pages", { slug: "about", title: "About us", summary: "A short introduction", body: "Write your public page content here.", page_type: "content", published: false, sort_order: 10 }, [
+      { label: "Update selected page (enter its ID)", method: "PUT", path: "/website/pages/{id}", body: json({ slug: "about", title: "About us", summary: "A short introduction", body: "Write your public page content here.", page_type: "content", published: false, sort_order: 10 }) },
+      { label: "Delete selected page", method: "DELETE", path: "/website/pages/{id}" }
+    ]),
+    resource("domains", "Public website and staff portal domains", "/website/domains", "/website/domains", { hostname: "www.example.co.ke" }, [
+      { label: "Verify DNS ownership (enter domain ID)", path: "/website/domains/{id}/verify" },
+      { label: "Remove domain (enter domain ID)", method: "DELETE", path: "/website/domains/{id}" }
+    ])
+  ]},
   billing: { title: "Billing & Subscriptions", description: "Manage subscriptions, invoice approvals, receivables, payables and payment records.", resources: [
     resource("invoices","Invoices","/accounting/invoices","/accounting/invoices",{invoice_type:"receivable",contact_id:1,invoice_number:"INV-2026-001",issue_date:"2026-11-13",due_date:"2026-12-13",currency:"KES",control_account_id:1,lines:[{description:"Service",quantity:"1",unit_price:"1000",account_id:1,tax_rate:"0"}]},[
       {label:"Submit for approval",path:"/accounting/invoices/{id}/submit-for-approval"},
@@ -49,7 +70,22 @@ const modules: Record<string, ModuleConfig> = {
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[{label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},{label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}]),
+    resource("candidates","Recruitment & Applicant Tracking","/hr/workforce/candidates","/hr/workforce/candidates",{branch_id:null,employee_id:null,title:"Candidate — Finance Officer",payload:{candidate_name:"Candidate Name",email:"candidate@example.com",phone:"+254700000000",position_title:"Finance Officer",source:"website",resume_url:"https://files.example.test/resume.pdf",skills:["accounting","reconciliation"],expected_salary:"80000",notes:"Application notes"},employee_visible:false},[
+      {label:"Advance candidate stage",method:"POST",path:"/hr/workforce/candidates/{id}/transition",body:json({status:"screening",reason:"Application reviewed"})},
+      {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"",interviewer_user_ids:[],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
+      {label:"Record interview outcome (candidate ID, interview ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",body:json({outcome:"passed",feedback:"Candidate meets the role requirements"})}
+    ]),
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[
+      {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
+      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"terminated",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
+      {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
+    ]),
+    resource("contracts","Employment Contracts","/hr/workforce/contracts","/hr/workforce/contracts",{branch_id:null,employee_id:null,title:"Employment contract — Finance Officer",payload:{employment_type:"permanent",job_title:"Finance Officer",department:"Finance",start_date:"2026-12-01",end_date:"",agreed_salary:"85000",currency:"KES",signed_contract_url:""},employee_visible:false},[
+      {label:"Issue contract for signature",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"pending_signature",reason:"Contract reviewed and issued for signature."})},
+      {label:"Record signed contract evidence",path:"/hr/workforce/contracts/{id}/signature",body:json({signed_contract_url:"https://files.example.test/contracts/signed.pdf",signed_at:"",signed_by:"Employee full name"})},
+      {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
+    ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
@@ -120,6 +156,19 @@ const modules: Record<string, ModuleConfig> = {
     resource("report","POS Operations Report","/pos/operations/report"),
     resource("devices","POS Devices","/pos/devices","/pos/devices/register",{device_key:"REPLACE-WITH-UNIQUE-DEVICE-KEY",branch_id:"REPLACE-WITH-BRANCH-ID",name:"POS Terminal",platform:"browser"},[
       {label:"Approve device",path:"/pos/devices/{id}/approve"},{label:"Revoke device",path:"/pos/devices/{id}/revoke"}
+    ]),
+    resource("card-terminals","Card Payment Terminals","/pos/card-terminals","/pos/card-terminals",{branch_id:"REPLACE-WITH-BRANCH-ID",name:"Main card terminal",provider:"REPLACE-WITH-CONFIGURED_PROVIDER",terminal_id:"PROVIDER-TERMINAL-ID",currency:"KES",active:true},[
+      {label:"Deactivate terminal",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({active:false})},
+      {label:"Reactivate terminal",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({active:true})}
+    ]),
+    resource("refunds","POS Refunds & Reconciliation","/pos/refunds","",{},[
+      {label:"Verify card/bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",evidence_note:"Verified against acquirer or bank statement"})}
+    ]),
+    resource("payments","POS Payments & Settlement","/pos/payments","",{},[
+      {label:"Authorize at card terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({})},
+      {label:"Check card terminal status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
+      {label:"Cancel pending card transaction",path:"/pos/payments/{id}/terminal/cancel"},
+      {label:"Manually verify bank/card settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",evidence_note:"Verified against provider statement"})}
     ]),
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
@@ -324,7 +373,9 @@ const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\b\w/g, val
 const choiceFields: Record<string,string[]> = {
   source_type:["sales_order","purchase_order","work_order","manual"],
   method:["cash","mpesa","card","bank_transfer","wallet"],
-  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed"],
+  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed","applied","screening","shortlisted","interview","offered","hired","withdrawn","pending_signature","renewal_due","expired","terminated","not_started","in_progress","awaiting_documents","ready_to_work","enrolled","failed","investigation","hearing_scheduled","decision_pending","warning_issued","appealed","closed"],
+  interview_type:["phone","video","onsite","technical","panel"],
+  outcome:["passed","failed","follow_up"],
   currency:["KES","USD","EUR","GBP","TZS","UGX"],
   position_type:["asset","liability"],
   unit:["unit","piece","kg","g","litre","metre","box","pack"],
@@ -350,7 +401,7 @@ const choiceFields: Record<string,string[]> = {
 
 };
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
-const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
+const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
   const write = (next:GuidedValue) => onChange(json(next));
@@ -358,7 +409,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     const choices=choiceFields[key];
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
-    const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
+    const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
     return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
@@ -529,6 +580,9 @@ function ModulePage() {
   const token = getAccessToken();
   const org = getActiveOrganizationId() ?? "";
   const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[]; role?: string }>("/workspace/access"), enabled: !!token && !!org, retry: false });
+  // Treat an incomplete access payload as no granted modules rather than letting
+  // the route crash while reading `.includes` and rendering the support workspace.
+  const accessibleModules = Array.isArray(access.data?.modules) ? access.data.modules : [];
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
@@ -567,16 +621,73 @@ function ModulePage() {
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || ((action.path.includes("{id}") || action.path.includes("{line_id}")) && !targetId.trim())) return;
+    if (!action) return;
     try {
-      const ids = targetId.split(",").map(x=>x.trim());
-      if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
-      const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
+      const path = resolveWorkflowActionPath(action.path, targetId);
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
   }
+  async function fetchPayslipsPdf() {
+    const base = getApiBaseUrl();
+    const token = getAccessToken();
+    const organizationId = getActiveOrganizationId();
+    if (!base || !token || !organizationId || !targetId.trim()) {
+      throw new Error("Select an organization, sign in and enter the approved payroll run ID");
+    }
+    const headers: Record<string,string> = {
+      Accept: "application/pdf",
+      Authorization: `Bearer ${token}`,
+      "X-Organization-ID": organizationId,
+    };
+    const branchId = getActiveBranchId();
+    if (branchId) headers["X-Branch-ID"] = branchId;
+    const response = await fetch(`${base}/api/v1/payroll/runs/${encodeURIComponent(targetId.trim())}/payslips.pdf`, {
+      headers, cache: "no-store",
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as {detail?:string}|null;
+      throw new Error(payload?.detail || `Payslip PDF request failed (${response.status})`);
+    }
+    if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
+      throw new Error("The payroll service did not return a PDF document");
+    }
+    const blob = await response.blob();
+    if (blob.size < 8) throw new Error("The payroll service returned an empty PDF");
+    const signature = new Uint8Array(await blob.slice(0,5).arrayBuffer());
+    if (String.fromCharCode(...signature) !== "%PDF-") throw new Error("The downloaded document is not a valid PDF");
+    return blob;
+  }
+  async function downloadPayslipsPdf() {
+    try {
+      const blob = await fetchPayslipsPdf();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `onecore-payslips-run-${targetId.trim()}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast.success("Payslip PDF downloaded");
+    } catch (error) { toast.error(error instanceof Error ? error.message : describeApiError(error)); }
+  }
+  async function printPayslipsPdf() {
+    try {
+      const blob = await fetchPayslipsPdf();
+      const url = URL.createObjectURL(blob);
+      const opened = window.open(url, "_blank");
+      if (!opened) {
+        URL.revokeObjectURL(url);
+        toast.error("Allow pop-ups to open the payslip PDF for printing");
+        return;
+      }
+      opened.opener = null;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) { toast.error(describeApiError(error)); }
+  }
+
   function printPayslips() {
     let parsed: unknown;
     try { parsed = JSON.parse(resultText); } catch { toast.error("Load payslips from the API before printing"); return; }
@@ -632,7 +743,7 @@ function ModulePage() {
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
       access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
       access.isError ? <EmptyNotice title="Access could not be verified" body={describeApiError(access.error)} action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
-      !access.data.modules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
+      !accessibleModules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
@@ -664,7 +775,7 @@ function ModulePage() {
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}") || !!action?.path.includes("{interview_id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <div className="rounded-lg border p-3"><p className="mb-3 text-sm font-medium">Workflow details</p><GuidedPayloadForm value={actionPayload} onChange={setActionPayload}/></div>}
                 <Button type="submit">Run workflow action</Button>
               </form>
@@ -679,7 +790,7 @@ function ModulePage() {
             </div>}
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code.</p></div>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
-            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <Button variant="outline" size="sm" className="mt-3" onClick={printPayslips}>Print / Save payslips as PDF</Button>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
+            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={downloadPayslipsPdf}>Download PDF</Button><Button variant="outline" size="sm" onClick={printPayslipsPdf}>Print PDF</Button><Button variant="ghost" size="sm" onClick={printPayslips}>Print API preview</Button></div>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>
           </div>
         </div>

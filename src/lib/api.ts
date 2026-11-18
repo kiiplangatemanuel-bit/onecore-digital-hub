@@ -8,6 +8,7 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
+export type PortalRecord = { id: number; status: string; payload: Record<string, unknown>; created_at?: string; updated_at?: string };
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
@@ -31,6 +32,9 @@ export function setActiveBranchId(value: string | null) {
 }
 export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
+  const previous = window.sessionStorage.getItem("onecore_active_organization_id");
+  // A branch identifier is tenant-scoped and must never survive a tenant switch.
+  if (value === null || previous !== value) setActiveBranchId(null);
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
 }
@@ -106,19 +110,32 @@ const categoryFor = (topic: string) => {
   return "general";
 };
 export const api = {
-  login: async (body: { email: string; password: string }) => {
+  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer" }) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
-    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password });
-    const res = await fetch(`${base}/api/v1/auth/login`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
+    // The API authorizes the requested sign-in boundary from the OAuth2 scope.
+    // Keep the query audience explicit as well for gateways and access logs.
+    const audience = body.audience ?? "customer";
+    const scope = audience;
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
+    const url = new URL(`${base}/api/v1/auth/login`);
+    url.searchParams.set("audience", audience);
+    const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
     return persistAuth(await parseResponse<AuthResponse>(res));
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
+  websiteHostContext: () => apiRequest<{ custom_domain: boolean; organization_id?: number; organization_name?: string; brand?: { name: string; logo_url: string; primary_color: string; accent_color: string } }>("/website/host-context"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
+  myPortalRecords: (portal: "careers" | "partners", recordType: "applicant_profile" | "application" | "partner_profile") => apiRequest<PortalRecord[]>(`/portals/${portal}/records?record_type=${recordType}`),
+  registerPartner: (body: { name: string; organization: string; email: string; password: string; partnerType: "referral" | "reseller" | "implementation" | "integration" | "technology"; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { full_name: body.name.trim(), organization_name: body.organization.trim(), email: body.email.trim().toLowerCase(), password: body.password, partner_type: body.partnerType, website: body.website?.trim() || null, overview: body.overview.trim() } }),
+  registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
+  listPublicVacancies: () => rootRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/api/v1/portals/careers/public/vacancy"),
+  myCareerApplications: () => apiRequest<Array<{id:number;payload:Record<string,unknown>;status:string}>>("/portals/careers/records?record_type=application"),
+  applyForCareer: (body: { vacancy_id: number; cover_letter: string }) => apiRequest<{id:number;status:string}>("/portals/careers/records/application", {method:"POST",body:{organization_id:null,visibility:"private",payload:body}}),
   register: (body: { name: string; organization: string; email: string; password: string }) => apiRequest<{ status: string; message: string; organization: { name: string; slug: string } }>("/auth/register-organization", { method: "POST", body: {
     organization_name: body.organization.trim(), organization_slug: slugify(body.organization), full_name: body.name.trim(),
     email: body.email.trim().toLowerCase(), password: body.password, phone: "", industry: "general",
@@ -142,6 +159,7 @@ export const api = {
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
   }}),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };

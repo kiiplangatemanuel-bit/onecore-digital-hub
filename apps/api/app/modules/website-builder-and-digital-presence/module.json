@@ -2,7 +2,7 @@
   "category_number": 22,
   "name": "Website Builder and Digital Presence",
   "scope_from_master_specification": "Drag/drop builder; templates; business/industry sites; pages/blog/CMS; custom domains/SSL; SEO/analytics; forms/bookings/payments; multilingual sites; backups/versioning/restore and branding.",
-  "status": "scaffold",
+  "status": "mvp_implemented",
   "required_before_production": [
     "domain schema and migrations",
     "service layer and API contracts",
@@ -13,5 +13,19 @@
     "automated tests and UAT",
     "monitoring, backup and recovery",
     "operator and user documentation"
+  ],
+  "implemented_capabilities": [
+    "tenant-scoped branding and SEO settings",
+    "public website and published content API",
+    "website page create, update and delete",
+    "custom domain registration and DNS TXT ownership verification",
+    "tenant and role authorization",
+    "audit events",
+    "workspace administration interface"
+  ],
+  "external_requirements": [
+    "customer must control domain DNS",
+    "Vercel project domain attachment and TLS provisioning must be completed per domain",
+    "subscription plan must include the website module"
   ]
 }

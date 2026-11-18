@@ -548,3 +548,155 @@ def test_redis_login_limiter_requires_store_configuration():
 
     with pytest.raises(ValueError, match="REDIS_URL"):
         RedisLoginRateLimiter("")
+
+def test_configured_bootstrap_repairs_existing_root_account_and_invalidates_sessions(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.models import User, AuditEvent
+    from app.core.config import settings
+    from app.main import _bootstrap_root_superadmin
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    original_password_hash = "existing-password-hash"
+    user = User(
+        email="emanuelkirui1@gmail.com",
+        full_name="Existing administrator",
+        password_hash=original_password_hash,
+        platform_role="customer",
+        auth_version=7,
+    )
+    db.add(user)
+    db.commit()
+
+    monkeypatch.setattr(settings, "bootstrap_admin_email", " EmanuelKirui1@gmail.com ")
+    monkeypatch.setattr(settings, "bootstrap_admin_password", "temporary-bootstrap-secret")
+
+    try:
+        _bootstrap_root_superadmin(db)
+        db.refresh(user)
+        assert user.platform_role == "root_superadmin"
+        assert user.auth_version == 8
+        assert user.password_hash == original_password_hash
+        event = db.query(AuditEvent).filter_by(
+            action="platform.root_superadmin.role_repaired",
+            resource_id=str(user.id),
+        ).one()
+        assert "sessions invalidated" in event.detail
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_platform_security_overview_exposes_only_safe_configuration(monkeypatch):
+    from app.api.platform_admin import platform_security_overview
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "mfa_encryption_key", "configured-secret")
+    monkeypatch.setattr(settings, "force_https", True)
+    monkeypatch.setattr(settings, "trusted_hosts", "api.onecore.co.ke,onecore.co.ke")
+    monkeypatch.setattr(settings, "cors_origins", "https://onecore-digital-hub.vercel.app")
+    monkeypatch.setattr(settings, "redis_url", "redis://private.example")
+    monkeypatch.setattr(settings, "login_rate_limit_attempts", 5)
+    monkeypatch.setattr(settings, "login_rate_limit_window_seconds", 60)
+
+    result = platform_security_overview(user=None)
+
+    assert result["environment"] == "production"
+    assert result["mfa_enforced_for_platform_admins"] is True
+    assert result["mfa_encryption_key_configured"] is True
+    assert result["force_https"] is True
+    assert result["trusted_hosts_configured"] is True
+    assert result["trusted_host_count"] == 2
+    assert result["cors_origins_configured"] is True
+    assert result["cors_origin_count"] == 1
+    assert result["shared_login_rate_limiter"] is True
+    assert result["login_rate_limit_attempts"] == 5
+    assert result["login_rate_limit_window_seconds"] == 60
+    assert "configured-secret" not in str(result)
+    assert "redis://private.example" not in str(result)
+
+
+def test_designated_root_account_is_repaired_without_bootstrap_password(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.models import Base, User, AuditEvent
+    from app.core.config import settings
+    from app.main import _bootstrap_root_superadmin
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    original_password_hash = "preserve-this-existing-password-hash"
+    user = User(
+        email="emanuelkirui1@gmail.com",
+        full_name="Existing account",
+        password_hash=original_password_hash,
+        platform_role="platform_admin",
+        auth_version=12,
+    )
+    db.add(user)
+    db.commit()
+
+    monkeypatch.setattr(settings, "root_superadmin_email", " EmanuelKirui1@gmail.com ")
+    monkeypatch.setattr(settings, "bootstrap_admin_email", "")
+    monkeypatch.setattr(settings, "bootstrap_admin_password", "")
+
+    try:
+        _bootstrap_root_superadmin(db)
+        db.refresh(user)
+        assert user.platform_role == "root_superadmin"
+        assert user.auth_version == 13
+        assert user.password_hash == original_password_hash
+        event = db.query(AuditEvent).filter_by(
+            action="platform.root_superadmin.role_repaired",
+            resource_id=str(user.id),
+        ).one()
+        assert "prior sessions invalidated" in event.detail
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_catalogue_permissions_are_split_by_action_and_maker_checker_role():
+    from app.core.security import PLATFORM_PERMISSION_CATALOG, platform_permissions_for_role
+
+    product_actions = {
+        "products.create", "products.edit", "products.publish", "products.approve",
+    }
+    module_actions = {
+        "modules.create", "modules.edit", "modules.publish", "modules.approve",
+    }
+    assert product_actions | module_actions <= PLATFORM_PERMISSION_CATALOG
+
+    platform_admin = platform_permissions_for_role("platform_admin")
+    release_manager = platform_permissions_for_role("release_manager")
+    root = platform_permissions_for_role("root_superadmin")
+
+    assert {"products.create", "products.edit", "products.publish",
+            "modules.create", "modules.edit", "modules.publish"} <= platform_admin
+    assert not ({"products.approve", "modules.approve"} & platform_admin)
+    assert {"products.approve", "modules.approve"} <= release_manager
+    assert "*" in root
+
+
+def test_catalogue_publication_routes_require_independent_approval_and_rejection():
+    from app.api.platform_admin import router
+
+    routes = {
+        route.path: route for route in router.routes
+        if getattr(route, "methods", None)
+    }
+    assert "/api/v1/admin/platform/products/{product_id}/publish-request" in routes
+    assert "/api/v1/admin/platform/products/{product_id}/publish-approval" in routes
+    assert "/api/v1/admin/platform/products/{product_id}/publish-rejection" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-request" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-approval" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-rejection" in routes

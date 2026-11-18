@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, MFAChallenge, MFARecoveryCode, PortalAuthorizationCode, User, UserMFAFactor
 from app.core.identity_models import UserSession
-from app.core.security import create_access_token, current_user, current_user_for_mfa_setup, verify_password
+from app.core.security import create_access_token, current_user, current_user_for_mfa_setup, set_verified_user_context, verify_password
 from app.services.user_sessions import create_user_session
 
 router = APIRouter(prefix="/api/v1/auth/mfa", tags=["authentication"])
@@ -102,8 +102,13 @@ def _decrypt_secret(factor: UserMFAFactor) -> str:
 
 
 def _audit(db: Session, user: User, action: str, detail: str = "") -> None:
+    # MFA challenge requests begin before a bearer-authenticated dependency can
+    # establish RLS identity. Reassert the password/challenge-verified subject
+    # immediately before every audit insert, including failed-code attempts.
+    set_verified_user_context(db, user.id)
     db.add(AuditEvent(
         actor_user_id=user.id,
+        organization_id=None,
         action=action,
         resource_type="user_security",
         resource_id=str(user.id),
@@ -276,7 +281,12 @@ def complete_mfa_challenge(
         db.commit()
         raise HTTPException(401, "Too many incorrect MFA attempts. Sign in again to request a new challenge.")
     user = db.get(User, row.user_id)
-    factor = db.query(UserMFAFactor).filter_by(user_id=row.user_id).with_for_update().first()
+    # The challenge is a pre-authentication flow and has no bearer-token dependency.
+    # Bind the challenge's verified subject before touching RLS-protected factors,
+    # sessions or the audit_events table.
+    if user and user.is_active:
+        set_verified_user_context(db, user.id)
+    factor = db.query(UserMFAFactor).filter_by(user_id=row.user_id).with_for_update().first() if user else None
     if not user or not user.is_active or int(user.auth_version or 0) != int(row.auth_version) or not factor or factor.enabled_at is None:
         row.consumed_at = now
         db.commit()

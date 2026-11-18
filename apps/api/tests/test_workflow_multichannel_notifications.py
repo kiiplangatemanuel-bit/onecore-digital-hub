@@ -53,7 +53,8 @@ def test_workflow_sms_adapter_uses_authenticated_contract(monkeypatch):
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_provider_post", fake_post)
     message_id, status = _send_sms({
         "to": "+254712345678",
         "body": "Approval is waiting.",
@@ -88,7 +89,8 @@ def test_workflow_whatsapp_adapter_uses_meta_cloud_api_receipt_token(monkeypatch
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_provider_post", fake_post)
     message_id, status = _send_whatsapp({
         "to": "+254712345678",
         "body": "Approval is waiting.",
@@ -301,7 +303,7 @@ def test_workflow_notification_worker_retries_transient_provider_failure(tmp_pat
         assert saved.status == "pending"
         assert saved.attempts == 1
         assert saved.last_error == "ProviderDeliveryError"
-        assert saved.next_attempt_at > now
+        assert worker._aware(saved.next_attempt_at) > now
     engine.dispose()
 
 
@@ -456,7 +458,8 @@ def test_twilio_sms_adapter_uses_basic_auth_and_status_callback(monkeypatch):
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_provider_post", fake_post)
     result = _send_sms({
         "to": "+254712345678", "body": "Approval is waiting.",
         "callback_token": "token",
@@ -527,3 +530,31 @@ def test_delivery_receipt_monitor_is_registered_and_requires_manage_permission()
     source = (Path(__file__).parents[1] / "app" / "api" / "workflow_engine.py").read_text(encoding="utf-8")
     assert 'require_permission(membership, "manage")' in source
     assert request_module_action("/api/v1/workflows/notifications/deliveries", "GET") == ("workflows", "read")
+
+
+
+def test_provider_receipt_rejects_expired_token_even_with_old_provider_timestamp(tmp_path):
+    from app.api.workflow_notification_receipts import _apply_receipt
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'expired-receipt.db'}")
+    WorkflowNotificationDelivery.__table__.create(engine)
+    token = "expired-provider-callback-token-0123456789"
+    now = datetime.now(timezone.utc)
+    with Session(engine) as db:
+        db.add(WorkflowNotificationDelivery(
+            organization_id=9, branch_id="branch-z", recipient_user_id=15,
+            channel="sms", event_key="g" * 64,
+            callback_token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            payload_ciphertext="encrypted", status="accepted", attempts=1,
+            next_attempt_at=now - timedelta(days=10),
+            expires_at=now - timedelta(days=1),
+        ))
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            _apply_receipt(
+                {"status": "delivered", "provider_message_id": "sms-expired",
+                 "timestamp": (now - timedelta(days=5)).isoformat()},
+                token, db, "sms",
+            )
+        assert error.value.status_code == 410
+    engine.dispose()

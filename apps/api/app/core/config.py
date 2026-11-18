@@ -1,7 +1,8 @@
 import ipaddress
 import os
+import re
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, ValidationError, model_validator
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -27,11 +28,15 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
     portal_redirect_origins: str = ""
+    # The designated Root Superadmin identity is repaired at startup; no password is changed.
+    root_superadmin_email: str = "emanuelkirui1@gmail.com"
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
 
     integration_mpesa_enabled: bool = False
     mpesa_base_url: str = ""
+    # Production Daraja calls stay blocked until sandbox/UAT and business go-live approval.
+    mpesa_allow_live_transactions: bool = False
     mpesa_consumer_key: str = ""
     mpesa_consumer_secret: str = ""
     mpesa_shortcode: str = ""
@@ -42,6 +47,18 @@ class Settings(BaseSettings):
     mpesa_security_credential: str = ""
     mpesa_b2c_result_url: str = ""
     mpesa_b2c_timeout_url: str = ""
+    # Dedicated callbacks for additional Daraja products; routes are enabled as each workflow ships.
+    mpesa_c2b_validation_url: str = ""
+    mpesa_c2b_confirmation_url: str = ""
+    mpesa_b2b_result_url: str = ""
+    mpesa_b2b_timeout_url: str = ""
+    mpesa_transaction_status_result_url: str = ""
+    mpesa_transaction_status_timeout_url: str = ""
+    mpesa_account_balance_result_url: str = ""
+    mpesa_account_balance_timeout_url: str = ""
+    mpesa_reversal_result_url: str = ""
+    mpesa_reversal_timeout_url: str = ""
+    mpesa_bill_manager_callback_url: str = ""
 
     integration_etims_enabled: bool = False
     etims_base_url: str = ""
@@ -61,6 +78,7 @@ class Settings(BaseSettings):
     bank_client_secret: str = ""
 
     integration_email_enabled: bool = False
+    resend_api_key: str = ""
     email_host: str = ""
     email_port: int = 587
     email_username: str = ""
@@ -89,13 +107,19 @@ class Settings(BaseSettings):
     mfa_encryption_key: str = ""
 
     integration_ai_enabled: bool = False
+    ai_provider: str = Field(default="openai", validation_alias=AliasChoices("AI_PROVIDER", "ONECORE_AI_PROVIDER"))
     ai_base_url: str = ""
-    ai_api_key: str = ""
+    # Accept the provider conventional secret name without exposing it to clients.
+    ai_api_key: str = Field(default="", validation_alias=AliasChoices("AI_API_KEY", "OPENAI_API_KEY"))
     ai_model: str = ""
     integration_ai_fallback_enabled: bool = False
     ai_fallback_base_url: str = ""
     ai_fallback_api_key: str = ""
     ai_fallback_model: str = ""
+    integration_ai_tertiary_enabled: bool = False
+    ai_tertiary_base_url: str = ""
+    ai_tertiary_api_key: str = ""
+    ai_tertiary_model: str = ""
 
     integration_object_storage_enabled: bool = False
     s3_endpoint_url: str = ""
@@ -248,4 +272,32 @@ class Settings(BaseSettings):
             raise ValueError("BOOTSTRAP_ADMIN_PASSWORD must contain at least 14 characters")
         return self
 
-settings = Settings()
+# Pydantic's default ValidationError string includes the raw input value for each
+# failed field. Deployment settings contain passwords, signing keys and provider
+# credentials, so never let the default exception representation reach logs.
+try:
+    settings = Settings()
+except ValidationError as exc:
+    safe_errors = exc.errors(include_input=False, include_context=False)
+    # Validator messages are developer-controlled but may interpolate rejected
+    # values. Report schema field names only; never forward arbitrary error text.
+    known_fields = {name.upper() for name in Settings.model_fields}
+    fields = set()
+    for item in safe_errors:
+        location = tuple(str(part).upper() for part in item.get("loc", ()))
+        if location:
+            fields.update(part for part in location if part in known_fields)
+        else:
+            # Model-level validators have an empty location. Extract only known
+            # setting identifiers from their developer-authored message; never
+            # include the message itself or any rejected input/context values.
+            message = str(item.get("msg", ""))
+            mentioned = {
+                name for name in known_fields
+                if re.search(rf"\b{re.escape(name)}\b", message, re.IGNORECASE)
+            }
+            fields.update(mentioned or {"configuration"})
+    field_summary = ", ".join(sorted(fields)) if fields else "configuration"
+    raise RuntimeError(
+        f"Invalid OneCore configuration for fields: {field_summary}. Secret values are redacted."
+    ) from None

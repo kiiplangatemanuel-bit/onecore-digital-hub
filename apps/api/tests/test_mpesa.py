@@ -35,6 +35,44 @@ def test_mpesa_phone_normalization_rejects_invalid_numbers(phone):
         normalize_phone(phone)
 
 
+
+
+def test_production_daraja_host_is_blocked_until_explicit_go_live(monkeypatch):
+    from app.api import mpesa
+
+    monkeypatch.setattr(mpesa.settings, "integration_mpesa_enabled", True)
+    monkeypatch.setattr(mpesa.settings, "mpesa_base_url", "https://api.safaricom.co.ke")
+    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_key", "test-key")
+    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_secret", "test-secret")
+    monkeypatch.setattr(mpesa.settings, "mpesa_shortcode", "123456")
+    monkeypatch.setattr(mpesa.settings, "mpesa_passkey", "test-passkey")
+    monkeypatch.setattr(mpesa.settings, "mpesa_callback_url", "https://onecore.co.ke/api/v1/integrations/mpesa/callbacks")
+    monkeypatch.setattr(mpesa.settings, "mpesa_transaction_type", "CustomerPayBillOnline")
+    monkeypatch.setattr(mpesa.settings, "mpesa_allow_live_transactions", False)
+
+    with pytest.raises(HTTPException) as exc:
+        mpesa._enabled()
+    assert exc.value.status_code == 503
+    assert "Live M-Pesa transactions are disabled" in str(exc.value.detail)
+
+
+def test_daraja_rejects_non_https_or_unapproved_hosts(monkeypatch):
+    from app.api import mpesa
+
+    monkeypatch.setattr(mpesa.settings, "integration_mpesa_enabled", True)
+    monkeypatch.setattr(mpesa.settings, "mpesa_base_url", "http://api.safaricom.co.ke")
+    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_key", "test-key")
+    monkeypatch.setattr(mpesa.settings, "mpesa_consumer_secret", "test-secret")
+    monkeypatch.setattr(mpesa.settings, "mpesa_shortcode", "123456")
+    monkeypatch.setattr(mpesa.settings, "mpesa_passkey", "test-passkey")
+    monkeypatch.setattr(mpesa.settings, "mpesa_callback_url", "https://onecore.co.ke/api/v1/integrations/mpesa/callbacks")
+    monkeypatch.setattr(mpesa.settings, "mpesa_transaction_type", "CustomerPayBillOnline")
+
+    with pytest.raises(HTTPException) as exc:
+        mpesa._enabled()
+    assert exc.value.status_code == 503
+    assert "official HTTPS sandbox or production host" in str(exc.value.detail)
+
 def test_stk_password_uses_shortcode_passkey_and_timestamp():
     expected = b"174379secretpasskey20260101120000"
     assert b64decode(stk_password("174379", "secretpasskey", "20260101120000")) == expected

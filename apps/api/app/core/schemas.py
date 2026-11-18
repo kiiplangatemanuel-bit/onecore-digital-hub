@@ -380,6 +380,13 @@ class AccountingBudgetIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     lines: list[AccountingBudgetLineIn] = Field(min_length=1, max_length=500)
 
+    @model_validator(mode="after")
+    def unique_account_branch_lines(self):
+        keys = [(line.account_id, line.branch_id) for line in self.lines]
+        if len(keys) != len(set(keys)):
+            raise ValueError("A budget can contain only one line per account and branch")
+        return self
+
 
 class AccountingFixedAssetIn(BaseModel):
     asset_code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9._/-]+$")
@@ -729,6 +736,14 @@ class OrganizationRegistrationIn(BaseModel):
     country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
     timezone: str = Field(default="Africa/Nairobi", min_length=2, max_length=80)
+    module_keys: list[str] = Field(min_length=1, max_length=100)
+    billing_interval: str = Field(default="monthly", pattern=r"^(monthly|annual)$")
+
+
+class ApplicantRegistrationIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
 
 
 class EmailVerificationIn(BaseModel):
