@@ -19,8 +19,16 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
+        shell: bash
         working-directory: apps/web
     steps:
+      - name: Verify piped command failures are propagated
+        run: |
+          set +e
+          false | tee /tmp/onecore-pipefail-probe.log
+          status=$?
+          set -e
+          test "$status" -ne 0
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
