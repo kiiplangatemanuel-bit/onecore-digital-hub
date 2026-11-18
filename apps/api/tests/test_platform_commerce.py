@@ -810,3 +810,30 @@ def test_platform_subscription_lifecycle_schema_and_route():
     with pytest.raises(ValueError):
         PlatformSubscriptionLifecycleIn(action="reactivate",reason=" ")
     assert "post" in app.openapi()["paths"]["/api/v1/admin/platform/subscriptions/{subscription_id}/lifecycle"]
+
+
+def test_organization_admin_can_cancel_trialing_subscription():
+    from app.api.platform_commerce import cancel_subscription
+    engine=_db()
+    try:
+        with Session(engine) as db:
+            user=User(email="trial-cancel-admin@example.test",password_hash="unused")
+            org=Organization(name="Trial Cancellation Tenant",slug="trial-cancellation",currency="KES")
+            plan=SubscriptionPlan(code="trial-cancel",name="Trial Cancel",amount=Decimal("100"),
+                currency="KES",interval="monthly",is_active=True)
+            db.add_all([user,org,plan]);db.flush()
+            membership=Membership(user_id=user.id,organization_id=org.id,role="org_admin",
+                is_active=True,branch_scope="*")
+            subscription=OrganizationSubscription(organization_id=org.id,plan_id=plan.id,
+                amount=Decimal("100"),currency="KES",billing_interval="monthly",status="trialing",
+                auto_renew=True,created_by=user.id)
+            db.add_all([membership,subscription]);db.commit()
+            result=cancel_subscription(subscription.id,membership,user,db)
+            assert result["status"]=="canceled"
+            assert result["auto_renew"] is False
+            event=db.query(AuditEvent).filter_by(
+                organization_id=org.id,action="subscription.canceled",
+                resource_id=str(subscription.id)).one()
+            assert event.actor_user_id==user.id
+    finally:
+        engine.dispose()
