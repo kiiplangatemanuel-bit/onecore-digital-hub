@@ -40,6 +40,19 @@ Status is based on repository evidence, not the presence of a module folder.
 GitHub Actions runs for this branch are currently terminating before runner allocation: the reported jobs have `runner_id=0`, no runner name and zero steps. Therefore no backend tests, PostgreSQL migration upgrade, frontend lint, build or test suite has actually executed. Do not merge or deploy this increment until both CI workflows run on a real runner and pass.
 
 
+
+## PR #294 — administration and communications increment (pending verification)
+
+- Root Superadmin direct product and module publishing controls are connected to backend endpoints with explicit Root-role checks; publication remains distinct from organisation entitlement activation.
+- Global published notices have a recipient-scoped RLS read policy. Organisation administrators can publish organisation-scoped in-app notices to all active members or a validated member subset.
+- Notification read state is per recipient, with individual and bulk mark-as-read, read history, and all/read/unread filtering.
+- Support Admin role access is aligned with support ticket/message/attachment RLS. Authenticated customer replies notify Root Superadmin and Support Admin; staff replies notify only the authenticated ticket creator. Audit and notice inserts are constrained to the related support ticket/message.
+- Root Superadmin can edit/extend and complete maintenance windows; the public maintenance feed remains the announcement source for affected users.
+- Canonical `src/` and deployed `apps/web/` administrative UI changes are both included; mirrors were updated without replacing the full independently developed frontend.
+- Added Alembic revisions `0106_global_notice_recipient_read` and `0107_support_admin_rls_and_notices`, plus route-contract and PostgreSQL catalog tests.
+- **Status: IMPLEMENTED — NOT VERIFIED.** Migrations have not been applied; no staging database is available in the current workspace. GitHub Actions still terminates before executing steps, and Vercel is rate-limited. Do not merge/deploy until PostgreSQL upgrade tests, backend/frontend CI, tenant isolation, support round-trip and maintenance visibility pass in isolated staging.
+
+
 ## Product entitlement enforcement increment
 - Seeded eight OneCore products and 22 module catalogue entries through migration `0088_seed_product_module_entitlements`.
 - Integrated module entitlement enforcement into `active_membership`, which is already a required dependency across mapped business API route families. Direct API calls now receive the same licence and permission checks as workspace navigation.
