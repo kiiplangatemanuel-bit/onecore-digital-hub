@@ -168,6 +168,8 @@ def _user_ticket(db: Session, ticket_number: str, user: User) -> SupportTicket:
         return ticket
     if membership and membership.role == "org_admin":
         return ticket
+    if membership and membership.role in {"branch_admin", "branch_manager"} and ticket.branch_id:
+        return ticket
     raise HTTPException(404, "Support ticket not found")
 
 
@@ -708,9 +710,11 @@ def list_my_tickets(
         if not membership:
             raise HTTPException(403, "You do not have access to this organization")
         visibility = SupportTicket.organization_id == x_organization_id
-        if membership.role != "org_admin":
-            visibility = and_(visibility, SupportTicket.created_by_user_id == user.id)
         allowed_branches = branch_scope_ids(membership)
+        if membership.role not in {"org_admin", "branch_admin", "branch_manager"}:
+            visibility = and_(visibility, SupportTicket.created_by_user_id == user.id)
+        elif membership.role in {"branch_admin", "branch_manager"}:
+            visibility = and_(visibility, or_(SupportTicket.created_by_user_id == user.id, SupportTicket.branch_id.isnot(None)))
         if allowed_branches is not None:
             if not allowed_branches:
                 visibility = and_(visibility, SupportTicket.branch_id.is_(None))
