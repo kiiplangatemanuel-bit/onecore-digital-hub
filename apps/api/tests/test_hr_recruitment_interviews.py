@@ -721,3 +721,23 @@ def test_hiring_candidate_cannot_move_employee_to_a_different_branch(recruitment
     ).count() == 0
     api.db.refresh(api.candidate)
     assert api.candidate.status == "offered"
+
+
+def test_onboarding_assignee_directory_includes_active_tenant_members_beyond_interviewers(recruitment_api):
+    api = recruitment_api
+    response = api.client.get("/api/v1/hr/workforce/assignees")
+    assert response.status_code == 200, response.text
+    rows = {item["user_id"]: item for item in response.json()}
+    assert set(rows) == {api.admin.id, api.interviewer.id, api.general_manager.id}
+    assert rows[api.general_manager.id]["role"] == "manager"
+    assert api.foreign.id not in rows
+
+    api.admin_membership.branch_scope = "branch-A"
+    api.interviewer_membership.branch_scope = "branch-B"
+    api.general_manager_membership.branch_scope = "*"
+    api.db.commit()
+    scoped = api.client.get("/api/v1/hr/workforce/assignees")
+    assert scoped.status_code == 200, scoped.text
+    assert {item["user_id"] for item in scoped.json()} == {
+        api.admin.id, api.general_manager.id,
+    }
