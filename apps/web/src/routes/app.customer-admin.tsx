@@ -153,9 +153,38 @@ function OrganizationAdmin() {
       {auditHistory.isPending?<p className="mt-4 text-sm text-muted-foreground">Loading audit history…</p>:auditHistory.isError?<div className="mt-3"><p role="alert" className="text-sm text-destructive">{describeApiError(auditHistory.error)}</p><Button className="mt-2" variant="outline" onClick={()=>void auditHistory.refetch()}>Retry</Button></div>:!auditHistory.data?.items.length?<p className="mt-4 text-sm text-muted-foreground">No audit events are available for this organization.</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Date</th><th className="p-2">Actor</th><th className="p-2">Action</th><th className="p-2">Resource</th><th className="p-2">Details</th></tr></thead><tbody>{auditHistory.data.items.map(event=><tr key={event.id} className="border-b align-top"><td className="p-2 whitespace-nowrap">{event.created_at?new Date(event.created_at).toLocaleString():"—"}</td><td className="p-2">{event.actor_name||event.actor_email||"System"}</td><td className="p-2 font-medium">{event.action}</td><td className="p-2">{event.resource_type||"—"} {event.resource_id?"#"+event.resource_id:""}</td><td className="p-2 max-w-md whitespace-pre-wrap break-words">{event.detail||"—"}</td></tr>)}</tbody></table></div>}
       {auditHistory.data?.has_more&&<Button className="mt-4" variant="outline" disabled={auditHistory.isFetching} onClick={()=>setAuditBeforeId(auditHistory.data?.next_before_id??null)}>Load older audit events</Button>}
     </section>
+    <OrganizationNotifications members={members.data??[]}/>
     <OrganizationPermissionControls members={members.data??[]}/>
     <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
   </Section></SiteLayout>;
+}
+
+
+type OrganizationNoticeHistoryItem = {id:number;title:string;message:string;severity:string;created_at:string;is_read:boolean;organization_id:number|null};
+function OrganizationNotifications({members}:{members:Member[]}) {
+  const client=useQueryClient();
+  const history=useQuery({queryKey:["org-admin-notice-history"],queryFn:()=>apiRequest<{items:OrganizationNoticeHistoryItem[]}>("/notices/history?status=all&limit=100"),retry:false});
+  const [title,setTitle]=useState("");
+  const [message,setMessage]=useState("");
+  const [severity,setSeverity]=useState("info");
+  const [recipientIds,setRecipientIds]=useState<string[]>([]);
+  const publish=useMutation({
+    mutationFn:()=>apiRequest("/workspace/notices",{method:"POST",body:{title:title.trim(),message:message.trim(),severity,user_ids:recipientIds.map(Number)}}),
+    onSuccess:async()=>{toast.success("Organization notification published");setTitle("");setMessage("");setSeverity("info");setRecipientIds([]);await Promise.all([client.invalidateQueries({queryKey:["org-admin-notice-history"]}),client.invalidateQueries({queryKey:["site-notices"]})]);},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const toggleRecipient=(id:number,checked:boolean)=>setRecipientIds(current=>checked?[...new Set([...current,String(id)])]:current.filter(value=>value!==String(id)));
+  return <section className="mt-6 space-y-4 rounded-xl border bg-card p-5">
+    <div><h2 className="text-lg font-semibold">Organisation notifications</h2><p className="mt-1 text-sm text-muted-foreground">Publish an in-app announcement to all active organisation members, or select specific members. Recipients can mark notifications as read in the shared notification centre.</p></div>
+    <form className="space-y-3" onSubmit={event=>{event.preventDefault();publish.mutate();}}>
+      <label className="block text-sm font-medium">Title<input required minLength={3} maxLength={180} value={title} onChange={event=>setTitle(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="block text-sm font-medium">Message<textarea required minLength={1} maxLength={5000} rows={3} value={message} onChange={event=>setMessage(event.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
+      <label className="block text-sm font-medium">Priority<select value={severity} onChange={event=>setSeverity(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Important</option><option value="critical">Critical</option></select></label>
+      <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Choose specific recipients (optional)</summary><p className="mt-2 text-xs text-muted-foreground">Leave all unchecked to notify every active member. Only members of this organisation are accepted by the API.</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{members.filter(member=>member.is_active&&member.user_is_active).map(member=><label key={member.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={recipientIds.includes(String(member.user_id))} onChange={event=>toggleRecipient(member.user_id,event.target.checked)}/><span>{member.full_name||member.email} <span className="text-xs text-muted-foreground">· {member.role}</span></span></label>)}</div><p className="mt-2 text-xs text-muted-foreground">{recipientIds.length ? recipientIds.length + " selected" : "All active members"}</p></details>
+      <Button type="submit" disabled={publish.isPending||title.trim().length<3||!message.trim()}>{publish.isPending?"Publishing…":"Publish organisation notification"}</Button>
+    </form>
+    <div className="border-t pt-4"><h3 className="font-semibold">Notification history</h3>{history.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading notification history…</p>:history.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(history.error)}</p>:!history.data?.items?.length?<p className="mt-2 text-sm text-muted-foreground">No notifications have been published for this workspace.</p>:<div className="mt-2 space-y-2">{history.data.items.slice(0,30).map(item=><article key={item.id} className="rounded-lg border p-3"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-sm font-medium">{item.title}</p><p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{item.message}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(item.created_at).toLocaleString()} · {item.severity} · {item.organization_id===null?"Platform notice":"Organisation notice"}</p></div><span className="shrink-0 rounded-full bg-muted px-2 py-1 text-xs">{item.is_read?"Read":"Unread"}</span></div></article>)}</div>}</div>
+  </section>;
 }
 
 function OrganizationPermissionControls({members}:{members:Member[]}) {
