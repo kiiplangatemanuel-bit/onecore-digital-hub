@@ -65,9 +65,20 @@ def build_escalation_notification(data: dict[str, Any], now: datetime) -> dict[s
     }
 
 
+def _verify_escalation_runtime_role(db) -> None:
+    """Fail closed unless the hosted worker uses the restricted tenant role."""
+    role = db.execute(text("SELECT current_user")).scalar_one()
+    flags = db.execute(text("""
+        SELECT rolsuper AS is_superuser, rolbypassrls AS bypasses_rls
+        FROM pg_roles WHERE rolname = current_user
+    """)).mappings().one_or_none()
+    if role != "onecore_api" or not flags or flags["is_superuser"] or flags["bypasses_rls"]:
+        raise RuntimeError("Workflow escalation requires the onecore_api NOBYPASSRLS role")
+
+
 def run_due_workflow_escalations(limit_per_organization: int = 100) -> int:
     """Create at most one in-app escalation notification per overdue workflow step."""
-    if settings.app_env.strip().lower() not in {"production", "prod"}:
+    if settings.app_env.strip().lower() not in {"production", "prod", "staging"}:
         return 0
     if engine.dialect.name != "postgresql":
         return 0
@@ -81,6 +92,7 @@ def run_due_workflow_escalations(limit_per_organization: int = 100) -> int:
             return 0
         try:
             with SessionLocal() as db:
+                _verify_escalation_runtime_role(db)
                 organization_ids = [
                     row[0] for row in db.query(Organization.id).order_by(Organization.id).all()
                 ]
