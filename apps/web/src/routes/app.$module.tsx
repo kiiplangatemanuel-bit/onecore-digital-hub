@@ -157,7 +157,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Cancel pending terminal authorization",path:"/pos/payments/{id}/terminal/cancel",body:json({reason:"Customer cancelled before authorization completed"})},
       {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",evidence_note:"Matched against provider settlement statement"})}
     ]),
-    resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:"REPLACE-WITH-BRANCH-ID",name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
+    resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:null,name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
       {label:"Update terminal configuration",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true})}
     ]),
     resource("peripherals","Printer & Cash Drawer Commands","/pos/peripherals/commands","/pos/peripherals/commands",{device_id:1,peripheral_type:"receipt_printer",command:"test_print",payload:{message:"OneCore POS bridge test"}},[]),
