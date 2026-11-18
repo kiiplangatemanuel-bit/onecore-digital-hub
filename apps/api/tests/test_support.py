@@ -643,3 +643,33 @@ def test_public_email_verification_rejects_expired_and_mismatched_tokens(monkeyp
             assert row.attempts==1
     finally:
         engine.dispose()
+
+
+def test_support_sla_worker_emits_warning_and_breach_once():
+    from datetime import datetime, timedelta, timezone
+    from app.workers.support_sla_alerts import process_due_support_sla_alerts
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketEvent.__table__,SupportNotification.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            admin=User(email="sla-admin@example.test",password_hash="unused",platform_role="platform_admin")
+            db.add(admin);db.flush()
+            now=datetime(2026,11,19,12,0,tzinfo=timezone.utc)
+            ticket=SupportTicket(ticket_number="OCS-SLA000001",subject="SLA test",category="technical",
+                status="open",contact_name="Guest",contact_email="guest@example.test",
+                response_due_at=now+timedelta(minutes=10),sla_due_at=now+timedelta(minutes=50))
+            db.add(ticket);db.commit()
+            assert process_due_support_sla_alerts(db,now)==1
+            assert ticket.response_sla_warning_at is not None
+            assert db.query(SupportNotification).filter_by(ticket_id=ticket.id).count()==1
+            assert process_due_support_sla_alerts(db,now)==0
+            ticket.response_due_at=now-timedelta(minutes=1)
+            db.commit()
+            assert process_due_support_sla_alerts(db,now)==1
+            assert ticket.response_sla_breached_at is not None
+            assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="sla_breach").count()==1
+    finally:
+        engine.dispose()
