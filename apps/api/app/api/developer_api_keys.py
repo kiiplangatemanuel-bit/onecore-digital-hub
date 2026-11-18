@@ -10,15 +10,25 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery,
-    DeveloperWebhookEndpoint, Membership, Organization, User,
+    AccountingInvoice, AccountingInvoicePayment, AuditEvent, DeveloperApiKey,
+    DeveloperApiKeyUsage, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
+    InventoryProduct, InventoryStockMovement, Membership, Organization,
+    ProcurementPurchaseOrder, User,
 )
+from app.core.inventory_models import InventoryWarehouse
+from app.core.authorization import branch_scope_ids
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
-ALLOWED_SCOPES = {"organization:read"}
+ALLOWED_SCOPES = {
+    "organization:read",
+    "inventory:read",
+    "procurement:read",
+    "invoices:read",
+    "payments:read",
+}
 
 
 class DeveloperApiKeyCreate(BaseModel):
@@ -145,8 +155,14 @@ def developer_documentation(
             {"name": "Approval workflows", "api_prefix": "/api/v1/workflows", "module": "workflows"},
             {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
         ],
-        "current_api_key_scope_limit": "organization:read",
-        "scope_note": "The currently issued developer API keys are limited to organization:read. Other module APIs require their own user-session authorization and subscription entitlement until additional least-privilege API scopes are implemented.",
+        "scope_note": "Each API endpoint requires its exact least-privilege scope and rechecks the key owner's active module entitlement, server-side module permission, organization and branch access. This release exposes read-only inventory, procurement, invoice and payment resources; write scopes are not issued until idempotent write endpoints are implemented.",
+        "scoped_endpoints": [
+            {"method": "GET", "path": "/api/v1/developer/v1/organization", "scope": "organization:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/inventory/movements", "scope": "inventory:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/procurement/orders", "scope": "procurement:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/invoices", "scope": "invoices:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/payments", "scope": "payments:read"},
+        ],
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
@@ -325,6 +341,114 @@ def current_developer_api_key(
         raise HTTPException(403, "Developer API key owner no longer has developer module access")
     request.state.developer_api_key_id = key.id
     return key
+
+
+def _developer_scope_membership(db: Session, key: DeveloperApiKey, scope: str, module: str):
+    if scope not in (key.scopes or []):
+        raise HTTPException(403, f"API key does not grant {scope}")
+    membership = _membership(db, db.get(User, key.created_by_user_id), key.organization_id)
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+    if not _has_active_module_entitlement(db, key.organization_id, module):
+        raise HTTPException(403, f"The {module} module is not included in the organization's active subscription")
+    if not has_effective_permission(db, membership, module, "read"):
+        raise HTTPException(403, f"API key owner does not have {module}:read permission")
+    return membership
+
+
+@router.get("/v1/inventory/movements")
+def developer_api_inventory_movements(
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    membership = _developer_scope_membership(db, key, "inventory:read", "inventory")
+    query = db.query(InventoryStockMovement, InventoryProduct).join(
+        InventoryProduct, InventoryProduct.id == InventoryStockMovement.product_id
+    ).filter(InventoryStockMovement.organization_id == key.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(InventoryStockMovement.branch_id.in_(allowed)) if allowed else query.filter(False)
+    rows = query.order_by(InventoryStockMovement.created_at.desc()).limit(limit).all()
+    db.add(DeveloperApiKeyUsage(api_key_id=key.id, organization_id=key.organization_id,
+        endpoint="/api/v1/developer/v1/inventory/movements", method="GET", status_code=200))
+    key.last_used_at = _now()
+    db.commit()
+    return [{"id": movement.id, "product_id": product.id, "sku": product.sku,
+        "product_name": product.name, "branch_id": movement.branch_id,
+        "warehouse_id": movement.warehouse_id, "quantity_delta": str(movement.quantity_delta),
+        "movement_type": movement.movement_type, "reference": movement.reference,
+        "created_at": movement.created_at.isoformat()} for movement, product in rows]
+
+
+@router.get("/v1/procurement/orders")
+def developer_api_procurement_orders(
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    membership = _developer_scope_membership(db, key, "procurement:read", "procurement")
+    query = db.query(ProcurementPurchaseOrder).filter_by(organization_id=key.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(False)
+    rows = query.order_by(ProcurementPurchaseOrder.created_at.desc()).limit(limit).all()
+    db.add(DeveloperApiKeyUsage(api_key_id=key.id, organization_id=key.organization_id,
+        endpoint="/api/v1/developer/v1/procurement/orders", method="GET", status_code=200))
+    key.last_used_at = _now()
+    db.commit()
+    return [{"id": row.id, "branch_id": row.branch_id, "supplier_id": row.supplier_id,
+        "order_number": row.order_number, "status": row.status, "currency": row.currency,
+        "created_at": row.created_at.isoformat()} for row in rows]
+
+
+@router.get("/v1/invoices")
+def developer_api_invoices(
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    membership = _developer_scope_membership(db, key, "invoices:read", "finance")
+    query = db.query(AccountingInvoice).filter_by(organization_id=key.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else query.filter(False)
+    rows = query.order_by(AccountingInvoice.created_at.desc()).limit(limit).all()
+    db.add(DeveloperApiKeyUsage(api_key_id=key.id, organization_id=key.organization_id,
+        endpoint="/api/v1/developer/v1/invoices", method="GET", status_code=200))
+    key.last_used_at = _now()
+    db.commit()
+    return [{"id": row.id, "branch_id": row.branch_id, "invoice_type": row.invoice_type,
+        "invoice_number": row.invoice_number, "supplier_id": row.supplier_id,
+        "contact_id": row.contact_id, "currency": row.currency, "total": str(row.total),
+        "amount_paid": str(row.amount_paid),
+        "balance": str(row.total - row.amount_paid), "status": row.status,
+        "due_date": row.due_date.isoformat()} for row in rows]
+
+
+@router.get("/v1/payments")
+def developer_api_payments(
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    membership = _developer_scope_membership(db, key, "payments:read", "finance")
+    query = db.query(AccountingInvoicePayment, AccountingInvoice).join(
+        AccountingInvoice, AccountingInvoice.id == AccountingInvoicePayment.invoice_id
+    ).filter(AccountingInvoicePayment.organization_id == key.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else query.filter(False)
+    rows = query.order_by(AccountingInvoicePayment.created_at.desc()).limit(limit).all()
+    db.add(DeveloperApiKeyUsage(api_key_id=key.id, organization_id=key.organization_id,
+        endpoint="/api/v1/developer/v1/payments", method="GET", status_code=200))
+    key.last_used_at = _now()
+    db.commit()
+    return [{"id": payment.id, "invoice_id": payment.invoice_id,
+        "payment_account_id": payment.payment_account_id, "amount": str(payment.amount),
+        "payment_date": payment.payment_date.isoformat(), "reference": payment.reference,
+        "journal_id": payment.journal_id, "branch_id": invoice.branch_id}
+        for payment, invoice in rows]
 
 
 @router.get("/v1/organization")
