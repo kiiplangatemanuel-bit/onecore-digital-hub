@@ -239,7 +239,6 @@ def analyze_file(file: UploadFile = File(...), session_id: int | None = None,
     return chat(ChatIn(prompt=prompt, session_id=session_id, language=language,
                        branch_id=branch_id, task="analyze"), membership, user, db)
 
-@router.post("/chat")
 def _retrieve_org_ai_knowledge(db, organization_id: int, query: str, limit: int = 5) -> list[dict]:
     import re
     terms = {term for term in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
@@ -262,6 +261,7 @@ def _retrieve_org_ai_knowledge(db, organization_id: int, query: str, limit: int 
     return [item[2] for item in scored[:limit]]
 
 
+@router.post("/chat")
 def chat(payload:ChatIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"create")
     _assert_org_ai_feature(db, membership, "ai_assistant")

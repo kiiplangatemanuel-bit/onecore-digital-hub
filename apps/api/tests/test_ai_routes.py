@@ -77,3 +77,11 @@ def test_ai_file_extraction_enforces_size_and_nonempty_content():
     with pytest.raises(HTTPException) as exc:
         _extract_upload("empty.txt", b"   ")
     assert exc.value.status_code == 422
+
+
+def test_authenticated_ai_chat_route_is_registered_without_exposing_internal_retrieval_helper():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "post" in paths["/api/v1/ai/chat"]
+    assert "/api/v1/ai/_retrieve_org_ai_knowledge" not in paths
