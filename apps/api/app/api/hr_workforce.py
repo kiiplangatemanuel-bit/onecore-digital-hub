@@ -41,6 +41,25 @@ class RecordIn(BaseModel):
 class TransitionIn(BaseModel):
     status: str = Field(min_length=2, max_length=32)
     reason: str = Field(min_length=3, max_length=500)
+class ContractSignatureIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    signed_contract_url: str = Field(min_length=12, max_length=1000)
+    signed_at: datetime
+    signed_by: str = Field(min_length=2, max_length=160)
+
+    @field_validator("signed_contract_url")
+    @classmethod
+    def secure_contract_url(cls, value):
+        if not value.startswith("https://"):
+            raise ValueError("Signed contract evidence must use HTTPS")
+        return value
+
+    @field_validator("signed_at")
+    @classmethod
+    def valid_signature_time(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None or value > datetime.now(timezone.utc):
+            raise ValueError("Signature time must include a timezone and cannot be in the future")
+        return value
 class SelfServiceRequest(BaseModel):
     request_type: str = Field(pattern="^(leave|profile_change|document|payslip_query|training|other)$")
     title: str = Field(min_length=2, max_length=180)
@@ -239,6 +258,14 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     }
     if payload.status not in graph[kind].get(row.status,set()):
         raise HTTPException(409,f"Invalid transition from {row.status} to {payload.status}")
+    if kind == "contract" and payload.status == "active":
+        signature = row.payload or {}
+        if not (
+            isinstance(signature.get("signed_contract_url"), str)
+            and signature["signed_contract_url"].startswith("https://")
+            and signature.get("signed_at") and signature.get("signed_by")
+        ):
+            raise HTTPException(409, "A verified HTTPS signed-contract reference and signer details are required before activation")
     role=(membership.role or "").lower()
     sole_admin_exception = False
     if kind in {"statutory_filing","payment_instruction"} and payload.status == "approved":
@@ -256,6 +283,38 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     row.status=payload.status; row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason + ("; sole-member organisation-admin exception" if sole_admin_exception else ""))
     db.commit(); db.refresh(row); return _out(row)
+
+@router.post("/workforce/contracts/{record_id}/signature")
+def record_contract_signature(
+    record_id: int,
+    payload: ContractSignatureIn,
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_hr_write(membership)
+    contract = _scope(db, membership, "contract", record_id).with_for_update().first()
+    if contract is None:
+        raise HTTPException(404, "Contract not found")
+    if contract.status != "pending_signature":
+        raise HTTPException(409, "Only a contract pending signature can receive signature evidence")
+    if (contract.payload or {}).get("signed_contract_url"):
+        raise HTTPException(409, "Signature evidence is already recorded and cannot be overwritten")
+    contract.payload = {
+        **(contract.payload or {}),
+        "signed_contract_url": payload.signed_contract_url,
+        "signed_at": payload.signed_at.astimezone(timezone.utc).isoformat(),
+        "signed_by": payload.signed_by,
+        "signature_recorded_by": user.id,
+    }
+    contract.updated_by = user.id
+    contract.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.contract.signature_recorded", "contract", contract.id,
+           "Signed contract evidence recorded; activation requires a separate lifecycle decision")
+    db.commit()
+    db.refresh(contract)
+    return _out(contract)
+
 
 @router.get("/self-service/me")
 def self_service_profile(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
