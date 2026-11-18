@@ -343,6 +343,9 @@ export function Superadmin() {
           {overview.data.active_branches!==undefined&&<Metric icon={<GitBranch className="size-5"/>} label="Active branches" value={overview.data.active_branches}/>}
           {overview.data.expired_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Expired subscription terms" value={overview.data.expired_subscriptions}/>}
           {overview.data.security_events_last_7_days!==undefined&&<Metric icon={<ShieldCheck className="size-5"/>} label="Security-related audit events (7 days)" value={overview.data.security_events_last_7_days}/>}
+          {overview.data.open_support_tickets!==undefined&&<Metric icon={<LifeBuoy className="size-5"/>} label="Open support tickets" value={overview.data.open_support_tickets}/>}
+          {overview.data.unanswered_support_tickets!==undefined&&<Metric icon={<Bell className="size-5"/>} label="Unanswered support tickets" value={overview.data.unanswered_support_tickets}/>}
+          {overview.data.unassigned_support_tickets!==undefined&&<Metric icon={<Users className="size-5"/>} label="Unassigned support tickets" value={overview.data.unassigned_support_tickets}/>}
           {overview.data.open_incidents!==undefined&&<Metric icon={<ShieldAlert className="size-5"/>} label="Open incidents" value={overview.data.open_incidents}/>}
           {overview.data.scheduled_maintenance_windows!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Scheduled/active maintenance" value={overview.data.scheduled_maintenance_windows}/>}
         </div>}
