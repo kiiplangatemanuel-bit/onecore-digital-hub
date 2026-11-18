@@ -602,6 +602,17 @@ def approve_accounting_journal(journal_id: int,membership=Depends(active_members
     if not lines: raise HTTPException(409,"Journal has no lines")
     if allowed is not None and any(line.branch_id is None or line.branch_id not in allowed for line in lines):
         raise HTTPException(404,"Journal not found")
+    journal_branch_ids = {branch_id for branch_id in [journal.branch_id, *(line.branch_id for line in lines)] if branch_id is not None}
+    if journal_branch_ids:
+        active_branch_ids = {
+            branch.id for branch in db.query(Branch).filter(
+                Branch.organization_id == membership.organization_id,
+                Branch.is_active.is_(True),
+                Branch.id.in_(journal_branch_ids),
+            ).all()
+        }
+        if active_branch_ids != journal_branch_ids:
+            raise HTTPException(409, "A journal branch is no longer active in this organization")
     validate_journal_lines(lines)
     account_ids={line.account_id for line in lines}
     accounts=db.query(AccountingAccount).filter(
