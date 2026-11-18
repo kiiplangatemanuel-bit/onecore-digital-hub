@@ -630,6 +630,14 @@ def reject_accounting_journal(journal_id: int,payload: AccountingJournalRejectIn
         raise HTTPException(404,"Journal not found")
     if journal.status!="pending_approval": raise HTTPException(409,"Only pending journals can be rejected")
     if journal.created_by==user.id: raise HTTPException(409,"The journal creator cannot reject their own journal")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        if journal.branch_id is None or journal.branch_id not in allowed:
+            raise HTTPException(404,"Journal not found")
+        lines=db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,journal_id=journal.id).all()
+        if any(line.branch_id is None or line.branch_id not in allowed for line in lines):
+            raise HTTPException(404,"Journal not found")
     journal.status="rejected"
     db.commit();db.refresh(journal)
     audit(db,user.id,membership.organization_id,"accounting.journal.rejected",
