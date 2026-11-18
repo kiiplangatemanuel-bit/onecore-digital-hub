@@ -632,3 +632,16 @@ def test_payroll_paye_exempt_components_require_evidence_and_reduce_only_paye_ta
     assert result["non_taxable_earnings"] == "500.00"
     assert result["taxable_earnings"] == "21500.00"
 
+def test_approved_planned_offboarding_date_prorates_final_pay_before_account_deactivation():
+    employee = HREmployee(
+        id=704, organization_id=1, employee_number="EMP-FINAL-704",
+        first_name="Final", last_name="Pay",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("30000.00"),
+        employment_status="active",
+        planned_termination_date=datetime(2026, 11, 15, 23, 59, tzinfo=timezone.utc),
+        planned_termination_status="resigned",
+    )
+    result = _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30))
+    assert result["gross_pay"] == "15000.00"
+
