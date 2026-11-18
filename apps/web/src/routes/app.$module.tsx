@@ -39,7 +39,7 @@ const resource = (id: string, label: string, endpoint: string, createPath?: stri
     try { return { ...action, body: json(clearExampleRecordIds(JSON.parse(action.body))) }; }
     catch { return action; }
   }) });
-const modules: Record<string, ModuleConfig> = {
+export const modules: Record<string, ModuleConfig> = {
   website: { title:"Website & Digital Presence", description:"Manage your branded public website, pages, SEO and customer-owned domain. Your public visitors see your brand; OneCore attribution is shown only in this staff workspace.", resources:[
     resource("settings","Website identity, branding & SEO","/website/settings",undefined,undefined,[
       {label:"Save website settings and publish state",method:"PUT",path:"/website/settings",body:json({site_name:"",tagline:"",logo_url:"",favicon_url:"",primary_color:"#173b67",accent_color:"#e6a23c",font_family:"system",contact_email:"",contact_phone:"",address:"",about:"",social_links:{},seo_title:"",seo_description:"",published:false})}
