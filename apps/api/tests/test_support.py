@@ -673,3 +673,48 @@ def test_support_sla_worker_emits_warning_and_breach_once():
             assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="sla_breach").count()==1
     finally:
         engine.dispose()
+
+
+def test_support_email_outbox_encrypts_payload_and_retries_until_provider_accepts(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from cryptography.fernet import Fernet
+    from app.api.support import _queue_support_email
+    from app.workers import support_email_outbox
+    from app.core.config import settings
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketVerification.__table__,SupportTicketEvent.__table__,SupportEmailOutbox.__table__,
+    ])
+    monkeypatch.setattr(settings,"identity_email_encryption_key",Fernet.generate_key().decode())
+    monkeypatch.setattr(settings,"integration_email_enabled",True)
+    monkeypatch.setattr(settings,"resend_api_key","re_test_support")
+    monkeypatch.setattr(settings,"email_from","support@example.test")
+    now=datetime(2026,11,19,12,0,tzinfo=timezone.utc)
+    try:
+        with Session(engine) as db:
+            ticket=SupportTicket(ticket_number="OCS-OUTBOX0001",subject="Outbox test",category="general",
+                status="open",contact_name="Guest",contact_email="guest@example.test")
+            db.add(ticket);db.commit()
+            assert _queue_support_email(db,ticket,"OneCore reply","Your ticket has an update.","outbox-test-001")
+            db.commit()
+            row=db.query(SupportEmailOutbox).one()
+            assert "Your ticket has an update" not in row.encrypted_payload
+            class FailedResponse:
+                is_error=True
+                status_code=503
+                def json(self): return {}
+            monkeypatch.setattr(support_email_outbox.httpx,"post",lambda *a,**k:FailedResponse())
+            assert support_email_outbox.process_due_support_email_outbox(db,now)==1
+            assert row.status=="queued" and row.attempts==1
+            assert row.next_attempt_at is not None
+            class AcceptedResponse:
+                is_error=False
+                status_code=200
+                def json(self): return {"id":"resend-message-001"}
+            monkeypatch.setattr(support_email_outbox.httpx,"post",lambda *a,**k:AcceptedResponse())
+            assert support_email_outbox.process_due_support_email_outbox(db,now+timedelta(minutes=2))==1
+            assert row.status=="sent" and row.provider_message_id=="resend-message-001"
+            assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="email_delivery").count()==2
+    finally:
+        engine.dispose()
