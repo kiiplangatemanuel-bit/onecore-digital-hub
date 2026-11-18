@@ -50,7 +50,7 @@ function HRWorkforcePage(){
   },
  });
  const interviewers=useQuery({queryKey:["hr-workforce-interviewers",activeOrgId],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates",retry:false});
- const create=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/workforce/"+kind,{method:"POST",body:JSON.stringify({title,employee_id:employeeId?Number(employeeId):null,branch_id:branchId||null,payload:values,employee_visible:false})}),onSuccess:()=>{toast.success("HR record created");setTitle("");setEmployeeId("");setBranchId("");setValues({});qc.invalidateQueries({queryKey:["hr-workforce",kind]});},onError:e=>toast.error(describeApiError(e))});
+ const create=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/workforce/"+kind,{method:"POST",body:JSON.stringify({title,employee_id:employeeId?Number(employeeId):null,branch_id:branchId||null,payload:values,employee_visible:false})}),onSuccess:()=>{toast.success("HR record created");setTitle("");setEmployeeId("");setBranchId("");setValues({});qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,kind]});},onError:e=>toast.error(describeApiError(e))});
  const transition=useMutation({mutationFn:(v:{id:number,status:string})=>apiRequest("/api/v1/hr/workforce/"+kind+"/"+v.id+"/transition",{method:"POST",body:JSON.stringify({status:v.status,reason:"Status updated in HR workspace"})}),onSuccess:()=>qc.invalidateQueries({queryKey:["hr-workforce",kind]}),onError:e=>toast.error(describeApiError(e))});
  const scheduleInterview=useMutation({
   mutationFn:(v:{id:number})=>{
@@ -63,7 +63,7 @@ function HRWorkforcePage(){
     location:interviewForm.location,meeting_url:interviewForm.meeting_url||null,notes:interviewForm.notes,
    })});
   },
-  onSuccess:()=>{toast.success("Interview scheduled and interviewers notified");setInterviewForm(v=>({...v,scheduled_at:"",notes:""}));qc.invalidateQueries({queryKey:["hr-workforce","candidates"]});},
+  onSuccess:()=>{toast.success("Interview scheduled and interviewers notified");setInterviewForm(v=>({...v,scheduled_at:"",notes:""}));qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,"candidates"]});},
   onError:e=>toast.error(describeApiError(e)),
  });
  const recordInterviewOutcome=useMutation({
