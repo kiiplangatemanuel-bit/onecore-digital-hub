@@ -22,7 +22,7 @@ export function resolveOneCoreAiSurface(
   authenticated: boolean,
   platformRole?: string,
 ): "hidden" | "public" | "organization" | "platform-admin" {
-  const authRoute = /(^|\\/)(login|register|verify-email|forgot-password|reset-password|mfa)(\\/|$)/.test(pathname);
+  const authRoute = pathname.split("/").some((segment) => ["login", "register", "verify-email", "forgot-password", "reset-password", "mfa"].includes(segment));
   if (authRoute) return "hidden";
 
   const adminRoute = pathname.startsWith("/superadmin") ||
@@ -46,7 +46,7 @@ export function OneCoreAIFloatingAssistant() {
   const [error, setError] = useState<string | null>(null);
   const organizationId = getActiveOrganizationId();
   const adminRoute = pathname.startsWith("/superadmin") || pathname.startsWith("/admin") || pathname.startsWith("/administrator");
-  const authRoute = /(^|\/)(login|register|verify-email|forgot-password|reset-password|mfa)(\/|$)/.test(pathname);
+  const authRoute = pathname.split("/").some((segment) => ["login", "register", "verify-email", "forgot-password", "reset-password", "mfa"].includes(segment));
   const adminIdentity = useQuery({
     queryKey: ["onecore-ai-admin-identity"],
     queryFn: api.me,
