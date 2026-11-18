@@ -67,6 +67,28 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
+export async function apiDownload(path: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string, string> = { Accept: "application/pdf" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  if (!response.ok) {
+    await parseResponse<never>(response);
+    throw new ApiError("The requested file could not be downloaded.", response.status);
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
+    throw new ApiError("The server returned an unexpected file type.", 502);
+  }
+  return response.blob();
+}
+
 export async function apiUpload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
