@@ -41,6 +41,9 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert module_for_request_path("/api/v1/integrations/mpesa/stk") == "billing"
     assert module_for_request_path("/api/v1/integrations/mpesa/settlements/import") == "finance"
     assert module_for_request_path("/api/v1/branches") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/organization") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/modules") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/access") is None
     assert module_for_request_path("/api/v1/records/finance") == "finance"
     assert module_for_request_path("/api/v1/finance/journals") == "finance"
     assert module_for_request_path("/api/v1/pharmacy/dispense") == "pharmacy"
