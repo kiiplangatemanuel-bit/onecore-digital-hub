@@ -51,6 +51,14 @@ def test_mfa_audit_rebinds_verified_subject_before_insert(monkeypatch):
     monkeypatch.setattr(mfa, "set_verified_user_context", lambda db, user_id: calls.append((db, user_id)))
     with Session(engine) as db:
         user = _user(db)
+        original_add = db.add
+
+        def add_with_verified_context(value):
+            if isinstance(value, AuditEvent):
+                assert calls == [(db, user.id)], "verified user context must be rebound before audit insertion"
+            original_add(value)
+
+        monkeypatch.setattr(db, "add", add_with_verified_context)
         mfa._audit(db, user, "account.mfa.challenge_failed", "attempt=1")
         assert calls == [(db, user.id)]
         event = db.query(AuditEvent).filter_by(actor_user_id=user.id).one()
