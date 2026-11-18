@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import hashlib
 
 import pytest
 from fastapi import HTTPException
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import Base
 from app.core.security import create_access_token, current_user
 from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User
-from app.api.platform_routes import AcceptInvitationIn, accept_invitation
+from app.api.platform_routes import AcceptInvitationIn, accept_invitation, revoke_invitation
 from app.api.portal_workflows import (
     PortalRecordCreate, PortalRecordUpdate, create_portal_record,
     list_portal_records, list_public_portal_content, read_portal_record,
@@ -34,6 +35,69 @@ def _identity(db, email, org, role="staff"):
     db.add(membership)
     db.flush()
     return user
+
+
+
+def test_accepting_organization_invitation_persists_audit_with_membership_and_consumption():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Invited Org", slug="invited-org")
+        inviter = User(email="inviter@example.com", full_name="Inviter", password_hash="unused")
+        invited = User(email="new.member@example.com", full_name="New Member", password_hash="unused")
+        db.add_all([org, inviter, invited])
+        db.flush()
+        token = "invitation-secret"
+        invitation = OrganizationInvitation(
+            organization_id=org.id, email=invited.email, role="staff", branch_scope="*",
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=1), created_by=inviter.id,
+        )
+        db.add(invitation)
+        db.commit()
+
+        result = accept_invitation(AcceptInvitationIn(token=token), invited, db)
+
+        assert result["organization_id"] == org.id
+        assert invitation.accepted_at is not None
+        membership = db.query(Membership).filter_by(
+            user_id=invited.id, organization_id=org.id, is_active=True,
+        ).one()
+        assert membership.role == "staff"
+        audit = db.query(AuditEvent).filter_by(
+            action="invitation.accepted", resource_id=str(invitation.id),
+        ).one()
+        assert audit.actor_user_id == invited.id
+        assert audit.organization_id == org.id
+    engine.dispose()
+
+
+def test_revoking_organization_invitation_persists_audit_atomically():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Revocation Org", slug="revocation-org")
+        admin = User(email="admin@example.com", full_name="Admin", password_hash="unused")
+        db.add_all([org, admin])
+        db.flush()
+        membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        invitation = OrganizationInvitation(
+            organization_id=org.id, email="staff@example.com", role="staff", branch_scope="*",
+            token_hash="a" * 64,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=1), created_by=admin.id,
+        )
+        db.add_all([membership, invitation])
+        db.commit()
+
+        revoke_invitation(invitation.id, membership, admin, db)
+
+        assert invitation.revoked_at is not None
+        audit = db.query(AuditEvent).filter_by(
+            action="invitation.revoked", resource_id=str(invitation.id),
+        ).one()
+        assert audit.actor_user_id == admin.id
+        assert audit.organization_id == org.id
+    engine.dispose()
 
 
 def test_portal_records_are_tenant_scoped_and_private_records_are_owner_only():
