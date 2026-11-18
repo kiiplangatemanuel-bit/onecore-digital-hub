@@ -525,9 +525,9 @@ def post_accounting_journal(payload: AccountingJournalIn,
     journal = AccountingJournal(
         organization_id=membership.organization_id, branch_id=journal_branch_id,
         journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
-        reference=payload.reference, memo=payload.memo, status="posted",
+        reference=payload.reference, memo=payload.memo, status="pending_approval",
         entry_date=datetime.combine(payload.entry_date, time.min, tzinfo=timezone.utc),
-        created_by=user.id, posted_by=user.id, posted_at=datetime.now(timezone.utc)
+        created_by=user.id, posted_by=None, posted_at=None
     )
     db.add(journal)
     db.flush()
@@ -543,7 +543,7 @@ def post_accounting_journal(payload: AccountingJournalIn,
         db.rollback()
         raise HTTPException(409, "Journal could not be posted due to a conflicting request")
     db.refresh(journal)
-    audit(db, user.id, membership.organization_id, "accounting.journal.posted",
+    audit(db, user.id, membership.organization_id, "accounting.journal.submitted",
           "accounting_journal", journal.id, journal.journal_number)
     return {"id": journal.id, "journal_number": journal.journal_number,
             "status": journal.status, "entry_date": payload.entry_date.isoformat()}
@@ -553,8 +553,9 @@ def post_accounting_journal(payload: AccountingJournalIn,
 def list_accounting_journals(membership=Depends(active_membership), db: Session = Depends(get_db),
                              limit: int = Query(default=100, ge=1, le=500)):
     require_permission(membership, "read")
-    query = db.query(AccountingJournal).filter_by(
-        organization_id=membership.organization_id, status="posted"
+    query = db.query(AccountingJournal).filter(
+        AccountingJournal.organization_id == membership.organization_id,
+        AccountingJournal.status.in_(("pending_approval", "posted", "rejected")),
     )
     allowed = branch_scope_ids(membership)
     if allowed is not None:
@@ -576,6 +577,62 @@ def list_accounting_journals(membership=Depends(active_membership), db: Session 
              "status": j.status} for j in rows]
 
 
+
+
+@router.post("/accounting/journals/{journal_id}/approve")
+def approve_accounting_journal(journal_id: int,membership=Depends(active_membership),
+    user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    journal=db.query(AccountingJournal).filter_by(
+        id=journal_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not journal: raise HTTPException(404,"Journal not found")
+    if journal.status!="pending_approval": raise HTTPException(409,"Only pending journals can be approved")
+    if journal.created_by==user.id: raise HTTPException(409,"The journal creator cannot approve their own journal")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None and (journal.branch_id is None or journal.branch_id not in allowed):
+        raise HTTPException(404,"Journal not found")
+    _accounting_assert_period_open(db,membership.organization_id,journal.entry_date.date())
+    lines=db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id,journal_id=journal.id
+    ).order_by(AccountingJournalLine.id.asc()).all()
+    if not lines: raise HTTPException(409,"Journal has no lines")
+    if allowed is not None and any(line.branch_id is None or line.branch_id not in allowed for line in lines):
+        raise HTTPException(404,"Journal not found")
+    validate_journal_lines(lines)
+    account_ids={line.account_id for line in lines}
+    accounts=db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id==membership.organization_id,
+        AccountingAccount.is_active.is_(True),AccountingAccount.id.in_(account_ids)
+    ).all()
+    if {account.id for account in accounts}!=account_ids:
+        raise HTTPException(409,"A journal account is no longer active or available")
+    journal.status="posted";journal.posted_by=user.id;journal.posted_at=datetime.now(timezone.utc)
+    db.commit();db.refresh(journal)
+    audit(db,user.id,membership.organization_id,"accounting.journal.posted",
+        "accounting_journal",journal.id,journal.journal_number)
+    return {"id":journal.id,"journal_number":journal.journal_number,"status":journal.status,
+        "posted_by":journal.posted_by,"posted_at":journal.posted_at.isoformat()}
+
+
+@router.post("/accounting/journals/{journal_id}/reject")
+def reject_accounting_journal(journal_id: int,payload: ReasonIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    journal=db.query(AccountingJournal).filter_by(
+        id=journal_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not journal or not can_access_branch(membership,journal.branch_id):
+        raise HTTPException(404,"Journal not found")
+    if journal.status!="pending_approval": raise HTTPException(409,"Only pending journals can be rejected")
+    if journal.created_by==user.id: raise HTTPException(409,"The journal creator cannot reject their own journal")
+    journal.status="rejected"
+    db.commit();db.refresh(journal)
+    audit(db,user.id,membership.organization_id,"accounting.journal.rejected",
+        "accounting_journal",journal.id,payload.reason.strip())
+    return {"id":journal.id,"status":journal.status}
+
+
 @router.get("/accounting/trial-balance")
 def accounting_trial_balance(membership=Depends(active_membership), db: Session = Depends(get_db)):
     require_permission(membership, "read")
@@ -586,7 +643,11 @@ def accounting_trial_balance(membership=Depends(active_membership), db: Session 
         func.coalesce(func.sum(AccountingJournalLine.credit), 0).label("credit")
     ).outerjoin(AccountingJournalLine, (
         (AccountingJournalLine.account_id == AccountingAccount.id) &
-        (AccountingJournalLine.organization_id == membership.organization_id)
+        (AccountingJournalLine.organization_id == membership.organization_id) &
+        (AccountingJournalLine.journal_id.in_(db.query(AccountingJournal.id).filter(
+            AccountingJournal.organization_id == membership.organization_id,
+            AccountingJournal.status == "posted",
+        )))
     )).filter(AccountingAccount.organization_id == membership.organization_id,
               AccountingAccount.is_active == True)
     allowed = branch_scope_ids(membership)
