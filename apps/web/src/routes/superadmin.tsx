@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Boxes, Settings, Rocket, Plug, ScrollText, Wrench, LifeBuoy, TrendingUp, Server, Clock3, ArrowUpRight, Globe2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -416,6 +416,7 @@ export function Superadmin() {
           {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
             <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
+            {can("organizations.manage")&&<OrganizationMemberManager organizationId={Number(selectedOrgId)} profile={organizationProfile.data} branches={rowsFrom(organizationBranches.data)} onSaved={()=>{void organizationProfile.refetch();void organizationBranches.refetch();}}/>}
             {can("organizations.manage")&&<form onSubmit={saveOrganizationProfile} className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2"><h3 className="font-semibold sm:col-span-2">Organization profile and configuration</h3><Field label="Organization name" value={profileForm.name} onChange={v=>setProfileForm({...profileForm,name:v})}/><Field label="Industry" value={profileForm.industry} onChange={v=>setProfileForm({...profileForm,industry:v})}/><Field label="Country (ISO-2)" value={profileForm.country} onChange={v=>setProfileForm({...profileForm,country:v.toUpperCase()})}/><Field label="Currency (ISO-4217)" value={profileForm.currency} onChange={v=>setProfileForm({...profileForm,currency:v.toUpperCase()})}/><Field label="IANA timezone" value={profileForm.timezone} onChange={v=>setProfileForm({...profileForm,timezone:v})}/><Field label="Reason for change" value={profileForm.reason} onChange={v=>setProfileForm({...profileForm,reason:v})}/><Button type="submit" disabled={organizationProfile.isPending}>Save organization profile</Button></form>}
             {can("organizations.manage")&&organizationProfile.data&&<OrganizationProfileEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
             {can("tenant_entitlements.read")&&<section className="space-y-3 border-t pt-4"><h3 className="font-semibold">Products & modules for this organization</h3><p className="text-sm text-muted-foreground">Review the organization's effective plan and enable or disable individual licensed products and modules. Backend entitlements remain enforced on business APIs.</p><CatalogControls tab="entitlements" can={can} initialOrgId={selectedOrgId}/></section>}
@@ -659,6 +660,56 @@ function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>vo
 }
 
 type OrganizationProfileQuery = { data?: Row; isPending: boolean; isError: boolean; error: unknown };
+
+type PlatformOrganizationMember = {
+  id:number; user_id:number; full_name:string; email:string; role:string;
+  branch_scope:string; is_active:boolean;
+};
+type PlatformOrganizationBranch = {id:string;code:string;name:string;is_active:boolean};
+const PLATFORM_MEMBER_ROLES = [
+  "org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian",
+  "school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment",
+  "payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer",
+  "sacco_auditor","sacco_credit_officer","sacco_credit_approver","sacco_guarantor_verifier","developer",
+] as const;
+
+function OrganizationMemberManager({organizationId,profile,branches,onSaved}:{organizationId:number;profile?:Row;branches:Row[];onSaved:()=>void}) {
+  const members=rowsFrom(profile?.members) as unknown as PlatformOrganizationMember[];
+  const activeBranches=branches.filter(branch=>branch.is_active!==false) as unknown as PlatformOrganizationBranch[];
+  return <section className="space-y-3 rounded-xl border bg-card p-5">
+    <div><h3 className="font-semibold">Organization users and administrators</h3><p className="mt-1 text-xs text-muted-foreground">Update tenant membership roles, active status and branch scope. Every change is checked by the platform API and written to the platform audit history.</p></div>
+    {members.map(member=><OrganizationMemberEditor key={member.id} organizationId={organizationId} member={member} branches={activeBranches} onSaved={onSaved}/>)}
+    {!members.length&&<p className="text-sm text-muted-foreground">No organization members were returned by the platform API.</p>}
+    {profile?.member_count_truncated===true&&<p className="text-xs text-muted-foreground">The profile API returned its first 100 members. Additional members exist and are not editable from this page yet.</p>}
+  </section>;
+}
+
+function OrganizationMemberEditor({organizationId,member,branches,onSaved}:{organizationId:number;member:PlatformOrganizationMember;branches:PlatformOrganizationBranch[];onSaved:()=>void}) {
+  const [role,setRole]=useState(member.role);
+  const [branchScope,setBranchScope]=useState(member.branch_scope||"*");
+  const [isActive,setIsActive]=useState(member.is_active);
+  const [reason,setReason]=useState("");
+  useEffect(()=>{setRole(member.role);setBranchScope(member.branch_scope||"*");setIsActive(member.is_active);},[member.role,member.branch_scope,member.is_active]);
+  const save=useMutation({
+    mutationFn:()=>apiRequest(\`/admin/platform/organizations/\${organizationId}/members/\${member.id}\`,{
+      method:"PATCH",body:{role,branch_scope:branchScope,is_active:isActive,reason:reason.trim()},
+    }),
+    onSuccess:()=>{toast.success("Organization membership updated");setReason("");onSaved();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const selectedBranches=branchScope==="*"?["*"]:branchScope.split(",").filter(Boolean);
+  return <div className="grid gap-3 rounded-lg border p-3 lg:grid-cols-[minmax(180px,1.2fr)_150px_minmax(180px,1fr)_110px_minmax(180px,1fr)_auto] lg:items-end">
+    <div className="min-w-0"><p className="truncate text-sm font-semibold">{member.full_name||member.email}</p><p className="truncate text-xs text-muted-foreground">{member.email} · Membership #{member.id}</p></div>
+    <label className="text-xs">Role<select className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={role} onChange={event=>setRole(event.target.value)}>{PLATFORM_MEMBER_ROLES.map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
+    <label className="text-xs">Branch scope<select multiple className="mt-1 min-h-20 w-full rounded-md border bg-background p-2" value={selectedBranches} onChange={event=>{const values=Array.from(event.target.selectedOptions).map(option=>option.value);setBranchScope(values.includes("*")||!values.length?"*":values.join(","));}}>
+      <option value="*">All branches</option>{branches.map(branch=><option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}
+    </select></label>
+    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={isActive} onChange={event=>setIsActive(event.target.checked)} className="size-4"/> Active</label>
+    <label className="text-xs">Reason for change<input className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={reason} onChange={event=>setReason(event.target.value)} placeholder="Required audit reason"/></label>
+    <Button size="sm" disabled={save.isPending||reason.trim().length<3} onClick={()=>save.mutate()}>{save.isPending?"Saving…":"Save"}</Button>
+  </div>;
+}
+
 function OrganizationProfileSummary({query,onRetry}:{query:OrganizationProfileQuery;onRetry:()=>void}) {
   if(query.isPending) return <div className="rounded-lg border p-4 text-sm text-muted-foreground" aria-live="polite">Loading organization profile from the platform API…</div>;
   if(query.isError) return <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm text-destructive">The organization profile could not be loaded. {describeApiError(query.error)} <Button size="sm" variant="outline" className="ml-2" onClick={onRetry}>Retry profile</Button></div>;
