@@ -2053,6 +2053,48 @@ def mark_module_in_development(
             "audience": "all_authenticated_users"}
 
 
+@router.post("/modules/{module_id}/publish")
+def publish_module_direct(
+    module_id: int,
+    payload: PublicationRequestIn,
+    user: User = Depends(require_platform_permission("modules.publish")),
+    db: Session = Depends(get_db),
+):
+    """Publish a module immediately by an authorized Superadmin; no second request/approval."""
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if row.status == "active":
+        raise HTTPException(409, "Module is already published")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status != "active":
+        raise HTTPException(409, "Publish the parent product before publishing this module")
+    metadata = dict(row.metadata_json or {})
+    pricing = metadata.get("registration_pricing", {})
+    if pricing.get("enabled") and (
+        not str(pricing.get("monthly_amount", "")).isdigit()
+        or int(pricing["monthly_amount"]) <= 0
+        or not str(pricing.get("annual_amount", "")).isdigit()
+        or int(pricing["annual_amount"]) <= 0
+        or pricing.get("currency", "KES") != "KES"
+    ):
+        raise HTTPException(422, "Valid monthly and annual KES prices are required before publication")
+    now = datetime.now(timezone.utc)
+    row.status = "active"
+    metadata["publication_approval"] = {
+        "status": "published_directly",
+        "published_by": user.id,
+        "published_at": now.isoformat(),
+        "reason": payload.reason.strip(),
+    }
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_published_directly", "module", row.id,
+           f"module_key={row.module_key};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _module(row)
+
+
 @router.post("/modules/{module_id}/publish-request", status_code=202)
 def request_module_publication(module_id: int, payload: PublicationRequestIn,
                                user: User = Depends(require_platform_permission("modules.publish")),
