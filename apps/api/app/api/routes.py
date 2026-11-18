@@ -1768,8 +1768,7 @@ def _pos_shift_cash_totals(db,shift):
         POSSale.shift_id==shift.id,POSRefund.method=="cash",POSRefund.status=="recorded").scalar()
     moves=db.query(POSCashMovement).filter_by(organization_id=shift.organization_id,shift_id=shift.id,status="recorded").all()
     recorded_cash_refund_ids = {
-        int((value or "").removeprefix("POS-REFUND-"))
-        for (value,) in db.query(POSRefund.provider_reference).join(
+        refund_id for (refund_id,) in db.query(POSRefund.id).join(
             POSReturn, POSReturn.id == POSRefund.return_id
         ).join(POSSale, POSSale.id == POSReturn.sale_id).filter(
             POSRefund.organization_id == shift.organization_id,
@@ -1778,7 +1777,6 @@ def _pos_shift_cash_totals(db,shift):
             POSSale.shift_id == shift.id, POSRefund.method == "cash",
             POSRefund.status == "recorded",
         ).all()
-        if value and value.startswith("POS-REFUND-") and value.removeprefix("POS-REFUND-").isdigit()
     }
     ci, co = _pos_cash_movement_totals(moves, recorded_cash_refund_ids)
     sales,refunds=Decimal(str(sales or 0)),Decimal(str(refunds or 0))
