@@ -1,5 +1,5 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import uuid4
 from urllib.parse import urlsplit
@@ -66,6 +66,19 @@ class SelfServiceRequest(BaseModel):
     details: str = Field(min_length=3, max_length=2000)
 class FilingPackageIn(BaseModel):
     authority: str = Field(pattern="^(KRA|NSSF|SHA)$")
+
+class OnboardingChecklistItemIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: str = Field(min_length=3, max_length=180)
+    assigned_user_id: int | None = Field(default=None, ge=1)
+    due_date: date | None = None
+
+
+class OnboardingChecklistUpdateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    completed: bool
+    notes: str = Field(default="", max_length=1000)
+
 
 class CandidateInterviewIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -542,6 +555,99 @@ def list_candidate_interviewers(
         {"id": member.user_id, "user_id": member.user_id, "name": person.full_name, "role": member.role}
         for member, person in rows
     ]
+
+
+@router.post("/workforce/onboarding/{record_id}/checklist", status_code=201)
+def add_onboarding_checklist_item(
+    record_id: int,
+    payload: OnboardingChecklistItemIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_hr_write(membership)
+    onboarding = _scope(db, membership, "onboarding", record_id).with_for_update().first()
+    if onboarding is None:
+        raise HTTPException(404, "Onboarding record not found")
+    if onboarding.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Closed onboarding records cannot accept checklist items")
+    data = dict(onboarding.payload or {})
+    checklist = data.get("checklist", [])
+    if not isinstance(checklist, list):
+        raise HTTPException(409, "Onboarding checklist data is invalid")
+    if payload.assigned_user_id is not None:
+        assigned = db.query(Membership).filter_by(
+            organization_id=membership.organization_id,
+            user_id=payload.assigned_user_id,
+            is_active=True,
+        ).first()
+        if assigned is None:
+            raise HTTPException(422, "Checklist assignee must be an active member of this organization")
+        if not can_access_branch(assigned, onboarding.branch_id):
+            raise HTTPException(422, "Checklist assignee is not assigned to the onboarding branch")
+    item = {
+        "id": str(uuid4()), "title": payload.title, "assigned_user_id": payload.assigned_user_id,
+        "due_date": payload.due_date.isoformat() if payload.due_date else None,
+        "completed": False, "notes": "", "created_by": user.id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    checklist.append(item)
+    onboarding.payload = {**data, "checklist": checklist}
+    onboarding.updated_by = user.id
+    onboarding.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.onboarding.checklist_item_added",
+           "onboarding", onboarding.id, f"item_id={item['id']};assigned_user_id={payload.assigned_user_id}")
+    if payload.assigned_user_id is not None:
+        from app.api.workflow_engine import _queue_notification
+        _queue_notification(
+            db, organization_id=membership.organization_id, branch_id=onboarding.branch_id,
+            created_by=user.id, notification_type="hr_onboarding_checklist_assigned",
+            title="Onboarding task assigned", message=f"{onboarding.title}: {payload.title}",
+            recipient_user_ids=[payload.assigned_user_id], instance_id=None, module_key="hr",
+        )
+    db.commit()
+    db.refresh(onboarding)
+    return _out(onboarding)
+
+
+@router.patch("/workforce/onboarding/{record_id}/checklist/{item_id}")
+def update_onboarding_checklist_item(
+    record_id: int,
+    item_id: str,
+    payload: OnboardingChecklistUpdateIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "write")
+    require_hr_read(membership)
+    onboarding = _scope(db, membership, "onboarding", record_id).with_for_update().first()
+    if onboarding is None:
+        raise HTTPException(404, "Onboarding record not found")
+    if onboarding.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Closed onboarding records cannot be changed")
+    data = dict(onboarding.payload or {})
+    checklist = data.get("checklist", [])
+    if not isinstance(checklist, list):
+        raise HTTPException(409, "Onboarding checklist data is invalid")
+    item = next((entry for entry in checklist if entry.get("id") == item_id), None)
+    if item is None:
+        raise HTTPException(404, "Onboarding checklist item not found")
+    privileged = (membership.role or "").lower() in {"org_admin", "branch_admin", "hr_admin", "hr_manager"}
+    if item.get("assigned_user_id") != user.id and not privileged:
+        raise HTTPException(403, "Only the assigned member or an HR administrator can update this checklist item")
+    item["completed"] = payload.completed
+    item["notes"] = payload.notes
+    item["updated_by"] = user.id
+    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+    onboarding.payload = {**data, "checklist": checklist}
+    onboarding.updated_by = user.id
+    onboarding.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.onboarding.checklist_item_updated",
+           "onboarding", onboarding.id, f"item_id={item_id};completed={payload.completed}")
+    db.commit()
+    db.refresh(onboarding)
+    return _out(onboarding)
 
 
 @router.post("/workforce/candidates/{record_id}/interviews", status_code=201)
