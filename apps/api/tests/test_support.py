@@ -72,6 +72,8 @@ def test_support_routes_are_registered():
     assert "/api/v1/support/public/tickets/{ticket_number}/attachments/{attachment_id}/complete" in paths
     assert "/api/v1/support/public/tickets/{ticket_number}/attachments/{attachment_id}/download" in paths
     assert "/api/v1/support/admin/sla/summary" in paths
+    assert "/api/v1/support/admin/email-outbox" in paths
+    assert "/api/v1/support/admin/email-outbox/{delivery_id}/retry" in paths
     assert "/api/v1/support/admin/notifications" in paths
     assert "/api/v1/support/tickets/notifications" in paths
     assert "/api/v1/support/tickets/notifications/{notification_id}/read" in paths
