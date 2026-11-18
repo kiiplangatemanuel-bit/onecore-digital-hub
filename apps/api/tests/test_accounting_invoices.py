@@ -172,10 +172,6 @@ def test_fiscal_period_close_check_endpoint_is_registered():
 def test_accounting_bank_statement_csv_parser_handles_quoted_fields_and_rejects_bad_rows():
     from fastapi import HTTPException
     from app.api.routes import _parse_accounting_bank_statement_csv
-    parsed = _parse_accounting_bank_statement_csv(
-        'transaction_date,description,reference,amount\\n'
-        '2026-11-05,"Customer, retail deposit",DEP-001,1,250.00\\n'
-    )
     # CSV thousands separators must be quoted to avoid splitting a numeric cell.
     parsed = _parse_accounting_bank_statement_csv(
         'transaction_date,description,reference,amount\\n'
