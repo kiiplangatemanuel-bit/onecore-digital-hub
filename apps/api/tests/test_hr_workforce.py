@@ -2,7 +2,7 @@ import pytest
 
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, _default_onboarding_checklist, ContractSignatureIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, ContractSignatureIn
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -223,3 +223,25 @@ def test_hire_default_onboarding_checklist_uses_mutable_item_schema():
     assert all(item["completed"] is False for item in items)
     assert all(isinstance(item["title"], str) and item["title"] for item in items)
     assert all(item["assigned_user_id"] is None and item["due_date"] is None for item in items)
+
+
+def test_signed_contract_evidence_requires_valid_https_and_timezone_aware_past_signature():
+    from datetime import datetime, timedelta, timezone
+    from pydantic import ValidationError
+
+    valid = {
+        "signed_contract_url": "https://documents.example.test/contracts/signed/123",
+        "signed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        "signed_by": "Employee Name",
+    }
+    assert ContractSignatureIn(**valid).signed_by == "Employee Name"
+    for invalid_url in (
+        "http://documents.example.test/contracts/123",
+        "https://",
+        "https://user:secret@documents.example.test/contracts/123",
+        "https://documents.example.test:invalid/contracts/123",
+    ):
+        with pytest.raises(ValidationError):
+            ContractSignatureIn(**{**valid, "signed_contract_url": invalid_url})
+    with pytest.raises(ValidationError):
+        ContractSignatureIn(**{**valid, "signed_at": "2026-11-18T10:00:00"})
