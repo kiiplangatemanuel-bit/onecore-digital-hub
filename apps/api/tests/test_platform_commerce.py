@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.models import AuditEvent, Membership, Organization, User, SupportTicket, SupportMessage
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
@@ -44,6 +44,43 @@ def test_platform_commerce_models_and_routes_are_registered():
     ):
         assert path in paths
 
+
+
+
+def test_superadmin_overview_counts_open_unanswered_and_unassigned_support_tickets():
+    from app.api.platform_admin import platform_overview
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.test", full_name="Root", password_hash="test",
+                    platform_role="root_superadmin")
+        db.add(root)
+        db.flush()
+        unanswered = SupportTicket(
+            ticket_number="OCS-UNANSWERED", subject="Cannot sign in", contact_name="Customer",
+            contact_email="customer@example.test", status="open", priority="high",
+        )
+        answered = SupportTicket(
+            ticket_number="OCS-ANSWERED", subject="Billing question", contact_name="Customer Two",
+            contact_email="customer2@example.test", status="in_progress", priority="normal",
+            assigned_to_user_id=root.id,
+        )
+        closed = SupportTicket(
+            ticket_number="OCS-CLOSED", subject="Resolved", contact_name="Customer Three",
+            contact_email="customer3@example.test", status="closed", priority="low",
+        )
+        db.add_all([unanswered, answered, closed])
+        db.flush()
+        db.add_all([
+            SupportMessage(ticket_id=unanswered.id, author_name="Customer", body="Please help", is_staff=False),
+            SupportMessage(ticket_id=answered.id, author_user_id=root.id, author_name="Support", body="Resolved", is_staff=True),
+        ])
+        db.commit()
+        overview = platform_overview(root, db)
+        assert overview["open_support_tickets"] == 2
+        assert overview["unanswered_support_tickets"] == 1
+        assert overview["unassigned_support_tickets"] == 1
+    engine.dispose()
 
 
 def test_platform_integration_overview_never_returns_secret_values(monkeypatch):
