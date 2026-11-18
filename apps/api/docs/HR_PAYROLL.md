@@ -15,11 +15,11 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - Approved unpaid leave is prorated into a gross-pay deduction for the days overlapping the payroll month. Pending/rejected leave and unapproved attendance do not affect payroll. The calculation snapshot records overtime minutes/earnings and unpaid-leave days/deductions.
 - One-off earnings and deductions are submitted with an effective date, reason and idempotency key, then independently approved/rejected by HR. Only approved, unassigned adjustments in the payroll period are applied once; earnings enter taxable gross pay and deductions reduce net pay after statutory deductions. Each item and its reason are retained in the immutable payslip snapshot.
 - PAYE is progressive over the configured bands after the configured deductible pension amount and personal relief. NSSF is calculated by configured tiers. SHIF and Housing Levy use configured rates.
-- Draft payroll calculation snapshots and individual payslip snapshots are persisted. Multi-member organisations require independent maker-checker approval and a separate payment authorizer. A sole active organisation administrator may complete the approval, accounting and payment-confirmation workflow where no second staff member exists; each such exception is explicitly recorded in the immutable audit history. Payment references are confirmations only and do not initiate transfers.
+- Draft payroll calculation snapshots and individual payslip snapshots are persisted. Multi-member organisations require independent maker-checker approval and a separate payment authorizer. A sole active organisation administrator may complete the approval and accounting workflow where no second staff member exists; each exception is explicitly audited. Payment instruction entry is not settlement confirmation.
 - Idempotency key on payroll run creation; database uniqueness for employee numbers, rule versions, payroll idempotency keys and one payslip per employee per run.
 - Payroll-to-accounting mapping validates expense, liability and bank account types against the tenant chart of accounts.
-- Approved payroll posts a balanced accrual journal: gross earnings and employer contributions are debited; net pay and statutory/pension liabilities are credited.
-- External payment confirmation creates a separate settlement journal debiting net payroll payable and crediting the configured bank account. It records the supplied payment reference and does not initiate a transfer.
+- Approved payroll submits a balanced accrual journal in `pending_approval`; a separate finance user must approve the journal before it affects the general ledger or payroll settlement is allowed. Gross earnings and employer contributions are debited; net pay and statutory/pension liabilities are credited.
+- Only an exact imported bank-statement match for a submitted payment instruction, after the payroll accrual journal is independently posted, creates the separate settlement journal debiting net payroll payable and crediting the configured bank account. The statement transaction date and imported reference are retained as evidence; the API does not initiate transfers.
 - Payroll accrual journals can be reversed before payment with a reason; the original run is marked cancelled and the period may be recalculated under a new idempotency key. The reversal itself is an immutable posted journal.
 - Tenant/branch permission checks and audit events for employee, leave, rule-set and payroll lifecycle actions.
 
@@ -41,11 +41,18 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - `GET/POST /api/v1/payroll/runs`
 - `POST /api/v1/payroll/runs/{run_id}/submit`
 - `POST /api/v1/payroll/runs/{run_id}/approve`
-- `POST /api/v1/payroll/runs/{run_id}/mark-paid`
+- `POST /api/v1/payroll/runs/{run_id}/mark-paid` (deprecated; returns 409 and cannot settle payroll without bank-statement evidence)
 - `GET /api/v1/payroll/runs/{run_id}/payslips`
 - `GET/PUT /api/v1/payroll/accounting-mapping`
 - `POST /api/v1/payroll/runs/{run_id}/post-to-accounting`
 - `POST /api/v1/payroll/runs/{run_id}/reverse-accounting-journal`
+- `GET/POST /api/v1/payroll/payment-batches`
+- `POST /api/v1/payroll/payment-batches/{batch_id}/submit`
+- `POST /api/v1/payroll/payment-batches/{batch_id}/approve`
+- `POST /api/v1/payroll/payment-batches/{batch_id}/settlements` (records instructions only)
+- `POST /api/v1/payroll/bank-statements/import` (bank-evidence matching and settlement posting)
+- `GET /api/v1/payroll/bank-statements`
+- `POST /api/v1/payroll/bank-statements/{line_id}/resolve`
 
 ## Calculation and release limitations
 This slice is not yet a complete statutory payroll product or a production compliance certification. The current calculation model covers recurring monthly salary/allowances/benefits, configured pension, PAYE, NSSF, SHIF and Housing Levy. Attendance capture, review and overtime-minute calculation are implemented, and approved overtime and unpaid leave now feed the immutable payroll calculation snapshot. Shift differentials, additional tax relief variants, employee self-service access, statutory return generation/filing, statutory remittance integrations, payment reversals and direct bank/M-Pesa transfer integrations remain follow-on work. The accrual journal, pre-payment accrual reversal and externally confirmed net-pay settlement journal are implemented; direct money movement is not.
@@ -78,9 +85,11 @@ This payment-batch implementation is a new, focused change against the canonical
 
 - Create a payment batch from approved, positive-net payroll runs that have posted accrual journals and no settlement/reversal. Currency must be consistent. Each payroll run can be reserved by only one batch.
 - Batch creation is idempotent by organization and caller-supplied key. The batch captures run IDs, branch, currency and net amount; item amounts are not recalculated from employee records.
-- Batch submission and approval are separate actions. The approver must differ from both creator and submitter. Only the payroll payment role can record settlements, and the payment authorizer must differ from creator, submitter, approver and the accounting journal poster.
-- Settlement supports partial batches. Each run receives its own external payment reference and balanced settlement journal. The API records confirmation only; it does not initiate a bank, M-Pesa or other provider transfer.
-- Import bank statement lines as structured rows from a bank export. Exact reference, amount and currency matches are automatic; ambiguous or unmatched lines remain visible as exceptions. A finance reviewer can manually resolve an exception only when amount and currency exactly match a paid batch item, with a required audit note.
+- Batch submission and approval are separate actions. The approver must differ from both creator and submitter. Payment instruction submission is distinct from payment confirmation; the instruction submitter must differ from creator, submitter, approver and accounting poster where the multi-member segregation rules apply.
+- `POST /payroll/payment-batches/{id}/settlements` records a payment instruction and reference only; items move to `submitted`, payroll remains approved, and no settlement journal or paid status is created. `POST /payroll/runs/{id}/mark-paid` is disabled for direct settlement and returns HTTP 409 because a typed reference is not proof of payment.
+- An imported bank statement must exactly match the submitted instruction's reference, amount, currency and configured payroll bank account. Only then does the API mark the item/run paid and create the balanced net-payable-to-bank settlement journal using the statement transaction date. Partial batches remain partially paid until every item is matched.
+- Manual statement exception resolution uses the same exact-match and posting rules, requires an audit reason, and cannot bypass bank-account, tenant, branch, actor-separation or duplicate-match checks.
+- Import bank statement lines as structured rows from a bank export. Exact reference, amount and currency matches are automatic; ambiguous or unmatched lines remain visible as exceptions. A finance reviewer can manually resolve an exception only when reference, amount and currency exactly match a submitted payment instruction, with a required audit note.
 - A statement line and a payroll batch item can each be reconciled only once. Duplicate statement fingerprints are rejected. Cross-organization data is not visible or matchable.
 - API paths: `GET/POST /api/v1/payroll/payment-batches`, `POST /api/v1/payroll/payment-batches/{id}/submit`, `POST /api/v1/payroll/payment-batches/{id}/cancel`, `POST /api/v1/payroll/payment-batches/{id}/approve`, `POST /api/v1/payroll/payment-batches/{id}/settlements`, `POST /api/v1/payroll/bank-statements/import`, `GET /api/v1/payroll/bank-statements`, and `POST /api/v1/payroll/bank-statements/{id}/resolve`.
 

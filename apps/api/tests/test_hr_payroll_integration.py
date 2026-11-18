@@ -243,13 +243,46 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert posted.json()["credits"] == "24342.54"
 
             actor["user"], actor["role"] = users[2], "payroll_payment"
-            paid = client.post(f"/api/v1/payroll/runs/{run_id}/mark-paid",
+            paid_without_evidence = client.post(f"/api/v1/payroll/runs/{run_id}/mark-paid",
                                json={"payment_reference": "BANK-REF-2026-11"})
-            assert paid.status_code == 200, paid.text
-            assert paid.json()["status"] == "paid"
-            assert paid.json()["settlement_journal_id"]
+            assert paid_without_evidence.status_code == 409
+            assert "bank statement" in paid_without_evidence.json()["detail"].lower()
 
             actor["user"], actor["role"] = users[0], "payroll_manager"
+            batch = client.post("/api/v1/payroll/payment-batches", json={
+                "payroll_run_ids": [run_id], "idempotency_key": "payroll-batch-2026-11-001"
+            })
+            assert batch.status_code == 201, batch.text
+            batch_id = batch.json()["id"]
+            assert client.post(f"/api/v1/payroll/payment-batches/{batch_id}/submit").status_code == 200
+            actor["user"], actor["role"] = users[1], "payroll_approver"
+            approved_batch = client.post(f"/api/v1/payroll/payment-batches/{batch_id}/approve")
+            assert approved_batch.status_code == 200, approved_batch.text
+            actor["user"], actor["role"] = users[2], "payroll_payment"
+            instruction = client.post(f"/api/v1/payroll/payment-batches/{batch_id}/settlements", json={
+                "items": [{"payroll_run_id": run_id, "payment_reference": "BANK-REF-2026-11"}]
+            })
+            assert instruction.status_code == 200, instruction.text
+            assert instruction.json()["instructions"][0]["status"] == "submitted"
+            assert instruction.json()["batch"]["status"] == "submitted"
+            from app.core.hr_payroll_models import PayrollRun
+            with TestingSession() as check_db:
+                approved_run = check_db.query(PayrollRun).filter_by(id=run_id).one()
+                assert approved_run.status == "approved"
+                statement_amount = str(approved_run.net_total)
+            actor["user"], actor["role"], actor["branch_scope"] = users[2], "payroll_accounting", "*"
+            statement = client.post("/api/v1/payroll/bank-statements/import", json={
+                "lines": [{"transaction_date": "2026-11-30", "reference": "BANK-REF-2026-11",
+                           "amount": statement_amount, "currency": "KES"}]
+            })
+            assert statement.status_code == 201, statement.text
+            assert statement.json()[0]["status"] == "matched"
+            with TestingSession() as check_db:
+                settled_run = check_db.query(PayrollRun).filter_by(id=run_id).one()
+                assert settled_run.status == "paid"
+                assert settled_run.paid_at is not None
+
+            actor["user"], actor["role"], actor["branch_scope"] = users[0], "payroll_manager", branch_id
             december = client.post("/api/v1/payroll/runs", json={
                 "branch_id": branch_id, "period_start": "2026-12-01",
                 "period_end": "2026-12-31", "employee_ids": [employee_id],
