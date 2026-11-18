@@ -4,9 +4,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api, apiRequest, describeApiError } from "@/lib/api";
 
-type Feature = { key: string; name: string; subscribed: boolean; enabled: boolean };
+type Feature = { key: string; name: string; available: boolean; enabled: boolean };
 type FeatureResponse = {
-  product: string; subscribed: boolean; provider_configured: boolean;
+  integration: string; standalone_product: false; module_access: boolean; provider_configured: boolean;
   features: Feature[];
   settings: { default_language: string; monthly_budget_tokens: number | null; require_agent_approval: boolean };
 };
@@ -98,7 +98,7 @@ export function OneCoreAiPlatformPanel() {
       body: { enabled_features: enabled, default_language: language,
         monthly_budget_tokens: budget.trim() ? Number(budget) : null, require_agent_approval: true },
     }),
-    onSuccess: async () => { toast.success("OneCore AI organisation settings saved"); await refresh(); },
+    onSuccess: async () => { toast.success("Shared AI integration settings saved"); await refresh(); },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const createAgent = useMutation({

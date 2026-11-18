@@ -14,12 +14,12 @@ def test_onecore_ai_feature_catalog_is_complete():
     }
 
 
-def test_onecore_ai_feature_entitlements_support_product_and_module_plans():
-    assert _plan_has_feature({"products": ["onecore-ai"]}, "ai_agents")
-    assert _plan_has_feature({"modules": ["ai"]}, "ai_business_intelligence")
-    assert _plan_has_feature({"modules": ["ai_agents"]}, "ai_agents")
+def test_legacy_ai_product_and_module_plan_keys_do_not_grant_ai_access():
+    assert not _plan_has_feature({"products": ["onecore-ai"]}, "ai_agents")
+    assert not _plan_has_feature({"modules": ["ai"]}, "ai_business_intelligence")
+    assert not _plan_has_feature({"modules": ["ai_agents"]}, "ai_agents")
     assert not _plan_has_feature({"modules": ["crm"]}, "ai_agents")
-    assert _plan_has_feature({"modules": "*"}, "ai_agents")
+    assert not _plan_has_feature({"modules": "*"}, "ai_agents")
 
 
 def test_ai_context_redacts_personal_identifiers_and_secrets():

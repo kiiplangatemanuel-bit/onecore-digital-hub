@@ -8,6 +8,17 @@ export class ApiError extends Error {
 export type AuthResponse = { access_token?: string; token_type?: string; mfa_required?: boolean; mfa_enrollment_required?: boolean; [key: string]: unknown };
 export type CurrentUser = { id: number; email: string; full_name: string; platform_role: string };
 export type Organization = { id: number; name: string; slug: string; role: string };
+
+/** Keep persisted tenant selection inside the user's current membership set. */
+export function resolveActiveOrganizationId(currentId: string | null | undefined, organizations: Organization[]): string | null {
+  if (currentId && organizations.some((organization) => String(organization.id) === currentId)) return currentId;
+  return organizations.length ? String(organizations[0].id) : null;
+}
+
+/** A saved branch is valid only while it remains in the selected membership's scope. */
+export function resolveActiveBranchId(currentId: string | null | undefined, branches: Array<{ id: string }>): string | null {
+  return currentId && branches.some((branch) => String(branch.id) === currentId) ? currentId : null;
+}
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
@@ -31,6 +42,10 @@ export function setActiveBranchId(value: string | null) {
 }
 export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
+  const previous = window.sessionStorage.getItem("onecore_active_organization_id");
+  // A branch ID is meaningful only inside its parent organization. Never carry
+  // a previous tenant's branch into a new organization or a different login.
+  if (value === null || previous !== value) setActiveBranchId(null);
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
 }
@@ -67,6 +82,28 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
+export async function apiDownload(path: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string, string> = { Accept: "application/pdf" };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const organizationId = getActiveOrganizationId();
+  if (organizationId) headers["X-Organization-ID"] = organizationId;
+  const branchId = getActiveBranchId();
+  if (branchId) headers["X-Branch-ID"] = branchId;
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  const response = await fetch(`${base}${requestPath}`, { headers, cache: "no-store" });
+  if (!response.ok) {
+    await parseResponse<never>(response);
+    throw new ApiError("The requested file could not be downloaded.", response.status);
+  }
+  if (!response.headers.get("content-type")?.toLowerCase().includes("application/pdf")) {
+    throw new ApiError("The server returned an unexpected file type.", 502);
+  }
+  return response.blob();
+}
+
 export async function apiUpload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -88,6 +125,46 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
 }
+const API_READY_RETRY_DELAYS_MS = [0, 3000, 6000, 9000, 12000, 12000] as const;
+
+/**
+ * Render free instances may sleep between requests. Probe the public readiness
+ * endpoint before sending credentials, so login is not lost to a cold start.
+ * The login POST itself is never retried: a lost response must not create
+ * duplicate authentication/MFA challenges.
+ */
+async function waitForApiReady(base: string, onStatus?: (message: string) => void): Promise<void> {
+  onStatus?.("Waking up the OneCore sign-in service. This can take up to a minute…");
+  for (const delayMs of API_READY_RETRY_DELAYS_MS) {
+    if (delayMs) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(`${base}/ready`, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        const result = await response.json().catch(() => null) as { status?: string } | null;
+        if (result?.status === "ready") {
+          onStatus?.("OneCore is ready. Signing you in…");
+          return;
+        }
+      }
+    } catch {
+      // The instance may still be starting or its network listener may not be
+      // available yet. Retry only the safe, unauthenticated readiness GET.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw new ApiError(
+    "The OneCore sign-in service is still starting or is not ready. Please wait a moment and try again.",
+    503,
+  );
+}
+
 async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -119,11 +196,12 @@ const categoryFor = (topic: string) => {
   return "general";
 };
 export const api = {
-  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer" }) => {
+  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer"; onStatus?: (message: string) => void }) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
+    await waitForApiReady(base, body.onStatus);
     // Keep both authentication contracts aligned during the backend rollout:
     // the deployed API reads the audience query parameter (workplace/admin),
     // while the newer API reads the OAuth2 scope field (customer/admin).

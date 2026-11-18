@@ -1,11 +1,11 @@
 # OneCore AI deployment contract
 
-OneCore AI is an integrated capability of the existing OneCore Digital Hub FastAPI modular monolith. It is not a separately exposed product API.
+OneCore AI is a shared integration capability of the existing OneCore Digital Hub FastAPI modular monolith, embedded in eligible modules and OneCore Technologies Ltd operations. It is not a product, subscription item or assignable module.
 
 ## Runtime topology
 
 - API: the existing Render web service `onecore-digital-hub`. It owns identity, organization membership, branch scope, permissions, subscription entitlements, provider credentials, approval state, database transactions and audit records.
-- Worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated `POST /api/v1/ai-platform/internal/worker/run-once` endpoint using `x-onecore-ai-worker-token`.
+- Worker: `onecore-ai-agent-worker`, an internal Render background worker in the same Render project. It polls the API's authenticated HTTPS `POST /api/v1/ai-platform/internal/agent-worker/tick` endpoint using `x-onecore-ai-worker-token`. The worker rejects non-HTTPS API URLs and has no database or provider credentials.
 - Database: only the API receives its production database connection. The AI worker must not receive `DATABASE_URL`, `ALEMBIC_DATABASE_URL`, database usernames/passwords, or Supabase credentials.
 - Provider: only the API receives AI provider credentials. The worker does not call the model provider directly; it asks the API to process an approved job.
 
@@ -36,7 +36,7 @@ Do not add database credentials, provider API keys, user JWT signing secrets, or
 
 ## Execution safety
 
-The API returns no work while `ONECORE_AI_AGENT_EXECUTION_ENABLED=false`. When enabled after acceptance, the API claims queued jobs and rechecks the approving user's active organization membership, organization status, AI entitlement, feature entitlement, AI manage permission and approved run state before executing allow-listed operations. Unsupported financial, payroll, clinical, credit, destructive and access-control operations remain out of scope.
+The API returns no work while `ONECORE_AI_AGENT_EXECUTION_ENABLED=false`. When enabled after acceptance, the API claims queued jobs and rechecks the approving user's active organization membership, organization status, existing module entitlement, organisation AI feature control, module permission and approved run state before executing allow-listed operations. Unsupported financial, payroll, clinical, credit, destructive and access-control operations remain out of scope.
 
 Approval and execution are distinct states. A job must be approved before it can enter the execution queue. Execution results and failures are persisted and audited by the API.
 

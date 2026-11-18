@@ -94,7 +94,12 @@ class POSPeripheralCommand(Base):
     status: Mapped[str] = mapped_column(String(20), default="queued")
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivery_attempts: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        Index("ix_pos_peripheral_commands_delivery_poll", "organization_id", "branch_id", "device_id", "status", "delivered_at"),
+    )
 
 class POSCustomerSale(Base):
     __tablename__ = "pos_customer_sales"

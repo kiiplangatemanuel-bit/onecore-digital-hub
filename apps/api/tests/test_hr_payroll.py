@@ -7,9 +7,10 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
-    LeaveIn, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
+    _require_posted_payroll_accrual, LeaveIn, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
+from app.core.models import AccountingJournal, Organization, User
 from app.main import app
 
 
@@ -213,18 +214,26 @@ def test_payroll_run_requires_full_calendar_month_and_unique_employee_ids():
                      employee_ids=[1, 1], idempotency_key="payroll-feb-2026")
 
 
-def test_organization_admin_can_approve_own_work_but_specialists_cannot():
+def test_only_sole_member_org_admin_can_approve_own_work(monkeypatch):
     from app.core.authorization import ROLE_PERMISSIONS
+    from app.api import hr_payroll
 
-    admin = SimpleNamespace(role="org_admin")
+    admin = SimpleNamespace(role="org_admin", organization_id=12)
     assert "manage" in ROLE_PERMISSIONS["org_admin"]
+    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: True)
     for resource in ("rule set", "payroll run", "payment batch"):
-        assert_approval_actor(admin, 6, 6, 6, resource)
+        assert_approval_actor(admin, 6, 6, 6, resource, db=object())
 
-    specialist = SimpleNamespace(role="payroll_approver")
-    assert_approval_actor(specialist, 8, 6, 7, "payroll run")
+    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: False)
     with pytest.raises(HTTPException) as exc:
-        assert_approval_actor(specialist, 6, 6, 7, "payroll run")
+        assert_approval_actor(admin, 6, 6, 6, "payroll run", db=object())
+    assert exc.value.status_code == 409
+
+    specialist = SimpleNamespace(role="payroll_approver", organization_id=12)
+    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: True)
+    assert_approval_actor(specialist, 8, 6, 7, "payroll run", db=object())
+    with pytest.raises(HTTPException) as exc:
+        assert_approval_actor(specialist, 6, 6, 7, "payroll run", db=object())
     assert exc.value.status_code == 409
 
 
@@ -373,3 +382,92 @@ def test_payment_batch_payloads_reject_duplicates_and_invalid_amounts():
         PayrollStatementImportIn(lines=[
             {"transaction_date": "2026-11-08", "reference": "BANK-001", "amount": "-1"}
         ])
+
+
+
+def test_kenya_2026_statutory_configuration_matches_official_rate_publications():
+    # Reference values are test inputs only; production payroll still requires an
+    # independently reviewed, effective-dated RuleSetIn record.
+    employee = HREmployee(
+        id=2601, organization_id=26, employee_number="KE-2026-001",
+        first_name="Kenya", last_name="Payroll",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("150000.00"), pension_contribution=Decimal("0.00"),
+    )
+    rules = {
+        "paye_bands": [
+            {"lower_bound":"0","upper_bound":"24000","rate":"0.10"},
+            {"lower_bound":"24000","upper_bound":"32333","rate":"0.25"},
+            {"lower_bound":"32333","upper_bound":"500000","rate":"0.30"},
+            {"lower_bound":"500000","upper_bound":"800000","rate":"0.325"},
+            {"lower_bound":"800000","upper_bound":None,"rate":"0.35"},
+        ],
+        "personal_relief":"2400.00",
+        "pension_tax_deductible_limit":"30000.00",
+        "nssf_tiers":[
+            {"lower_bound":"0","upper_bound":"9000","employee_rate":"0.06","employer_rate":"0.06"},
+            {"lower_bound":"9000","upper_bound":"108000","employee_rate":"0.06","employer_rate":"0.06"},
+        ],
+        "shif_rate":"0.0275",
+        "shif_minimum":"300.00",
+        "housing_levy_employee_rate":"0.015",
+        "housing_levy_employer_rate":"0.015",
+    }
+    result = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
+    assert result["gross_pay"] == "150000.00"
+    assert result["nssf_employee"] == "6480.00"
+    assert result["nssf_employer"] == "6480.00"
+    assert result["shif_employee"] == "4125.00"
+    assert result["housing_levy_employee"] == "2250.00"
+    assert result["housing_levy_employer"] == "2250.00"
+    assert result["taxable_pay"] == "137145.00"
+    assert result["paye"] == "33526.85"
+    assert result["net_pay"] == "103618.15"
+
+
+def test_kenya_2026_nssf_tier_cap_and_shif_minimum_boundaries():
+    rules = {
+        "paye_bands":[{"lower_bound":"0","upper_bound":None,"rate":"0"}],
+        "personal_relief":"0","pension_tax_deductible_limit":"0",
+        "nssf_tiers":[
+            {"lower_bound":"0","upper_bound":"9000","employee_rate":"0.06","employer_rate":"0.06"},
+            {"lower_bound":"9000","upper_bound":"108000","employee_rate":"0.06","employer_rate":"0.06"},
+        ],
+        "shif_rate":"0.0275","shif_minimum":"300.00",
+        "housing_levy_employee_rate":"0.015","housing_levy_employer_rate":"0.015",
+    }
+    employee = HREmployee(id=2602,organization_id=26,employee_number="KE-2026-002",
+        first_name="Low",last_name="Wage",hire_date=datetime(2026,1,1,tzinfo=timezone.utc),
+        base_salary=Decimal("5000.00"))
+    low = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
+    assert low["nssf_employee"] == "300.00"
+    assert low["shif_employee"] == "300.00"
+    employee.base_salary=Decimal("200000.00")
+    high = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
+    assert high["nssf_employee"] == "6480.00"
+    assert high["nssf_employer"] == "6480.00"
+
+
+def test_payroll_bank_settlement_requires_posted_accrual_journal():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    engine=create_engine("sqlite://")
+    from app.core.database import Base
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Payroll Gate",slug="payroll-gate",currency="KES")
+            actor=User(email="payroll-gate@example.test",password_hash="unused")
+            db.add_all([org,actor]);db.flush()
+            journal=AccountingJournal(organization_id=org.id,journal_number="PAYROLL-PENDING",
+                status="pending_approval",entry_date=datetime(2026,11,30,tzinfo=timezone.utc),
+                created_by=actor.id)
+            db.add(journal);db.flush()
+            link=SimpleNamespace(journal_id=journal.id)
+            with pytest.raises(HTTPException) as pending:
+                _require_posted_payroll_accrual(db,org.id,link)
+            assert pending.value.status_code==409
+            journal.status="posted";db.flush()
+            assert _require_posted_payroll_accrual(db,org.id,link).id==journal.id
+    finally:
+        engine.dispose()

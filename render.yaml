@@ -76,9 +76,9 @@ services:
       - key: WORKFLOW_NOTIFICATION_CALLBACK_BASE_URL
         sync: false
       - key: ONECORE_AI_WORKER_TOKEN
+        generateValue: true
       - key: ONECORE_AI_WORKER_MODE
         value: external
-        generateValue: true
       # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
       - key: ONECORE_AI_AGENT_EXECUTION_ENABLED
         value: "false"
@@ -108,7 +108,7 @@ services:
         sync: false
 
   - type: worker
-    name: onecore-email-worker
+    name: onecore-identity-email-worker
     runtime: docker
     plan: starter
     region: ohio
@@ -205,8 +205,6 @@ services:
         value: production
       - key: DEBUG
         value: "false"
-      - key: SECRET_KEY
-        generateValue: true
       - key: ONECORE_AI_WORKER_TOKEN
         fromService:
           type: web

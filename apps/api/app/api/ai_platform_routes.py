@@ -1,4 +1,4 @@
-"""Organisation-scoped OneCore AI product controls, support and safe agent execution.
+"""Organisation-scoped shared AI integration controls, support and safe agent execution.
 
 Provider credentials remain server-side. Agents require maker-checker approval
 and execute only allow-listed CRM/support actions or existing module workflows.
@@ -13,16 +13,15 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (AuditEvent, Record, User, Organization, Membership, CRMActivity, CRMContact, CRMLead, SupportTicket, SupportMessage, OneCoreAIAgentJob)
-from app.core.platform_catalog_models import TenantEntitlement
-from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+from app.services.ai_agent_retry import agent_job_retry_plan
 from app.core.security import current_user, require_root_superadmin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
-from app.core.authorization import has_effective_permission
+from app.core.authorization import has_effective_permission, ALL_TENANT_MODULES
 from app.api.ai_routes import _configured_providers, _provider_chat, _enforce_org_ai_budget
 
 router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-platform"])
@@ -109,8 +108,14 @@ class DocumentGenerateIn(BaseModel):
 
 
 def _require_ai_permission(db, membership, action: str):
-    if not has_effective_permission(db, membership, "ai", action):
-        raise HTTPException(403, "Your organisation role does not grant this OneCore AI permission")
+    # AI actions inherit the caller's existing module permissions.
+    allowed = any(
+        has_effective_permission(db, membership, module, action)
+        and _has_active_module_entitlement(db, membership.organization_id, module)
+        for module in ALL_TENANT_MODULES if module not in {"customer-admin", "website"}
+    )
+    if not allowed:
+        raise HTTPException(403, "Your organisation role has no matching permission in an enabled OneCore module")
 
 
 def _safe_ai_data(value, depth=0):
@@ -148,72 +153,34 @@ def _audit(db, membership, user, action, resource_id, detail=""):
     ))
 
 
-def _plan_entitlements(db: Session, organization_id: int) -> list[dict]:
-    now = datetime.now(timezone.utc)
-    rows = db.query(OrganizationSubscription).filter(
-        OrganizationSubscription.organization_id == organization_id,
-        OrganizationSubscription.status.in_(("active", "trialing")),
-    ).order_by(OrganizationSubscription.created_at.desc()).all()
-    values = []
-    for row in rows:
-        starts, ends = row.starts_at, row.ends_at
-        if starts and starts.tzinfo is None:
-            starts = starts.replace(tzinfo=timezone.utc)
-        if ends and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
-        if (starts and starts > now) or (ends and ends <= now):
-            continue
-        plan = db.get(SubscriptionPlan, row.plan_id)
-        if plan and plan.is_active:
-            values.append(plan.entitlements or {})
-    return values
+def _feature_modules(feature: str) -> set[str]:
+    return {
+        "ai_assistant": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
+        "ai_business_intelligence": {"crm","finance","inventory","pos","procurement","billing","reports","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant"},
+        "ai_agents": {"crm","billing","finance","hr","inventory","procurement","pos","documents","reports","workflows","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"},
+        "ai_customer_support": {"customer-admin","workflows","crm"},
+        "ai_document_intelligence": {"documents","crm","finance","hr","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant"},
+        "ai_superadmin": set(),
+        "ai_api_integrations": {"developer"},
+    }.get(feature, set())
 
 
 def _plan_has_feature(values: dict, feature: str) -> bool:
-    modules = values.get("modules", values.get("module_keys", []))
-    if modules == "*":
-        return True
-    if isinstance(modules, list) and any(x in modules for x in (feature, "ai")):
-        return True
-    if isinstance(modules, dict):
-        for key in (feature, "ai"):
-            item = modules.get(key)
-            if item is True or (isinstance(item, dict) and item.get("enabled", True)):
-                return True
-    products = values.get("products", values.get("product_keys", []))
-    if products == "*" or (isinstance(products, list) and "onecore-ai" in products):
-        return True
-    if isinstance(products, dict):
-        item = products.get("onecore-ai")
-        if item is True or (isinstance(item, dict) and item.get("enabled", True)):
-            return True
+    # Legacy AI-only plan keys are deliberately ignored after migration 0098.
     return False
 
 
-def _feature_subscribed(db, organization_id: int, feature: str) -> bool:
-    override = db.query(TenantEntitlement).filter_by(
-        organization_id=organization_id, entitlement_key=feature
-    ).first()
-    now = datetime.now(timezone.utc)
-    if override:
-        starts, ends = override.starts_at, override.expires_at
-        if starts and starts.tzinfo is None:
-            starts = starts.replace(tzinfo=timezone.utc)
-        if ends and ends.tzinfo is None:
-            ends = ends.replace(tzinfo=timezone.utc)
-        if (starts and starts > now) or (ends and ends <= now):
-            return False
-        return bool(override.enabled)
-    return any(_plan_has_feature(value, feature) for value in _plan_entitlements(db, organization_id))
-
+def _feature_available_from_modules(db, organization_id: int, feature: str) -> bool:
+    return any(
+        _has_active_module_entitlement(db, organization_id, module)
+        for module in _feature_modules(feature)
+    )
 
 def _require_feature(db, membership, feature: str):
     if feature not in FEATURES:
         raise HTTPException(404, "AI capability not found")
-    if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-        raise HTTPException(403, "OneCore AI is not included in the organisation's active subscription")
-    if not _feature_subscribed(db, membership.organization_id, feature):
-        raise HTTPException(403, f"{FEATURES[feature]} is not included in the organisation's subscription")
+    if not _feature_available_from_modules(db, membership.organization_id, feature):
+        raise HTTPException(403, f"{FEATURES[feature]} is not available through the organisation's enabled OneCore modules")
     settings_row = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="onecore_ai",
         record_type="ai_org_settings", branch_id=None,
@@ -453,8 +420,6 @@ def _execute_agent_action(db, job, membership, user, action: dict) -> dict:
         return {"operation": operation, "workflow_instance_id": row.id, "status": "pending"}
     if operation == "support.create_ticket":
         _require_feature(db, membership, "ai_customer_support")
-        if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-            raise HTTPException(403, "OneCore AI subscription is no longer active")
         subject = str(payload.get("subject") or "").strip()
         message = str(payload.get("message") or "").strip()
         if len(subject) < 4 or len(subject) > 180 or len(message) < 10 or len(message) > 10000:
@@ -543,18 +508,18 @@ def _provider_or_503():
 def list_features(membership=Depends(active_membership), user: User = Depends(current_user),
                   db: Session = Depends(get_db)):
     _require_ai_permission(db, membership, "read")
-    base = _has_active_module_entitlement(db, membership.organization_id, "ai")
+    base = any(_has_active_module_entitlement(db, membership.organization_id, m) for m in ALL_TENANT_MODULES if m not in {"customer-admin","website"})
     row, settings = _org_settings(db, membership.organization_id)
     enabled = settings.get("enabled_features")
-    plans = _plan_entitlements(db, membership.organization_id)
     return {
-        "product": "OneCore AI",
-        "subscribed": base,
+        "integration": "OneCore AI",
+        "standalone_product": False,
+        "module_access": base,
         "provider_configured": bool(_configured_providers()),
         "features": [{
             "key": key, "name": name,
-            "subscribed": base and _feature_subscribed(db, membership.organization_id, key),
-            "enabled": base and _feature_subscribed(db, membership.organization_id, key)
+            "available": base and _feature_available_from_modules(db, membership.organization_id, key),
+            "enabled": base and _feature_available_from_modules(db, membership.organization_id, key)
                        and (not isinstance(enabled, list) or key in enabled),
         } for key, name in FEATURES.items()],
         "settings": {
@@ -562,7 +527,6 @@ def list_features(membership=Depends(active_membership), user: User = Depends(cu
             "monthly_budget_tokens": settings.get("monthly_budget_tokens"),
             "require_agent_approval": settings.get("require_agent_approval", True),
         },
-        "plan_count": len(plans),
     }
 
 
@@ -571,15 +535,13 @@ def update_organization_settings(payload: OrganizationSettingsIn,
         membership=Depends(active_membership), user: User = Depends(current_user),
         db: Session = Depends(get_db)):
     _require_ai_permission(db, membership, "manage")
-    if not _has_active_module_entitlement(db, membership.organization_id, "ai"):
-        raise HTTPException(403, "OneCore AI is not included in the organisation's active subscription")
     unknown = set(payload.enabled_features) - set(FEATURES)
     if unknown:
         raise HTTPException(422, "Unknown AI feature selection")
     unavailable = [key for key in payload.enabled_features
-                   if not _feature_subscribed(db, membership.organization_id, key)]
+                   if not _feature_available_from_modules(db, membership.organization_id, key)]
     if unavailable:
-        raise HTTPException(403, "Cannot enable unsubscribed AI capabilities: " + ", ".join(unavailable))
+        raise HTTPException(403, "Cannot enable AI capabilities unavailable in the organisation modules: " + ", ".join(unavailable))
     row, _ = _org_settings(db, membership.organization_id)
     data = {
         "enabled_features": payload.enabled_features,
@@ -1145,7 +1107,6 @@ def _verify_agent_action_result(db, organization_id: int, result: dict) -> None:
 
 
 @router.post("/internal/agent-worker/tick")
-@router.post("/internal/worker/run-once")
 def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     """Internal authenticated worker tick; actions are re-authorised at execution time."""
     if not _worker_token_valid(request):
@@ -1156,13 +1117,56 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     # This context is set only after the worker token has been validated.
     db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
     now = datetime.now(timezone.utc)
-    job = db.query(OneCoreAIAgentJob).filter(
-        OneCoreAIAgentJob.status == "queued",
-        OneCoreAIAgentJob.available_at <= now,
-    ).order_by(OneCoreAIAgentJob.id.asc()).with_for_update(skip_locked=True).first()
+    # Recover abandoned claims after an API process dies mid-transaction.
+    # Agent actions are database-only and commit atomically, so an expired
+    # uncommitted lease can be retried without replaying external side effects.
+    stale_before = now - timedelta(minutes=3)
+    job = db.query(OneCoreAIAgentJob).filter(or_(
+        and_(OneCoreAIAgentJob.status == "queued", OneCoreAIAgentJob.available_at <= now),
+        and_(OneCoreAIAgentJob.status == "running", OneCoreAIAgentJob.locked_at.isnot(None),
+             OneCoreAIAgentJob.locked_at <= stale_before),
+    )).order_by(OneCoreAIAgentJob.id.asc()).with_for_update(skip_locked=True).first()
     if not job:
         return {"processed": False}
     job_id = job.id
+    if job.status == "running" and int(job.attempts or 0) >= 3:
+        job.status = "failed"
+        job.completed_at = now
+        job.last_error = "Execution lease expired after three attempts"
+
+        # Keep the agent run's visible state and audit trail consistent with
+        # the terminal queue state. Re-establish the tenant context from the
+        # persisted job only after the worker token has been validated.
+        actor = db.get(User, job.actor_user_id)
+        if actor and actor.is_active:
+            set_verified_user_context(db, actor.id)
+            membership = db.query(Membership).filter_by(
+                user_id=actor.id, organization_id=job.organization_id, is_active=True
+            ).first()
+            if membership:
+                set_verified_organization_context(db, membership.organization_id)
+                set_verified_branch_scope(db, membership.branch_scope or "")
+                run = db.query(Record).filter_by(
+                    id=job.agent_run_id, organization_id=job.organization_id,
+                    module_key="onecore_ai", record_type="ai_agent_run",
+                ).with_for_update().first()
+                if run:
+                    run_data = dict(run.data or {})
+                    run_data.update({
+                        "execution_status": "failed",
+                        "execution_error": job.last_error,
+                        "executed_at": _now(),
+                        "job_id": job.id,
+                    })
+                    run.data = run_data
+                _audit(
+                    db, membership, actor, "onecore_ai.agent_run.failed",
+                    job.agent_run_id,
+                    f"job_id={job.id};attempt={job.attempts};error=Execution lease expired",
+                )
+        db.commit()
+        log.error("AI agent job %s exhausted expired execution leases", job_id)
+        return {"processed": True, "job_id": job_id, "status": "failed"}
     job.status = "running"
     job.locked_at = now
     job.attempts = int(job.attempts or 0) + 1
@@ -1213,10 +1217,17 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
         # after the already-validated internal worker request.
         db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
         failed = db.query(OneCoreAIAgentJob).filter_by(id=job_id).with_for_update().first()
+        retryable = False
+        retry_delay = 0
         if failed:
-            failed.status = "failed"
-            failed.completed_at = datetime.now(timezone.utc)
-            failed.last_error = str(getattr(exc, "detail", "Execution failed"))[:500]
+            retryable, retry_delay = agent_job_retry_plan(exc, int(failed.attempts or 1))
+            failed.status = "queued" if retryable else "failed"
+            if retryable:
+                failed.available_at = datetime.now(timezone.utc) + timedelta(seconds=retry_delay)
+            failed.completed_at = None if retryable else datetime.now(timezone.utc)
+            status_code = getattr(exc, "status_code", None)
+            error_summary = f"HTTP {status_code}" if isinstance(status_code, int) else type(exc).__name__
+            failed.last_error = error_summary[:120]
             actor = db.get(User, failed.actor_user_id)
             active_actor_membership = None
             if actor and actor.is_active:
@@ -1234,15 +1245,30 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
                 ).first()
             if run:
                 data = dict(run.data or {})
-                data.update({"execution_status": "failed", "execution_error": failed.last_error,
-                             "executed_at": _now()})
+                data.update({
+                    "execution_status": "retrying" if retryable else "failed",
+                    "execution_error": error_summary[:120],
+                    "executed_at": _now(),
+                    "retry_at": failed.available_at.isoformat() if retryable else None,
+                })
                 run.data = data
+            if active_actor_membership:
+                _audit(
+                    db, active_actor_membership, actor,
+                    "onecore_ai.agent_run.retry_scheduled" if retryable else "onecore_ai.agent_run.failed",
+                    failed.agent_run_id,
+                    f"job_id={failed.id};attempt={failed.attempts};retry_in={retry_delay};error={error_summary[:80]}",
+                )
             db.commit()
         if isinstance(exc, HTTPException):
             log.warning("AI agent job %s failed with HTTP %s", job_id, exc.status_code)
         else:
             log.exception("AI agent job %s failed", job_id)
-        return {"processed": True, "job_id": job_id, "status": "failed"}
+        return {
+            "processed": True, "job_id": job_id,
+            "status": "queued" if retryable else "failed",
+            "retry_in_seconds": retry_delay if retryable else None,
+        }
 
 
 @router.post("/providers/test")

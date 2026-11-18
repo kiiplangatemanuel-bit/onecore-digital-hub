@@ -13,6 +13,13 @@ import { SupportInbox } from "@/components/superadmin/SupportInbox";
 
 type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners";
 type Row = Record<string,unknown>;
+export const ORGANIZATION_INVITATION_ROLES = [
+  "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
+  "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+  "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+  "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+] as const;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
@@ -23,6 +30,16 @@ const PLATFORM_ADMIN_ROLES = new Set([
   "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
   "analytics_admin", "recruitment_admin",
 ]);
+
+// Client-side routing is only a presentation guard. The API remains the
+// authority for platform permissions; an email address must never confer role.
+export function isPlatformAdministratorRole(role: string | null | undefined): boolean {
+  return typeof role === "string" && PLATFORM_ADMIN_ROLES.has(role);
+}
+
+export function isRootSuperadminRole(role: string | null | undefined): boolean {
+  return role === "root_superadmin";
+}
 const TAB_PERMISSIONS: Record<Tab, string> = {
   overview: "dashboard.read", access: "dashboard.read", security: "security.read", organizations: "organizations.read",
   users: "identity.users.read", roles: "identity.roles.read", subscriptions: "subscriptions.read",
@@ -33,12 +50,15 @@ const TAB_PERMISSIONS: Record<Tab, string> = {
   support: "support.read", partners: "partners.read",
 };
 export const Route = createFileRoute("/superadmin")({
+  // This authenticated administration console depends on browser session state.
+  // Render it on the client so browser-only UI dependencies cannot crash SSR.
+  ssr: false,
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
   component: Superadmin,
   errorComponent: SuperadminRouteError,
 });
 
-function SuperadminRouteError({ error, reset }: { error: Error; reset: () => void }) {
+export function SuperadminRouteError({ error, reset }: { error: Error; reset: () => void }) {
   // Keep this fallback independent of SiteLayout/SiteHeader: if a shared shell
   // component caused the original render failure, reusing it here would hide
   // the diagnostic screen behind a second render failure.
@@ -57,8 +77,10 @@ export function Superadmin() {
   const qc = useQueryClient();
   const [tab,setTab]=useState<Tab>("overview");
   const [reason,setReason]=useState("Administrative action approved");
+  const [subscriptionReason,setSubscriptionReason]=useState("");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
+  const [organizationMemberEdits,setOrganizationMemberEdits]=useState<Record<string,{role:string;branch_scope:string;is_active:boolean}>>({});
   const [lastInvitation,setLastInvitation]=useState("");
   const [branchForm,setBranchForm]=useState({code:"",name:"",address:"",reason:"Approved branch setup"});
   const [invitationForm,setInvitationForm]=useState({email:"",role:"staff",branch_scope:"*",reason:"Approved organization access"});
@@ -73,9 +95,8 @@ export function Superadmin() {
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
-  const isDesignatedRootIdentity=me.data?.email?.trim().toLowerCase()==="emanuelkirui1@gmail.com";
-  const isRootSuperadmin=role==="root_superadmin"||isDesignatedRootIdentity;
-  const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role)||isDesignatedRootIdentity;
+  const isRootSuperadmin=isRootSuperadminRole(role);
+  const isPlatformAdministrator=isPlatformAdministratorRole(role);
   useEffect(()=>{
     if(!me.data||typeof window==="undefined")return;
     const path=window.location.pathname.replace(/\/$/,"")||"/";
@@ -101,6 +122,7 @@ export function Superadmin() {
   const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
   const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<unknown>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
   const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<unknown>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
+  const organizationMembers=useQuery({queryKey:["superadmin-organization-members",selectedOrgId],queryFn:()=>apiRequest<{items:Row[];total:number;has_more:boolean}>(`/admin/platform/organizations/${selectedOrgId}/members?limit=100&offset=0`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles")&&can("identity.users.read"),retry:false});
   const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles"&&can("identity.roles.read"),retry:false});
   const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions"&&can("subscriptions.read"),retry:false});
@@ -130,6 +152,7 @@ export function Superadmin() {
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
   }
+
   async function createPlatformBranch(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
     if(!selectedOrgId)return;
@@ -160,6 +183,19 @@ export function Superadmin() {
       await qc.invalidateQueries({queryKey:["superadmin-organization-invitations",selectedOrgId]});
     }catch(error){toast.error(describeApiError(error));}
   }
+  async function savePlatformOrganizationMember(row:Row){
+    if(!selectedOrgId)return;
+    const id=String(row.id);
+    const current=organizationMemberEdits[id]??{role:String(row.role??"staff"),branch_scope:String(row.branch_scope??"*"),is_active:Boolean(row.is_active)};
+    if(!window.confirm(`Save access changes for ${String(row.email??row.full_name??"this member")}?`))return;
+    try{
+      await apiRequest(`/admin/platform/organizations/${selectedOrgId}/members/${id}`,{method:"PATCH",body:{...current,reason:reason.trim()||"Approved Superadmin organization member access update"}});
+      toast.success("Organization member access updated");
+      await qc.invalidateQueries({queryKey:["superadmin-organization-members",selectedOrgId]});
+      await qc.invalidateQueries({queryKey:["superadmin-organizations"]});
+    }catch(error){toast.error(describeApiError(error));}
+  }
+
   async function revokePlatformInvitation(row:Row){
     if(!window.confirm(`Revoke invitation for ${String(row.email)}?`))return;
     try{
@@ -204,6 +240,18 @@ export function Superadmin() {
   async function reviewPayment(id:number,decision:"verified"|"rejected"){
     try{await apiRequest(`/admin/platform/subscription-payments/${id}/review`,{method:"POST",body:{decision,note:paymentNote}});toast.success("Payment review recorded");await refresh();}
     catch(error){toast.error(describeApiError(error));}
+  }
+  async function changeSubscriptionLifecycle(row:Row,action:"suspend"|"reactivate"|"cancel"){
+    const lifecycleReason=subscriptionReason.trim();
+    if(lifecycleReason.length<3){toast.error("Enter a reason of at least three characters");return;}
+    if(!window.confirm(action[0].toUpperCase()+action.slice(1)+" subscription #"+String(row.id)+" for "+String(row.organization??"this organization")+"?"))return;
+    try{
+      await apiRequest("/admin/platform/subscriptions/"+Number(row.id)+"/lifecycle",{method:"POST",body:{action,reason:lifecycleReason}});
+      toast.success("Subscription "+action+" recorded");
+      await qc.invalidateQueries({queryKey:["superadmin-subscriptions"]});
+      await qc.invalidateQueries({queryKey:["superadmin-organizations"]});
+      setSubscriptionReason("");
+    }catch(error){toast.error(describeApiError(error));}
   }
   async function createPlan(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -351,6 +399,10 @@ export function Superadmin() {
                 <DashboardMetric icon={<Boxes className="size-5"/>} label="Published modules" value={overview.data.enabled_modules} sub={String(overview.data.total_products??0)+" products in catalogue"} tone="purple"/>
                 <DashboardMetric icon={<ShieldCheck className="size-5"/>} label="Database & API" value="Operational" sub="Live request and database queries succeeded" tone="orange"/>
               </div>
+              {(Object.prototype.hasOwnProperty.call(overview.data, "open_incidents") || Object.prototype.hasOwnProperty.call(overview.data, "pending_maintenance_approvals")) && <section aria-label="Operational workload" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {Object.prototype.hasOwnProperty.call(overview.data, "open_incidents") && <DashboardMetric icon={<Activity className="size-5"/>} label="Open incidents" value={overview.data.open_incidents} sub={String(overview.data.critical_open_incidents??0)+" critical (SEV-1/2)"} tone="orange"/>}
+                {Object.prototype.hasOwnProperty.call(overview.data, "pending_maintenance_approvals") && <DashboardMetric icon={<Clock3 className="size-5"/>} label="Maintenance approvals" value={overview.data.pending_maintenance_approvals} sub={String(overview.data.scheduled_maintenance_windows??0)+" scheduled or active"} tone="purple"/>}
+              </section>}
               <div className="grid gap-4 2xl:grid-cols-[1.55fr_1fr]">
                 <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center justify-between gap-2"><div><h3 className="font-semibold">Platform growth</h3><p className="text-xs text-muted-foreground">New organizations and users · last 7 days</p></div><TrendingUp className="size-5 text-blue-600"/></div>
                   {!dashboardTrend.length?<p className="mt-6 text-sm text-muted-foreground">No registration trend data is available.</p>:<div className="mt-5 grid grid-cols-7 items-end gap-2">{dashboardTrend.map((point,index)=>{const org=Number(point.organizations??0),users=Number(point.users??0),max=Math.max(1,...dashboardTrend.map(x=>Math.max(Number(x.organizations??0),Number(x.users??0))));return <div key={String(point.date??index)} className="flex min-w-0 flex-col items-center gap-2"><div className="flex h-36 w-full items-end justify-center gap-1 border-b border-l bg-muted/20 px-1">{<div title={org+" new organizations"} className="w-1/3 rounded-t bg-blue-600" style={{height:Math.max(2,org/max*100)+"%"}}/>}<div title={users+" new users"} className="w-1/3 rounded-t bg-emerald-500" style={{height:Math.max(2,users/max*100)+"%"}}/></div><span className="text-[10px] text-muted-foreground">{new Date(String(point.date)+"T00:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"})}</span></div>})}</div>}
@@ -392,11 +444,14 @@ export function Superadmin() {
           {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
             <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
+
+            {can("organizations.manage")&&organizationProfile.data&&<OrganizationProfileEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
             {can("tenant_entitlements.read")&&<section className="space-y-3 border-t pt-4"><h3 className="font-semibold">Products & modules for this organization</h3><p className="text-sm text-muted-foreground">Review the organization's effective plan and enable or disable individual licensed products and modules. Backend entitlements remain enforced on business APIs.</p><CatalogControls tab="entitlements" can={can} initialOrgId={selectedOrgId}/></section>}
             {can("organizations.manage")&&<form onSubmit={createPlatformBranch} className="grid gap-2 sm:grid-cols-4"><input required placeholder="Branch code" value={branchForm.code} onChange={e=>setBranchForm({...branchForm,code:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input required placeholder="Branch name" value={branchForm.name} onChange={e=>setBranchForm({...branchForm,name:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input placeholder="Address" value={branchForm.address} onChange={e=>setBranchForm({...branchForm,address:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Add branch</Button></form>}
             {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationBranches.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationBranches.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{rowsFrom(organizationBranches.data).map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code??"—")} · {String(row.name??"Unnamed branch")} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}{rowsFrom(organizationBranches.data).length===0&&<p className="text-sm text-muted-foreground">No branches have been created for this organization.</p>}</div>}
-            {can("organizations.manage")&&<form onSubmit={createPlatformInvitation} className="grid gap-2 sm:grid-cols-4"><input required type="email" placeholder="Invitee email" value={invitationForm.email} onChange={e=>setInvitationForm({...invitationForm,email:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><select value={invitationForm.role} onChange={e=>setInvitationForm({...invitationForm,role:e.target.value})} className="h-10 rounded-md border bg-background px-3">{["org_admin","branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"].map(role=><option key={role} value={role}>{role}</option>)}</select><input placeholder="Branch scope (* or comma-separated IDs)" value={invitationForm.branch_scope} onChange={e=>setInvitationForm({...invitationForm,branch_scope:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Create invitation</Button></form>}
+            {can("organizations.manage")&&<form onSubmit={createPlatformInvitation} className="grid gap-2 sm:grid-cols-4"><input required type="email" placeholder="Invitee email" value={invitationForm.email} onChange={e=>setInvitationForm({...invitationForm,email:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><select value={invitationForm.role} onChange={e=>setInvitationForm({...invitationForm,role:e.target.value})} className="h-10 rounded-md border bg-background px-3">{ORGANIZATION_INVITATION_ROLES.map(role=><option key={role} value={role}>{role}</option>)}</select><input placeholder="Branch scope (* or comma-separated IDs)" value={invitationForm.branch_scope} onChange={e=>setInvitationForm({...invitationForm,branch_scope:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Create invitation</Button></form>}
             {organizationInvitations.isPending?<p className="text-sm text-muted-foreground">Loading invitations…</p>:organizationInvitations.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationInvitations.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationInvitations.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Invitations</h3>{rowsFrom(organizationInvitations.data).map(row=><div key={String(row.id)} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.email??"—")} · {String(row.role??"—")} · expires {String(row.expires_at??"—")}</span>{can("organizations.manage")&&!row.accepted_at&&!row.revoked_at&&<Button size="sm" variant="outline" onClick={()=>revokePlatformInvitation(row)}>Revoke</Button>}</div>)}{rowsFrom(organizationInvitations.data).length===0&&<p className="text-sm text-muted-foreground">No invitations have been created for this organization.</p>}</div>}
+            {organizationMembers.isPending?<p className="text-sm text-muted-foreground">Loading organization members…</p>:organizationMembers.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationMembers.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationMembers.refetch()}>Retry</Button></div>:<section className="space-y-3 border-t pt-4"><div><h3 className="font-semibold">Organization members and administrators</h3><p className="text-xs text-muted-foreground">Update tenant roles, active status and branch scope. Branch IDs must belong to this organization; the last active organization administrator is protected.</p><label className="block text-xs">Reason for member access change<input className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={500}/></label></div>{(organizationMembers.data?.items??[]).map(member=>{const id=String(member.id);const edit=organizationMemberEdits[id]??{role:String(member.role??"staff"),branch_scope:member.role==="org_admin"?"*":String(member.branch_scope??"*"),is_active:Boolean(member.is_active)};const roles=["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor","sacco_credit_officer","sacco_credit_approver","sacco_guarantor_verifier","developer"];return <div key={id} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[minmax(160px,1.2fr)_minmax(130px,1fr)_minmax(180px,1.3fr)_auto_auto] sm:items-end"><div className="min-w-0"><p className="truncate text-sm font-medium">{String(member.full_name??"Member")}</p><p className="truncate text-xs text-muted-foreground">{String(member.email??"")}</p></div><label className="text-xs">Role<select disabled={!can("organizations.manage")} className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.role} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,role:e.target.value,branch_scope:e.target.value==="org_admin"?"*":edit.branch_scope}}))}>{roles.map(role=><option key={role} value={role}>{role.replaceAll("_"," ")}</option>)}</select></label><label className="text-xs">Branch scope (* or comma-separated IDs)<input className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" disabled={!can("organizations.manage")||edit.role==="org_admin"} value={edit.branch_scope} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,branch_scope:e.target.value}}))}/></label><label className="flex items-center gap-2 text-xs"><input type="checkbox" disabled={!can("organizations.manage")} checked={edit.is_active} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,is_active:e.target.checked}}))}/> Active</label><Button size="sm" disabled={!can("organizations.manage")} onClick={()=>void savePlatformOrganizationMember(member)}>Save</Button></div>})}{organizationMembers.data?.has_more&&<p className="text-xs text-muted-foreground">Showing the first 100 members. The API supports pagination for additional members.</p>}{(organizationMembers.data?.items??[]).length===0&&<p className="text-sm text-muted-foreground">No organization members found.</p>}</section>}
           </div>}
         </div>}
         {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><div className="flex flex-wrap gap-2"><UserProfileAction row={row} onSave={async(full_name,phone,profileReason)=>{await apiRequest(`/admin/platform/users/${Number(row.id)}/profile`,{method:"PATCH",body:{full_name,phone,reason:profileReason}});toast.success("User profile updated");await qc.invalidateQueries({queryKey:["superadmin-users"]});}}/><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>{can("security.manage")&&row.platform_role!=="root_superadmin"&&<Button size="sm" variant="outline" onClick={()=>revokeAllSessions(row)}>Revoke all sessions</Button>}</div>:undefined}/></>}
@@ -410,7 +465,11 @@ export function Superadmin() {
           {me.data?.platform_role==="root_superadmin"&&<UserPermissionManager users={users.data??[]} roles={roles.data??[]} onSave={changeUserPermission}/>}
           {me.data?.platform_role!=="root_superadmin"&&<p className="text-sm text-muted-foreground">Role assignment is restricted to Root Superadmin. Your current platform role is read-only here.</p>}
         </div>}
-        {tab==="subscriptions"&&<DataPanel title="Customer subscriptions" query={subscriptions} columns={["id","organization_id","organization","plan","status","starts_at","ends_at"]}/>}
+        {tab==="subscriptions"&&<section className="space-y-3 rounded-lg border bg-card p-4">
+          <div><h2 className="font-semibold">Customer subscriptions</h2><p className="text-sm text-muted-foreground">Lifecycle changes require a reason and are recorded in the organisation audit history.</p></div>
+          {can("subscriptions.manage")&&<label className="block text-sm">Reason for lifecycle action<input required minLength={3} maxLength={500} className="mt-1 w-full rounded-md border bg-background p-2" value={subscriptionReason} onChange={e=>setSubscriptionReason(e.target.value)}/></label>}
+          {subscriptions.isLoading?<p>Loading subscriptions…</p>:subscriptions.isError?<p role="alert">Unable to load subscriptions: {describeApiError(subscriptions.error)}</p>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["ID","Organization","Plan","Status","Start","End","Actions"].map(x=><th className="p-2 text-left" key={x}>{x}</th>)}</tr></thead><tbody>{(subscriptions.data??[]).map(row=>{const status=String(row.status??"");const suspendable=["pending_payment","active","trialing","past_due"].includes(status);const cancelable=["pending_payment","active","trialing","past_due","suspended","payment_rejected"].includes(status);return <tr key={String(row.id)} className="border-t"><td className="p-2">{String(row.id)}</td><td className="p-2">{String(row.organization??row.organization_id)}</td><td className="p-2">{String(row.plan??"")}</td><td className="p-2">{status}</td><td className="p-2">{String(row.starts_at??"—")}</td><td className="p-2">{String(row.ends_at??"—")}</td><td className="p-2">{can("subscriptions.manage")?<div className="flex flex-wrap gap-1">{suspendable&&<Button size="sm" variant="outline" onClick={()=>changeSubscriptionLifecycle(row,"suspend")}>Suspend</Button>}{status==="suspended"&&<Button size="sm" variant="outline" onClick={()=>changeSubscriptionLifecycle(row,"reactivate")}>Reactivate</Button>}{cancelable&&<Button size="sm" variant="destructive" onClick={()=>changeSubscriptionLifecycle(row,"cancel")}>Cancel</Button>}{(status==="canceled"||status==="cancelled")&&<span className="text-xs text-muted-foreground">Cancelled</span>}</div>:<span className="text-xs text-muted-foreground">Read only</span>}</td></tr>;})}</tbody></table></div>}
+        </section>}
         {tab==="payments"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Payment review note<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Payments awaiting verification" query={payments} columns={["id","organization_id","subscription_id","amount","currency","method","external_reference","created_at"]} action={can("payments.review")?(row)=><div className="flex gap-2"><Button size="sm" onClick={()=>reviewPayment(Number(row.id),"verified")}><CheckCircle2 className="mr-1 size-4"/> Verify</Button><Button size="sm" variant="destructive" onClick={()=>reviewPayment(Number(row.id),"rejected")}><XCircle className="mr-1 size-4"/> Reject</Button></div>:undefined}/></>}
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
         {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={can("notices.publish")?(row)=>row.status==="draft"?(Number(row.created_by)===Number(me.data?.id)?<span className="text-xs text-muted-foreground">Awaiting a second approver</span>:<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Approve and publish</Button>):undefined:undefined}/>{can("notices.create")&&<form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice draft</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Save notice draft</Button></form>}</div>}
@@ -598,6 +657,38 @@ function rowsFrom(value:unknown):Row[] {
     for(const key of ["items","results","data","records"]) if(Array.isArray(record[key])) return rowsFrom(record[key]);
   }
   return [];
+}
+
+function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>void}) {
+  const [form,setForm]=useState({
+    name:String(profile.name??""), industry:String(profile.industry??"general"),
+    country:String(profile.country??"KE"), currency:String(profile.currency??"KES"),
+    timezone:String(profile.timezone??"Africa/Nairobi"), reason:"Approved organization profile update",
+  });
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>setForm({
+    name:String(profile.name??""), industry:String(profile.industry??"general"),
+    country:String(profile.country??"KE"), currency:String(profile.currency??"KES"),
+    timezone:String(profile.timezone??"Africa/Nairobi"), reason:"Approved organization profile update",
+  }),[profile.id,profile.name,profile.industry,profile.country,profile.currency,profile.timezone]);
+  async function submit(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}`,{method:"PATCH",body:form});
+      toast.success("Organization profile updated and audited");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
+  return <form onSubmit={submit} className="space-y-3 rounded-lg border bg-card p-4">
+    <div><h3 className="font-semibold">Edit organization profile</h3><p className="text-xs text-muted-foreground">Changes are persisted through the platform API. The organization URL slug and subscription are not changed here.</p></div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {(["name","industry","country","currency","timezone"] as const).map(key=><label key={key} className="text-xs font-medium capitalize">{key.replaceAll("_"," ")}<input required value={form[key]} onChange={event=>setForm(current=>({...current,[key]:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>)}
+    </div>
+    <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={form.reason} onChange={event=>setForm(current=>({...current,reason:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+    <Button type="submit" disabled={saving}>{saving?"Saving…":"Save organization profile"}</Button>
+  </form>;
 }
 
 type OrganizationProfileQuery = { data?: Row; isPending: boolean; isError: boolean; error: unknown };
