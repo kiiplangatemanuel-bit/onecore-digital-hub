@@ -56,6 +56,23 @@ describe("workspace navigation", () => {
     await waitFor(() => expect(window.sessionStorage.getItem("onecore_active_organization_id")).toBe("10"));
   });
 
+  it("shows every module returned by the selected organization's entitlement API", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
+    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
+      organization_id: 42, role: "org_admin", platform_role: "customer",
+      subscription: { status: "active", plan_code: "enterprise", ends_at: null },
+      modules: ["finance", "hr", "school", "custom-operations"], module_count: 4,
+      branch_scope: "*", branches: [], actions: [],
+    });
+    renderSidebar();
+    expect(await screen.findByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
+    expect(screen.getByRole("link", { name: "HR & Payroll" })).toHaveAttribute("href", "/app/hr");
+    expect(screen.getByRole("link", { name: "School Management" })).toHaveAttribute("href", "/app/school");
+    expect(screen.getByRole("link", { name: "Custom Operations" })).toHaveAttribute("href", "/app/custom-operations");
+    expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+  });
+
   it("keeps the deployed workspace sidebar limited to the workspace overview", () => {
     renderSidebar();
     expect(screen.getByRole("link", { name: "Workspace overview" })).toHaveAttribute("href", "/app");
