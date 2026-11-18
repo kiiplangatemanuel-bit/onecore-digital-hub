@@ -18,7 +18,7 @@ from app.core.models import (
     AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SystemNotice, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
-from app.core.security import current_user, require_platform_admin, require_platform_permission
+from app.core.security import current_user, require_platform_permission
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
