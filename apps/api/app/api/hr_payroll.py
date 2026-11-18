@@ -700,7 +700,11 @@ def create_rule_set(payload: RuleSetIn, membership=Depends(active_membership),
         "personal_relief":str(payload.personal_relief),"pension_tax_deductible_limit":str(payload.pension_tax_deductible_limit),
         "nssf_tiers":[{k:str(v) for k,v in t.items()} for t in payload.nssf_tiers],
         "shif_rate":str(payload.shif_rate),"shif_minimum":str(payload.shif_minimum),"housing_levy_employee_rate":str(payload.housing_levy_employee_rate),
-        "housing_levy_employer_rate":str(payload.housing_levy_employer_rate)}
+        "housing_levy_employer_rate":str(payload.housing_levy_employer_rate),
+        "insurance_relief_rate":str(payload.insurance_relief_rate),
+        "insurance_relief_monthly_limit":str(payload.insurance_relief_monthly_limit),
+        "mortgage_interest_monthly_limit":str(payload.mortgage_interest_monthly_limit),
+        "post_retirement_medical_monthly_limit":str(payload.post_retirement_medical_monthly_limit)}
     row=PayrollRuleSet(organization_id=membership.organization_id,version=(version[0] if version else 0)+1,
         effective_from=datetime.combine(payload.effective_from,time.min,tzinfo=timezone.utc),
         effective_to=datetime.combine(payload.effective_to,time.max,tzinfo=timezone.utc) if payload.effective_to else None,
