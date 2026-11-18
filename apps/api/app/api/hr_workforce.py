@@ -322,7 +322,11 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if kind == "payment_instruction" and payload.status in {"queued","sent","confirmed","failed","reversed"}:
         if role not in {"org_admin","payroll_payment"}:
             raise HTTPException(403,"Only an authorized payroll payment operator may process payment instructions")
-    row.status=payload.status; row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
+    row.status=payload.status
+    if kind == "contract" and payload.status == "active":
+        # Only the signed, approved contract is released to employee self-service.
+        row.employee_visible = True
+    row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason + ("; sole-member organisation-admin exception" if sole_admin_exception else ""))
     db.commit(); db.refresh(row); return _out(row)
 
