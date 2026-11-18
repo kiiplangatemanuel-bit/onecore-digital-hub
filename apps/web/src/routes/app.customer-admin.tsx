@@ -47,6 +47,30 @@ function OrganizationAdministration() {
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("staff");
   const [inviteScope, setInviteScope] = useState("*");
+  const [profileDraft, setProfileDraft] = useState({ name: "", industry: "general", country: "KE", currency: "KES", timezone: "Africa/Nairobi" });
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
+
+  const profile = useQuery({
+    queryKey: ["organization-admin-profile", organizationId],
+    queryFn: () => apiRequest<OrganizationProfile>("/workspace/organization"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const moduleSettings = useQuery({
+    queryKey: ["organization-admin-modules", organizationId],
+    queryFn: () => apiRequest<OrganizationModuleSettings>("/workspace/modules"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  useEffect(() => {
+    if (profile.data) setProfileDraft({
+      name: profile.data.name, industry: profile.data.industry,
+      country: profile.data.country, currency: profile.data.currency, timezone: profile.data.timezone,
+    });
+  }, [profile.data]);
+  useEffect(() => {
+    if (moduleSettings.data) setSelectedModules(moduleSettings.data.enabled_modules);
+  }, [moduleSettings.data]);
 
   const branches = useQuery({ queryKey: ["organization-admin-branches", organizationId], queryFn: () => apiRequest<Branch[]>("/branches"), enabled: !!token && !!organizationId, retry: false });
   const members = useQuery({ queryKey: ["organization-admin-members", organizationId], queryFn: () => apiRequest<Member[]>("/members"), enabled: !!token && !!organizationId, retry: false });
