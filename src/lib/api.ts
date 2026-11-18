@@ -93,8 +93,6 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
 }
 
-const API_READY_RETRY_DELAYS_MS = [0, 3000, 6000, 9000, 12000, 12000] as const;
-
 /** Wait for the existing Render API's database-aware readiness endpoint before sending credentials. */
 async function waitForApiReady(_base: string, onStatus?: (message: string) => void): Promise<void> {
   // Do not gate credential submission on a separate readiness probe. A sleeping
