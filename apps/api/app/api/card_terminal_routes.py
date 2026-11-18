@@ -44,6 +44,7 @@ class TerminalAuthorizeIn(BaseModel):
 
 class TerminalRefundIn(BaseModel):
     idempotency_key: str = Field(min_length=12, max_length=100, pattern=r"^[A-Za-z0-9._:-]+$")
+    original_payment_id: int | None = Field(default=None, gt=0)
 
 
 def _require_pos_entitlement(db, membership):
@@ -160,11 +161,14 @@ def _card_refund_scope(db, membership, refund_id):
     return refund, pos_return, sale
 
 
-def _load_original_terminal_transaction(db, membership, sale):
-    payments = db.query(POSPayment).filter_by(
+def _load_original_terminal_transaction(db, membership, sale, payment_id=None):
+    query = db.query(POSPayment).filter_by(
         organization_id=membership.organization_id, sale_id=sale.id,
         method="card", status="recorded",
-    ).all()
+    )
+    if payment_id is not None:
+        query = query.filter(POSPayment.id == payment_id)
+    payments = query.all()
     records = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="pos",
         record_type="card_terminal_transaction",
@@ -481,7 +485,7 @@ def execute_card_terminal_refund(refund_id: int, payload: TerminalRefundIn,
             return {"id": prior.id, **prior_data, "idempotent": True}
         if prior_data.get("status") in {"initiating", "pending", "unknown", "quarantined"}:
             raise HTTPException(409, "A card-terminal refund is already pending; query its status before retrying")
-    payment, original_record, original = _load_original_terminal_transaction(db, membership, sale)
+    payment, original_record, original = _load_original_terminal_transaction(db, membership, sale, payload.original_payment_id)
     config_row = db.query(Record).filter_by(
         id=original.get("terminal_config_id"), organization_id=membership.organization_id,
         module_key="pos", record_type="card_terminal_config",
@@ -489,6 +493,15 @@ def execute_card_terminal_refund(refund_id: int, payload: TerminalRefundIn,
     config = config_row.data if config_row else None
     if not isinstance(config, dict) or not config.get("provider"):
         raise HTTPException(409, "Original card-terminal provider configuration is unavailable")
+    active_refund_records = [
+        item.data or {} for item in prior_rows
+        if (item.data or {}).get("payment_id") == payment.id
+        and (item.data or {}).get("refund_id") != refund.id
+        and (item.data or {}).get("status") in {"initiating", "pending", "unknown", "approved", "quarantined"}
+    ]
+    already_reserved = sum((Decimal(str(item.get("amount", "0"))) for item in active_refund_records), Decimal("0.00"))
+    if already_reserved + Decimal(str(refund.amount)) > Decimal(str(payment.amount)):
+        raise HTTPException(409, "Card refunds cannot exceed the original provider-confirmed card payment amount")
     amount = str(Decimal(refund.amount).quantize(Decimal("0.01")))
     merchant_reference = f"ONECORE-ORG-{membership.organization_id}-REFUND-{refund.id}-{payload.idempotency_key[:24]}"
     txn = {
