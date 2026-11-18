@@ -48,7 +48,27 @@ services:
       - key: EMAIL_USE_STARTTLS
         value: "true"
       - key: PUBLIC_SITE_URL
-        value: https://onecore-digital-hub.vercel.app
+        value: https://onecore.co.ke
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SUPPORT_SLA_FIRST_RESPONSE_MINUTES
+        value: "240"
+      - key: SUPPORT_SLA_RESOLUTION_MINUTES
+        value: "2880"
+      - key: SUPPORT_SLA_WARNING_MINUTES
+        value: "30"
+      - key: SUPPORT_SLA_USE_BUSINESS_HOURS
+        value: "true"
+      - key: SUPPORT_SLA_TIMEZONE
+        value: Africa/Nairobi
+      - key: SUPPORT_SLA_BUSINESS_START_HOUR
+        value: "8"
+      - key: SUPPORT_SLA_BUSINESS_END_HOUR
+        value: "17"
+      - key: SUPPORT_SLA_HOLIDAYS
+        value: ""
+      - key: SUPPORT_REOPEN_WINDOW_DAYS
+        value: "7"
       - key: IDENTITY_EMAIL_ENCRYPTION_KEY
         sync: false
       - key: INTEGRATION_SMS_ENABLED
@@ -176,7 +196,7 @@ services:
       - key: EMAIL_FROM
         value: onboarding@resend.dev
       - key: PUBLIC_SITE_URL
-        value: https://onecore-digital-hub.vercel.app
+        value: https://onecore.co.ke
       - key: CORS_ORIGINS
         value: https://onecore-digital-hub.vercel.app,https://www.onecore.co.ke,https://onecore-digital-hub.vercel.app
       - key: PORTAL_REDIRECT_ORIGINS
