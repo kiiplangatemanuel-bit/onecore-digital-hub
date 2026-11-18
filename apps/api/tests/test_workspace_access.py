@@ -256,9 +256,13 @@ def test_sacco_specialist_roles_are_supported_by_both_invitation_contracts():
 
 def test_organization_administration_module_is_not_granted_to_branch_admins():
     from app.core.authorization import ROLE_MODULES
+    from app.api.workspace_access import _role_administration_modules
 
     assert "customer-admin" in ROLE_MODULES["org_admin"]
     assert "customer-admin" not in ROLE_MODULES["branch_admin"]
+    assert _role_administration_modules("org_admin") == {"customer-admin", "permissions"}
+    assert _role_administration_modules("branch_admin") == set()
+    assert _role_administration_modules("manager") == set()
     assert "platform-admin" not in ROLE_MODULES["org_admin"]
     assert "platform-admin" not in ROLE_MODULES["branch_admin"]
 
