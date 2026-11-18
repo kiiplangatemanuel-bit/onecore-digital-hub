@@ -82,7 +82,8 @@ def run():
                 delay = _retry_delay(response, failure_count)
                 log.warning("AI agent worker request failed: %s; retry_in=%ss",
                             type(exc).__name__, delay)
-                time.sleep(delay)
+                if not stopping:
+                    time.sleep(delay)
 
 
 if __name__ == "__main__":
