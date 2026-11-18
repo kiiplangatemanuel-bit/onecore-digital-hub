@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
-    _require_posted_payroll_accrual, LeaveIn, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
+    _require_posted_payroll_accrual, LeaveIn, EmploymentChangeIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.core.models import AccountingJournal, Organization, User
@@ -471,3 +471,19 @@ def test_payroll_bank_settlement_requires_posted_accrual_journal():
             assert _require_posted_payroll_accrual(db,org.id,link).id==journal.id
     finally:
         engine.dispose()
+
+def test_employee_lifecycle_statuses_require_final_dates_and_enforce_terminal_transitions():
+    assert EmploymentChangeIn(status="on_probation", reason="Probation started").status == "on_probation"
+    assert EmploymentChangeIn(status="on_leave", reason="Approved leave").status == "on_leave"
+    assert EmploymentChangeIn(status="suspended", reason="Investigation pending").status == "suspended"
+    for status in ("resigned", "terminated", "retired"):
+        with pytest.raises(ValidationError):
+            EmploymentChangeIn(status=status, reason="Employment ended")
+        payload = EmploymentChangeIn(status=status, termination_date="2026-11-19", reason="Employment ended")
+        assert payload.termination_date == date(2026, 11, 19)
+    with pytest.raises(ValidationError):
+        EmploymentChangeIn(status="active", termination_date="2026-11-19", reason="Invalid date")
+    assert EMPLOYMENT_TRANSITIONS["active"] == {"on_probation", "on_leave", "suspended", "resigned", "terminated", "retired"}
+    assert EMPLOYMENT_TRANSITIONS["terminated"] == {"archived"}
+    assert EMPLOYMENT_TRANSITIONS["archived"] == set()
+
