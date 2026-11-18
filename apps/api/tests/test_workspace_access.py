@@ -29,8 +29,11 @@ def test_workspace_access_route_is_registered():
 
 
 def test_operational_api_paths_resolve_to_entitlement_modules():
-    from app.core.authorization import module_for_request_path
+    from app.core.authorization import module_for_request_path, request_module_action
 
+    assert request_module_action("/api/v1/workspace/organization", "GET") == ("customer-admin", "read")
+    assert request_module_action("/api/v1/workspace/organization", "PUT") == ("customer-admin", "update")
+    assert request_module_action("/api/v1/workspace/modules", "PUT") == ("customer-admin", "update")
     assert module_for_request_path("/api/v1/accounting/journals") == "finance"
     assert module_for_request_path("/api/v1/accounting/invoices") == "billing"
     assert module_for_request_path("/api/v1/subscriptions/current") == "billing"
