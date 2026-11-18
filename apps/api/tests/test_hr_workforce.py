@@ -392,7 +392,7 @@ def test_offer_acceptance_is_required_before_hiring_and_not_a_generic_transition
     # Only the dedicated applicant acceptance route may move a candidate to
     # offer_accepted; generic HR status transitions cannot forge acceptance.
     assert "offer_accepted" not in KINDS["candidates"][1]
-    assert "offered" in KINDS["candidates"][1]
+    assert "offered" not in KINDS["candidates"][1]
 
 
 def test_offer_schema_requires_valid_compensation_and_expiry():
