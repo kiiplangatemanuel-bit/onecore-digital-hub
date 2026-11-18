@@ -1628,6 +1628,8 @@ class SupportTicket(Base):
     contact_email: Mapped[str] = mapped_column(String(320), index=True)
     contact_phone: Mapped[str] = mapped_column(String(32), default="")
     organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    module_key: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     assigned_to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     guest_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
