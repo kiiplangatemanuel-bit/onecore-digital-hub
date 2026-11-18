@@ -633,3 +633,21 @@ def test_contract_signature_evidence_is_audited_immutable_and_tenant_scoped(recr
 
     hidden = api.client.post("/api/v1/hr/workforce/contracts/999999/signature", json=payload)
     assert hidden.status_code == 404
+
+
+def test_malformed_other_candidate_payload_does_not_crash_interview_calendar(recruitment_api):
+    api = recruitment_api
+    second_candidate = api.db.query(HRWorkforceRecord).filter_by(
+        organization_id=api.org_a.id, record_type="candidate", title="Junior Accountant",
+    ).one()
+    second_candidate.payload = ["legacy malformed payload"]
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=4)).isoformat(),
+            "interviewer_user_ids": [api.interviewer.id],
+            "interview_type": "technical",
+        },
+    )
+    assert response.status_code == 201, response.text
