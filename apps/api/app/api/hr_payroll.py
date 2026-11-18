@@ -23,6 +23,7 @@ from app.core.models import AuditEvent, Branch, Organization, User, Membership, 
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
+from app.services.payroll_scope import payslip_employee_branch_ids
 
 router = APIRouter(prefix="/api/v1", tags=["HR and Payroll"])
 CENT = Decimal("0.01")
@@ -843,9 +844,15 @@ def download_payroll_payslips_pdf(
         raise HTTPException(404, "Payroll run not found")
     if run.status not in {"approved", "paid"}:
         raise HTTPException(409, "Payslips can be downloaded only after payroll approval")
-    slips = db.query(PayrollPayslip).filter_by(
+    slips_query = db.query(PayrollPayslip).filter_by(
         organization_id=membership.organization_id, payroll_run_id=run_id
-    ).order_by(PayrollPayslip.employee_number).all()
+    )
+    employee_branch_ids = payslip_employee_branch_ids(membership)
+    if employee_branch_ids is not None:
+        slips_query = slips_query.join(
+            HREmployee, HREmployee.id == PayrollPayslip.employee_id
+        ).filter(HREmployee.branch_id.in_(employee_branch_ids))
+    slips = slips_query.order_by(PayrollPayslip.employee_number).all()
     if not slips:
         raise HTTPException(404, "No payslips exist for this payroll run")
 
