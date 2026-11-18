@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -23,8 +24,19 @@ def _stop(*_):
 def _worker_configuration():
     token = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
     api_url = os.getenv("ONECORE_AI_WORKER_API_URL", "").strip().rstrip("/")
-    if not token or not api_url.startswith("https://"):
-        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and an HTTPS ONECORE_AI_WORKER_API_URL are required")
+    try:
+        parsed = urlsplit(api_url)
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("ONECORE_AI_WORKER_API_URL is invalid") from exc
+    if (
+        not token or parsed.scheme != "https" or not parsed.hostname
+        or parsed.username or parsed.password or port not in (None, 443)
+        or parsed.query or parsed.fragment or parsed.path not in ("", "/")
+    ):
+        raise RuntimeError(
+            "ONECORE_AI_WORKER_TOKEN and an HTTPS ONECORE_AI_WORKER_API_URL origin are required"
+        )
     endpoint = api_url + "/api/v1/ai-platform/internal/agent-worker/tick"
     headers = {"x-onecore-ai-worker-token": token}
     return endpoint, headers
@@ -34,7 +46,7 @@ def run():
     endpoint, headers = _worker_configuration()
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    with httpx.Client(timeout=httpx.Timeout(50.0, connect=8.0)) as client:
+    with httpx.Client(timeout=httpx.Timeout(50.0, connect=8.0), follow_redirects=False, trust_env=False) as client:
         while not stopping:
             try:
                 response = client.post(endpoint, headers=headers)
