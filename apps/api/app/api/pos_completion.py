@@ -55,6 +55,7 @@ class ConflictIn(BaseModel):
     client_snapshot: dict = Field(default_factory=dict)
 class POSRefundSettlementIn(BaseModel):
     provider_reference: str = Field(min_length=3, max_length=120)
+    bank_statement_line_id: int = Field(gt=0)
     evidence_note: str = Field(min_length=5, max_length=500)
 
 
@@ -98,6 +99,7 @@ class PeripheralAckIn(BaseModel):
         return value
 class SettlementIn(BaseModel):
     provider_reference: str = Field(min_length=3,max_length=120)
+    bank_statement_line_id: int = Field(gt=0)
     evidence_note: str = Field(min_length=5,max_length=500)
 
 @router.get("/loyalty/reward-policy")
@@ -523,24 +525,79 @@ def list_pos_payments(
 @router.post("/payments/{payment_id}/verify-settlement")
 def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(active_membership),user=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    if not _has_active_module_entitlement(db, membership.organization_id, "pos"):
+        raise HTTPException(403, "POS is not included in the active organization subscription")
     payment=db.query(POSPayment).filter_by(id=payment_id,organization_id=membership.organization_id).with_for_update().first()
     if not payment:raise HTTPException(404,"Payment not found")
     sale=db.query(POSSale).filter_by(id=payment.sale_id,organization_id=membership.organization_id).first()
+    if not sale:raise HTTPException(404,"Payment sale not found")
     _branch(membership,sale.branch_id)
-    if payment.method=="mpesa": raise HTTPException(409,"M-Pesa settlement must be verified by the Daraja callback flow")
-    if payment.status=="recorded":
-        if payment.provider_reference==payload.provider_reference:return {"payment_id":payment.id,"status":"recorded","idempotent":True}
-        raise HTTPException(409,"Payment is already recorded against another reference")
-    if payment.provider_reference and payment.provider_reference!=payload.provider_reference:raise HTTPException(409,"Provider reference does not match payment intent")
-    payment.provider_reference=payload.provider_reference; payment.status="recorded"
-    from app.api.accounting_pos import post_pos_source
-    accounting_link = post_pos_source(
-        db, membership.organization_id, sale.branch_id, "sale", sale.id, user.id
+    if payment.method != "bank":
+        if payment.method == "mpesa":
+            raise HTTPException(409,"M-Pesa settlement must be verified by the Daraja callback flow")
+        if payment.method == "card":
+            raise HTTPException(409,"Card settlement must be confirmed by the configured physical terminal provider")
+        raise HTTPException(409,"Only bank-transfer tenders use imported bank statement settlement")
+    reference=payload.provider_reference.strip()
+    if payment.provider_reference and payment.provider_reference != reference:
+        raise HTTPException(409,"Provider reference does not match the POS bank transfer")
+    duplicate=db.query(POSPayment).filter(
+        POSPayment.organization_id==membership.organization_id,
+        POSPayment.provider_reference==reference, POSPayment.status=="recorded",
+        POSPayment.id!=payment.id,
+    ).first()
+    if duplicate:raise HTTPException(409,"Bank transfer reference has already been allocated to another POS payment")
+    line=db.query(AccountingBankStatementLine).filter_by(
+        id=payload.bank_statement_line_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not line:raise HTTPException(404,"Imported bank statement line not found")
+    statement=db.query(AccountingBankStatement).filter_by(
+        id=line.statement_id, organization_id=membership.organization_id,
+    ).first()
+    if not statement or statement.status != "draft":
+        raise HTTPException(409,"Bank statement must be imported and remain open for reconciliation")
+    if statement.branch_id and statement.branch_id != sale.branch_id:
+        raise HTTPException(409,"Bank statement belongs to a different branch")
+    if statement.branch_id is None and branch_scope_ids(membership) is not None:
+        raise HTTPException(403,"Branch-scoped users cannot reconcile an unassigned bank statement")
+    if line.reference.strip() != reference or Decimal(str(line.amount)) != Decimal(str(payment.amount)) or Decimal(str(line.amount)) <= 0:
+        raise HTTPException(422,"Bank statement reference and positive amount must exactly match the POS bank transfer")
+    if payment.status not in {"unsettled", "pending", "recorded"}:
+        raise HTTPException(409,"POS payment is not awaiting bank settlement")
+    if line.matched_journal_line_id:
+        journal_id=db.query(AccountingJournalLine.journal_id).filter_by(
+            id=line.matched_journal_line_id, organization_id=membership.organization_id,
+        ).scalar()
+        journal=db.query(AccountingJournal).filter_by(
+            id=journal_id, organization_id=membership.organization_id,
+        ).first()
+        if journal and journal.reference == f"POS-BANK-SETTLEMENT:PAYMENT:{payment.id}" and payment.status=="recorded" and payment.provider_reference==reference:
+            return {"payment_id":payment.id,"status":"recorded","idempotent":True,"bank_statement_line_id":line.id,"settlement_journal_id":journal.id}
+        raise HTTPException(409,"Bank statement line is already matched")
+    payment.provider_reference=reference
+    payment.status="recorded"
+    from app.api.accounting_pos import post_pos_source, post_pos_bank_settlement_journal
+    accounting_link=post_pos_source(db,membership.organization_id,sale.branch_id,"sale",sale.id,user.id)
+    journal, bank_line=post_pos_bank_settlement_journal(
+        db,membership.organization_id,sale.branch_id,statement.bank_account_id,
+        Decimal(str(payment.amount)),line.transaction_date.date(),"payment",payment.id,user.id,
     )
-    _audit(db,user,membership.organization_id,"pos.payment.settlement_verified","pos_payment",payment.id,
-           f"{payload.evidence_note.strip()};accounting_status={accounting_link.status}")
+    if db.query(AccountingBankStatementLine).filter(
+        AccountingBankStatementLine.organization_id==membership.organization_id,
+        AccountingBankStatementLine.matched_journal_line_id==bank_line.id,
+        AccountingBankStatementLine.id!=line.id,
+    ).first():
+        raise HTTPException(409,"POS bank settlement journal is already matched to another statement line")
+    line.matched_journal_line_id=bank_line.id
+    line.matched_by=user.id
+    line.matched_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"pos.payment.bank_statement_reconciled","pos_payment",payment.id,
+           f"statement_line={line.id};journal={journal.id};accounting_status={accounting_link.status};{payload.evidence_note.strip()}")
     db.commit()
-    return {"payment_id":payment.id,"status":payment.status,"note":"Manual supervisor verification recorded. Automated bank/provider settlement matching still requires a provider feed."}
+    return {"payment_id":payment.id,"status":payment.status,"bank_statement_line_id":line.id,
+            "settlement_journal_id":journal.id,"sale_accounting_status":accounting_link.status,
+            "bank_statement_status":"matched"}
+
 
 @router.get("/operations/report")
 def operations_report(branch_id:str|None=None,membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -745,17 +802,13 @@ def verify_pos_refund_settlement(
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "POS refund not found")
-    refund, result, sale = row
+    refund, pos_return, sale = row
     _branch(membership, sale.branch_id)
     if refund.method != "bank":
-        raise HTTPException(409, "Only bank refunds use manual settlement verification; card, M-Pesa and cash refunds require their provider or cash-control confirmation workflow")
+        raise HTTPException(409, "Only bank refunds use imported bank statement settlement; card, M-Pesa and cash refunds require their provider or cash-control confirmation workflow")
     reference = payload.provider_reference.strip()
-    if refund.status == "recorded":
-        if refund.provider_reference == reference:
-            return {"id": refund.id, "status": "already_recorded"}
+    if refund.provider_reference and refund.status == "recorded" and refund.provider_reference != reference:
         raise HTTPException(409, "POS refund is already settled with a different reference")
-    if refund.status != "pending":
-        raise HTTPException(409, "POS refund is not awaiting settlement")
     duplicate = db.query(POSRefund).filter(
         POSRefund.organization_id == membership.organization_id,
         POSRefund.provider_reference == reference,
@@ -764,24 +817,59 @@ def verify_pos_refund_settlement(
     ).first()
     if duplicate:
         raise HTTPException(409, "Refund settlement reference has already been used")
+    line = db.query(AccountingBankStatementLine).filter_by(
+        id=payload.bank_statement_line_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not line:
+        raise HTTPException(404, "Imported bank statement line not found")
+    statement = db.query(AccountingBankStatement).filter_by(
+        id=line.statement_id, organization_id=membership.organization_id,
+    ).first()
+    if not statement or statement.status != "draft":
+        raise HTTPException(409, "Bank statement must be imported and remain open for reconciliation")
+    if statement.branch_id and statement.branch_id != sale.branch_id:
+        raise HTTPException(409, "Bank statement belongs to a different branch")
+    if statement.branch_id is None and branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Branch-scoped users cannot reconcile an unassigned bank statement")
+    if line.reference.strip() != reference or Decimal(str(line.amount)) != -Decimal(str(refund.amount)):
+        raise HTTPException(422, "Bank statement reference and negative amount must exactly match the POS bank refund")
+    if refund.status not in {"pending", "recorded"}:
+        raise HTTPException(409, "POS refund is not awaiting bank settlement")
+    if line.matched_journal_line_id:
+        journal_id = db.query(AccountingJournalLine.journal_id).filter_by(
+            id=line.matched_journal_line_id, organization_id=membership.organization_id,
+        ).scalar()
+        journal = db.query(AccountingJournal).filter_by(
+            id=journal_id, organization_id=membership.organization_id,
+        ).first()
+        if journal and journal.reference == f"POS-BANK-SETTLEMENT:REFUND:{refund.id}" and refund.status=="recorded" and refund.provider_reference==reference:
+            return {"id":refund.id,"status":"already_recorded","bank_statement_line_id":line.id,"settlement_journal_id":journal.id}
+        raise HTTPException(409, "Bank statement line is already matched")
     refund.provider_reference = reference
     refund.status = "recorded"
-    from app.api.accounting_pos import post_pos_source
+    from app.api.accounting_pos import post_pos_source, post_pos_bank_settlement_journal
     accounting_link = post_pos_source(
-        db, membership.organization_id, result.branch_id, "return", result.id, user.id
+        db, membership.organization_id, pos_return.branch_id, "return", pos_return.id, user.id
     )
-    refund_id_value = refund.id
-    refund_status = refund.status
-    accounting_status = accounting_link.status
-    accounting_journal_id = accounting_link.journal_id
-    _audit(db, user, membership.organization_id, "pos.refund.settlement_verified",
+    journal, bank_line = post_pos_bank_settlement_journal(
+        db, membership.organization_id, sale.branch_id, statement.bank_account_id,
+        Decimal(str(refund.amount)), line.transaction_date.date(), "refund", refund.id, user.id,
+    )
+    if db.query(AccountingBankStatementLine).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatementLine.matched_journal_line_id == bank_line.id,
+        AccountingBankStatementLine.id != line.id,
+    ).first():
+        raise HTTPException(409, "POS bank refund journal is already matched to another statement line")
+    line.matched_journal_line_id = bank_line.id
+    line.matched_by = user.id
+    line.matched_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "pos.refund.bank_statement_reconciled",
            "pos_refund", refund.id,
-           f"return_id={result.id};reference={reference};accounting_status={accounting_status};{payload.evidence_note.strip()}")
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "Refund settlement reference has already been used")
-    return {"id": refund_id_value, "status": refund_status,
-            "accounting_status": accounting_status,
-            "accounting_journal_id": accounting_journal_id}
+           f"statement_line={line.id};journal={journal.id};accounting_status={accounting_link.status};{payload.evidence_note.strip()}")
+    db.commit()
+    return {"id": refund.id, "status": refund.status, "bank_statement_line_id": line.id,
+            "settlement_journal_id": journal.id, "return_accounting_status": accounting_link.status,
+            "bank_statement_status": "matched"}
+
+
