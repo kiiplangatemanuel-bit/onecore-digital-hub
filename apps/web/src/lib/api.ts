@@ -133,36 +133,12 @@ const API_READY_RETRY_DELAYS_MS = [0, 3000, 6000, 9000, 12000, 12000] as const;
  * The login POST itself is never retried: a lost response must not create
  * duplicate authentication/MFA challenges.
  */
-async function waitForApiReady(base: string, onStatus?: (message: string) => void): Promise<void> {
-  onStatus?.("Waking up the OneCore sign-in service. This can take up to a minute…");
-  for (const delayMs of API_READY_RETRY_DELAYS_MS) {
-    if (delayMs) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-    try {
-      const response = await fetch(`${base}/ready`, {
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (response.ok) {
-        const result = await response.json().catch(() => null) as { status?: string } | null;
-        if (result?.status === "ready") {
-          onStatus?.("OneCore is ready. Signing you in…");
-          return;
-        }
-      }
-    } catch {
-      // The instance may still be starting or its network listener may not be
-      // available yet. Retry only the safe, unauthenticated readiness GET.
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-  throw new ApiError(
-    "The OneCore sign-in service is still starting or is not ready. Please wait a moment and try again.",
-    503,
-  );
+async function waitForApiReady(_base: string, onStatus?: (message: string) => void): Promise<void> {
+  // Do not gate credential submission on a separate readiness probe. A sleeping
+  // Render instance can wake on the login POST itself, while the extra GET may
+  // remain pending or fail its database/RLS readiness check and strand the UI.
+  // The authentication endpoint is authoritative and returns the real failure.
+  onStatus?.("Connecting securely to OneCore…");
 }
 
 async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
@@ -211,7 +187,7 @@ export const api = {
     const url = new URL(`${base}/api/v1/auth/login`);
     url.searchParams.set("audience", audience);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const timeout = setTimeout(() => controller.abort(), 90_000);
     try {
       const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store", signal: controller.signal });
       return persistAuth(await parseResponse<AuthResponse>(res));
