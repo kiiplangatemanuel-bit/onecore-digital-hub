@@ -119,15 +119,20 @@ def _signed_request(config: dict, method: str, path: str, payload: dict | None =
         tls_extensions = {"sni_hostname": host.encode("ascii")}
     try:
         with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
-            response = client.request(
+            with client.stream(
                 method.upper(), target,
                 content=raw if method.upper() != "GET" else None,
                 headers={**headers, "Host": host},
                 extensions=tls_extensions,
-            )
-        if not 200 <= response.status_code < 300:
-            raise CardTerminalError(f"Card provider returned HTTP {response.status_code}")
-        data = response.json()
+            ) as response:
+                if not 200 <= response.status_code < 300:
+                    raise CardTerminalError(f"Card provider returned HTTP {response.status_code}")
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    if len(body) + len(chunk) > 256_000:
+                        raise CardTerminalError("Card provider response exceeded the 256 KB limit")
+                    body.extend(chunk)
+                data = json.loads(bytes(body).decode("utf-8"))
     except CardTerminalError:
         raise
     except (httpx.HTTPError, TimeoutError, OSError) as exc:
