@@ -154,11 +154,100 @@ function OrganizationAdmin() {
       {auditHistory.data?.has_more&&<Button className="mt-4" variant="outline" disabled={auditHistory.isFetching} onClick={()=>setAuditBeforeId(auditHistory.data?.next_before_id??null)}>Load older audit events</Button>}
     </section>
     <OrganizationNotifications members={members.data??[]}/>
+    <OrganizationBillingAdmin/>
+    <OrganizationIntegrationAdmin/>
+    <OrganizationDepartmentAdmin branches={branches.data??[]} members={members.data??[]}/>
     <OrganizationPermissionControls members={members.data??[]}/>
     <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
   </Section></SiteLayout>;
 }
 
+
+type OrganizationIntegration = {id:number;key:string;name:string;status:string;config:Record<string,unknown>;created_at:string;version:number};
+function OrganizationIntegrationAdmin() {
+  const client=useQueryClient();
+  const integrations=useQuery({queryKey:["org-admin-integrations"],queryFn:()=>apiRequest<OrganizationIntegration[]>("/platform/programme/subscriptions/integration"),retry:false});
+  const [key,setKey]=useState("");
+  const [name,setName]=useState("");
+  const [provider,setProvider]=useState("mpesa");
+  const [secretRef,setSecretRef]=useState("");
+  const [environment,setEnvironment]=useState("sandbox");
+  const [certificationReference,setCertificationReference]=useState("");
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-integrations"]});
+  const create=useMutation({mutationFn:()=>apiRequest("/platform/programme/subscriptions/integration",{method:"POST",body:{key:key.trim(),name:name.trim(),config:{provider,environment,secret_manager_ref:secretRef.trim(),certification_reference:certificationReference.trim()},metadata:{scope:"organization"}}}),onSuccess:()=>{toast.success("Integration configuration record created; provider connectivity has not been tested");setKey("");setName("");setSecretRef("");setCertificationReference("");void refresh();},onError:error=>toast.error(describeApiError(error))});
+  const transition=useMutation({mutationFn:(item:OrganizationIntegration)=>apiRequest("/platform/programme/subscriptions/integration/"+item.id+"/transition",{method:"POST",body:{status:item.status==="draft"||item.status==="disabled"?"sandbox":"disabled",reason:"Organization administrator integration lifecycle update"}}),onSuccess:()=>{toast.success("Integration lifecycle state updated");void refresh();},onError:error=>toast.error(describeApiError(error))});
+  return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
+    <div><h2 className="text-lg font-semibold">Organisation integrations</h2><p className="mt-1 text-sm text-muted-foreground">Register organisation-scoped provider configuration using a secret-manager reference. Never enter an API secret here. Saving a record does not establish a live connection.</p></div>
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();create.mutate();}}>
+      <label className="text-sm">Integration key<input required minLength={2} maxLength={100} pattern="[A-Za-z0-9][A-Za-z0-9._:-]*" value={key} onChange={event=>setKey(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Display name<input required minLength={2} maxLength={180} value={name} onChange={event=>setName(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Provider<select value={provider} onChange={event=>setProvider(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="mpesa">M-Pesa</option><option value="bank">Bank</option><option value="card_terminal">Card terminal</option><option value="email">Email</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option><option value="etims">KRA eTIMS</option><option value="sha">SHA</option><option value="external_api">External API</option></select></label>
+      <label className="text-sm">Environment<select value={environment} onChange={event=>setEnvironment(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="sandbox">Sandbox</option><option value="production">Production (certification required)</option></select></label>
+      <label className="text-sm sm:col-span-2">Secret-manager reference<input required minLength={3} maxLength={500} value={secretRef} onChange={event=>setSecretRef(event.target.value)} placeholder="vault://organisation/provider/credential-version" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      {environment==="production"&&<label className="text-sm sm:col-span-2">Provider certification reference<input required minLength={3} maxLength={200} value={certificationReference} onChange={event=>setCertificationReference(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>}
+      <Button type="submit" disabled={create.isPending||key.trim().length<2||name.trim().length<2||secretRef.trim().length<3||(environment==="production"&&certificationReference.trim().length<3)}>{create.isPending?"Saving…":"Register integration"}</Button>
+    </form>
+    <div className="border-t pt-4"><h3 className="font-semibold">Registered integrations</h3>{integrations.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading integrations…</p>:integrations.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(integrations.error)}</p>:!integrations.data?.length?<p className="mt-2 text-sm text-muted-foreground">No organisation integration records found. The integration registry requires the existing platform-programme entitlement.</p>:<div className="mt-3 space-y-2">{integrations.data.map(item=><article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><p className="font-medium">{item.name} <span className="text-xs text-muted-foreground">· {item.key}</span></p><p className="text-xs text-muted-foreground">Provider: {String(item.config?.provider??"unknown")} · Environment: {String(item.config?.environment??"unknown")} · State: {item.status} · Version {item.version}</p><p className="text-xs text-muted-foreground">Credential reference stored; connectivity not verified.</p></div><Button size="sm" variant="outline" disabled={transition.isPending} onClick={()=>transition.mutate(item)}>{item.status==="draft"||item.status==="disabled"?"Enable sandbox":"Disable"}</Button></article>)}</div>}</div>
+  </section>;
+}
+
+function OrganizationBillingAdmin() {
+  const client=useQueryClient();
+  const plans=useQuery({queryKey:["org-billing-plans"],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),retry:false});
+  const subscriptions=useQuery({queryKey:["org-billing-subscriptions"],queryFn:()=>apiRequest<OrganizationSubscription[]>("/subscriptions/current"),retry:false});
+  const payments=useQuery({queryKey:["org-billing-payments"],queryFn:()=>apiRequest<OrganizationSubscriptionPayment[]>("/subscriptions/payments"),retry:false});
+  const [selectedPlan,setSelectedPlan]=useState("");
+  const [method,setMethod]=useState("mpesa");
+  const [reference,setReference]=useState("");
+  const refresh=()=>Promise.all([client.invalidateQueries({queryKey:["org-billing-plans"]}),client.invalidateQueries({queryKey:["org-billing-subscriptions"]}),client.invalidateQueries({queryKey:["org-billing-payments"]})]);
+  const start=useMutation({mutationFn:()=>apiRequest("/subscriptions",{method:"POST",body:{plan_id:Number(selectedPlan),auto_renew:false}}),onSuccess:async()=>{toast.success("Subscription request created; payment is not yet confirmed");setSelectedPlan("");await refresh();},onError:error=>toast.error(describeApiError(error))});
+  const current=subscriptions.data?.find(item=>["pending_payment","active","trialing","past_due"].includes(item.status));
+  const submitPayment=useMutation({mutationFn:()=>apiRequest("/subscriptions/"+current?.id+"/payments",{method:"POST",body:{method,external_reference:reference.trim(),idempotency_key:crypto.randomUUID()}}),onSuccess:async()=>{toast.success("Payment evidence submitted for verification; access will not activate until verified");setReference("");await refresh();},onError:error=>toast.error(describeApiError(error))});
+  return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
+    <div><h2 className="text-lg font-semibold">Subscription and billing</h2><p className="mt-1 text-sm text-muted-foreground">View the organisation's actual subscription and payment records. Payment evidence remains pending until independently reviewed; this screen never marks a payment as successful.</p></div>
+    {subscriptions.isPending?<p className="text-sm text-muted-foreground">Loading subscription…</p>:subscriptions.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(subscriptions.error)}</p>:current?<div className="rounded-lg border p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{current.plan?.name||"Subscription"} · {current.currency} {Number(current.amount).toLocaleString()}</h3><span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{current.status.replaceAll("_"," ")}</span></div><p className="mt-1 text-sm text-muted-foreground">Billing interval: {current.billing_interval} · Starts: {current.starts_at?new Date(current.starts_at).toLocaleDateString():"Pending"} · Ends: {current.ends_at?new Date(current.ends_at).toLocaleDateString():"Not yet active"}</p></div>:<p className="rounded-lg border p-3 text-sm text-muted-foreground">No active or pending subscription was found for this organisation.</p>}
+    {!current&&<div className="rounded-lg border p-4"><h3 className="font-semibold">Available subscription plans</h3>{plans.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading plans…</p>:plans.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(plans.error)}</p>:<><div className="mt-3 grid gap-3 sm:grid-cols-2">{plans.data?.map(plan=><label key={plan.id} className={"cursor-pointer rounded-lg border p-3 "+(selectedPlan===String(plan.id)?"border-primary":"")}><span className="flex items-center gap-2"><input type="radio" name="org-subscription-plan" checked={selectedPlan===String(plan.id)} onChange={()=>setSelectedPlan(String(plan.id))}/><strong>{plan.name}</strong></span><p className="mt-2 text-lg font-semibold">{plan.currency} {Number(plan.amount).toLocaleString()} <span className="text-xs font-normal text-muted-foreground">/ {plan.interval}</span></p><p className="text-sm text-muted-foreground">{plan.description}</p></label>)}</div><Button className="mt-3" disabled={!selectedPlan||start.isPending} onClick={()=>start.mutate()}>{start.isPending?"Submitting…":"Request subscription"}</Button></>}</div>}
+    {current?.status==="pending_payment"&&<div className="rounded-lg border p-4"><h3 className="font-semibold">Submit payment evidence</h3><p className="mt-1 text-sm text-muted-foreground">Enter the provider reference from your completed payment. The payment remains pending until a permitted reviewer verifies it against authoritative records.</p><form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();submitPayment.mutate();}}><label className="text-sm">Payment method<select value={method} onChange={event=>setMethod(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="mpesa">M-Pesa</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option><option value="cash">Cash</option></select></label><label className="text-sm">External payment reference<input required minLength={4} maxLength={120} value={reference} onChange={event=>setReference(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><Button type="submit" disabled={submitPayment.isPending||reference.trim().length<4}>{submitPayment.isPending?"Submitting…":"Submit for verification"}</Button></form></div>}
+    <div className="border-t pt-4"><h3 className="font-semibold">Payment history</h3>{payments.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading payment history…</p>:payments.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(payments.error)}</p>:!payments.data?.length?<p className="mt-2 text-sm text-muted-foreground">No subscription payments recorded.</p>:<div className="mt-3 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Date</th><th className="p-2">Method</th><th className="p-2">Reference</th><th className="p-2">Amount</th><th className="p-2">Status</th></tr></thead><tbody>{payments.data.map(payment=><tr key={payment.id} className="border-b"><td className="p-2 whitespace-nowrap">{new Date(payment.created_at).toLocaleString()}</td><td className="p-2">{payment.method}</td><td className="p-2">{payment.external_reference}</td><td className="p-2">{payment.currency} {Number(payment.amount).toLocaleString()}</td><td className="p-2 capitalize">{payment.status.replaceAll("_"," ")}</td></tr>)}</tbody></table></div>}</div>
+  </section>;
+}
+
+type OrganizationDepartment = {id:number;name:string;code:string;description?:string;branch_id:string|null;manager_user_ids:number[];is_active:boolean;created_at:string};
+function OrganizationDepartmentAdmin({branches,members}:{branches:Branch[];members:Member[]}) {
+  const client=useQueryClient();
+  const departments=useQuery({queryKey:["org-admin-departments"],queryFn:()=>apiRequest<OrganizationDepartment[]>("/workflows/departments?include_inactive=true"),retry:false});
+  const [name,setName]=useState("");
+  const [code,setCode]=useState("");
+  const [description,setDescription]=useState("");
+  const [branchId,setBranchId]=useState("");
+  const [managerIds,setManagerIds]=useState<number[]>([]);
+  const eligibleManagers=members.filter(member=>member.is_active&&member.user_is_active&&["org_admin","branch_admin","manager","hr_admin","hr_manager"].includes(member.role));
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-departments"]});
+  const create=useMutation({
+    mutationFn:()=>apiRequest<OrganizationDepartment>("/workflows/departments",{method:"POST",body:{name:name.trim(),code:code.trim().toUpperCase(),description:description.trim(),branch_id:branchId||null,manager_user_ids:managerIds}}),
+    onSuccess:()=>{toast.success("Department created");setName("");setCode("");setDescription("");setBranchId("");setManagerIds([]);void refresh();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const lifecycle=useMutation({
+    mutationFn:(item:OrganizationDepartment)=>item.is_active
+      ?apiRequest("/workflows/departments/"+item.id,{method:"PATCH",body:{is_active:false}})
+      :apiRequest("/workflows/departments/"+item.id+"/restore",{method:"POST",body:{}}),
+    onSuccess:()=>{toast.success("Department status updated");void refresh();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
+    <div><h2 className="text-lg font-semibold">Departments and department managers</h2><p className="mt-1 text-sm text-muted-foreground">Create departments within this organisation, optionally assign them to a branch, and appoint active organisation managers. The API enforces tenant and branch access.</p></div>
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();create.mutate();}}>
+      <label className="text-sm">Department name<input required minLength={2} maxLength={120} value={name} onChange={event=>setName(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Department code<input required minLength={2} maxLength={30} pattern="[A-Za-z0-9_-]+" value={code} onChange={event=>setCode(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm sm:col-span-2">Description<textarea maxLength={1000} rows={2} value={description} onChange={event=>setDescription(event.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
+      <label className="text-sm">Branch<select value={branchId} onChange={event=>setBranchId(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Organisation-wide</option>{branches.filter(item=>item.is_active!==false).map(item=><option key={item.id} value={item.id}>{item.name} ({item.code})</option>)}</select></label>
+      <div className="sm:col-span-2"><p className="text-sm font-medium">Department managers (required)</p><p className="text-xs text-muted-foreground">Only active members with an eligible manager or HR role are selectable.</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{eligibleManagers.map(member=><label key={member.user_id} className="flex items-center gap-2 rounded-lg border p-2 text-sm"><input type="checkbox" checked={managerIds.includes(member.user_id)} onChange={event=>setManagerIds(current=>event.target.checked?[...new Set([...current,member.user_id])]:current.filter(id=>id!==member.user_id))}/><span>{member.full_name||member.email}<span className="block text-xs text-muted-foreground">{member.role}</span></span></label>)}</div>{eligibleManagers.length===0&&<p className="mt-2 text-sm text-muted-foreground">Invite or assign an eligible manager before creating a department.</p>}</div>
+      <Button type="submit" disabled={create.isPending||name.trim().length<2||code.trim().length<2||managerIds.length===0}>{create.isPending?"Creating…":"Create department"}</Button>
+    </form>
+    <div className="border-t pt-4"><h3 className="font-semibold">Department directory</h3>{departments.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading departments…</p>:departments.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(departments.error)}</p>:!departments.data?.length?<p className="mt-2 text-sm text-muted-foreground">No departments have been configured.</p>:<div className="mt-3 space-y-2">{departments.data.map(item=><article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><p className="font-medium">{item.name} <span className="text-xs text-muted-foreground">· {item.code} · {item.is_active?"Active":"Inactive"}</span></p><p className="text-sm text-muted-foreground">{item.description||"No description"} · {item.branch_id?branches.find(branch=>branch.id===item.branch_id)?.name||"Branch scoped":"Organisation-wide"}</p><p className="text-xs text-muted-foreground">Managers: {(item.manager_user_ids||[]).map(id=>members.find(member=>member.user_id===id)?.full_name||"User "+id).join(", ")||"None"}</p></div><Button size="sm" variant="outline" disabled={lifecycle.isPending} onClick={()=>lifecycle.mutate(item)}>{item.is_active?"Deactivate":"Restore"}</Button></article>)}</div>}</div>
+  </section>;
+}
 
 type OrganizationNoticeHistoryItem = {id:number;title:string;message:string;severity:string;created_at:string;is_read:boolean;organization_id:number|null};
 function OrganizationNotifications({members}:{members:Member[]}) {
