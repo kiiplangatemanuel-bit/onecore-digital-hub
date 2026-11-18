@@ -20,7 +20,7 @@ const moduleLabels: Record<string,string> = {
   reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
   "customer-admin":"Organization Settings", permissions:"Permissions", support:"Support",
 };
-type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null };
+type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null; created_at?:string; is_read?:boolean; read_at?:string|null };
 const privilegedRoles = new Set(["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"]);
 
 export function SiteHeader() {
@@ -45,10 +45,18 @@ export function SiteHeader() {
     }
   },[token,user.error]);
   const organizations = useQuery({queryKey:["organizations"],queryFn:api.organizations,enabled:ready && !!token && user.isSuccess,retry:false,staleTime:30_000});
+  const [noticeView,setNoticeView]=useState<"unread"|"history">("unread");
+  const [noticeHistoryFilter,setNoticeHistoryFilter]=useState<"all"|"read"|"unread">("all");
   const notices = useQuery({queryKey:["site-notices"],queryFn:()=>apiRequest<SiteNotice[]>("/notices"),enabled:ready && !!token && user.isSuccess,retry:false,refetchInterval:60_000});
+  const noticeHistory = useQuery({queryKey:["site-notice-history",noticeHistoryFilter],queryFn:()=>apiRequest<{items:SiteNotice[]}>(`/notices/history?status=${noticeHistoryFilter}&limit=100`),enabled:ready && !!token && user.isSuccess && noticeView==="history",retry:false});
+
   async function markNoticeRead(id:number) {
-    try { await apiRequest(`/notices/${id}/dismiss`,{method:"POST"}); await notices.refetch(); }
+    try { await apiRequest(`/notices/${id}/read`,{method:"POST"}); await notices.refetch(); await noticeHistory.refetch(); }
     catch { /* Keep the notice visible if the read state was not persisted. */ }
+  }
+  async function markAllNoticesRead() {
+    try { await apiRequest("/notices/read-all",{method:"POST"}); await notices.refetch(); await noticeHistory.refetch(); }
+    catch { /* Keep unread notices visible if the bulk read state was not persisted. */ }
   }
   useEffect(() => {
     if (!organizations.data?.length) return;
@@ -119,9 +127,26 @@ export function SiteHeader() {
           {authenticated && <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Notifications, ${notices.data?.length??0} unread`} className="relative"><Bell className="size-4"/>{!!notices.data?.length&&<span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{notices.data.length>99?"99+":notices.data.length}</span>}</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-2">
-              <div className="flex items-center justify-between border-b px-2 pb-2"><p className="text-sm font-semibold">Notifications</p><span className="text-xs text-muted-foreground">{notices.data?.length??0} unread</span></div>
-              {notices.isPending?<p className="px-2 py-4 text-xs text-muted-foreground">Loading notifications…</p>:notices.isError?<p role="alert" className="px-2 py-4 text-xs text-destructive">Notifications could not be loaded.</p>:!notices.data?.length?<p className="px-2 py-4 text-xs text-muted-foreground">You’re all caught up.</p>:
-                <div className="max-h-96 space-y-2 overflow-y-auto pt-2">{notices.data.map(notice=><article key={notice.id} className="rounded-md bg-muted/60 p-2"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{notice.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{notice.message}</p><p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">{notice.severity}</p></div><button type="button" aria-label={`Mark ${notice.title} as read`} onClick={()=>void markNoticeRead(notice.id)} className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium hover:bg-background">Mark as read</button></div></article>)}</div>}
+              <div className="border-b px-2 pb-2">
+                <div className="flex items-center justify-between"><p className="text-sm font-semibold">Notifications</p><span className="text-xs text-muted-foreground">{notices.data?.length??0} unread</span></div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={()=>setNoticeView("unread")} aria-pressed={noticeView==="unread"} className="rounded-md border px-2 py-1 text-[11px] font-medium aria-pressed:bg-muted">Unread</button>
+                  <button type="button" onClick={()=>setNoticeView("history")} aria-pressed={noticeView==="history"} className="rounded-md border px-2 py-1 text-[11px] font-medium aria-pressed:bg-muted">History</button>
+                  {noticeView==="unread"&&!!notices.data?.length&&<button type="button" onClick={()=>void markAllNoticesRead()} className="ml-auto rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-muted">Mark all as read</button>}
+                </div>
+              </div>
+              {noticeView==="unread" ? (
+                notices.isPending?<p className="px-2 py-4 text-xs text-muted-foreground">Loading notifications…</p>:notices.isError?<p role="alert" className="px-2 py-4 text-xs text-destructive">Notifications could not be loaded.</p>:!notices.data?.length?<p className="px-2 py-4 text-xs text-muted-foreground">You’re all caught up.</p>:
+                <div className="max-h-96 space-y-2 overflow-y-auto pt-2">{notices.data.map(notice=><article key={notice.id} className="rounded-md bg-muted/60 p-2"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{notice.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{notice.message}</p><p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">{notice.severity} · {notice.starts_at?new Date(notice.starts_at).toLocaleString():""}</p></div><button type="button" aria-label={`Mark ${notice.title} as read`} onClick={()=>void markNoticeRead(notice.id)} className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium hover:bg-background">Mark as read</button></div></article>)}</div>
+              ) : (
+                <div className="pt-2">
+                  <div className="flex gap-1 px-1 pb-2">
+                    {(["all","read","unread"] as const).map(filter=><button key={filter} type="button" onClick={()=>setNoticeHistoryFilter(filter)} aria-pressed={noticeHistoryFilter===filter} className="rounded-md border px-2 py-1 text-[10px] capitalize aria-pressed:bg-muted">{filter}</button>)}
+                  </div>
+                  {noticeHistory.isPending?<p className="px-2 py-4 text-xs text-muted-foreground">Loading notification history…</p>:noticeHistory.isError?<p role="alert" className="px-2 py-4 text-xs text-destructive">Notification history could not be loaded.</p>:!noticeHistory.data?.items?.length?<p className="px-2 py-4 text-xs text-muted-foreground">No notification history found.</p>:
+                    <div className="max-h-96 space-y-2 overflow-y-auto">{noticeHistory.data.items.map(notice=><article key={notice.id} className="rounded-md border p-2"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{notice.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{notice.message}</p><p className="mt-1 text-[10px] text-muted-foreground">{notice.severity} · {notice.created_at?new Date(notice.created_at).toLocaleString():""}</p></div><span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[10px]">{notice.is_read?"Read":"Unread"}</span></div></article>)}</div>}
+                </div>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>}
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
