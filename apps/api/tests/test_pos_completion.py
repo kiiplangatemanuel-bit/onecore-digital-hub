@@ -283,3 +283,13 @@ def test_peripheral_poll_reclaims_expired_delivery_and_dead_letters_after_five_a
         assert foreign.status == "queued"
     engine.dispose()
 
+
+
+def test_peripheral_acknowledgement_result_is_bounded():
+    from pydantic import ValidationError
+    from app.api.pos_completion import PeripheralAckIn
+
+    assert PeripheralAckIn(status="completed", result={"paper_cut": True}).status == "completed"
+    with pytest.raises(ValidationError):
+        PeripheralAckIn(status="completed", result={"diagnostic": "x" * 9000})
+
