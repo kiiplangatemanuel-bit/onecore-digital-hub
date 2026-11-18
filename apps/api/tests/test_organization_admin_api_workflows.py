@@ -434,3 +434,27 @@ def test_organization_admin_notification_inbox_is_recipient_scoped_and_marks_rea
     assert marked.json()["is_read"] is True
     again = api.client.get("/api/v1/workflows/notifications")
     assert again.json()[0]["is_read"] is True
+
+
+def test_invitation_rejects_inactive_duplicate_and_malformed_branch_scopes(admin_api):
+    api = admin_api
+    inactive = Branch(
+        id="tenant-a-inactive-invite-branch", organization_id=api.org_a.id,
+        code="A3", name="Inactive Invite Branch", is_active=False,
+    )
+    api.db.add(inactive)
+    api.db.commit()
+    invalid_scopes = [
+        inactive.id,
+        f"{api.branch_a.id},{api.branch_a.id}",
+        "../foreign",
+        f"{api.branch_a.id},",
+    ]
+    for scope in invalid_scopes:
+        response = api.client.post("/api/v1/invitations", json={
+            "email": "invalid.scope@tenant-a.test", "role": "staff", "branch_scope": scope,
+        })
+        assert response.status_code == 422, (scope, response.text)
+    assert api.db.query(OrganizationInvitation).filter_by(
+        organization_id=api.org_a.id, email="invalid.scope@tenant-a.test",
+    ).count() == 0
