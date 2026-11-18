@@ -52,7 +52,7 @@ function HRWorkforcePage(){
    return apiRequest<any[]>("/api/v1/hr/workforce/"+kind+(suffix?"?"+suffix:""));
   },
  });
- const interviewers=useQuery({queryKey:["hr-workforce-interviewers",activeOrgId],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates"||kind==="onboarding",retry:false});
+ const interviewers=useQuery({queryKey:["hr-workforce-interviewers",activeOrgId,activeBranchId],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates"||kind==="onboarding",retry:false});
  const create=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/workforce/"+kind,{method:"POST",body:JSON.stringify({title,employee_id:employeeId?Number(employeeId):null,branch_id:branchId||null,payload:values,employee_visible:false})}),onSuccess:()=>{toast.success("HR record created");setTitle("");setEmployeeId("");setBranchId("");setValues({});qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,kind]});},onError:e=>toast.error(describeApiError(e))});
  const transition=useMutation({mutationFn:(v:{id:number,status:string})=>apiRequest("/api/v1/hr/workforce/"+kind+"/"+v.id+"/transition",{method:"POST",body:JSON.stringify({status:v.status,reason:"Status updated in HR workspace"})}),onSuccess:()=>qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,kind]}),onError:e=>toast.error(describeApiError(e))});
  const scheduleInterview=useMutation({
