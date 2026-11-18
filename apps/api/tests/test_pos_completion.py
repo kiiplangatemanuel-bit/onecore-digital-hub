@@ -221,3 +221,65 @@ def test_pos_refund_rls_policy_enforces_parent_return_branch_scope():
     assert "SELECT rolname FROM pg_roles" in source
     assert 'if "onecore_api" not in roles' in source
     assert "FOR ALL TO {policy_roles}" in source
+
+
+def test_peripheral_commands_have_delivery_lease_and_attempt_columns():
+    columns = POSPeripheralCommand.__table__.columns
+    assert "delivered_at" in columns
+    assert "delivery_attempts" in columns
+    assert "ix_pos_peripheral_commands_delivery_poll" in {
+        index.name for index in POSPeripheralCommand.__table__.indexes
+    }
+
+
+def test_peripheral_poll_reclaims_expired_delivery_and_dead_letters_after_five_attempts():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.pos_completion_models import POSPeripheralCommand
+    from app.api.pos_completion import _claim_peripheral_commands
+
+    engine = create_engine("sqlite:///:memory:")
+    POSPeripheralCommand.__table__.create(engine)
+    now = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
+    device = SimpleNamespace(id=7, organization_id=42, branch_id="branch-a")
+    with Session(engine) as db:
+        queued = POSPeripheralCommand(
+            organization_id=42, branch_id="branch-a", device_id=7,
+            peripheral_type="printer", command="print_receipt", payload={"receipt_id": 9},
+            status="queued", delivery_attempts=0,
+        )
+        expired = POSPeripheralCommand(
+            organization_id=42, branch_id="branch-a", device_id=7,
+            peripheral_type="drawer", command="open_cash_drawer", payload={},
+            status="delivered", delivered_at=now-timedelta(minutes=2), delivery_attempts=1,
+        )
+        fresh = POSPeripheralCommand(
+            organization_id=42, branch_id="branch-a", device_id=7,
+            peripheral_type="printer", command="print_receipt", payload={},
+            status="delivered", delivered_at=now-timedelta(seconds=10), delivery_attempts=1,
+        )
+        exhausted = POSPeripheralCommand(
+            organization_id=42, branch_id="branch-a", device_id=7,
+            peripheral_type="printer", command="print_receipt", payload={},
+            status="delivered", delivered_at=now-timedelta(minutes=2), delivery_attempts=5,
+        )
+        foreign = POSPeripheralCommand(
+            organization_id=99, branch_id="branch-a", device_id=7,
+            peripheral_type="printer", command="print_receipt", payload={},
+            status="queued", delivery_attempts=0,
+        )
+        db.add_all([queued, expired, fresh, exhausted, foreign])
+        db.flush()
+        claimed = _claim_peripheral_commands(db, device, now)
+        assert {row.id for row in claimed} == {queued.id, expired.id}
+        assert queued.delivery_attempts == 1 and queued.delivered_at == now
+        assert expired.delivery_attempts == 2 and expired.delivered_at == now
+        assert fresh.status == "delivered" and fresh not in claimed
+        assert exhausted.status == "failed"
+        assert exhausted.result["error"] == "acknowledgement_timeout"
+        assert exhausted.acknowledged_at == now
+        assert foreign.status == "queued"
+    engine.dispose()
+
