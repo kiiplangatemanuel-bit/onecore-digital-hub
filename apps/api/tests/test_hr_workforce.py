@@ -22,6 +22,9 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/contracts/{record_id}/signature",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome",
+      "/api/v1/hr/workforce/contracts/{record_id}/signature",
+      "/api/v1/hr/workforce/onboarding/{record_id}/checklist",
+      "/api/v1/hr/workforce/onboarding/{record_id}/checklist/{item_id}",
       "/api/v1/hr/self-service/me",
       "/api/v1/hr/self-service/requests",
       "/api/v1/hr/self-service/payslips",
@@ -211,6 +214,10 @@ def test_contract_signature_input_requires_https_and_timezone_aware_past_time():
     assert ContractSignatureIn(**valid).signed_by == "Amina Candidate"
     with pytest.raises(ValidationError):
         ContractSignatureIn(**{**valid, "signed_contract_url": "http://files.example.test/signed.pdf"})
+    with pytest.raises(ValidationError):
+        ContractSignatureIn(**{**valid, "signed_contract_url": "https://"})
+    with pytest.raises(ValidationError):
+        ContractSignatureIn(**{**valid, "signed_contract_url": "https://user:secret@files.example.test/signed.pdf"})
     with pytest.raises(ValidationError):
         ContractSignatureIn(**{**valid, "signed_at": "2026-11-17T10:00:00"})
 
