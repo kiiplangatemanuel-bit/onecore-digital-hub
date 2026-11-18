@@ -54,3 +54,14 @@ The API process-local public-write limiter permits five organization registratio
 ## Verified scope and known boundaries
 
 These are implemented database-backed workflows, not static cards. Email delivery requires the SMTP environment above and a working provider. Live Supabase operation requires a configured Supabase project and applied migrations. The portal packages still use the shared API bearer-token model; cross-subdomain SSO, support attachments, email notifications on ticket replies, SLA automation and a granular support-agent role remain separate work.
+
+
+### Public support ownership and SLA controls
+
+Public tickets are created in `pending_verification`. The API stores only a SHA-256 hash of a high-entropy, single-use email-verification token with a 30-minute expiry. A successful verification exchanges that token for a separate ticket-scoped access key; ticket reference alone never grants conversation access. Verification links use a URL fragment so the token is not sent in HTTP referrer headers or ordinary access logs. Resend responses are generic and rate-limited.
+
+Public requesters can track, reply, upload attachments and download only their ticket's scanned attachments using the separate access key. Staff-only notes are excluded from all requester responses. Support messages, assignments, status changes, feedback and reopening are audited. Requesters can submit 1–5 feedback after resolution and request reopening within `SUPPORT_REOPEN_WINDOW_DAYS`.
+
+SLA targets use `SUPPORT_SLA_FIRST_RESPONSE_MINUTES` and `SUPPORT_SLA_RESOLUTION_MINUTES`, adjusted by priority (urgent 0.5x, high 0.75x, normal 1x, low 1.5x). When business-hour mode is enabled, the configured timezone, working-day window and comma-separated ISO holiday dates determine elapsed SLA minutes. Defaults are Monday–Friday, 08:00–17:00 Africa/Nairobi. These defaults are platform-wide; per-organisation calendars and per-policy overrides remain a future configuration layer.
+
+Public verification and requester email notices use the existing Resend configuration. A provider response ID means accepted by the provider, not delivered to the recipient. If the provider is not configured, the ticket remains pending verification and the user can request a resend after the deployment is configured.
