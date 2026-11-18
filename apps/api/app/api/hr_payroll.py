@@ -101,6 +101,12 @@ def require_payroll_action(membership, action):
         raise HTTPException(403,"Your role is not authorized for this payroll action")
 
 
+def require_payroll_reconciliation_branch_scope(membership):
+    """Bank statement lines have no branch key, so only org-wide members may reconcile them."""
+    if branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Payroll bank statement reconciliation requires organization-wide branch access")
+
+
 def branch_or_404(db, membership, branch_id):
     if not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Branch not found")
@@ -807,7 +813,7 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
     require_hr_read(membership)
     run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership,run.branch_id): raise HTTPException(404,"Payroll run not found")
-    rows=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run_id).order_by(PayrollPayslip.employee_number).all()
+    rows=_payslips_for_authorized_branch_scope(db, membership, run).all()
     return [{"id":x.id,"employee_id":x.employee_id,"employee_number":x.employee_number,
         "employee_name":x.employee_name,"currency":x.currency,"gross_pay":str(x.gross_pay),
         "taxable_pay":str(x.taxable_pay),"paye":str(x.paye),"nssf_employee":str(x.nssf_employee),
@@ -816,6 +822,33 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
         "net_pay":str(x.net_pay),"nssf_employer":str(x.nssf_employer),
         "housing_levy_employer":str(x.housing_levy_employer),"snapshot":x.snapshot} for x in rows]
 
+
+
+def _payslips_for_authorized_branch_scope(db, membership, run):
+    """Load payslips only for employees visible in the active payroll branch scope."""
+    query = db.query(PayrollPayslip).join(
+        HREmployee, HREmployee.id == PayrollPayslip.employee_id,
+    ).filter(
+        PayrollPayslip.organization_id == membership.organization_id,
+        PayrollPayslip.payroll_run_id == run.id,
+    )
+    if run.branch_id is not None:
+        # A branch payroll run must never contain another branch's payslip,
+        # even if the caller has access to multiple branches.
+        query = query.filter(or_(
+            HREmployee.branch_id.is_(None),
+            HREmployee.branch_id == run.branch_id,
+        ))
+    else:
+        # An organization-wide run is narrowed to the caller's selected or
+        # assigned branches unless the membership is explicitly unrestricted.
+        allowed = branch_scope_ids(membership)
+        if allowed is not None:
+            query = query.filter(or_(
+                HREmployee.branch_id.is_(None),
+                HREmployee.branch_id.in_(allowed),
+            ))
+    return query.order_by(PayrollPayslip.employee_number)
 
 
 @router.get("/payroll/runs/{run_id}/payslips.pdf")
@@ -844,9 +877,7 @@ def download_payroll_payslips_pdf(
         raise HTTPException(404, "Payroll run not found")
     if run.status not in {"approved", "paid"}:
         raise HTTPException(409, "Payslips can be downloaded only after payroll approval")
-    slips = db.query(PayrollPayslip).filter_by(
-        organization_id=membership.organization_id, payroll_run_id=run_id
-    ).order_by(PayrollPayslip.employee_number).all()
+    slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
     if not slips:
         raise HTTPException(404, "No payslips exist for this payroll run")
 
@@ -1764,6 +1795,7 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     mapping = db.query(PayrollAccountingMapping).filter_by(
         organization_id=membership.organization_id
     ).first()
@@ -1833,6 +1865,7 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
 def list_payroll_bank_statement_lines(status: str | None = None,
         membership=Depends(active_membership), db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     if status and status not in {"matched", "unmatched", "exception"}:
         raise HTTPException(422, "Invalid statement reconciliation status")
     q = db.query(PayrollBankStatementLine).filter_by(organization_id=membership.organization_id)
@@ -1850,6 +1883,7 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     line = db.query(PayrollBankStatementLine).filter_by(
         id=line_id, organization_id=membership.organization_id
     ).with_for_update().first()
