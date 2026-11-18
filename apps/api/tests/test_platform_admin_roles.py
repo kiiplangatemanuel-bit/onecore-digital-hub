@@ -476,10 +476,40 @@ def test_catalogue_publication_approval_and_rejection_routes_are_registered():
     assert expected <= routes
 
 
+
+def test_superadmin_organization_profile_schema_normalizes_and_validates_values():
+    from app.api.platform_admin import PlatformOrganizationProfileUpdateIn
+
+    payload = PlatformOrganizationProfileUpdateIn(
+        name="  Updated Tenant  ", currency="USD", reason="  Approved profile correction  "
+    )
+    assert payload.name == "Updated Tenant"
+    assert payload.currency == "USD"
+    assert payload.reason == "Approved profile correction"
+    with pytest.raises(ValidationError):
+        PlatformOrganizationProfileUpdateIn(name="   ", reason="Approved correction")
+    with pytest.raises(ValidationError):
+        PlatformOrganizationProfileUpdateIn(name="Valid Name", reason="   ")
+    with pytest.raises(ValidationError):
+        PlatformOrganizationProfileUpdateIn(reason="Approved correction")
+    with pytest.raises(ValidationError):
+        PlatformOrganizationProfileUpdateIn(timezone="Mars/Olympus", reason="Approved correction")
+
+
+def test_superadmin_organization_profile_patch_route_is_registered_once():
+    from app.api.platform_admin import router, update_platform_organization
+
+    matching = [route for route in router.routes
+                if route.path == "/api/v1/admin/platform/organizations/{organization_id}"
+                and "PATCH" in (route.methods or set())]
+    assert len(matching) == 1
+    assert matching[0].endpoint is update_platform_organization
+
+
 def test_superadmin_organization_profile_update_persists_and_audits_changes():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from app.api.platform_admin import OrganizationProfileUpdateIn, update_platform_organization_profile
+    from app.api.platform_admin import PlatformOrganizationProfileUpdateIn, update_platform_organization
     from app.core.database import Base
     from app.core.models import AuditEvent, Organization, User
 
@@ -490,9 +520,9 @@ def test_superadmin_organization_profile_update_persists_and_audits_changes():
             root = User(email="profile-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
             org = Organization(name="Old Name", slug="profile-test", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
             db.add_all([root, org]); db.commit(); db.refresh(root); db.refresh(org)
-            result = update_platform_organization_profile(
+            result = update_platform_organization(
                 org.id,
-                OrganizationProfileUpdateIn(name="Updated Tenant", industry="education", currency="USD", reason="Approved tenant profile correction"),
+                PlatformOrganizationProfileUpdateIn(name="Updated Tenant", industry="education", currency="USD", reason="Approved tenant profile correction"),
                 user=root,
                 db=db,
             )
@@ -505,40 +535,3 @@ def test_superadmin_organization_profile_update_persists_and_audits_changes():
             assert "Approved tenant profile correction" in event.detail
     finally:
         engine.dispose()
-
-
-def test_superadmin_organization_profile_rejects_unknown_timezone():
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import Session
-    from fastapi import HTTPException
-    from app.api.platform_admin import OrganizationProfileUpdateIn, update_platform_organization_profile
-    from app.core.database import Base
-    from app.core.models import AuditEvent, Organization, User
-
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__])
-    try:
-        with Session(engine) as db:
-            root = User(email="profile-root-2@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
-            org = Organization(name="Tenant", slug="profile-test-2", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
-            db.add_all([root, org]); db.commit(); db.refresh(root); db.refresh(org)
-            payload = OrganizationProfileUpdateIn(timezone="Mars/Olympus", reason="Invalid timezone test")
-            with pytest.raises(HTTPException) as error:
-                update_platform_organization_profile(org.id, payload, user=root, db=db)
-            assert error.value.status_code == 422
-            db.refresh(org)
-            assert org.timezone == "Africa/Nairobi"
-            assert db.query(AuditEvent).filter_by(action="platform.organization_profile_updated").count() == 0
-    finally:
-        engine.dispose()
-
-
-def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
-    from pydantic import ValidationError
-    from app.api.platform_admin import OrganizationProfileUpdateIn
-    with pytest.raises(ValidationError):
-        OrganizationProfileUpdateIn(name="   ", reason="Approved profile correction")
-    with pytest.raises(ValidationError):
-        OrganizationProfileUpdateIn(name="Valid Name", reason="   ")
-    with pytest.raises(ValidationError):
-        OrganizationProfileUpdateIn(reason="Approved profile correction")
