@@ -129,6 +129,7 @@ class Settings(BaseSettings):
     s3_region: str = ""
     support_sla_first_response_minutes: int = Field(default=240, ge=5, le=10080)
     support_sla_resolution_minutes: int = Field(default=2880, ge=30, le=43200)
+    support_sla_warning_minutes: int = Field(default=30, ge=5, le=240)
     support_sla_use_business_hours: bool = True
     support_sla_timezone: str = "Africa/Nairobi"
     support_sla_business_start_hour: int = Field(default=8, ge=0, le=22)
