@@ -55,6 +55,12 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
+  it("prevents a native browser navigation when the login client has not hydrated", () => {
+    renderLogin(false);
+    const form = screen.getByRole("button", { name: "Log in" }).closest("form");
+    expect(form).toHaveAttribute("method", "dialog");
+  });
+
   it("clears cached identity before a new account is routed", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     client.setQueryData(["current-user"], { platform_role: "root_superadmin" });
