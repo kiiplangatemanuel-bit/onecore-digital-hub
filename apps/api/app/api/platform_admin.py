@@ -1623,13 +1623,6 @@ def create_platform_maintenance_window(
     )
     db.add(row)
     db.flush()
-    if status == "scheduled":
-        db.add(SystemNotice(
-            organization_id=None, title=f"Scheduled maintenance: {payload.title.strip()}",
-            message=payload.description or f"OneCore maintenance is scheduled from {payload.starts_at.isoformat()} to {payload.ends_at.isoformat()}.",
-            severity="warning", audience={}, status="published", starts_at=datetime.now(timezone.utc),
-            created_by=user.id, approved_by=user.id,
-        ))
     _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", row.id,
            f"mode={payload.mode};scope={payload.scope};status={status};reason={payload.reason.strip()}")
     db.commit()
