@@ -280,3 +280,44 @@ def test_budget_input_rejects_duplicate_account_branch_lines():
             {"account_id":10,"branch_id":None,"amount":"100.00"},
             {"account_id":10,"branch_id":None,"amount":"200.00"},
         ])
+
+
+def test_journal_approval_rejects_branch_deactivated_after_submission(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Branch Approval", slug="branch-approval", currency="KES")
+            maker = User(email="branch-maker@example.test", full_name="Maker", password_hash="unused")
+            reviewer = User(email="branch-reviewer@example.test", full_name="Reviewer", password_hash="unused")
+            db.add_all([org, maker, reviewer]); db.flush()
+            branch = Branch(id="approval-branch", organization_id=org.id, code="AP", name="Approval Branch", is_active=True)
+            maker_membership = Membership(user_id=maker.id, organization_id=org.id, role="org_admin", is_active=True, branch_scope="*")
+            reviewer_membership = Membership(user_id=reviewer.id, organization_id=org.id, role="org_admin", is_active=True, branch_scope="*")
+            cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash", account_type="asset", created_by=maker.id, is_active=True)
+            income = AccountingAccount(organization_id=org.id, code="4000", name="Income", account_type="income", created_by=maker.id, is_active=True)
+            db.add_all([branch, maker_membership, reviewer_membership, cash, income]); db.commit()
+
+            submitted = accounting_routes.post_accounting_journal(
+                AccountingJournalIn(
+                    entry_date=date(2026, 11, 18),
+                    lines=[
+                        {"account_id": cash.id, "branch_id": branch.id, "debit": "75.00", "credit": "0.00"},
+                        {"account_id": income.id, "branch_id": branch.id, "debit": "0.00", "credit": "75.00"},
+                    ],
+                ),
+                maker_membership, maker, db,
+            )
+            assert submitted["status"] == "pending_approval"
+            branch.is_active = False
+            db.commit()
+            with pytest.raises(HTTPException) as inactive_branch:
+                accounting_routes.approve_accounting_journal(
+                    submitted["id"], reviewer_membership, reviewer, db,
+                )
+            assert inactive_branch.value.status_code == 409
+            db.refresh(db.query(AccountingJournal).filter_by(id=submitted["id"]).one())
+            assert db.query(AccountingJournal).filter_by(id=submitted["id"]).one().status == "pending_approval"
+    finally:
+        engine.dispose()
