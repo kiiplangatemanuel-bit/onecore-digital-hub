@@ -70,5 +70,18 @@ def is_feature_enabled(
     flag = max(matching, key=lambda item: (_SCOPE_ORDER[item.scope_type], item.updated_at or item.created_at))
     if not flag.is_enabled:
         return False
-    subject = str(user_id or tenant_id or developer_id or product or module or "global")
-    return _in_rollout(flag, subject)
+    # Rollout cohorts must follow the selected flag scope. A tenant-scoped
+    # flag must be stable for the tenant even when the caller supplies a user ID;
+    # developer/product/module scopes follow their own stable identifier too.
+    subject_by_scope = {
+        "global": user_id if user_id is not None else tenant_id if tenant_id is not None else developer_id if developer_id is not None else "global",
+        "product": product,
+        "module": module,
+        "tenant": tenant_id,
+        "developer": developer_id,
+        "user": user_id,
+    }
+    subject = subject_by_scope[flag.scope_type]
+    if subject is None:
+        return False
+    return _in_rollout(flag, str(subject))
