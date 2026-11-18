@@ -504,7 +504,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     required_tables = (
         "portal_workflow_records", "support_tickets", "support_messages",
         "support_attachments", "support_ticket_verifications", "support_ticket_events",
-        "support_notifications", "workflow_notification_deliveries",
+        "support_notifications", "support_email_outbox", "workflow_notification_deliveries",
         "developer_api_keys", "developer_api_key_usages",
         "memberships", "audit_events", "mpesa_payment_intents",
         "mpesa_refund_intents", "mpesa_settlement_batches", "mpesa_settlement_lines",
