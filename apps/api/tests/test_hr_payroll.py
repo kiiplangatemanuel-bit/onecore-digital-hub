@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
-    _require_posted_payroll_accrual, LeaveIn, EmploymentChangeIn, EmployeeTaxProfileIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
+    _require_posted_payroll_accrual, LeaveIn, EmploymentChangeIn, EmployeeTaxProfileIn, EmployeeIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.core.models import AccountingJournal, Organization, User
@@ -565,4 +565,18 @@ def test_statutory_rule_evidence_accepts_official_kenya_law_sha_regulation():
     ]
     payload = RuleSetIn(**valid_rules(source_evidence=evidence_items))
     assert {item["authority"] for item in payload.source_evidence} == {"KRA", "NSSF", "SHA"}
+
+def test_employee_creation_supports_draft_and_pending_approval_states():
+    base = {
+        "employee_number": "EMP-DRAFT-01", "first_name": "Draft", "last_name": "Employee",
+        "hire_date": "2026-11-01", "base_salary": "50000.00",
+    }
+    draft = EmployeeIn(**base, employment_status="draft")
+    pending = EmployeeIn(**{**base, "employee_number": "EMP-PENDING-01"}, employment_status="pending_approval")
+    active = EmployeeIn(**{**base, "employee_number": "EMP-ACTIVE-01"})
+    assert draft.employment_status == "draft"
+    assert pending.employment_status == "pending_approval"
+    assert active.employment_status == "active"
+    assert EMPLOYMENT_TRANSITIONS["draft"] == {"pending_approval"}
+    assert EMPLOYMENT_TRANSITIONS["pending_approval"] == {"draft", "active"}
 
