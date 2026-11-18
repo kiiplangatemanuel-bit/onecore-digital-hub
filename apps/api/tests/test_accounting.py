@@ -182,3 +182,65 @@ def test_branch_scoped_journals_require_and_inherit_branch_and_hide_foreign_bran
         assert len(visible) == 1
         assert visible[0]["id"] == created["id"]
     engine.dispose()
+
+
+
+def test_budget_performance_ignores_unposted_draft_journals(monkeypatch):
+    from datetime import datetime, timezone
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.models import (
+        AccountingAccount, AccountingBudget, AccountingBudgetLine, AccountingFiscalPeriod,
+        AccountingJournal, AccountingJournalLine, Membership, Organization, User,
+    )
+
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes,"require_permission",lambda *args,**kwargs:None)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Budget Tenant",slug="budget-tenant",currency="KES")
+            creator=User(email="budget-creator@example.test",password_hash="unused")
+            db.add_all([org,creator]);db.flush()
+            membership=Membership(user_id=creator.id,organization_id=org.id,role="org_admin",
+                is_active=True,branch_scope="*")
+            expense=AccountingAccount(organization_id=org.id,code="6100",name="Payroll expense",
+                account_type="expense",created_by=creator.id,is_active=True)
+            period=AccountingFiscalPeriod(organization_id=org.id,code="FY26",
+                start_date=datetime(2026,1,1,tzinfo=timezone.utc),
+                end_date=datetime(2026,12,31,tzinfo=timezone.utc),status="open",created_by=creator.id)
+            db.add_all([membership,expense,period]);db.flush()
+            budget=AccountingBudget(organization_id=org.id,fiscal_period_id=period.id,name="Payroll",
+                status="approved",created_by=creator.id,approved_by=creator.id,
+                approved_at=datetime(2026,1,1,tzinfo=timezone.utc))
+            db.add(budget);db.flush()
+            db.add(AccountingBudgetLine(organization_id=org.id,budget_id=budget.id,
+                account_id=expense.id,branch_id=None,amount=Decimal("1000.00")))
+            posted=AccountingJournal(organization_id=org.id,journal_number="POSTED-001",
+                status="posted",entry_date=datetime(2026,2,1,tzinfo=timezone.utc),created_by=creator.id)
+            draft=AccountingJournal(organization_id=org.id,journal_number="DRAFT-001",
+                status="draft",entry_date=datetime(2026,2,2,tzinfo=timezone.utc),created_by=creator.id)
+            db.add_all([posted,draft]);db.flush()
+            db.add_all([
+                AccountingJournalLine(organization_id=org.id,journal_id=posted.id,account_id=expense.id,
+                    debit=Decimal("600.00"),credit=Decimal("0.00")),
+                AccountingJournalLine(organization_id=org.id,journal_id=draft.id,account_id=expense.id,
+                    debit=Decimal("400.00"),credit=Decimal("0.00")),
+            ])
+            db.commit()
+            result=accounting_routes.accounting_budget_performance(budget.id,membership,db)
+            assert result["lines"][0]["budget"]=="1000.00"
+            assert result["lines"][0]["actual"]=="600.00"
+            assert result["lines"][0]["variance"]=="400.00"
+    finally:
+        engine.dispose()
+
+
+def test_budget_input_rejects_duplicate_account_branch_lines():
+    from app.core.schemas import AccountingBudgetIn
+    with pytest.raises(ValidationError):
+        AccountingBudgetIn(fiscal_period_id=1,name="FY26 budget",lines=[
+            {"account_id":10,"branch_id":None,"amount":"100.00"},
+            {"account_id":10,"branch_id":None,"amount":"200.00"},
+        ])
