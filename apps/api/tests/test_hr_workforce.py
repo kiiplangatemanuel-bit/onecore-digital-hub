@@ -3,8 +3,8 @@ from decimal import Decimal
 import pytest
 from fastapi import HTTPException
 from app.main import app
-from app.core.hr_workforce_models import HROffer, HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, OfferCreateIn, OfferAcceptanceIn
+from app.core.hr_workforce_models import HROffer, HRWorkforceRecord, HROnboardingTask\nfrom app.api.hr_payroll import EmployeeIn\nfrom app.core.models import Organization, User, Membership, AuditEvent
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, OfferCreateIn, OfferAcceptanceIn, issue_candidate_offer, accept_candidate_offer, hire_candidate
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -427,3 +427,57 @@ def test_employment_offers_use_typed_tenant_branch_model():
     assert "ix_hr_job_offer_org_branch_status" in indexes
     assert HROffer.__table__.c.salary.type.precision == 18
     assert HROffer.__table__.c.salary.type.scale == 2
+
+
+def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monkeypatch):
+    from datetime import date, timedelta
+    import app.api.hr_workforce as workforce
+    engine=create_engine("sqlite://")
+    from app.core.database import Base
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(workforce,"require_hr_write",lambda *args,**kwargs:None)
+    monkeypatch.setattr(workforce,"branch_or_404",lambda *args,**kwargs:None)
+    monkeypatch.setattr(workforce,"can_access_branch",lambda *args,**kwargs:True)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Offer Tenant",slug="offer-tenant",currency="KES")
+            hr_user=User(email="hr-offer@example.test",password_hash="unused")
+            applicant=User(email="applicant@example.test",password_hash="unused")
+            db.add_all([org,hr_user,applicant]);db.flush()
+            hr_membership=Membership(user_id=hr_user.id,organization_id=org.id,role="org_admin",
+                is_active=True,branch_scope="*")
+            applicant_membership=Membership(user_id=applicant.id,organization_id=org.id,role="employee",
+                is_active=True,branch_scope="*")
+            candidate=HRWorkforceRecord(organization_id=org.id,record_type="candidate",
+                title="Finance applicant",status="interview",
+                payload={"Candidate email":"applicant@example.test"},
+                created_by=hr_user.id,updated_by=hr_user.id)
+            db.add_all([hr_membership,applicant_membership,candidate]);db.commit();db.refresh(candidate)
+            offer=issue_candidate_offer(candidate.id,OfferCreateIn(position="Senior Accountant",
+                department="Finance",salary=Decimal("95000.00"),currency="KES",
+                employment_type="permanent",valid_until=date.today()+timedelta(days=10),
+                benefits={"medical":"cover"}),hr_membership,hr_user,db)
+            assert offer["status"]=="pending_acceptance"
+            assert db.query(HROffer).filter_by(candidate_record_id=candidate.id).count()==1
+            accepted=accept_candidate_offer(offer["id"],OfferAcceptanceIn(
+                acceptance_note="I accept the offer terms",
+                acceptance_reference="SIGNED-OFFER-REF-001"),applicant_membership,applicant,db)
+            assert accepted["status"]=="accepted"
+            employee=hire_candidate(candidate.id,EmployeeIn(
+                employee_number="OFFER-EMP-001",first_name="Applicant",last_name="One",
+                email="employee@example.test",hire_date=date.today(),base_salary=Decimal("1.00"),
+                currency="KES"),hr_membership,hr_user,db)
+            assert employee["employment_status"]=="pending_onboarding"
+            from app.core.hr_payroll_models import HREmployee
+            row=db.query(HREmployee).filter_by(id=employee["employee_id"],organization_id=org.id).one()
+            assert row.job_title=="Senior Accountant"
+            assert row.department=="Finance"
+            assert row.base_salary==Decimal("95000.00")
+            assert row.currency=="KES"
+            assert row.employment_status=="pending_onboarding"
+            assert db.query(HROnboardingTask).filter_by(
+                organization_id=org.id,employee_id=row.id,required=True).count()==9
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id,action="hr.candidate.offer_accepted").count()==1
+    finally:
+        engine.dispose()
