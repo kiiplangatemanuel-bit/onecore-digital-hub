@@ -387,14 +387,21 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
             raise HTTPException(409, "The organization must retain at least one active administrator")
     scope = payload.branch_scope.strip()
     if scope != "*":
-        branch_ids = [x.strip() for x in scope.split(",") if x.strip()]
-        if not branch_ids:
-            raise HTTPException(422, "Select at least one branch or use * for all branches")
+        branch_ids = [x.strip() for x in scope.split(",")]
+        if (
+            not branch_ids
+            or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", branch_id) for branch_id in branch_ids)
+            or len(branch_ids) != len(set(branch_ids))
+        ):
+            raise HTTPException(422, "Branch scope must contain unique valid branch IDs")
         valid = {x.id for x in db.query(Branch).filter(
-            Branch.organization_id == membership.organization_id, Branch.id.in_(branch_ids)
+            Branch.organization_id == membership.organization_id,
+            Branch.is_active.is_(True),
+            Branch.id.in_(branch_ids),
         ).all()}
         if valid != set(branch_ids):
-            raise HTTPException(422, "Branch scope contains a branch outside this organization")
+            raise HTTPException(422, "Branch scope must reference active branches in this organization")
+        scope = ",".join(branch_ids)
     target.role = payload.role
     target.branch_scope = scope
     target.is_active = payload.is_active
