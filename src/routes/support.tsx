@@ -61,7 +61,7 @@ function Support() {
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Everyone else can reach us here." />
+      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Public requests require email verification before private tracking is available." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
           {helpCards.map((c) => (
@@ -78,6 +78,7 @@ function Support() {
 
         <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
           <h2 className="text-2xl font-semibold">Send us a request</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Already submitted a public request? <a className="font-medium text-primary underline" href="/support/track">Track a ticket with your reference and private access key</a>.</p>
           {mutation.isSuccess ? (
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
               <CheckCircle2 className="size-10 text-success" />
