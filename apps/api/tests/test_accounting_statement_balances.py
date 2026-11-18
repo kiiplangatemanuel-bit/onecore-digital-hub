@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
 from app.core.models import (
-    Organization, User, Membership, Branch, CRMContact, AccountingAccount,
+    Organization, User, Membership, Branch, CRMContact, ProcurementSupplier, AccountingAccount,
     AccountingInvoice, AccountingCreditNote,
 )
 from app.core.security import current_user
@@ -33,7 +33,11 @@ def test_customer_statement_deducts_posted_credit_notes_exactly_once_and_scopes_
     )
     db.add(branch)
     db.flush()
-    db.add(customer)
+    supplier = ProcurementSupplier(
+        organization_id=org.id, name="Supplier One",
+        email="ap@supplier.example.test", created_by=user.id,
+    )
+    db.add_all([customer, supplier])
     db.flush()
     account = AccountingAccount(
         organization_id=org.id, code="1100", name="Accounts receivable",
@@ -51,7 +55,28 @@ def test_customer_statement_deducts_posted_credit_notes_exactly_once_and_scopes_
         amount_paid=Decimal("0.00"), status="posted", created_by=user.id,
         posted_by=user.id, posted_at=datetime(2026, 11, 3, tzinfo=timezone.utc),
     )
-    db.add(invoice)
+    supplier_invoice = AccountingInvoice(
+        organization_id=org.id, branch_id=branch.id, invoice_type="payable",
+        supplier_id=supplier.id, invoice_number="BILL-STATEMENT-001",
+        issue_date=datetime(2026, 11, 4, tzinfo=timezone.utc),
+        due_date=datetime(2026, 12, 4, tzinfo=timezone.utc), currency="KES",
+        control_account_id=account.id, subtotal=Decimal("200.00"),
+        tax_total=Decimal("0.00"), total=Decimal("200.00"),
+        amount_paid=Decimal("0.00"), status="posted", created_by=user.id,
+        posted_by=user.id, posted_at=datetime(2026, 11, 4, tzinfo=timezone.utc),
+    )
+    db.add_all([invoice, supplier_invoice])
+    db.flush()
+    supplier_credit = AccountingCreditNote(
+        organization_id=org.id, invoice_id=supplier_invoice.id, branch_id=branch.id,
+        credit_note_number="CN-AP-STATEMENT-001",
+        issue_date=datetime(2026, 11, 9, tzinfo=timezone.utc),
+        reason="Supplier returned defective goods", currency="KES",
+        subtotal=Decimal("30.00"), tax_total=Decimal("0.00"), total=Decimal("30.00"),
+        status="posted", idempotency_key="credit-note-ap-statement-001",
+        created_by=user.id, posted_by=user.id, posted_at=datetime(2026, 11, 9, tzinfo=timezone.utc),
+    )
+    db.add(supplier_credit)
     db.flush()
     credit = AccountingCreditNote(
         organization_id=org.id, invoice_id=invoice.id, branch_id=branch.id,
@@ -68,7 +93,7 @@ def test_customer_statement_deducts_posted_credit_notes_exactly_once_and_scopes_
     )
     db.add_all([credit, membership])
     db.commit()
-    customer_id, org_id = customer.id, org.id
+    customer_id, supplier_id, org_id = customer.id, supplier.id, org.id
     state = {"user": user, "membership": membership}
 
     def override_db():
@@ -97,6 +122,16 @@ def test_customer_statement_deducts_posted_credit_notes_exactly_once_and_scopes_
             assert len(invoice_rows) == 1 and Decimal(invoice_rows[0]["amount"]) == Decimal("100.00")
             assert len(credit_rows) == 1 and Decimal(credit_rows[0]["amount"]) == Decimal("20.00")
             assert statement["credit_note_count"] == 1
+
+            supplier_response = client.get(
+                f"/api/v1/accounting/statements/supplier/{supplier_id}",
+                params={"start_date": "2026-11-01", "end_date": "2026-11-30"},
+            )
+            assert supplier_response.status_code == 200, supplier_response.text
+            supplier_statement = supplier_response.json()
+            assert Decimal(supplier_statement["closing_balance"]) == Decimal("170.00")
+            assert len([row for row in supplier_statement["transactions"] if row["type"] == "invoice"]) == 1
+            assert len([row for row in supplier_statement["transactions"] if row["type"] == "credit_note"]) == 1
 
             # A branch-restricted accountant cannot see another branch's invoice or credit.
             state["membership"].branch_scope = "statement-branch-b"
