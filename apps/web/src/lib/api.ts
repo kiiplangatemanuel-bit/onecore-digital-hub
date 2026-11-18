@@ -289,8 +289,14 @@ export const api = {
   submitMySupportFeedback: (ticket_number:string,rating:number,comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
   verifyPublicSupportTicket: (ticket_number:string,token:string) => publicJsonRequest<{ticket_number:string;status:string;access_token:string}>("/api/v1/support/public/tickets/verify",{ticket_number,token}),
   resendPublicSupportVerification: (ticket_number:string,email:string) => publicJsonRequest<{status:string;message:string}>("/api/v1/support/public/tickets/resend-verification",{ticket_number,email}),
-  reopenPublicSupportTicket: (ticket_number:string,token:string,reason:string) => publicJsonRequest<{status:string}>(`/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/reopen`,{reason}).then(async result=>result),
-  submitPublicSupportFeedback: (ticket_number:string,token:string,rating:number,comment:string) => publicJsonRequest<{status:string}>(`/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/feedback`,{rating,comment}).then(async result=>result),
+  reopenPublicSupportTicket: async (ticket_number:string,token:string,reason:string) => {
+    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
+    return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/reopen`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({reason}),cache:"no-store"}));
+  },
+  submitPublicSupportFeedback: async (ticket_number:string,token:string,rating:number,comment:string) => {
+    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
+    return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/feedback`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({rating,comment}),cache:"no-store"}));
+  },
   downloadPublicSupportAttachment: async (ticket_number:string,token:string,id:number) => {
     const base=getApiBaseUrl(); if(!base) throw new ApiNotConfiguredError();
     return parseResponse<{download_url:string;expires_in:number}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${id}/download`,{headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
