@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import WorkflowNotificationDelivery
+from app.services.provider_receipts import read_bounded_body as _read_bounded_body, receipt_is_stale as _receipt_is_stale, receipt_time as _receipt_time
+
 from app.core.security import (
     set_provider_callback_token_context,
     set_verified_branch_scope,
@@ -70,18 +72,6 @@ def _twilio_signature(request_url: str, raw_body: bytes, auth_token: str) -> str
     ).decode("ascii")
 
 
-def _receipt_time(value) -> datetime:
-    try:
-        if value is not None:
-            if isinstance(value, (int, float)):
-                return datetime.fromtimestamp(value, tz=timezone.utc)
-            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    except (ValueError, TypeError, OverflowError):
-        pass
-    return datetime.now(timezone.utc)
-
-
 def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_channel: str):
     token, provider_status, provider_message_id, timestamp = _extract_provider_receipt(
         payload, callback_token
@@ -103,6 +93,9 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
         raise HTTPException(410, "Workflow notification receipt token has expired")
     if row.provider_message_id and provider_message_id and row.provider_message_id != provider_message_id:
         raise HTTPException(409, "Provider message ID does not match the queued delivery")
+
+    if _receipt_is_stale(row, provider_status, event_at):
+        return {"accepted": True, "delivery_id": row.id, "status": row.status, "ignored": "stale"}
 
     set_verified_organization_context(db, row.organization_id)
     set_verified_branch_scope(db, row.branch_id or "*")
@@ -148,7 +141,7 @@ def verify_whatsapp_webhook(
 async def _receive_provider_receipt(
     request: Request, callback_token: str | None, db: Session, expected_channel: str
 ):
-    raw = await request.body()
+    raw = await _read_bounded_body(request)
     content_type = request.headers.get("content-type", "").lower()
     if "application/x-www-form-urlencoded" in content_type:
         if not callback_token or settings.sms_provider.strip().lower() != "twilio":
