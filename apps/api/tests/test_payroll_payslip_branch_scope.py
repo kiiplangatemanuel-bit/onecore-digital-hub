@@ -72,3 +72,20 @@ def test_branch_payroll_run_never_includes_another_branch_employee_payslip():
         visible = _payslips_for_authorized_branch_scope(db, membership, run).all()
         assert {slip.employee_number for slip in visible} == {"A-001", "ORG-001"}
     engine.dispose()
+
+
+def test_branchless_payroll_bank_statements_require_organization_wide_scope():
+    import pytest
+    from fastapi import HTTPException
+    from app.api.hr_payroll import require_payroll_reconciliation_branch_scope
+
+    require_payroll_reconciliation_branch_scope(SimpleNamespace(
+        branch_scope="*", _active_branch_id=None,
+    ))
+    for membership in (
+        SimpleNamespace(branch_scope="branch-a", _active_branch_id=None),
+        SimpleNamespace(branch_scope="*", _active_branch_id="branch-a"),
+    ):
+        with pytest.raises(HTTPException) as denied:
+            require_payroll_reconciliation_branch_scope(membership)
+        assert denied.value.status_code == 403
