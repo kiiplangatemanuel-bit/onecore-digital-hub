@@ -445,3 +445,42 @@ def test_parallel_quorum_rejects_when_branch_has_too_few_eligible_approvers():
             {"name": "Board", "assignee_user_ids": [], "assignee_role": "manager",
              "approval_mode": "quorum", "quorum": 2},
         )
+
+
+@pytest.mark.parametrize("step", [
+    {"approval_mode": "any", "eligible_user_ids": [], "decisions": {}},
+    {"approval_mode": "any", "eligible_user_ids": [1, 1], "decisions": {}},
+    {"approval_mode": "quorum", "eligible_user_ids": [1, 2], "required_approvals": 3, "decisions": {}},
+    {"approval_mode": "quorum", "eligible_user_ids": [1, 2], "required_approvals": True, "decisions": {}},
+    {"approval_mode": "unknown", "eligible_user_ids": [1, 2], "decisions": {}},
+    {"approval_mode": "any", "eligible_user_ids": [1, 2], "decisions": {"99": "approve"}},
+    {"approval_mode": "any", "eligible_user_ids": [1, 2], "decisions": {"2": "maybe"}},
+])
+def test_parallel_decision_rejects_corrupt_persisted_step_state(step):
+    from app.api.workflow_engine import _record_parallel_decision
+
+    with pytest.raises(HTTPException) as error:
+        _record_parallel_decision(step, 1, "approve")
+    assert error.value.status_code == 409
+
+
+def test_parallel_decision_rejects_invalid_decision_before_mutating_step():
+    from app.api.workflow_engine import _record_parallel_decision
+
+    step = {"approval_mode": "any", "eligible_user_ids": [1, 2], "decisions": {}}
+    with pytest.raises(HTTPException) as error:
+        _record_parallel_decision(step, 1, "skip")
+    assert error.value.status_code == 422
+    assert step["decisions"] == {}
+
+
+def test_parallel_decision_supports_legacy_assignee_ids_without_empty_set_fallback():
+    from app.api.workflow_engine import _record_parallel_decision
+
+    legacy = {"approval_mode": "any", "assignee_user_ids": [7], "decisions": {}}
+    assert _record_parallel_decision(legacy, 7, "approve") == "approved"
+
+    missing = {"approval_mode": "any", "assignee_user_ids": [], "decisions": {}}
+    with pytest.raises(HTTPException) as error:
+        _record_parallel_decision(missing, 99, "approve")
+    assert error.value.status_code == 409
