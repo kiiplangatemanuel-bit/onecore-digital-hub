@@ -445,3 +445,26 @@ def test_kenya_2026_nssf_tier_cap_and_shif_minimum_boundaries():
     high = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
     assert high["nssf_employee"] == "6480.00"
     assert high["nssf_employer"] == "6480.00"
+
+
+def test_payroll_bank_settlement_requires_posted_accrual_journal():
+    engine=create_engine("sqlite://")
+    from app.core.database import Base
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Payroll Gate",slug="payroll-gate",currency="KES")
+            actor=User(email="payroll-gate@example.test",password_hash="unused")
+            db.add_all([org,actor]);db.flush()
+            journal=AccountingJournal(organization_id=org.id,journal_number="PAYROLL-PENDING",
+                status="pending_approval",entry_date=datetime(2026,11,30,tzinfo=timezone.utc),
+                created_by=actor.id)
+            db.add(journal);db.flush()
+            link=SimpleNamespace(journal_id=journal.id)
+            with pytest.raises(HTTPException) as pending:
+                _require_posted_payroll_accrual(db,org.id,link)
+            assert pending.value.status_code==409
+            journal.status="posted";db.flush()
+            assert _require_posted_payroll_accrual(db,org.id,link).id==journal.id
+    finally:
+        engine.dispose()
