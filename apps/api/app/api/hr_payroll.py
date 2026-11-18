@@ -120,7 +120,7 @@ class EmployeeIn(BaseModel):
     department: str = Field(default="", max_length=120)
     job_title: str = Field(default="", max_length=120)
     employment_type: str = Field(default="permanent", pattern="^(permanent|contract|casual|intern)$")
-    employment_status: str = Field(default="active", pattern="^(draft|pending_approval|active|on_probation|on_leave|suspended)$")
+    employment_status: str = Field(default="draft", pattern="^(draft|pending_approval)$")
     hire_date: date
     base_salary: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
     currency: str = Field(default="KES", pattern="^[A-Z]{3}$")
