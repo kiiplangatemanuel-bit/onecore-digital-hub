@@ -233,9 +233,9 @@ export const api = {
   replyPublicSupportTicket: (ticket_number: string, token: string, body: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/messages", token, { method: "POST", body: { body } }),
   verifySupportTicket: (ticket_number: string, token: string) => publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>("/support/public/tickets/verify", { ticket_number, token }),
   resendSupportVerification: (ticket_number: string, email: string) => publicJsonRequest<{ message: string }>("/support/public/tickets/verification/resend", { ticket_number, email }),
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; access_token?: string }>("/support/public/tickets", {
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; access_token?: string }>("/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
-    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
+    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "", module_key: body.module_key ?? null,
   }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   mySupportNotifications: () => apiRequest<{unread_count:number;items:Array<Record<string,unknown>>}>("/support/tickets/notifications"),
