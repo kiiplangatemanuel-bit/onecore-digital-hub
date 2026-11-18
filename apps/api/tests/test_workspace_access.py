@@ -147,6 +147,7 @@ def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
         "/api/v1/files", "/api/v1/reports", "/api/v1/operations/audit",
         "/api/v1/integrations", "/api/v1/subscriptions",
         "/api/v1/branches", "/api/v1/members", "/api/v1/invitations",
+        "/api/v1/workspace/organization", "/api/v1/workspace/modules",
         "/api/v1/domains", "/api/v1/branding", "/api/v1/platform/programme",
         "/api/v1/records/",
     )
