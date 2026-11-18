@@ -91,6 +91,7 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/platform/programme", "customer-admin"),
     ("/api/v1/workspace/organization", "customer-admin"),
     ("/api/v1/workspace/modules", "customer-admin"),
+    ("/api/v1/workspace/audit", "customer-admin"),
     ("/api/v1/domains", "customer-admin"),
     ("/api/v1/branches", "customer-admin"),
     ("/api/v1/members", "customer-admin"),
