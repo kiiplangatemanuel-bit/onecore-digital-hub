@@ -16,7 +16,7 @@ from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingInvoiceLine, AccountingCreditNote, AccountingCreditNoteLine, AccountingProcurementLink,
-    AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
+    AccountingBankStatement, AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
@@ -370,6 +370,27 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     ).first()
     if not cash or cash.account_type != "asset":
         raise HTTPException(409, "Settlement cash/bank account is no longer active")
+    bank_evidence = None
+    if settlement.provider != "mpesa":
+        # A user-entered reference is not proof of payment. Require a previously
+        # imported, still-unmatched statement line for this exact bank account,
+        # reference and amount before posting the supplier payout.
+        reference = payload.provider_reference.strip()
+        bank_evidence = db.query(AccountingBankStatementLine).join(
+            AccountingBankStatement,
+            AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        ).filter(
+            AccountingBankStatementLine.organization_id == membership.organization_id,
+            AccountingBankStatement.bank_account_id == cash.id,
+            AccountingBankStatementLine.reference == reference,
+            AccountingBankStatementLine.matched_journal_line_id.is_(None),
+            func.abs(AccountingBankStatementLine.amount) == Decimal(settlement.amount),
+        ).with_for_update().first()
+        if not bank_evidence:
+            raise HTTPException(
+                409,
+                "Supplier settlement requires an unmatched imported bank-statement line with the same account, reference and amount",
+            )
     _accounting_assert_period_open(db, membership.organization_id, settlement.payment_date.date())
     lines = []
     for allocation in allocations:
@@ -391,6 +412,20 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         "Supplier settlement " + settlement.reference, lines,
         invoices[0].branch_id,
     )
+    if bank_evidence is not None:
+        cash_journal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,
+            journal_id=journal.id,
+            account_id=cash.id,
+        ).filter(
+            AccountingJournalLine.credit == Decimal(settlement.amount),
+            AccountingJournalLine.debit == Decimal("0.00"),
+        ).with_for_update().first()
+        if not cash_journal_line:
+            raise HTTPException(409, "Posted supplier cash journal does not match the imported bank evidence")
+        bank_evidence.matched_journal_line_id = cash_journal_line.id
+        bank_evidence.matched_by = user.id
+        bank_evidence.matched_at = datetime.now(timezone.utc)
     for allocation in allocations:
         invoice = by_id[allocation.invoice_id]
         amount = Decimal(allocation.amount)
