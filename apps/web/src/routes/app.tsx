@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -12,7 +12,22 @@ import { pageHead } from "@/lib/site";
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
   component: Workspace,
+  errorComponent: WorkspaceRouteError,
 });
+
+/** Keep workspace rendering failures recoverable without reusing the failing shell. */
+export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+  return <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <section role="alert" className="w-full max-w-xl rounded-xl border border-destructive/30 bg-card p-6 shadow-sm">
+      <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive" /> Your organization workspace could not be displayed</div>
+      <p className="mt-2 text-sm text-muted-foreground">Your sign-in session has been preserved. Retry loading the workspace, or return to sign-in if your session has expired.</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button onClick={reset}>Try again</Button>
+        <Button variant="outline" onClick={() => window.location.assign("/login")}>Return to sign in</Button>
+      </div>
+    </section>
+  </main>;
+}
 
 function Workspace() {
   const token = getAccessToken();
