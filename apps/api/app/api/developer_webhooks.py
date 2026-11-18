@@ -464,11 +464,10 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
     delivery.response_status = None
     try:
         try:
-        ipaddress.ip_address(host)
-        tls_extensions = {}
-    except ValueError:
-        tls_extensions = {"sni_hostname": host.encode("ascii")}
-    try:
+            ipaddress.ip_address(host)
+            tls_extensions = {}
+        except ValueError:
+            tls_extensions = {"sni_hostname": host.encode("ascii")}
         with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=False, trust_env=False) as client:
             response = client.request("POST", pinned_url, content=body, headers={
                 "Host": host,
