@@ -41,7 +41,7 @@ async def read_bounded_body(request) -> bytes:
 def receipt_is_stale(row, provider_status: str, event_at: datetime) -> bool:
     """Prevent out-of-order callbacks from replacing a newer provider state."""
     previous = row.provider_updated_at
-    previous_status = str(row.provider_status or "").lower()
+    previous_status = str(getattr(row, "provider_status", "") or "").lower()
     status_rank = {
         "sending": 0, "sent": 1, "accepted": 1, "queued": 1, "submitted": 1,
         "delivered": 3, "failed": 3, "undelivered": 3, "rejected": 3, "read": 4,
