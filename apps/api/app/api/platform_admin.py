@@ -1003,6 +1003,14 @@ class PlatformSubscriptionLifecycleIn(BaseModel):
     action: Literal["suspend", "reactivate", "cancel"]
     reason: str = Field(min_length=3, max_length=500)
 
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("A meaningful subscription lifecycle reason is required")
+        return normalized
+
 
 @router.post("/subscriptions/{subscription_id}/lifecycle")
 def change_platform_subscription_lifecycle(
