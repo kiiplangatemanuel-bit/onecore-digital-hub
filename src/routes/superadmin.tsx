@@ -333,8 +333,10 @@ export function Superadmin() {
           {overview.data.active_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Active subscriptions" value={overview.data.active_subscriptions}/>}
           {overview.data.pending_subscription_payments!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Pending payment reviews" value={overview.data.pending_subscription_payments}/>} 
           <Metric icon={<CheckCircle2 className="size-5"/>} label="Active users" value={overview.data.active_users}/>
+          <Metric icon={<XCircle className="size-5"/>} label="Inactive users" value={overview.data.inactive_users}/>
           <Metric icon={<Building2 className="size-5"/>} label="Active organizations" value={overview.data.active_organizations}/>
           <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
+          <Metric icon={<Package className="size-5"/>} label="Catalogue modules" value={overview.data.total_modules}/>
           <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
           {overview.data.suspended_organizations!==undefined&&<Metric icon={<ShieldAlert className="size-5"/>} label="Suspended organizations" value={overview.data.suspended_organizations}/>}
           {overview.data.pending_owner_invitations!==undefined&&<Metric icon={<Mail className="size-5"/>} label="Pending owner invitations" value={overview.data.pending_owner_invitations}/>}
