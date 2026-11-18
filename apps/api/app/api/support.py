@@ -571,7 +571,7 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
         SupportTicket.contact_email == payload.email.strip().lower(),
         SupportTicket.created_by_user_id.is_(None),
     ).first()
-    if ticket and ticket.status == "pending_verification":
+    if ticket and ticket.status not in {"rejected"}:
         db.execute(text("SELECT set_config('app.support_guest_token_hash', :token_hash, true)"), {"token_hash": ticket.guest_token_hash or ""})
         now = datetime.now(timezone.utc)
         latest = db.query(SupportTicketVerification).filter_by(ticket_id=ticket.id).order_by(
@@ -609,18 +609,21 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
         raise HTTPException(410, "Support verification link is expired or already used")
     ticket = db.query(SupportTicket).filter_by(id=verification.ticket_id, ticket_number=payload.ticket_number).with_for_update().first()
     verification.attempts += 1
-    if not ticket or ticket.contact_email.lower() != verification.email.lower() or ticket.status != "pending_verification":
+    if not ticket or ticket.contact_email.lower() != verification.email.lower() or ticket.status == "rejected":
         db.commit()
         raise HTTPException(404, "Support verification request not found")
     verification.consumed_at = now
     access_token = secrets.token_urlsafe(36)
     ticket.guest_token_hash = _hash_token(access_token)
-    ticket.status = "open"
+    previous_status = ticket.status
+    if ticket.status == "pending_verification":
+        ticket.status = "open"
     ticket.response_due_at = ticket.response_due_at or _support_sla_deadline(now, settings.support_sla_first_response_minutes, ticket.priority)
     ticket.sla_due_at = ticket.sla_due_at or _support_sla_deadline(now, settings.support_sla_resolution_minutes, ticket.priority)
     ticket.updated_at = now
-    db.add(SupportTicketEvent(ticket_id=ticket.id, event_type="verified", previous_value="pending_verification",
-                              new_value="open", reason="Requester email ownership verified"))
+    db.add(SupportTicketEvent(ticket_id=ticket.id, event_type="access_key_rotated" if previous_status != "pending_verification" else "verified",
+                              previous_value=previous_status, new_value=ticket.status,
+                              reason="Requester email ownership verified; previous access key invalidated"))
     db.commit()
     return {"ticket_number": ticket.ticket_number, "status": ticket.status, "access_token": access_token}
 
