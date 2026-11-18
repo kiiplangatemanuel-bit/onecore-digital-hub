@@ -515,13 +515,27 @@ def schedule_candidate_interview(
     for interviewer in interviewers:
         if candidate.branch_id is not None and not can_access_branch(interviewer, candidate.branch_id):
             raise HTTPException(422, "An interviewer is not assigned to the candidate's branch")
+    scheduled_at_utc = payload.scheduled_at.astimezone(timezone.utc)
+    other_candidates = _scope(db, membership, "candidate").filter(HRWorkforceRecord.id != candidate.id).all()
+    for other_candidate in other_candidates:
+        for existing in (other_candidate.payload or {}).get("interviews", []):
+            if not isinstance(existing, dict) or existing.get("status") != "scheduled":
+                continue
+            if not set(existing.get("interviewer_user_ids", [])) & set(payload.interviewer_user_ids):
+                continue
+            try:
+                existing_time = datetime.fromisoformat(str(existing.get("scheduled_at", "")).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if existing_time.tzinfo is not None and existing_time.astimezone(timezone.utc) == scheduled_at_utc:
+                raise HTTPException(409, "An assigned interviewer already has an interview at this time")
     stored_interviews = (candidate.payload or {}).get("interviews", [])
     if not isinstance(stored_interviews, list):
         raise HTTPException(409, "Candidate interview history is invalid; ask an administrator to review the record")
     interviews = list(stored_interviews)
     interview = {
         "id": str(uuid4()),
-        "scheduled_at": payload.scheduled_at.astimezone(timezone.utc).isoformat(),
+        "scheduled_at": scheduled_at_utc.isoformat(),
         "interviewer_user_ids": sorted(payload.interviewer_user_ids),
         "interview_type": payload.interview_type,
         "location": payload.location.strip(),
