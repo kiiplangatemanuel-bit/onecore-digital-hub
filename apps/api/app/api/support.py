@@ -50,7 +50,9 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "created_by_user_id": ticket.created_by_user_id,
         "source": "public" if ticket.created_by_user_id is None else ("organization" if ticket.organization_id is not None else "authenticated"),
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
+        "response_due_at": ticket.response_due_at.isoformat() if ticket.response_due_at else None,
         "sla_due_at": ticket.sla_due_at.isoformat() if ticket.sla_due_at else None,
+        "sla_breached": bool(ticket.sla_due_at and ticket.sla_due_at < datetime.now(timezone.utc) and ticket.status not in {"resolved", "closed"}),
         "first_response_at": ticket.first_response_at.isoformat() if ticket.first_response_at else None,
         "resolved_at": ticket.resolved_at.isoformat() if ticket.resolved_at else None,
         "closed_at": ticket.closed_at.isoformat() if ticket.closed_at else None,
@@ -396,8 +398,14 @@ def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[Sup
 @router.post("/public/tickets", status_code=201)
 def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: Session = Depends(get_db)):
     enforce_public_write_limit(request, "support-ticket-create")
-    ticket = _create_ticket(payload, db)
+    provisional_access = secrets.token_urlsafe(36)
+    _set_guest_context(db, provisional_access)
+    ticket = _create_ticket(payload, db, guest_token_hash=_hash_token(provisional_access))
+    _set_guest_context(db, provisional_access)
     ticket.status = "pending_verification"
+    now = datetime.now(timezone.utc)
+    ticket.response_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes)
+    ticket.sla_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
     verification, _raw_token = _issue_support_verification(ticket, db)
     return {"ticket_number": ticket.ticket_number, "status": ticket.status,
             "verification_required": True, "verification_expires_at": verification.expires_at.isoformat()}
@@ -452,6 +460,8 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
     access_token = secrets.token_urlsafe(36)
     ticket.guest_token_hash = _hash_token(access_token)
     ticket.status = "open"
+    ticket.response_due_at = ticket.response_due_at or now + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes)
+    ticket.sla_due_at = ticket.sla_due_at or now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
     ticket.updated_at = now
     db.add(SupportTicketEvent(ticket_id=ticket.id, event_type="verified", previous_value="pending_verification",
                               new_value="open", reason="Requester email ownership verified"))
@@ -664,7 +674,12 @@ def download_support_attachment_admin(
 
 @router.get("/admin/tickets")
 def list_support_queue(
-    status: str | None = Query(default=None, pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$"),
+    status: str | None = Query(default=None, pattern=r"^(pending_verification|open|assigned|in_progress|waiting_on_customer|waiting_on_internal|escalated|resolved|closed|reopened|rejected)$"),
+    priority: str | None = Query(default=None, pattern=r"^(low|normal|high|urgent)$"),
+    assigned_to_user_id: int | None = Query(default=None, gt=0),
+    organization_id: int | None = Query(default=None, gt=0),
+    search: str | None = Query(default=None, max_length=120),
+    overdue_only: bool = False,
     limit: int = Query(default=100, ge=1, le=250),
     source: str | None = Query(default=None, pattern=r"^(organization|authenticated|public)$"),
     user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
@@ -678,8 +693,40 @@ def list_support_queue(
         query = query.filter(SupportTicket.created_by_user_id.is_(None))
     if status:
         query = query.filter_by(status=status)
+    if priority:
+        query = query.filter_by(priority=priority)
+    if assigned_to_user_id is not None:
+        query = query.filter_by(assigned_to_user_id=assigned_to_user_id)
+    if organization_id is not None:
+        query = query.filter_by(organization_id=organization_id)
+    if search:
+        term = f"%{search.strip()}%"
+        query = query.filter(or_(SupportTicket.ticket_number.ilike(term), SupportTicket.subject.ilike(term), SupportTicket.contact_email.ilike(term)))
+    if overdue_only:
+        query = query.filter(SupportTicket.sla_due_at < datetime.now(timezone.utc), SupportTicket.status.notin_(["resolved", "closed", "rejected"]))
     rows = query.order_by(SupportTicket.updated_at.desc()).limit(limit).all()
     return [_ticket_out(row, db) for row in rows]
+
+
+@router.get("/admin/sla/summary")
+def support_sla_summary(user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    open_query = db.query(SupportTicket).filter(SupportTicket.status.notin_(["resolved", "closed", "rejected", "pending_verification"]))
+    open_count = open_query.count()
+    overdue_count = open_query.filter(SupportTicket.sla_due_at < now).count()
+    first_response_overdue = open_query.filter(SupportTicket.first_response_at.is_(None), SupportTicket.response_due_at < now).count()
+    return {"open_tickets": open_count, "resolution_sla_breached": overdue_count,
+            "first_response_sla_breached": first_response_overdue, "checked_at": now.isoformat()}
+
+
+@router.get("/admin/tickets/{ticket_number}/events")
+def support_ticket_events(ticket_number: str, user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db)):
+    ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
+    if not ticket:
+        raise HTTPException(404, "Support ticket not found")
+    rows = db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id).order_by(SupportTicketEvent.created_at.asc(), SupportTicketEvent.id.asc()).all()
+    return [{"id": row.id, "event_type": row.event_type, "previous_value": row.previous_value,
+             "new_value": row.new_value, "reason": row.reason, "created_at": row.created_at.isoformat()} for row in rows]
 
 
 @router.get("/admin/tickets/{ticket_number}")
@@ -726,7 +773,9 @@ def reply_as_support(
         raise HTTPException(404, "Support ticket not found")
     db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
                           author_name=user.full_name or user.email, body=payload.body.strip(), is_staff=True))
-    if ticket.status == "open":
+    if ticket.first_response_at is None:
+        ticket.first_response_at = datetime.now(timezone.utc)
+    if ticket.status in {"open", "assigned"}:
         ticket.status = "in_progress"
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
