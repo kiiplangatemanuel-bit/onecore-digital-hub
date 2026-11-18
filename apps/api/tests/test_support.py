@@ -68,6 +68,8 @@ def test_support_routes_are_registered():
     assert "/api/v1/support/public/tickets/verify" in paths
     assert "/api/v1/support/public/tickets/verification/resend" in paths
     assert "/api/v1/support/admin/sla/summary" in paths
+    assert "/api/v1/support/admin/notifications" in paths
+    assert "/api/v1/support/admin/notifications/{notification_id}/read" in paths
     assert "/api/v1/support/admin/tickets/{ticket_number}/events" in paths
     assert "/api/v1/support/tickets" in paths
     assert "/api/v1/support/admin/tickets" in paths
@@ -422,3 +424,12 @@ def test_support_verification_tokens_are_hashed_and_single_use_fields_are_persis
         assert row.token_hash == _hash_token(raw)
         assert row.consumed_at is None and row.attempts == 0
     engine.dispose()
+
+
+def test_support_status_payload_supports_all_controlled_states_and_reasons():
+    from app.core.schemas import SupportStatusIn
+    from fastapi import HTTPException
+    assert SupportStatusIn(status="escalated", reason="Customer impact is severe").status == "escalated"
+    with pytest.raises(ValidationError):
+        SupportStatusIn(status="invented_status")
+    assert SupportStatusIn(status="closed", reason="Issue resolved and confirmed").reason.startswith("Issue")
