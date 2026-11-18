@@ -374,3 +374,12 @@ def test_bank_payment_and_refund_settlement_require_imported_statement_lines():
     )
     assert refund.bank_statement_line_id == 11
 
+def test_terminal_refund_contract_can_target_the_original_card_tender():
+    from app.api.card_terminal_routes import TerminalRefundIn
+
+    request = TerminalRefundIn(
+        idempotency_key="refund-request-0001",
+        original_payment_id=41,
+    )
+    assert request.original_payment_id == 41
+
