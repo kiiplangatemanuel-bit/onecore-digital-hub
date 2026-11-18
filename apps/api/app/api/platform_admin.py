@@ -340,8 +340,8 @@ class PlatformOrganizationProfileUpdateIn(BaseModel):
 
     @model_validator(mode="after")
     def validate_profile(self):
-        if not self.model_fields_set.intersection({"name", "industry", "country", "currency", "timezone"}):
-            raise ValueError("Provide at least one organization profile field")
+        if not any(getattr(self, key) is not None for key in ("name", "industry", "country", "currency", "timezone")):
+            raise ValueError("Provide at least one non-null organization profile field")
         if self.timezone is not None:
             try:
                 ZoneInfo(self.timezone)
