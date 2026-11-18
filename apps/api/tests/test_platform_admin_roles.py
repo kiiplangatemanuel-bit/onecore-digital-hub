@@ -625,10 +625,54 @@ def test_superadmin_organization_profile_patch_route_is_registered_once():
     from app.main import app
 
     paths = app.openapi()["paths"]
+    assert "/api/v1/admin/platform/organizations/{organization_id}/members" in paths
     assert paths["/api/v1/admin/platform/organizations/{organization_id}"]["patch"]["operationId"] == "update_platform_organization"
     assert sum(
         1 for route in app.routes
         if getattr(route, "path", None) == "/api/v1/admin/platform/organizations/{organization_id}"
         and "PATCH" in (getattr(route, "methods", set()) or set())
     ) == 1
+
+
+def test_superadmin_organization_member_directory_is_tenant_scoped_searchable_and_paginated():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import list_platform_organization_members
+    from app.core.database import Base
+    from app.core.models import Membership, Organization, User
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, Membership.__table__])
+    try:
+        with Session(engine) as db:
+            root = User(email="member-list-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            alice = User(email="alice@tenant-a.test", full_name="Alice A", password_hash="x")
+            bob = User(email="bob@tenant-a.test", full_name="Bob B", password_hash="x")
+            foreign = User(email="alice@tenant-b.test", full_name="Alice Foreign", password_hash="x")
+            org_a = Organization(name="Tenant A", slug="member-list-a", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            org_b = Organization(name="Tenant B", slug="member-list-b", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            db.add_all([root, alice, bob, foreign, org_a, org_b]); db.flush()
+            db.add_all([
+                Membership(user_id=alice.id, organization_id=org_a.id, role="staff", branch_scope="branch-a", is_active=True),
+                Membership(user_id=bob.id, organization_id=org_a.id, role="accountant", branch_scope="*", is_active=False),
+                Membership(user_id=foreign.id, organization_id=org_b.id, role="staff", branch_scope="*", is_active=True),
+            ])
+            db.commit()
+            searched = list_platform_organization_members(org_a.id, limit=50, offset=0, search="Alice", role=None, is_active=None, user=root, db=db)
+            assert searched["total"] == 1
+            assert searched["items"][0]["email"] == "alice@tenant-a.test"
+            assert searched["has_more"] is False
+            inactive = list_platform_organization_members(org_a.id, limit=50, offset=0, search=None, role="accountant", is_active=False, user=root, db=db)
+            assert inactive["total"] == 1
+            assert inactive["items"][0]["email"] == "bob@tenant-a.test"
+            page = list_platform_organization_members(org_a.id, limit=1, offset=1, search=None, role=None, is_active=None, user=root, db=db)
+            assert page["total"] == 2
+            assert page["offset"] == 1 and len(page["items"]) == 1
+            assert page["has_more"] is False
+            with pytest.raises(HTTPException) as missing:
+                list_platform_organization_members(999999, limit=50, offset=0, user=root, db=db)
+            assert missing.value.status_code == 404
+    finally:
+        engine.dispose()
+
 
