@@ -385,16 +385,9 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
         ).first()
         if not other_admin:
             raise HTTPException(409, "The organization must retain at least one active administrator")
-    scope = payload.branch_scope.strip()
-    if scope != "*":
-        branch_ids = [x.strip() for x in scope.split(",") if x.strip()]
-        if not branch_ids:
-            raise HTTPException(422, "Select at least one branch or use * for all branches")
-        valid = {x.id for x in db.query(Branch).filter(
-            Branch.organization_id == membership.organization_id, Branch.id.in_(branch_ids)
-        ).all()}
-        if valid != set(branch_ids):
-            raise HTTPException(422, "Branch scope contains a branch outside this organization")
+    # Reuse invitation-time validation so membership updates accept only
+    # canonical, unique IDs for active branches belonging to this tenant.
+    scope = _validated_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope
     target.is_active = payload.is_active
