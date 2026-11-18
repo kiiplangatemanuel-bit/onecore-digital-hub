@@ -1,0 +1,119 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.core.database import Base, get_db
+from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User
+from app.core.hr_workforce_models import HRWorkforceRecord
+from app.core.security import current_user
+from app.core.tenancy import active_membership
+from app.main import app
+
+
+@pytest.fixture
+def recruitment_api(monkeypatch):
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
+        HRWorkforceRecord.__table__, AuditEvent.__table__, Record.__table__,
+    ])
+    db = Session(engine)
+    hr_admin = User(email="hr-admin@tenant-a.test", full_name="HR Admin", password_hash="x")
+    interviewer = User(email="interviewer@tenant-a.test", full_name="Interviewer", password_hash="x")
+    foreign = User(email="foreign@tenant-b.test", full_name="Foreign", password_hash="x")
+    db.add_all([hr_admin, interviewer, foreign]); db.flush()
+    org_a = Organization(name="Tenant A", slug="hr-interview-a", owner_user_id=hr_admin.id)
+    org_b = Organization(name="Tenant B", slug="hr-interview-b", owner_user_id=foreign.id)
+    db.add_all([org_a, org_b]); db.flush()
+    admin_membership = Membership(user_id=hr_admin.id, organization_id=org_a.id, role="hr_admin", branch_scope="*", is_active=True)
+    interviewer_membership = Membership(user_id=interviewer.id, organization_id=org_a.id, role="hr_manager", branch_scope="*", is_active=True)
+    foreign_membership = Membership(user_id=foreign.id, organization_id=org_b.id, role="hr_manager", branch_scope="*", is_active=True)
+    db.add_all([admin_membership, interviewer_membership, foreign_membership]); db.flush()
+    candidate = HRWorkforceRecord(
+        organization_id=org_a.id, record_type="candidate", title="Senior Finance Officer",
+        status="shortlisted", payload={"candidate_name": "A. Candidate"},
+        employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
+    )
+    db.add(candidate); db.commit(); db.refresh(candidate)
+    state = {"user": hr_admin, "membership": admin_membership}
+
+    def override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[current_user] = lambda: state["user"]
+    app.dependency_overrides[active_membership] = lambda: state["membership"]
+    client = TestClient(app)
+    yield type("RecruitmentApi", (), {
+        "client": client, "db": db, "state": state, "org_a": org_a, "org_b": org_b,
+        "admin": hr_admin, "interviewer": interviewer, "foreign": foreign,
+        "admin_membership": admin_membership, "interviewer_membership": interviewer_membership,
+        "foreign_membership": foreign_membership, "candidate": candidate,
+    })()
+    app.dependency_overrides.clear()
+    db.close()
+    engine.dispose()
+
+
+def test_candidate_interview_schedule_persists_notifies_and_records_outcome(recruitment_api):
+    api = recruitment_api
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "interviewer_user_ids": [api.interviewer.id],
+            "interview_type": "technical",
+            "meeting_url": "https://meet.example.test/interview/123",
+            "notes": "Review accounting controls and reconciliation experience",
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["status"] == "interview"
+    interview = body["payload"]["interviews"][0]
+    assert interview["status"] == "scheduled"
+    assert interview["interviewer_user_ids"] == [api.interviewer.id]
+    assert interview["meeting_url"].startswith("https://")
+    notice = api.db.query(Record).filter_by(record_type="workflow_notification").one()
+    assert notice.data["module_key"] == "hr"
+    assert notice.data["recipient_user_ids"] == [api.interviewer.id]
+    scheduled_event = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="candidate.interview_scheduled",
+    ).one()
+    assert scheduled_event.actor_user_id == api.admin.id
+
+    api.state["user"] = api.interviewer
+    api.state["membership"] = api.interviewer_membership
+    outcome = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews/{interview['id']}/outcome",
+        json={"outcome": "failed", "feedback": "Required role-specific competencies were not demonstrated."},
+    )
+    assert outcome.status_code == 200, outcome.text
+    assert outcome.json()["status"] == "rejected"
+    assert outcome.json()["payload"]["interviews"][0]["outcome"] == "failed"
+    events = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="candidate.interview_outcome_recorded",
+    ).all()
+    assert len(events) == 1 and events[0].actor_user_id == api.interviewer.id
+
+
+def test_candidate_interview_rejects_foreign_tenant_interviewer_and_invalid_stage(recruitment_api):
+    api = recruitment_api
+    url = f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews"
+    payload = {
+        "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        "interviewer_user_ids": [api.foreign.id],
+        "interview_type": "panel",
+    }
+    foreign = api.client.post(url, json=payload)
+    assert foreign.status_code == 422
+    api.candidate.status = "applied"
+    api.db.commit()
+    payload["interviewer_user_ids"] = [api.interviewer.id]
+    invalid_stage = api.client.post(url, json=payload)
+    assert invalid_stage.status_code == 409
+    api.db.refresh(api.candidate)
+    assert api.candidate.payload.get("interviews", []) == []
