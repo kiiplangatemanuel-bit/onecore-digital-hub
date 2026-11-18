@@ -1762,7 +1762,13 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
         id=item.batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not batch:
         raise HTTPException(404,"Payroll payment batch not found")
+    if batch.status not in {"submitted","partially_submitted","partially_paid"}:
+        raise HTTPException(409,"Payroll payment batch is not eligible for bank confirmation")
+    if dec(run.net_total) != dec(item.amount) or run.currency != item.currency:
+        raise HTTPException(409,"Payroll run amount or currency no longer matches the submitted payment instruction")
     sole_admin=can_use_single_admin_override(db,membership,user.id,batch.created_by)
+    if user.id in {run.created_by,run.submitted_by,run.approved_by} and not sole_admin:
+        raise HTTPException(409,"Payroll preparer, submitter and approver cannot confirm its settlement")
     if user.id in {batch.created_by,batch.submitted_by,batch.approved_by} and not sole_admin:
         raise HTTPException(409,"Batch creator, submitter and approver cannot confirm its settlement")
     if user.id==link.created_by and not sole_admin:
