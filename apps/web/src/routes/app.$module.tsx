@@ -62,7 +62,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
-    resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]}),
+    resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[{label:"Approve journal",method:"POST",path:"/accounting/journals/{id}/approve"},{label:"Reject journal",method:"POST",path:"/accounting/journals/{id}/reject",body:json({reason:"Provide a reason for rejection"})}]),
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
