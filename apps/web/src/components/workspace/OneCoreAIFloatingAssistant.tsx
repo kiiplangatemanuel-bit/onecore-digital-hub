@@ -4,12 +4,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Bot, MessageCircle, Minimize2, Send, Sparkles, X } from "lucide-react";
 import { apiRequest, describeApiError, getAccessToken, getActiveBranchId, getActiveOrganizationId } from "@/lib/api";
 
-type AiStatus = {
-  configured: boolean;
-  notice?: string | null;
-  primary_model?: string | null;
-};
-type ChatResult = { session_id: number; answer: string };
+type AiStatus = { configured: boolean; notice?: string | null; primary_model?: string | null };
+type ChatResult = { session_id?: number; answer: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export function OneCoreAIFloatingAssistant() {
@@ -27,24 +23,32 @@ export function OneCoreAIFloatingAssistant() {
   }, [pathname]);
 
   const inWorkspace = pathname === "/app" || pathname.startsWith("/app/");
+  const restrictedAdminRoute = pathname.startsWith("/superadmin") ||
+    pathname.startsWith("/admin") || pathname.startsWith("/administrator");
+  const publicPage = !inWorkspace && !restrictedAdminRoute;
+  const visible = inWorkspace ? authenticated : publicPage;
+  const publicMode = publicPage;
+
   const status = useQuery({
-    queryKey: ["onecore-ai-floating-status", organizationId],
-    queryFn: () => apiRequest<AiStatus>("/ai/status"),
-    enabled: authenticated && inWorkspace,
+    queryKey: ["onecore-ai-floating-status", publicMode ? "public" : organizationId],
+    queryFn: () => apiRequest<AiStatus>(publicMode ? "/ai/public/status" : "/ai/status"),
+    enabled: visible,
     retry: false,
     staleTime: 60_000,
   });
 
   const send = useMutation({
-    mutationFn: () => apiRequest<ChatResult>("/ai/chat", {
+    mutationFn: () => apiRequest<ChatResult>(publicMode ? "/ai/public/chat" : "/ai/chat", {
       method: "POST",
-      body: {
-        prompt: prompt.trim(),
-        session_id: sessionId,
-        language: "en",
-        task: "chat",
-        branch_id: getActiveBranchId(),
-      },
+      body: publicMode
+        ? { prompt: prompt.trim(), language: "en" }
+        : {
+            prompt: prompt.trim(),
+            session_id: sessionId,
+            language: "en",
+            task: "chat",
+            branch_id: getActiveBranchId(),
+          },
     }),
     onSuccess: (result) => {
       setMessages((current) => [
@@ -52,17 +56,20 @@ export function OneCoreAIFloatingAssistant() {
         { role: "user", content: prompt.trim() },
         { role: "assistant", content: result.answer },
       ]);
-      setSessionId(result.session_id);
+      if (typeof result.session_id === "number") setSessionId(result.session_id);
       setPrompt("");
       setError(null);
     },
     onError: (reason) => setError(describeApiError(reason)),
   });
 
-  if (!authenticated || !inWorkspace) return null;
+  if (!visible) return null;
 
   const configured = status.data?.configured === true;
   const busy = send.isPending;
+  const examples = publicMode
+    ? ["What does OneCore offer?", "How do I create an organisation account?", "How can I contact support?"]
+    : ["Summarise my task list", "Explain an approval workflow", "Help me understand a report"];
 
   return (
     <div className="fixed bottom-4 right-4 z-[80] flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
@@ -76,7 +83,9 @@ export function OneCoreAIFloatingAssistant() {
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-foreground/15"><Sparkles className="size-5" /></span>
               <div className="min-w-0">
                 <p className="font-semibold">OneCore AI</p>
-                <p className="truncate text-xs text-primary-foreground/75">Your organisation assistant</p>
+                <p className="truncate text-xs text-primary-foreground/75">
+                  {publicMode ? "Public website assistant" : "Your organisation assistant"}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -90,16 +99,22 @@ export function OneCoreAIFloatingAssistant() {
             {status.isError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{describeApiError(status.error)}</p>}
             {!status.isPending && !status.isError && !configured && (
               <div className="rounded-xl border bg-muted/40 p-4">
-                <p className="font-medium">AI is not configured yet</p>
-                <p className="mt-1 text-sm text-muted-foreground">{status.data?.notice ?? "Ask your OneCore administrator to configure an approved AI provider."}</p>
+                <p className="font-medium">AI is temporarily unavailable</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {status.data?.notice ?? "Please contact OneCore support or try again later."}
+                </p>
               </div>
             )}
             {messages.length === 0 && configured && (
               <div className="rounded-xl bg-muted/50 p-4">
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Bot className="size-4 text-primary" /> Hello, I’m OneCore AI</div>
-                <p className="text-sm text-muted-foreground">Ask about your OneCore workspace, get help understanding workflows, draft content or analyse information.</p>
+                <p className="text-sm text-muted-foreground">
+                  {publicMode
+                    ? "I can help visitors learn about OneCore services, account setup and support. I cannot access private customer or organisation records."
+                    : "Ask about your OneCore workspace, get help understanding workflows, draft content or analyse information."}
+                </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {["Summarise my task list", "Explain an approval workflow", "Help me understand a report"].map((example) => (
+                  {examples.map((example) => (
                     <button key={example} type="button" onClick={() => setPrompt(example)} className="rounded-full border bg-background px-3 py-1.5 text-left text-xs hover:bg-accent">{example}</button>
                   ))}
                 </div>
@@ -134,17 +149,23 @@ export function OneCoreAIFloatingAssistant() {
                 }
               }}
               rows={2}
-              maxLength={20000}
+              maxLength={publicMode ? 4000 : 20000}
               placeholder="Ask OneCore AI…"
               className="max-h-32 min-h-14 w-full resize-y rounded-xl border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <div className="mt-2 flex items-center justify-between gap-2">
-              <Link to="/app/ai" className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>
+              {publicMode
+                ? <Link to="/support" className="text-xs font-medium text-primary underline underline-offset-2">Contact support</Link>
+                : <Link to="/app/ai" className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>}
               <button type="submit" disabled={!configured || busy || !prompt.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
                 <Send className="size-3.5" /> {busy ? "Sending…" : "Send"}
               </button>
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">AI is advisory. Do not share passwords, credentials, payment-card details or sensitive personal information. Business changes still require authorised OneCore workflows.</p>
+            <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+              {publicMode
+                ? "Public assistant: no access to accounts, private tickets or organisation data. Never share passwords, OTPs or payment details."
+                : "AI is advisory. Do not share passwords, credentials, payment-card details or sensitive personal information. Business changes still require authorised OneCore workflows."}
+            </p>
           </form>
         </section>
       )}
