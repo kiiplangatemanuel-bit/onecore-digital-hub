@@ -67,6 +67,21 @@ def test_superadmin_ai_overview_uses_the_restricted_worker_scope_after_root_guar
     assert "set_config('app.ai_worker', 'true', true)" in section
 
 
+def test_render_ai_workers_receive_no_database_credentials():
+    from pathlib import Path
+
+    root = Path(__file__).parents[2]
+    for filename, service_name in (
+        ("render.yaml", "onecore-ai-agent-worker"),
+        ("render.ai-staging.yaml", "onecore-ai-staging-worker"),
+    ):
+        source = (root / filename).read_text(encoding="utf-8")
+        worker = source.split(f"name: {service_name}", 1)[1].split("\\n  - type:", 1)[0]
+        assert "ONECORE_AI_WORKER_API_URL" in worker
+        for forbidden in ("DATABASE_URL", "SUPABASE_DB_URL", "ALEMBIC_DATABASE_URL", "ONECORE_DATABASE_RUNTIME_ROLE"):
+            assert forbidden not in worker
+
+
 def test_embedded_ai_worker_is_opt_in_and_external_mode_is_default():
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
