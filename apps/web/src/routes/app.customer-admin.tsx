@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,24 @@ type Branch = { id: string; name: string; code: string; is_active?: boolean };
 type Member = { id: number; user_id: number; email: string; full_name: string; role: string; branch_scope: string; is_active: boolean; user_is_active: boolean };
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
 type MemberEdit = { role: string; branch_scope: string };
+type OrganizationProfile = { id: number; name: string; slug: string; industry: string; country: string; currency: string; timezone: string };
+type OrganizationModuleSettings = {
+  enabled_modules: string[];
+  entitled_modules: string[];
+  available_to_activate: string[];
+  not_entitled: string[];
+  subscription_status: string;
+  plan_code: string | null;
+};
+const moduleLabels: Record<string, string> = {
+  crm: "CRM & Sales", billing: "Billing & Invoices", finance: "Finance & Accounting",
+  hr: "HR & Payroll", inventory: "Inventory", procurement: "Procurement", pos: "Point of Sale",
+  school: "School Management", hospital: "Hospital Operations", pharmacy: "Pharmacy",
+  laboratory: "Laboratory", sacco: "SACCO Operations", property: "Property Management",
+  hotel: "Hotel Operations", restaurant: "Restaurant Operations", industry: "Industry Operations",
+  documents: "Documents", developer: "Developer APIs", reports: "Reports & Analytics",
+  workflows: "Approval Workflows", website: "Website & Digital Presence",
+};
 const MEMBER_ROLES = ["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","developer"];
 const INVITATION_ROLES = ["branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"];
 
