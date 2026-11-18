@@ -338,6 +338,8 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
             empty_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={})
             assert empty_edit.status_code == 422
+            null_salary = client.patch(f"/api/v1/hr/employees/{employee_id}", json={"base_salary": None})
+            assert null_salary.status_code == 422
 
             terminated = client.post(
                 f"/api/v1/hr/employees/{new_employee.json()['id']}/employment-status",
