@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
-    _require_posted_payroll_accrual, LeaveIn, EmploymentChangeIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
+    _require_posted_payroll_accrual, LeaveIn, EmploymentChangeIn, EmployeeTaxProfileIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.core.models import AccountingJournal, Organization, User
@@ -486,4 +486,74 @@ def test_employee_lifecycle_statuses_require_final_dates_and_enforce_terminal_tr
     assert EMPLOYMENT_TRANSITIONS["active"] == {"on_probation", "on_leave", "suspended", "resigned", "terminated", "retired"}
     assert EMPLOYMENT_TRANSITIONS["terminated"] == {"archived"}
     assert EMPLOYMENT_TRANSITIONS["archived"] == set()
+
+def test_employee_tax_profile_requires_evidence_for_statutory_claims():
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(monthly_insurance_premiums="1000.00")
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(monthly_mortgage_interest="10000.00")
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(monthly_post_retirement_medical_fund="5000.00")
+    profile = EmployeeTaxProfileIn(
+        tax_residency="resident",
+        monthly_insurance_premiums="2000.00",
+        monthly_mortgage_interest="20000.00",
+        monthly_post_retirement_medical_fund="10000.00",
+        insurance_evidence_reference="private-file:insurance-proof-1",
+        mortgage_evidence_reference="private-file:mortgage-proof-1",
+        post_retirement_medical_evidence_reference="private-file:medical-proof-1",
+    )
+    assert profile.monthly_insurance_premiums == Decimal("2000.00")
+    assert profile.tax_residency == "resident"
+
+
+def test_payroll_applies_configured_kra_reliefs_and_nonresident_rules():
+    employee = HREmployee(
+        id=701, organization_id=1, employee_number="KE-TAX-701",
+        first_name="Tax", last_name="Profile",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("100000.00"),
+        tax_profile={
+            "tax_residency": "resident",
+            "monthly_insurance_premiums": "2000.00",
+            "monthly_mortgage_interest": "20000.00",
+            "monthly_post_retirement_medical_fund": "10000.00",
+        },
+    )
+    rules = {
+        "paye_bands": [
+            {"lower_bound": "0", "upper_bound": "24000", "rate": "0.10"},
+            {"lower_bound": "24000", "upper_bound": "32333", "rate": "0.25"},
+            {"lower_bound": "32333", "upper_bound": "500000", "rate": "0.30"},
+            {"lower_bound": "500000", "upper_bound": "800000", "rate": "0.325"},
+            {"lower_bound": "800000", "upper_bound": None, "rate": "0.35"},
+        ],
+        "personal_relief": "2400",
+        "pension_tax_deductible_limit": "30000",
+        "nssf_tiers": [
+            {"lower_bound": "0", "upper_bound": "9000", "employee_rate": "0.06", "employer_rate": "0.06"},
+            {"lower_bound": "9000", "upper_bound": "108000", "employee_rate": "0.06", "employer_rate": "0.06"},
+        ],
+        "shif_rate": "0.0275",
+        "shif_minimum": "300",
+        "housing_levy_employee_rate": "0.015",
+        "housing_levy_employer_rate": "0.015",
+        "insurance_relief_rate": "0.15",
+        "insurance_relief_monthly_limit": "5000",
+        "mortgage_interest_monthly_limit": "30000",
+        "post_retirement_medical_monthly_limit": "15000",
+    }
+    resident = _calculate(employee, rules, date(2026, 11, 1), date(2026, 11, 30))
+    assert resident["taxable_pay"] == "59750.00"
+    assert resident["mortgage_interest_deduction"] == "20000.00"
+    assert resident["post_retirement_medical_deduction"] == "10000.00"
+    assert resident["personal_relief"] == "2400"
+    assert resident["insurance_relief"] == "300.00"
+    assert resident["paye"] == "10008.35"
+
+    employee.tax_profile = {**employee.tax_profile, "tax_residency": "non_resident"}
+    nonresident = _calculate(employee, rules, date(2026, 11, 1), date(2026, 11, 30))
+    assert nonresident["personal_relief"] == "0.00"
+    assert nonresident["insurance_relief"] == "0.00"
+    assert nonresident["paye"] == "12708.35"
 
