@@ -29,6 +29,17 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
   const challengeSubmitted = useRef(false);
+
+  // Clean credentials left in the URL by an older deployed login bundle or
+  // accidental native GET submission. Preserve unrelated query parameters.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const hasCredentials = ["email", "password", "username"].some((key) => url.searchParams.has(key));
+    if (hasCredentials) {
+      for (const key of ["email", "password", "username"]) url.searchParams.delete(key);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
   const login = useMutation({ mutationFn: api.login, onSuccess: () => { setLoginStatus(""); queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
