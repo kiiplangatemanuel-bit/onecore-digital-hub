@@ -690,6 +690,7 @@ def test_support_email_outbox_encrypts_payload_and_retries_until_provider_accept
     monkeypatch.setattr(settings,"integration_email_enabled",True)
     monkeypatch.setattr(settings,"resend_api_key","re_test_support")
     monkeypatch.setattr(settings,"email_from","support@example.test")
+    monkeypatch.setattr(settings,"public_site_url","https://onecore.example.test")
     now=datetime(2026,11,19,12,0,tzinfo=timezone.utc)
     try:
         with Session(engine) as db:
