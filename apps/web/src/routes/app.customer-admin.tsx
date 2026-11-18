@@ -25,14 +25,14 @@ export function buildModuleActivationPayload(selectedModules: string[], entitled
 type AuditEventRow = { id:number; actor_user_id:number|null; actor_name:string|null; actor_email:string|null; action:string; resource_type:string; resource_id:string; detail:string; created_at:string|null };
 type AuditHistoryPage = { items:AuditEventRow[]; has_more:boolean; next_before_id:number|null };
 type WorkflowNotification = { id:number; title:string; message:string; notification_type:string; module_key:string; is_read:boolean; created_at:string; branch_id:string|null };
-const MEMBER_ROLE_OPTIONS = [
+export const MEMBER_ROLE_OPTIONS = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
   "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
   "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
   "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
   "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier", "developer",
 ] as const;
-const INVITABLE_MEMBER_ROLE_OPTIONS = [
+export const INVITABLE_MEMBER_ROLE_OPTIONS = [
   "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
   "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
   "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",

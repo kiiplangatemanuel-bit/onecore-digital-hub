@@ -17,12 +17,15 @@ type MemberEdit = { role: string; branch_scope: string };
 const MEMBER_ROLE_OPTIONS = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
   "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
-  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
+  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+  "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier", "developer",
 ] as const;
 export const INVITATION_ROLE_OPTIONS = [
   "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
   "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
   "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
 ] as const;
 
 
@@ -36,6 +39,7 @@ function OrganizationAdmin() {
   const token = getAccessToken();
   const orgId = getActiveOrganizationId();
   const client = useQueryClient();
+  const workspaceAccess = useQuery({queryKey:["org-admin-effective-access",orgId],queryFn:()=>apiRequest<{modules:string[]}>("/workspace/access"),enabled:!!token&&!!orgId,retry:false});
   const [branchCode,setBranchCode] = useState("");
   const [branchName,setBranchName] = useState("");
   const [branchAddress,setBranchAddress] = useState("");
@@ -73,6 +77,9 @@ function OrganizationAdmin() {
     </section>
     </Section></SiteLayout>;
   if(!orgId) return <SiteLayout><Section><EmptyNotice title="Choose an organization" body="Return to your workspace and select the organization you want to configure." action={<Link className="text-primary underline" to="/app">Open workspace</Link>} /></Section></SiteLayout>;
+  if(workspaceAccess.isPending) return <SiteLayout><Section><p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Verifying organization administration access…</p></Section></SiteLayout>;
+  if(workspaceAccess.isError) return <SiteLayout><Section><EmptyNotice title="Organization access could not be verified" body={describeApiError(workspaceAccess.error)} action={<Link className="text-primary underline" to="/app">Return to workspace</Link>} /></Section></SiteLayout>;
+  if(!workspaceAccess.data?.modules.includes("customer-admin")) return <SiteLayout><Section><EmptyNotice title="Organization administrator access required" body="Only an organization administrator can manage organization-wide settings, members, permissions, invitations and audit history." action={<Link className="text-primary underline" to="/app">Return to workspace</Link>} /></Section></SiteLayout>;
   const activeInvites=invitations.data?.filter(x=>!x.accepted_at&&!x.revoked_at)??[];
   return <SiteLayout><PageHero eyebrow="Organization administration" title="Set up your organization" intro="Configure branches, invite your team by email and manage access from one place." /><Section>
     <div className="mb-6 flex flex-wrap gap-3"><Link to="/app" className="text-sm font-semibold text-primary underline">← Workspace</Link><span className="text-sm text-muted-foreground">Organization ID: {orgId}</span></div>
