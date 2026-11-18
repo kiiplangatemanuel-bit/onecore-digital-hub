@@ -484,3 +484,29 @@ def test_parallel_decision_supports_legacy_assignee_ids_without_empty_set_fallba
     with pytest.raises(HTTPException) as error:
         _record_parallel_decision(missing, 99, "approve")
     assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "mode,eligible,required,sequence,expected",
+    [
+        ("any", [1, 2], None, [(1, "reject")], "pending"),
+        ("any", [1, 2], None, [(1, "reject"), (2, "reject")], "rejected"),
+        ("any", [1, 2], None, [(1, "approve")], "approved"),
+        ("all", [1, 2], None, [(1, "approve")], "pending"),
+        ("all", [1, 2], None, [(1, "approve"), (2, "approve")], "approved"),
+        ("all", [1, 2], None, [(1, "reject")], "rejected"),
+        ("quorum", [1, 2, 3], 2, [(1, "approve")], "pending"),
+        ("quorum", [1, 2, 3], 2, [(1, "approve"), (2, "approve")], "approved"),
+        ("quorum", [1, 2, 3], 2, [(1, "reject"), (2, "reject")], "rejected"),
+    ],
+)
+def test_parallel_any_all_and_quorum_decision_outcomes(mode, eligible, required, sequence, expected):
+    from app.api.workflow_engine import _record_parallel_decision
+
+    step = {"approval_mode": mode, "eligible_user_ids": eligible, "decisions": {}}
+    if required is not None:
+        step["required_approvals"] = required
+    result = None
+    for user_id, decision in sequence:
+        result = _record_parallel_decision(step, user_id, decision)
+    assert result == expected
