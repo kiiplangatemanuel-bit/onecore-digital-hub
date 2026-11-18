@@ -89,3 +89,22 @@ def safe_provider_post(url: str, **request_kwargs) -> httpx.Response:
         raise
     except httpx.RequestError:
         raise
+
+
+def _response_payload(response: httpx.Response) -> dict:
+    try:
+        value = response.json()
+    except ValueError:
+        value = {}
+    return value if isinstance(value, dict) else {}
+
+
+def check_provider_response(response: httpx.Response) -> dict:
+    """Accept only 2xx provider responses; classify transient status codes."""
+    if not 200 <= response.status_code < 300:
+        retryable = response.status_code in {408, 425, 429} or response.status_code >= 500
+        raise ProviderDeliveryError(
+            f"Provider returned HTTP {response.status_code}",
+            retryable=retryable,
+        )
+    return _response_payload(response)
