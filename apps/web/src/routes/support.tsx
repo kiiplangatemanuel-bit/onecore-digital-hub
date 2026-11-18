@@ -43,6 +43,13 @@ function Support() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
+  const [moduleKey,setModuleKey] = useState("general");
+  const [recoveryEmail,setRecoveryEmail] = useState("");
+  const [recoveryReference,setRecoveryReference] = useState("");
+  const [recoverySent,setRecoverySent] = useState(false);
+  const [reopenReason,setReopenReason] = useState("");
+  const [feedbackRating,setFeedbackRating] = useState(5);
+  const [feedbackComment,setFeedbackComment] = useState("");
   const [ticketNumber, setTicketNumber] = useState("");
   const [accessToken, setAccessToken] = useState("");
   const [reply, setReply] = useState("");
@@ -54,6 +61,7 @@ function Support() {
     mutationFn: ({ number, token }: { number: string; token: string }) => api.getPublicSupportTicket(number, token),
     onError: (e) => toast.error(describeApiError(e)),
   });
+  const resendMutation = useMutation({mutationFn:({number,email}:{number:string;email:string})=>api.resendPublicSupportVerification(number,email),onSuccess:()=>{setRecoverySent(true);toast.success("If the ticket and email match, verification instructions have been sent.");},onError:e=>toast.error(describeApiError(e))});
   const replyMutation = useMutation({
     mutationFn: ({ number, token, message }: { number: string; token: string; message: string }) =>
       api.replyPublicSupportTicket(number, token, message),
@@ -68,9 +76,10 @@ function Support() {
     const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
-    mutation.mutate(parsed.data);
+    mutation.mutate({...parsed.data,module_key:moduleKey});
   };
 
+  const onRecover = (e:FormEvent<HTMLFormElement>)=>{e.preventDefault();if(!recoveryReference.trim()||!recoveryEmail.trim())return;resendMutation.mutate({number:recoveryReference.trim(),email:recoveryEmail.trim()});};
   const onLookup = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!ticketNumber.trim() || accessToken.trim().length < 32) {
@@ -117,7 +126,7 @@ function Support() {
                 {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
                   <p className="text-sm font-semibold">Your ticket reference</p>
                   <p className="font-mono text-sm">{mutation.data.ticket_number}</p>
-                  {mutation.data.access_token && <>
+                  {mutation.data.verification_required ? <><p className="text-sm">We received your request. Check <strong>{(mutation.variables as any)?.email ?? "your email"}</strong> for a secure verification link. Your conversation remains private until you verify ownership.</p><p className="mt-2 text-xs text-muted-foreground">Ticket reference: <span className="font-mono">{mutation.data.ticket_number}</span></p><Link className="text-primary underline" to="/support/verify">Open verification page</Link></> : mutation.data.access_token && <>
                     <p className="text-sm font-semibold">Your private access key</p>
                     <p className="break-all rounded-md bg-background p-3 font-mono text-xs">{mutation.data.access_token}</p>
                     <p className="text-xs leading-5 text-muted-foreground">This key is shown only once. Keep it private: anyone with it can read and reply to this ticket. Use it in the ticket lookup section below.</p>
@@ -156,7 +165,7 @@ function Support() {
                 <p className="mt-1 text-sm text-muted-foreground">Enter the ticket reference and private access key you received when you submitted your request.</p>
               </div>
             </div>
-            <form onSubmit={onLookup} className="mt-5 space-y-4">
+            <form onSubmit={onRecover} className="mt-5 space-y-3 rounded-lg border border-dashed p-3"><p className="text-sm font-medium">Lost your access key or need to verify your email?</p><div className="grid gap-3 sm:grid-cols-2"><input aria-label="Recovery ticket reference" placeholder="Ticket reference" value={recoveryReference} onChange={e=>setRecoveryReference(e.target.value)} className={controlClass}/><input aria-label="Recovery email" type="email" placeholder="Requester email" value={recoveryEmail} onChange={e=>setRecoveryEmail(e.target.value)} className={controlClass}/></div><Button type="submit" variant="outline" disabled={!configured||resendMutation.isPending}> {resendMutation.isPending?"Sending…":"Send verification / recover access"}</Button>{recoverySent&&<p className="text-xs text-muted-foreground">If the reference and email match, a secure link will arrive shortly.</p>}</form>\n            <form onSubmit={onLookup} className="mt-5 space-y-4">
               {!configured && <ApiPendingNotice feature="Guest ticket lookup and replies" />}
               <div className="space-y-1.5">
                 <Label htmlFor="guest-ticket-number">Ticket reference</Label>
@@ -194,8 +203,8 @@ function Support() {
                     </article>
                   ))}
                 </div>
-                {["resolved", "closed"].includes(guestTicket.status) ? (
-                  <p className="mt-5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">This ticket is closed. Please submit a new request if you need further assistance.</p>
+                {["resolved", "closed", "rejected"].includes(guestTicket.status) ? (
+                  <p className="mt-5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">This ticket is {guestTicket.status}. You may rate the resolution or request reopening within the support window.</p>
                 ) : (
                   <form onSubmit={onReply} className="mt-5 space-y-3">
                     <Label htmlFor="guest-ticket-reply">Your reply</Label>
