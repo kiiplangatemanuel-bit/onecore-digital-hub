@@ -5,7 +5,7 @@
 - Frontend: Vercel project connected to the canonical OneCore frontend repository/branch.
 - API: one FastAPI service on Render.
 - Database: PostgreSQL/Supabase with Alembic-managed schema.
-- Background processing: dedicated Render worker services for email, notifications and approved AI agent execution. The Render blueprint sets `ONECORE_AI_WORKER_MODE=external` on the API and runs `python -m app.workers.ai_agent_worker` in the AI worker, sharing the API database connection and worker token through Render service references. Do not enable both the embedded API consumer and the dedicated worker unintentionally.
+- Background processing: dedicated Render worker services for email, notifications and approved AI agent execution. The Render blueprint sets `ONECORE_AI_WORKER_MODE=external` on the API and runs `python -m app.workers.onecore_ai_agent_worker` in the AI worker. The worker receives only the API HTTPS origin and a shared worker token through Render service references; it has no database credentials and performs all queue operations through authenticated API requests. Do not enable an embedded database consumer and the dedicated worker unintentionally.
 - Files: private S3-compatible object storage with malware scanning configured before uploads are enabled.
 - Email: verified provider sender/domain and server-side API credentials.
 - Payments: sandbox credentials first; live credentials only after provider approval, callback verification and UAT.
@@ -18,7 +18,7 @@ Configure secrets in the hosting provider's environment manager, not source cont
 
 - API: database URL, signing/encryption keys, allowed CORS origins, public application origin, trusted proxy configuration and environment name.
 - Frontend: the public API origin and public, non-secret feature settings only.
-- Workers: restricted database URL/role where applicable, queue configuration, worker authentication token and provider credentials.
+- Workers: use only the service-specific credentials they require. The OneCore AI execution worker receives the API HTTPS origin and worker authentication token only; it must never receive database URLs, credentials or runtime roles.
 - Email: API key, verified sender, callback/webhook secret and public application URL.
 - Payments: provider base URL, merchant identifiers, callback URL, consumer credentials and webhook verification secret.
 - Storage: endpoint, bucket, access key, secret key, encryption and malware scanner configuration.
