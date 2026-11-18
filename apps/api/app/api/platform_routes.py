@@ -324,8 +324,11 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     row.accepted_at=datetime.now(timezone.utc)
     db.flush()
     set_verified_user_context(db,user.id)
-    db.commit()
+    # Persist the membership, invitation consumption and audit record in the
+    # same transaction. A post-commit audit insert is silently rolled back when
+    # the request-scoped session closes.
     _audit(db,user.id,row.organization_id,"invitation.accepted","organization_invitation",row.id,row.email)
+    db.commit()
     return {"organization_id":row.organization_id,"organization_name":org.name,"role":row.role}
 
 @router.delete("/invitations/{invitation_id}",status_code=204)
@@ -336,8 +339,10 @@ def revoke_invitation(invitation_id:int,membership=Depends(active_membership),us
     row=db.query(OrganizationInvitation).filter_by(id=invitation_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Invitation not found")
     if row.accepted_at: raise HTTPException(409,"Accepted invitations cannot be revoked")
-    row.revoked_at=datetime.now(timezone.utc);db.commit()
+    row.revoked_at=datetime.now(timezone.utc)
+    # Keep revocation and its immutable audit event atomic.
     _audit(db,user.id,membership.organization_id,"invitation.revoked","organization_invitation",row.id,row.email)
+    db.commit()
 
 @router.get("/branding/footer")
 def mandatory_footer():
