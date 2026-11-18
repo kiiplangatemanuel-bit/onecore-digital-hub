@@ -483,7 +483,7 @@ def process_webhook_deliveries(db: Session, limit: int = 25) -> list[dict]:
             results.append(_deliver_one(db, row))
         except Exception as exc:
             row.attempts += 1
-            row.last_error = str(exc)[:500]
+            row.last_error = type(exc).__name__[:120]
             row.status = "failed" if row.attempts >= MAX_ATTEMPTS else "pending"
             row.next_attempt_at = _now() + timedelta(seconds=min(3600, 15 * (2 ** (row.attempts - 1))))
             results.append({"id": row.id, "status": row.status, "attempts": row.attempts})
