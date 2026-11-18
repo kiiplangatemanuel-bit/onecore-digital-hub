@@ -544,7 +544,8 @@ def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
         OrganizationProfileUpdateIn(reason="Approved profile correction")
 
 
-def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_deleting_subscription():
+@pytest.mark.parametrize("initial_status", ["active", "trialing"])
+def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_deleting_subscription(initial_status):
     from decimal import Decimal
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
@@ -565,7 +566,7 @@ def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_
             plan = SubscriptionPlan(code="billing-test", name="Billing Test", amount=Decimal("100"), currency="KES", interval="monthly", entitlements={"finance": True}, is_active=True)
             db.add_all([root, org, plan]); db.commit(); db.refresh(root); db.refresh(org); db.refresh(plan)
             subscription = OrganizationSubscription(
-                organization_id=org.id, plan_id=plan.id, status="active",
+                organization_id=org.id, plan_id=plan.id, status=initial_status,
                 amount=Decimal("100"), currency="KES", billing_interval="monthly",
                 auto_renew=True, created_by=root.id,
             )
