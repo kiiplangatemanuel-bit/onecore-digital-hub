@@ -317,3 +317,42 @@ def test_candidate_interview_rejects_interviewer_outside_candidate_branch(recrui
     assert response.status_code == 422
     api.db.refresh(api.candidate)
     assert api.candidate.payload.get("interviews", []) == []
+
+
+def test_hiring_candidate_creates_employee_onboarding_and_draft_contract_atomically(recruitment_api):
+    api = recruitment_api
+    api.candidate.status = "offered"
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/hire",
+        json={
+            "employee_number": "EMP-1001", "first_name": "Amina", "last_name": "Candidate",
+            "email": "amina.candidate@tenant-a.test", "phone": "+254700000001",
+            "department": "Finance", "job_title": "Finance Officer",
+            "employment_type": "permanent", "hire_date": "2026-12-01",
+            "base_salary": "85000.00", "currency": "KES",
+            "recurring_allowances": {"housing": "5000.00"},
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["employment_status"] == "active"
+    assert body["contract_status"] == "draft"
+    employee = api.db.query(HREmployee).filter_by(
+        id=body["employee_id"], organization_id=api.org_a.id,
+    ).one()
+    assert employee.email == "amina.candidate@tenant-a.test"
+    onboarding = api.db.query(HRWorkforceRecord).filter_by(
+        id=body["onboarding_id"], organization_id=api.org_a.id,
+        record_type="onboarding", employee_id=employee.id,
+    ).one()
+    contract = api.db.query(HRWorkforceRecord).filter_by(
+        id=body["contract_id"], organization_id=api.org_a.id,
+        record_type="contract", employee_id=employee.id,
+    ).one()
+    assert onboarding.status == "not_started" and onboarding.employee_visible is True
+    assert contract.status == "draft" and contract.employee_visible is False
+    assert contract.payload["agreed_salary"] == "85000.00"
+    assert contract.payload["source_candidate_id"] == api.candidate.id
+    api.db.refresh(api.candidate)
+    assert api.candidate.status == "hired" and api.candidate.employee_id == employee.id
