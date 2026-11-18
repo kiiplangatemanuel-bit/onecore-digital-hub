@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, describeApiError } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -55,6 +55,13 @@ export function SiteHeader() {
   const isPlatformAdmin = privilegedRoles.has(role);
   const administrationPath = role === "root_superadmin" ? "/superadmin" : "/admin";
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
+  const access = useQuery({queryKey:["workspace-access",organizationId],queryFn:api.workspaceAccess,enabled:ready && !!token && user.isSuccess && !!organizationId && !isPlatformAdmin,retry:false,staleTime:15_000});
+  const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready && !!token && user.isSuccess && isPlatformAdmin,retry:false,staleTime:15_000});
+  const platformTabs = [{id:"overview",label:"Overview",permission:"dashboard.read"},{id:"access",label:"My permissions",permission:"dashboard.read"},{id:"security",label:"Security",permission:"security.read"},{id:"organizations",label:"Organizations",permission:"organizations.read"},{id:"users",label:"Users",permission:"identity.users.read"},{id:"roles",label:"Platform roles",permission:"identity.roles.read"},{id:"support",label:"Support tickets",permission:"support.read"},{id:"subscriptions",label:"Subscriptions",permission:"subscriptions.read"},{id:"payments",label:"Payments",permission:"payments.read"},{id:"plans",label:"Plans",permission:"subscriptions.manage"},{id:"notices",label:"Notices",permission:"notices.read"},{id:"products",label:"Products",permission:"products.read"},{id:"modules",label:"Modules",permission:"modules.read"},{id:"globalConfig",label:"Global configuration",permission:"global_config.read"},{id:"entitlements",label:"Tenant entitlements",permission:"tenant_entitlements.read"},{id:"partners",label:"Partner programme",permission:"partners.read"},{id:"featureFlags",label:"Feature flags",permission:"feature_flags.read"},{id:"maintenance",label:"Maintenance",permission:"maintenance.read"},{id:"incidents",label:"Incidents",permission:"incidents.read"},{id:"audit",label:"Audit log",permission:"audit.read"}];
+  const grantedPlatformPermissions = platformPermissions.data?.permissions ?? [];
+  const authorizedPlatformTabs = platformTabs.filter(item=>grantedPlatformPermissions.includes("*") || grantedPlatformPermissions.includes(item.permission));
+  const moduleLabels: Record<string,string> = {crm:"CRM & Sales",billing:"Billing & Invoices",finance:"Finance & Accounting",hr:"HR & Payroll",inventory:"Inventory",procurement:"Procurement",pos:"Point of Sale",school:"School Management",hospital:"Hospital Operations",pharmacy:"Pharmacy",laboratory:"Laboratory",sacco:"SACCO Operations",property:"Property Management",hotel:"Hotel Operations",restaurant:"Restaurant Operations",industry:"Industry Operations",documents:"Files & Documents",developer:"Developer APIs",reports:"Reports & Analytics",workflows:"Approval Workflows",ai:"OneCore AI","customer-admin":"Organization Settings",permissions:"Permissions",support:"Support",website:"Website & Digital Presence"};
+  const modules = [...new Set(access.data?.modules ?? [])].filter(key=>/^[a-z0-9][a-z0-9-]{0,63}$/.test(key) && key!=="platform-admin");
 
   function signOut() {
     api.logout();
@@ -80,6 +87,9 @@ export function SiteHeader() {
     <>
       <a href="/app" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Dashboard</a>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
+      <p className="eyebrow mt-4 px-3 pb-1 text-muted-foreground">My features</p>
+      {modules.map(key=><a key={key} href={key==="support"?"/support":"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
+      {!modules.length && <p className="px-3 py-2 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</p>}
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
@@ -95,7 +105,12 @@ export function SiteHeader() {
   const adminLinks = (
     <>
       <a href={administrationPath} onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> {role === "root_superadmin" ? "Superadmin console" : "Administration"}</a>
-      <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
+      <p className="eyebrow mt-4 px-3 pb-1 text-muted-foreground">{role === "root_superadmin" ? "Superadmin modules" : "Administration modules"}</p>
+      {authorizedPlatformTabs.map(item=><a key={item.id} href={role === "root_superadmin" ? "/superadmin#"+item.id : "/admin#"+item.id} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{item.label}</a>)}
+      {platformPermissions.isPending && <p className="px-3 py-2 text-xs text-muted-foreground">Loading authorized modules…</p>}
+      {platformPermissions.isError && <p role="alert" className="px-3 py-2 text-xs text-destructive">Could not load administration permissions.</p>}
+      {!platformPermissions.isPending && !platformPermissions.isError && !authorizedPlatformTabs.length && <p className="px-3 py-2 text-xs text-muted-foreground">No administration modules are assigned to this account.</p>}
+      <a href="/account/security" onClick={()=>setOpen(false)} className="mt-3 flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
@@ -103,7 +118,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-md">
       <div className="container-page flex h-16 items-center gap-4">
-        <Logo/>{notificationMenu}
+        <Logo/>{authenticated && <div className="min-w-0 max-w-[38vw] sm:max-w-56"><p className="truncate text-xs font-semibold leading-4 text-foreground">{user.data.full_name || user.data.email}</p><p className="truncate text-[10px] leading-4 text-muted-foreground">{user.data.email} · {user.data.platform_role}</p></div>}{notificationMenu}
         {!authenticated && !token && <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
           {primaryNav.map(item=><Link key={item.to} to={item.to} className={linkBase} activeProps={{className:"text-foreground"}} activeOptions={{exact:item.to==="/" }}>{item.label}</Link>)}
           <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>Company <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="start" className="w-72 p-1.5">{companyNav.map(item=><DropdownMenuItem key={item.to} asChild className="cursor-pointer flex-col items-start gap-0.5 px-3 py-2"><Link to={item.to}><span className="text-sm font-medium text-foreground">{item.label}</span><span className="text-xs text-muted-foreground">{item.description}</span></Link></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
@@ -113,6 +128,7 @@ export function SiteHeader() {
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
             {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
+              <DropdownMenu><DropdownMenuTrigger className="inline-flex items-center gap-1 ${linkBase}">My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-y-auto">{modules.length?modules.map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":"/app/"+key}>{moduleLabels[key]??key}</a></DropdownMenuItem>):<div className="px-3 py-3 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</div>}</DropdownMenuContent></DropdownMenu>
             </>}
             <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4"/>Log out</Button>
           </div>}

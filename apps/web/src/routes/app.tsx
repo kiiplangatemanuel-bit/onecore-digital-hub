@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
+import { Building2, LifeBuoy, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -84,10 +84,6 @@ function Workspace() {
       user.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your secure account…</div> :
       user.isError ? <EmptyNotice title="Your session could not be verified" body={describeApiError(user.error)} action={<Button onClick={signOut} variant="outline">Return to sign in</Button>} /> :
       <div className="space-y-7">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-3"><UserRound className="size-8 text-primary" /><div><h2 className="font-semibold">{user.data.full_name || user.data.email}</h2><p className="text-sm text-muted-foreground">{user.data.email} · {user.data.platform_role}</p></div></div>
-          <Button variant="outline" onClick={signOut}><LogOut className="mr-2 size-4" /> Sign out</Button>
-        </div>
         <div className="rounded-xl border bg-card p-6">
           <div className="flex items-center gap-2"><Building2 className="size-5 text-primary" /><h2 className="text-lg font-semibold">Your organizations</h2></div>
           {organizations.isPending ? <p className="mt-4 text-sm text-muted-foreground">Loading organizations…</p> :

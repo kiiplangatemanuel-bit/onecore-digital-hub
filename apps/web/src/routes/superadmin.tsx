@@ -111,6 +111,12 @@ export function Superadmin() {
     const effective = new Set(grantKey.split(",").filter(Boolean));
     return isPlatformAdministrator?tabs.filter(item=>effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
   },[isPlatformAdministrator,grantKey]);
+  useEffect(()=>{
+    const selectHashTab=()=>{const requested=window.location.hash.slice(1) as Tab; if(tabs.some(item=>item.id===requested)&&visibleTabs.some(item=>item.id===requested))setTab(requested);};
+    selectHashTab();
+    window.addEventListener("hashchange",selectHashTab);
+    return ()=>window.removeEventListener("hashchange",selectHashTab);
+  },[visibleTabs]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
   const dashboardTrend = Array.isArray(overview.data?.registration_trend) ? overview.data.registration_trend as Row[] : [];
@@ -357,6 +363,7 @@ export function Superadmin() {
     </section>
     </>}
     <Section>
+      {token && isPlatformAdministrator && visibleTabs.length>0 && <nav aria-label="Superadmin modules" className="mb-6 rounded-xl border bg-card p-3"><div className="mb-2 flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Superadmin modules</h2><span className="text-xs text-muted-foreground">{visibleTabs.length} authorized sections</span></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{visibleTabs.map(item=><button key={item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>setTab(item.id)} className={"min-h-10 rounded-lg border px-3 py-2 text-left text-xs font-medium transition hover:bg-muted "+(tab===item.id?"border-primary bg-primary/10 text-primary":"")}>{item.label}</button>)}</div></nav>}
       {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
       isPlatformAdministrator&&access.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your platform permissions…</div>:
