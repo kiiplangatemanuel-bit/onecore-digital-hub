@@ -278,13 +278,27 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 approved_run = check_db.query(PayrollRun).filter_by(id=run_id).one()
                 assert approved_run.status == "approved"
                 statement_amount = str(approved_run.net_total)
-            actor["user"], actor["role"], actor["branch_scope"] = users[2], "payroll_accounting", "*"
+            # The accounting poster cannot confirm the same payroll settlement.
+            actor["user"], actor["role"], actor["branch_scope"] = users[3], "payroll_accounting", "*"
             statement = client.post("/api/v1/payroll/bank-statements/import", json={
                 "lines": [{"transaction_date": "2026-11-30", "reference": "BANK-REF-2026-11",
                            "amount": statement_amount, "currency": "KES"}]
             })
             assert statement.status_code == 201, statement.text
-            assert statement.json()[0]["status"] == "matched"
+            assert statement.json()[0]["status"] == "exception"
+            assert "accounting poster" in statement.json()[0]["match_note"].lower()
+            from app.core.hr_payroll_models import PayrollPaymentBatchItem
+            with TestingSession() as check_db:
+                payment_item = check_db.query(PayrollPaymentBatchItem).filter_by(
+                    batch_id=batch_id, payroll_run_id=run_id
+                ).one()
+                payment_item_id = payment_item.id
+            actor["user"], actor["role"], actor["branch_scope"] = users[2], "payroll_accounting", "*"
+            resolved = client.post(f"/api/v1/payroll/bank-statements/{statement.json()[0]['id']}/resolve", json={
+                "batch_item_id": payment_item_id, "note": "Independent finance reviewer matched the bank statement"
+            })
+            assert resolved.status_code == 200, resolved.text
+            assert resolved.json()["status"] == "matched"
             with TestingSession() as check_db:
                 settled_run = check_db.query(PayrollRun).filter_by(id=run_id).one()
                 assert settled_run.status == "paid"
