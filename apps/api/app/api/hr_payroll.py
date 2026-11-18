@@ -447,6 +447,19 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(422, "Provide at least one employee field to update")
+    if "email" in changes:
+        if (membership.role or "").lower() not in {"org_admin", "hr_admin"}:
+            raise HTTPException(403, "Only an organization or HR administrator can change an employee sign-in email")
+        email = (changes["email"] or "").strip()
+        if email:
+            duplicate_email = db.query(HREmployee).filter(
+                HREmployee.organization_id == membership.organization_id,
+                HREmployee.id != row.id,
+                func.lower(HREmployee.email) == email.lower(),
+            ).first()
+            if duplicate_email:
+                raise HTTPException(409, "Another employee profile already uses this email address")
+        changes["email"] = email
     if "branch_id" in changes:
         target_branch = changes["branch_id"]
         if target_branch is None and row.branch_id is not None:
