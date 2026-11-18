@@ -32,6 +32,11 @@ const INVITABLE_MEMBER_ROLE_OPTIONS = [
 ] as const;
 
 
+export function hasOrganizationAdminPortalAccess(access: { role?: string; modules?: string[] } | null | undefined): boolean {
+  return (access?.role ?? "").toLowerCase() === "org_admin"
+    && (access?.modules ?? []).includes("customer-admin");
+}
+
 export const Route = createFileRoute("/app/customer-admin")({
   head: () => pageHead({ title: "Organization setup and staff", description: "Set up your organization, branches and staff access.", path: "/app/customer-admin", noindex: true }),
   component: OrganizationAdmin,
@@ -82,7 +87,7 @@ function OrganizationAdmin() {
   if(!orgId) return <SiteLayout><Section><EmptyNotice title="Choose an organization" body="Return to your workspace and select the organization you want to configure." action={<Link className="text-primary underline" to="/app">Open workspace</Link>} /></Section></SiteLayout>;
   if(workspaceAccess.isPending) return <SiteLayout><Section><p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Verifying organization administration access…</p></Section></SiteLayout>;
   if(workspaceAccess.isError) return <SiteLayout><Section><EmptyNotice title="Organization access could not be verified" body={describeApiError(workspaceAccess.error)} action={<Link className="text-primary underline" to="/app">Return to workspace</Link>} /></Section></SiteLayout>;
-  if(!workspaceAccess.data?.modules.includes("customer-admin")) return <SiteLayout><Section><EmptyNotice title="Organization administrator access required" body="Only an organization administrator can manage organization-wide settings, members, permissions, invitations and audit history." action={<Link className="text-primary underline" to="/app">Return to workspace</Link>} /></Section></SiteLayout>;
+  if(!hasOrganizationAdminPortalAccess(workspaceAccess.data)) return <SiteLayout><Section><EmptyNotice title="Organization administrator access required" body="Only an organization administrator can manage organization-wide settings, members, permissions, invitations and audit history." action={<Link className="text-primary underline" to="/app">Return to workspace</Link>} /></Section></SiteLayout>;
   const activeInvites=invitations.data?.filter(x=>!x.accepted_at&&!x.revoked_at)??[];
   return <SiteLayout><PageHero eyebrow="Organization administration" title="Set up your organization" intro="Configure branches, invite your team by email and manage access from one place." /><Section>
     <div className="mb-6 flex flex-wrap gap-3"><Link to="/app" className="text-sm font-semibold text-primary underline">← Workspace</Link><span className="text-sm text-muted-foreground">Organization ID: {orgId}</span></div>
