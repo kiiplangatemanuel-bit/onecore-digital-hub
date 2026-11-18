@@ -1,5 +1,6 @@
 import ipaddress
 import os
+import re
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import AliasChoices, Field, ValidationError, model_validator
 
@@ -280,11 +281,23 @@ except ValidationError as exc:
     safe_errors = exc.errors(include_input=False, include_context=False)
     # Validator messages are developer-controlled but may interpolate rejected
     # values. Report schema field names only; never forward arbitrary error text.
-    fields = sorted({
-        ".".join(str(part).upper() for part in item.get("loc", ())) or "configuration"
-        for item in safe_errors
-    })
-    field_summary = ", ".join(fields) if fields else "configuration"
+    known_fields = {name.upper() for name in Settings.model_fields}
+    fields = set()
+    for item in safe_errors:
+        location = tuple(str(part).upper() for part in item.get("loc", ()))
+        if location:
+            fields.update(part for part in location if part in known_fields)
+        else:
+            # Model-level validators have an empty location. Extract only known
+            # setting identifiers from their developer-authored message; never
+            # include the message itself or any rejected input/context values.
+            message = str(item.get("msg", ""))
+            mentioned = {
+                name for name in known_fields
+                if re.search(rf"\\b{re.escape(name)}\\b", message, re.IGNORECASE)
+            }
+            fields.update(mentioned or {"configuration"})
+    field_summary = ", ".join(sorted(fields)) if fields else "configuration"
     raise RuntimeError(
         f"Invalid OneCore configuration for fields: {field_summary}. Secret values are redacted."
     ) from None
