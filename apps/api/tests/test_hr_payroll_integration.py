@@ -299,13 +299,12 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
             # Employee master-data updates are partial, audited and branch-scoped.
             updated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
-                "job_title": "Senior Finance Officer", "base_salary": "19500.00",
-                "recurring_allowances": {"transport": "2500.00"},
+                "job_title": "Senior Finance Officer", "department": "Finance",
             })
             assert updated_profile.status_code == 200, updated_profile.text
             assert updated_profile.json()["job_title"] == "Senior Finance Officer"
-            assert updated_profile.json()["base_salary"] == "19500.00"
-            assert updated_profile.json()["recurring_allowances"] == {"transport": "2500.00"}
+            assert updated_profile.json()["department"] == "Finance"
+            assert updated_profile.json()["base_salary"] == "18000.00"
 
             audit_db = TestingSession()
             try:
@@ -313,9 +312,10 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                     organization_id=org_id, action="hr.employee.profile_updated",
                     resource_id=str(employee_id),
                 ).one()
-                assert "base_salary" in profile_event.detail
                 assert "job_title" in profile_event.detail
-                assert "19500" not in profile_event.detail
+                assert "department" in profile_event.detail
+                assert "base_salary" not in profile_event.detail
+                assert "18000" not in profile_event.detail
             finally:
                 audit_db.close()
 
