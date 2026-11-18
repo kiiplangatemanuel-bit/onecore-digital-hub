@@ -225,7 +225,6 @@ def notice_history(
     query = db.query(SystemNotice).filter(
         SystemNotice.status == "published",
         SystemNotice.starts_at <= now,
-        (SystemNotice.expires_at.is_(None)) | (SystemNotice.expires_at > now),
         SystemNotice.organization_id.is_(None) if x_organization_id is None
         else ((SystemNotice.organization_id.is_(None)) | (SystemNotice.organization_id == x_organization_id)),
     ).order_by(SystemNotice.created_at.desc()).limit(limit)
