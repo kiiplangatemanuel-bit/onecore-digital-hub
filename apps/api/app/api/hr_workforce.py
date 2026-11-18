@@ -631,8 +631,8 @@ def list_my_candidate_offers(membership=Depends(active_membership),user: User=De
     return result
 
 
+@router.post("/workforce/offers/{offer_id}/accept")
 @router.post("/self-service/offers/{offer_id}/accept")
-
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     offer=_scope(db,membership,"offer",offer_id).with_for_update().first()
@@ -641,7 +641,7 @@ def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     candidate=_scope(db,membership,"candidate",offer.payload.get("candidate_id")).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     applicant_email=(candidate.payload or {}).get("Candidate email") or (candidate.payload or {}).get("candidate_email") or (candidate.payload or {}).get("email")
-    if not applicant_email or applicant_email.strip().casefold()!=user.email.strip().casefold():
+    if not applicant_email or applicant_email.strip().casefold()!=(user.email or "").strip().casefold():
         raise HTTPException(403,"Only the applicant's authenticated account may accept this offer")
     if date.fromisoformat(offer.payload["valid_until"]) < date.today():
         offer.status="expired";offer.updated_by=user.id
