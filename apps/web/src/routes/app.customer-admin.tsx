@@ -79,8 +79,8 @@ function OrganizationAdministration() {
     {!organizationId && <div role="alert" className="mt-6 rounded-lg border p-4 text-sm">Select an organization before managing staff access.</div>}
     {(members.isError || branches.isError || invitations.isError) && <div role="alert" className="mt-4 rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{describeApiError(members.error ?? branches.error ?? invitations.error)}</div>}
 
-    <Section title="Staff and access" description="Edit each member's role, assign one or more active branches, or deactivate membership. The API protects tenant boundaries and prevents removal of the last organization administrator.">
-      {members.isPending ? <p className="text-sm text-muted-foreground">Loading organization members…</p> : !members.data?.length ? <EmptyNotice title="No members found" description="Invite staff to grant them access to this organization." /> :
+    <Section title="Staff and access" intro="Edit each member's role, assign one or more active branches, or deactivate membership. The API protects tenant boundaries and prevents removal of the last organization administrator.">
+      {members.isPending ? <p className="text-sm text-muted-foreground">Loading organization members…</p> : !members.data?.length ? <EmptyNotice title="No members found" body="Invite staff to grant them access to this organization." /> :
       <div className="space-y-4">{members.data.map(member => {
         const edit = edits[member.id] ?? { role: member.role, branch_scope: member.branch_scope };
         const active = member.is_active && member.user_is_active;
@@ -108,7 +108,7 @@ function OrganizationAdministration() {
       })}</div>}
     </Section>
 
-    <Section title="Invite staff" description="Invitations are sent to the exact email address entered. Invitees must sign in with that address to accept.">
+    <Section title="Invite staff" intro="Invitations are sent to the exact email address entered. Invitees must sign in with that address to accept.">
       <form className="grid gap-3 rounded-lg border p-4 md:grid-cols-2" onSubmit={e => { e.preventDefault(); invite.mutate(); }}>
         <label className="text-sm font-medium">Staff email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="staff@example.com" /></label>
         <label className="text-sm font-medium">Invitation role<select value={inviteRole} onChange={e => setInviteRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{INVITATION_ROLES.map(role => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}</select></label>
