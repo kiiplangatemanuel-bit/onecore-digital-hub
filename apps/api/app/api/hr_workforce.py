@@ -18,7 +18,7 @@ from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404,
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
 KINDS = {
-    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","hired","rejected","withdrawn"}),
+    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","offer_declined","offer_withdrawn","hired","rejected","withdrawn"}),
     "contracts": ("contract", {"draft","pending_signature","active","renewal_due","expired","terminated"}),
     "onboarding": ("onboarding", {"not_started","in_progress","awaiting_documents","ready_for_work","completed","cancelled"}),
     "shifts": ("shift", {"draft","published","assigned","completed","cancelled"}),
@@ -142,6 +142,10 @@ class OfferCreateIn(BaseModel):
 class OfferAcceptanceIn(BaseModel):
     acceptance_note: str = Field(min_length=3, max_length=1000)
     acceptance_reference: str = Field(min_length=3, max_length=240)
+
+
+class OfferDecisionIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class OnboardingTaskCompleteIn(BaseModel):
@@ -268,7 +272,7 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if not row: raise HTTPException(404,"HR record not found")
     # Explicit transition graph prevents arbitrary lifecycle jumps.
     graph={
-      "candidate":{"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"offered","rejected"},"offered":{"rejected"},"hired":set(),"rejected":set(),"withdrawn":set()},
+      "candidate":{"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"rejected"},"offered":{"rejected"},"offer_declined":{"interview","rejected","withdrawn"},"offer_withdrawn":{"interview","rejected","withdrawn"},"hired":set(),"rejected":set(),"withdrawn":set()},
       "contract":{"draft":{"pending_signature"},"pending_signature":{"active","draft"},"active":{"renewal_due","terminated","expired"},"renewal_due":{"pending_signature","expired","terminated"},"expired":set(),"terminated":set()},
       "onboarding":{"not_started":{"in_progress","cancelled"},"in_progress":{"awaiting_documents","ready_for_work","cancelled"},"awaiting_documents":{"in_progress","ready_for_work","cancelled"},"ready_for_work":{"completed"},"completed":set(),"cancelled":set()},
       "shift":{"draft":{"published","cancelled"},"published":{"assigned","cancelled"},"assigned":{"completed","cancelled"},"completed":set(),"cancelled":set()},
@@ -655,6 +659,40 @@ def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     db.commit();db.refresh(offer)
     return {"offer_id":offer.id,"candidate_id":candidate.id,"status":"accepted",
         "message":"Offer acceptance recorded; HR must complete hiring and onboarding separately"}
+
+
+@router.post("/self-service/offers/{offer_id}/decline")
+def decline_candidate_offer(offer_id:int,payload:OfferDecisionIn,
+    membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    offer=db.query(HROffer).filter_by(id=offer_id,organization_id=membership.organization_id).with_for_update().first()
+    if not offer or not can_access_branch(membership,offer.branch_id): raise HTTPException(404,"Offer not found")
+    if offer.status!="pending_acceptance": raise HTTPException(409,"Offer is no longer awaiting a decision")
+    candidate=_scope(db,membership,"candidate",offer.candidate_record_id).with_for_update().first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    email=(candidate.payload or {}).get("Candidate email") or (candidate.payload or {}).get("candidate_email") or (candidate.payload or {}).get("email")
+    if not email or email.strip().casefold()!=(user.email or "").strip().casefold():
+        raise HTTPException(403,"Only the applicant's authenticated account may decline this offer")
+    offer.status="rejected";offer.decision_reason=payload.reason.strip();offer.updated_at=datetime.now(timezone.utc)
+    candidate.status="offer_declined";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.candidate.offer_declined","hr_job_offer",offer.id,payload.reason.strip())
+    db.commit()
+    return {"offer_id":offer.id,"candidate_record_id":candidate.id,"status":"rejected"}
+
+
+@router.post("/workforce/offers/{offer_id}/withdraw")
+def withdraw_candidate_offer(offer_id:int,payload:OfferDecisionIn,
+    membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_hr_write(membership)
+    offer=db.query(HROffer).filter_by(id=offer_id,organization_id=membership.organization_id).with_for_update().first()
+    if not offer or not can_access_branch(membership,offer.branch_id): raise HTTPException(404,"Offer not found")
+    if offer.status!="pending_acceptance": raise HTTPException(409,"Only outstanding offers may be withdrawn")
+    candidate=_scope(db,membership,"candidate",offer.candidate_record_id).with_for_update().first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    offer.status="withdrawn";offer.decision_reason=payload.reason.strip();offer.updated_at=datetime.now(timezone.utc)
+    candidate.status="offer_withdrawn";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.candidate.offer_withdrawn","hr_job_offer",offer.id,payload.reason.strip())
+    db.commit()
+    return {"offer_id":offer.id,"candidate_record_id":candidate.id,"status":"withdrawn"}
 
 
 @router.post("/workforce/candidates/{candidate_id}/interviews", status_code=201)
