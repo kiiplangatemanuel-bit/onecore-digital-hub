@@ -83,6 +83,10 @@ class InterviewRescheduleIn(BaseModel):
         return self
 
 
+class InterviewConflictIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class InterviewCancelIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
@@ -600,6 +604,33 @@ def list_candidate_interviews(candidate_id: int,membership=Depends(active_member
     return result
 
 
+@router.post("/interviews/{interview_id}/panelists/{interviewer_user_id}/conflict")
+def declare_interview_conflict(interview_id:int,interviewer_user_id:int,payload:InterviewConflictIn,
+    membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(membership,"read")
+    if interviewer_user_id!=user.id:
+        raise HTTPException(403,"Only the assigned interviewer can declare their own conflict")
+    interview=db.query(HRInterview).filter_by(
+        id=interview_id,organization_id=membership.organization_id).with_for_update().first()
+    if not interview or not can_access_branch(membership,interview.branch_id):
+        raise HTTPException(404,"Interview not found")
+    panelist=db.query(HRInterviewPanelist).filter_by(
+        organization_id=membership.organization_id,interview_id=interview.id,user_id=user.id
+    ).with_for_update().first()
+    if not panelist:
+        raise HTTPException(404,"Interview panelist not found")
+    if panelist.conflict_of_interest:
+        raise HTTPException(409,"A conflict of interest has already been declared")
+    panelist.conflict_of_interest=True
+    panelist.conflict_reason=payload.reason.strip()
+    _audit(db,user,membership.organization_id,"hr.interview.conflict_declared",
+        "hr_interview_panelist",panelist.id,
+        f"interview_id={interview.id};interviewer_user_id={user.id};reason={payload.reason.strip()}")
+    db.commit()
+    return {"interview_id":interview.id,"interviewer_user_id":user.id,
+        "conflict_of_interest":True,"status":"recused"}
+
+
 @router.post("/interviews/{interview_id}/evaluations",status_code=201)
 def submit_interview_evaluation(interview_id: int,payload: InterviewEvaluationIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
@@ -608,6 +639,8 @@ def submit_interview_evaluation(interview_id: int,payload: InterviewEvaluationIn
     if not interview or not can_access_branch(membership,interview.branch_id): raise HTTPException(404,"Interview not found")
     panelist=db.query(HRInterviewPanelist).filter_by(organization_id=membership.organization_id,interview_id=interview.id,user_id=user.id).first()
     if not panelist: raise HTTPException(403,"Only an assigned interviewer may submit an evaluation")
+    if panelist.conflict_of_interest:
+        raise HTTPException(409,"An interviewer who declared a conflict of interest cannot submit an evaluation")
     existing=db.query(HRInterviewEvaluation).filter_by(organization_id=membership.organization_id,interview_id=interview.id,evaluator_user_id=user.id).first()
     if existing: raise HTTPException(409,"Your evaluation has already been submitted and is immutable")
     total_weight=sum((item.weight for item in payload.scores),Decimal("0"))
@@ -680,6 +713,14 @@ def reschedule_candidate_interview(interview_id: int,payload: InterviewReschedul
     if len(locked)!=len(user_ids) or any(not item.is_active for item in locked):
         raise HTTPException(409,"An assigned interviewer is no longer active")
     for panelist in panel:
+        active_member=db.query(Membership).filter_by(
+            organization_id=membership.organization_id,user_id=panelist.user_id,is_active=True
+        ).first()
+        if not active_member:
+            raise HTTPException(409,"An assigned interviewer is no longer an active organization member")
+        interviewer_scope=branch_scope_ids(active_member)
+        if interviewer_scope is not None and (interview.branch_id is None or interview.branch_id not in interviewer_scope):
+            raise HTTPException(409,"An assigned interviewer no longer has access to this interview branch")
         overlap=(db.query(HRInterviewPanelist).join(HRInterview,HRInterview.id==HRInterviewPanelist.interview_id)
             .filter(HRInterviewPanelist.organization_id==membership.organization_id,
                 HRInterviewPanelist.user_id==panelist.user_id,HRInterview.id!=interview.id,
