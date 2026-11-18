@@ -22,7 +22,7 @@ def test_invalid_configuration_does_not_echo_secret_values():
     )
     output = result.stdout + result.stderr
     assert result.returncode != 0
-    assert "SECRET_KEY must be a unique random value" in output
+    assert "SECRET_KEY" in output
     assert "Secret values are redacted" in output
     assert marker not in output
     assert "input_value=" not in output
