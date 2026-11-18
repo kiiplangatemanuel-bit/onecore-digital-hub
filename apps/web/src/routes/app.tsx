@@ -29,8 +29,8 @@ function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
   </main>;
 }
 
-export function getWorkspaceDashboardState(activeOrg: string, isPending: boolean, isError: boolean): "organization_required" | "loading" | "error" | "ready" {
-  if (!activeOrg) return "organization_required";
+export function getWorkspaceDashboardState(activeOrg: string, isPending: boolean, isError: boolean, organizationAuthorized = true): "organization_required" | "loading" | "error" | "ready" {
+  if (!activeOrg || !organizationAuthorized) return "organization_required";
   if (isPending) return "loading";
   if (isError) return "error";
   return "ready";
@@ -43,10 +43,17 @@ function Workspace() {
   const queryClient = useQueryClient();
   const user = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
   const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
-  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg, retry: false });
-  const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && !!activeOrg, retry: false });
-  const dashboardState = getWorkspaceDashboardState(activeOrg, dashboard.isPending, dashboard.isError);
+  const organizationAuthorized = !!activeOrg && !!organizations.data?.some(org => String(org.id) === activeOrg);
+  const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && organizationAuthorized, retry: false });
+  const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && organizationAuthorized, retry: false });
+  const dashboardState = getWorkspaceDashboardState(activeOrg, dashboard.isPending, dashboard.isError, organizationAuthorized);
   useEffect(() => {
+    if (organizations.isSuccess && activeOrg && !organizations.data.some(org => String(org.id) === activeOrg)) {
+      setActiveOrg("");
+      setActiveOrganizationId(null);
+      setActiveBranch("");
+      setActiveBranchId(null);
+    }
     if (!activeOrg && organizations.data?.length) {
       const first = String(organizations.data[0].id);
       setActiveOrg(first); setActiveOrganizationId(first);
