@@ -1,7 +1,7 @@
 """Create typed applicant employment offers.
 
 Revision ID: 0104_hr_job_offers
-Revises: 0101_hr_interviews
+Revises: 0103_hr_interview_conflicts
 """
 from alembic import op
 import sqlalchemy as sa
