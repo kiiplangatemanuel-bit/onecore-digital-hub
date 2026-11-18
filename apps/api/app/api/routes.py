@@ -3633,7 +3633,7 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
 
 
 def _parse_accounting_bank_statement_csv(csv_text: str):
-    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\\ufeff")))
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
     if not reader.fieldnames:
         raise HTTPException(422, "CSV must include a header row")
     normalized = {name.strip().lower(): name for name in reader.fieldnames if name}
