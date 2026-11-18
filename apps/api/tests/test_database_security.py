@@ -66,6 +66,7 @@ def _tables():
         "sacco_loan_repayment_allocations", "sacco_loan_repayment_journal_lines",
         "status_alert_deliveries",
         "hr_employees", "hr_leave_requests", "hr_attendance_records",
+        "hr_onboarding_tasks",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
         "payroll_accounting_mappings", "payroll_accounting_links",
         "payroll_adjustments", "payroll_payment_batches",
