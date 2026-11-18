@@ -1649,6 +1649,15 @@ def approve_payroll_payment_batch(batch_id: int, membership=Depends(active_membe
     return _payment_batch_out(db, batch)
 
 
+def _require_posted_payroll_accrual(db, organization_id, link):
+    journal=db.query(AccountingJournal).filter_by(
+        id=link.journal_id,organization_id=organization_id,status="posted"
+    ).first()
+    if not journal:
+        raise HTTPException(409,"Payroll accrual journal must receive independent finance approval before settlement")
+    return journal
+
+
 def _confirm_payroll_batch_item_from_statement(db, membership, user, item, statement_line):
     """Settle only after exact bank-statement evidence has been imported or reviewed."""
     if item.status != "submitted":
@@ -1685,11 +1694,7 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
         organization_id=membership.organization_id,payroll_run_id=item.payroll_run_id).with_for_update().first()
     if not run or run.status!="approved" or not link or link.reversal_journal_id or link.settlement_journal_id:
         raise HTTPException(409, "Payroll run is no longer eligible for settlement")
-    accrual=db.query(AccountingJournal).filter_by(
-        id=link.journal_id,organization_id=membership.organization_id,status="posted"
-    ).first()
-    if not accrual:
-        raise HTTPException(409,"Payroll accrual journal must receive independent finance approval before settlement")
+    _require_posted_payroll_accrual(db,membership.organization_id,link)
     batch=db.query(PayrollPaymentBatch).filter_by(
         id=item.batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not batch:
