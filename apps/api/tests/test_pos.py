@@ -205,3 +205,16 @@ def test_loyalty_points_restore_and_earned_points_reverse_proportionally_on_retu
         already_restored=50, already_reversed=1,
     )
     assert (full_restore, full_reverse) == (50, 1)
+
+def test_pos_cash_refund_movement_is_counted_once_before_and_after_refund_confirmation():
+    from types import SimpleNamespace
+    from app.api.routes import _pos_cash_movement_totals
+
+    refund_movement = SimpleNamespace(movement_type="cash_out", amount=Decimal("25.00"), reference="POS-REFUND-12")
+    ordinary_cash_out = SimpleNamespace(movement_type="cash_out", amount=Decimal("10.00"), reference="SAFE-10")
+    cash_in = SimpleNamespace(movement_type="cash_in", amount=Decimal("5.00"), reference="FLOAT-5")
+    before_confirmation = _pos_cash_movement_totals([refund_movement, ordinary_cash_out, cash_in], set())
+    assert before_confirmation == (Decimal("5.00"), Decimal("35.00"))
+    after_confirmation = _pos_cash_movement_totals([refund_movement, ordinary_cash_out, cash_in], {12})
+    assert after_confirmation == (Decimal("5.00"), Decimal("10.00"))
+
