@@ -475,17 +475,32 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
 
 
 class EmploymentChangeIn(BaseModel):
-    status: str = Field(pattern="^(active|terminated)$")
+    status: str = Field(pattern="^(active|on_probation|on_leave|suspended|resigned|terminated|retired|archived)$")
     termination_date: date | None = None
     reason: str = Field(min_length=3, max_length=500)
 
     @model_validator(mode="after")
     def termination_date_required(self):
-        if self.status == "terminated" and self.termination_date is None:
-            raise ValueError("A termination date is required when terminating employment")
-        if self.status != "terminated" and self.termination_date is not None:
-            raise ValueError("Termination date is only valid for terminated employees")
+        final_statuses = {"resigned", "terminated", "retired"}
+        if self.status in final_statuses and self.termination_date is None:
+            raise ValueError("A final employment date is required for resignation, termination or retirement")
+        if self.status not in final_statuses and self.termination_date is not None:
+            raise ValueError("A final employment date is only valid for a final employment status")
         return self
+
+
+FINAL_EMPLOYMENT_STATUSES = {"resigned", "terminated", "retired", "archived"}
+EMPLOYMENT_TRANSITIONS = {
+    "active": {"on_probation", "on_leave", "suspended", "resigned", "terminated", "retired"},
+    "on_probation": {"active", "on_leave", "suspended", "resigned", "terminated"},
+    "on_leave": {"active", "suspended", "resigned", "terminated"},
+    "suspended": {"active", "resigned", "terminated"},
+    "resigned": {"archived"},
+    "terminated": {"archived"},
+    "retired": {"archived"},
+    "pending_onboarding": set(),
+    "archived": set(),
+}
 
 
 @router.post("/hr/employees/{employee_id}/employment-status")
@@ -493,17 +508,27 @@ def change_employment_status(employee_id: int, payload: EmploymentChangeIn,
                              membership=Depends(active_membership), user: User=Depends(current_user),
                              db: Session=Depends(get_db)):
     require_hr_write(membership)
-    row=db.query(HREmployee).filter_by(id=employee_id, organization_id=membership.organization_id).first()
+    row=db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
     if not row or not can_access_branch(membership,row.branch_id):
         raise HTTPException(404, "Employee not found")
-    if row.employment_status == "terminated":
-        raise HTTPException(409, "Terminated employment records cannot be changed")
+    current = row.employment_status or "active"
+    if payload.status == current:
+        raise HTTPException(409, "Employee already has the requested employment status")
+    if payload.status not in EMPLOYMENT_TRANSITIONS.get(current, set()):
+        raise HTTPException(409, f"Employment status transition from {current} to {payload.status} is not permitted")
     if payload.termination_date and payload.termination_date < row.hire_date.date():
-        raise HTTPException(422, "Termination date cannot precede hire date")
+        raise HTTPException(422, "Final employment date cannot precede hire date")
+    if payload.status in FINAL_EMPLOYMENT_STATUSES and payload.status != "archived":
+        row.termination_date=datetime.combine(payload.termination_date,time.max,tzinfo=timezone.utc)
+    elif payload.status != "archived":
+        row.termination_date=None
     row.employment_status=payload.status
-    row.termination_date=datetime.combine(payload.termination_date,time.max,tzinfo=timezone.utc) if payload.termination_date else None
-    audit(db,user,membership.organization_id,"hr.employee.status_changed","hr_employee",row.id,payload.reason)
+    audit(db,user,membership.organization_id,"hr.employee.status_changed","hr_employee",row.id,
+          f"{current}->{payload.status};{payload.reason}")
     db.commit()
+    db.refresh(row)
     return employee_out(row)
 
 
@@ -690,7 +715,13 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     if not rules: raise HTTPException(409,"No approved statutory rule set covers the complete payroll period")
     q=db.query(HREmployee).filter(HREmployee.organization_id==membership.organization_id,
         HREmployee.id.in_(payload.employee_ids),
-        or_(HREmployee.employment_status=="active",and_(HREmployee.employment_status=="terminated",HREmployee.termination_date>=start)),
+        or_(
+            HREmployee.employment_status.in_(("active", "on_probation", "on_leave")),
+            and_(
+                HREmployee.employment_status.in_(("resigned", "retired", "terminated")),
+                HREmployee.termination_date >= start,
+            ),
+        ),
         HREmployee.hire_date<=end,HREmployee.currency==rules.currency)
     if payload.branch_id is not None:q=q.filter(HREmployee.branch_id==payload.branch_id)
     employees=q.all()
