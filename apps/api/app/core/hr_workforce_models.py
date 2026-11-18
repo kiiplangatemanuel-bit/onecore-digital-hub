@@ -130,3 +130,33 @@ class HROnboardingTask(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class HROffer(Base):
+    """Typed, immutable-after-acceptance employment offer linked to one applicant record."""
+    __tablename__ = "hr_job_offers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    candidate_record_id: Mapped[int] = mapped_column(ForeignKey("hr_workforce_records.id"), index=True)
+    position: Mapped[str] = mapped_column(String(180))
+    department: Mapped[str] = mapped_column(String(120))
+    salary: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3))
+    employment_type: Mapped[str] = mapped_column(String(24))
+    valid_until: Mapped[date] = mapped_column(Date)
+    benefits: Mapped[dict] = mapped_column(JSON, default=dict)
+    reporting_manager_employee_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employees.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending_acceptance", index=True)
+    issued_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    accepted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acceptance_note: Mapped[str] = mapped_column(Text, default="")
+    acceptance_reference: Mapped[str] = mapped_column(String(240), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("salary > 0", name="ck_hr_job_offer_salary_positive"),
+        Index("ix_hr_job_offer_org_candidate_status", "organization_id", "candidate_record_id", "status"),
+        Index("ix_hr_job_offer_org_branch_status", "organization_id", "branch_id", "status"),
+    )
