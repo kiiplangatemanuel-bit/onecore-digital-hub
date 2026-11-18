@@ -149,12 +149,35 @@ def _employee_for_user(db, membership, user):
     return matches[0]
 
 @router.get("/workforce/{collection}")
-def list_workforce_records(collection: str, membership=Depends(active_membership), db: Session=Depends(get_db),
-                           limit: int=Query(100,ge=1,le=500)):
-    if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
-    require_permission(membership,"read"); require_hr_read(membership)
-    kind=KINDS[collection][0]
-    return [_out(r) for r in _scope(db,membership,kind).order_by(HRWorkforceRecord.updated_at.desc()).limit(limit).all()]
+def list_workforce_records(
+    collection: str,
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+    limit: int=Query(100, ge=1, le=500),
+    offset: int=Query(0, ge=0, le=100000),
+    status: str | None=Query(default=None, max_length=32),
+    search: str | None=Query(default=None, max_length=100),
+    branch_id: str | None=Query(default=None, max_length=100),
+):
+    if collection not in KINDS:
+        raise HTTPException(404, "Unknown HR workflow")
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    kind, states = KINDS[collection]
+    if status is not None and status not in states:
+        raise HTTPException(422, "Invalid lifecycle status for this workflow")
+    query = _scope(db, membership, kind)
+    if status is not None:
+        query = query.filter(HRWorkforceRecord.status == status)
+    if search and search.strip():
+        query = query.filter(HRWorkforceRecord.title.ilike(f"%{search.strip()}%"))
+    if branch_id is not None:
+        branch_or_404(db, membership, branch_id)
+        query = query.filter(HRWorkforceRecord.branch_id == branch_id)
+    return [
+        _out(row) for row in query.order_by(HRWorkforceRecord.updated_at.desc())
+        .offset(offset).limit(limit).all()
+    ]
 
 @router.post("/workforce/{collection}",status_code=201)
 def create_workforce_record(collection: str,payload: RecordIn,membership=Depends(active_membership),
