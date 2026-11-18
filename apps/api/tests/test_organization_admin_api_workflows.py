@@ -318,3 +318,32 @@ def test_organization_admin_branch_lifecycle_is_tenant_scoped_and_audited(admin_
     ).order_by(AuditEvent.id).all()
     assert len(events) == 2
     assert all(event.actor_user_id == api.admin.id for event in events)
+
+
+def test_member_update_rejects_inactive_duplicate_and_malformed_branch_scopes(admin_api):
+    api = admin_api
+    inactive = Branch(
+        id="tenant-a-inactive-branch", organization_id=api.org_a.id,
+        code="A2", name="Inactive Branch", is_active=False,
+    )
+    api.db.add(inactive)
+    api.db.commit()
+
+    inactive_scope = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+        "role": "manager", "branch_scope": inactive.id, "is_active": True,
+    })
+    assert inactive_scope.status_code == 422
+
+    duplicate_scope = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+        "role": "manager", "branch_scope": f"{api.branch_a.id},{api.branch_a.id}", "is_active": True,
+    })
+    assert duplicate_scope.status_code == 422
+
+    malformed_scope = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+        "role": "manager", "branch_scope": "tenant-a-branch,../foreign", "is_active": True,
+    })
+    assert malformed_scope.status_code == 422
+
+    api.db.refresh(api.invited_membership)
+    assert api.invited_membership.role == "staff"
+    assert api.invited_membership.branch_scope == "*"
