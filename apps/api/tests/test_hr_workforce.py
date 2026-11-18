@@ -219,6 +219,14 @@ def test_interview_input_requires_timezone_and_unique_interviewers():
         InterviewIn(stage="technical", starts_at=datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
                     ends_at=datetime(2026, 12, 1, 9, tzinfo=timezone.utc), timezone_name="UTC",
                     interviewer_user_ids=[1])
+    with pytest.raises(ValueError):
+        InterviewIn(stage="technical", starts_at=datetime(2026, 12, 1, 9, tzinfo=timezone.utc),
+                    ends_at=datetime(2026, 12, 1, 10, tzinfo=timezone.utc), timezone_name="Mars/Olympus",
+                    interviewer_user_ids=[1])
+    with pytest.raises(ValueError):
+        InterviewIn(stage="technical", starts_at=datetime(2026, 12, 1, 9, tzinfo=timezone.utc),
+                    ends_at=datetime(2026, 12, 1, 10, tzinfo=timezone.utc), timezone_name="UTC",
+                    interviewer_user_ids=[True])
 
 
 def test_interview_evaluation_input_rejects_duplicate_criteria_and_out_of_range_scores():
