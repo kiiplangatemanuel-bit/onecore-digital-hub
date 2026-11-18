@@ -25,6 +25,7 @@ jobs:
     steps:
       - name: Capture hosted runner diagnostics
         if: always()
+        working-directory: ${{ github.workspace }}
         run: |
           mkdir -p "$RUNNER_TEMP/onecore-runner-diagnostics"
           {
