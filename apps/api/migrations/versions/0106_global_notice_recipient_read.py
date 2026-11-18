@@ -30,7 +30,6 @@ def upgrade() -> None:
             organization_id IS NULL
             AND status = 'published'
             AND starts_at <= now()
-            AND (expires_at IS NULL OR expires_at > now())
             AND NULLIF(current_setting('app.user_id', true), '') IS NOT NULL
             AND (
                 (audience::jsonb -> 'user_ids') IS NULL
