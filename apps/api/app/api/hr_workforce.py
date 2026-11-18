@@ -1703,7 +1703,14 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         ).first()
         if not payment_item or not payment_item.settlement_journal_id or not payment_item.paid_at:
             raise HTTPException(409, "Final net pay must be confirmed by payroll bank-statement reconciliation before offboarding")
+    if run.period_start.date() > final_date or run.period_end.date() < final_date:
+        raise HTTPException(409, "Final payroll period must include the approved final working date")
+    if run.branch_id is not None and run.branch_id != employee.branch_id:
+        raise HTTPException(409, "Final payroll run belongs to a different employee branch")
+    if run.status not in {"approved", "posted", "paid"}:
+        raise HTTPException(409, "Final payroll run must be approved before offboarding can complete")
     linked_users = []
+    deactivated_memberships = 0
     if employee.email.strip():
         linked_users = db.query(User).filter(func.lower(User.email) == employee.email.strip().lower()).all()
         if len(linked_users) > 1:
@@ -1722,6 +1729,7 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
                 if other_admins < 1:
                     raise HTTPException(409, "Assign another active organization administrator before deactivating this employee account")
             member.is_active = False
+            deactivated_memberships += 1
         if memberships:
             _audit(db, user, membership.organization_id, "hr.employee.access_deactivated",
                    "membership", memberships[0].id, f"employee_id={employee.id};final_date={final_date.isoformat()}")
@@ -1733,7 +1741,7 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         "completion": payload.model_dump(mode="json"),
         "completed_by": user.id,
         "completed_at": datetime.now(timezone.utc).isoformat(),
-        "employee_access_deactivated": bool(linked_users),
+        "employee_access_deactivated": deactivated_memberships > 0,
     }
     row.updated_by = user.id
     _audit(db, user, membership.organization_id, "hr.employee.offboarding_completed",
@@ -1742,6 +1750,6 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
     db.commit()
     return {"id": row.id, "employee_id": employee.id, "employment_status": employee.employment_status,
             "termination_date": employee.termination_date.isoformat(),
-            "final_payroll_run_id": run.id, "employee_access_deactivated": bool(linked_users)}
+            "final_payroll_run_id": run.id, "employee_access_deactivated": deactivated_memberships > 0, "deactivated_membership_count": deactivated_memberships}
 
 
