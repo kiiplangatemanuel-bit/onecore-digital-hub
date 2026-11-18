@@ -358,7 +358,7 @@ def read_public_ticket(
     db: Session = Depends(get_db),
 ):
     ticket = _guest_ticket(db, ticket_number, x_support_access_token)
-    return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
+    return _ticket_out(ticket, db, include_messages=True)
 
 
 @router.post("/public/tickets/{ticket_number}/messages", status_code=201)
