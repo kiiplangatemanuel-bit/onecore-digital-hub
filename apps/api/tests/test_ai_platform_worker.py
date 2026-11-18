@@ -16,6 +16,8 @@ def test_dedicated_ai_worker_rejects_non_https_and_host_prefix_bypass():
     assert _valid_api_origin("http://localhost.attacker.example") is False
     assert _valid_api_origin("http://api.example.test") is False
     assert _valid_api_origin("https://user:password@api.example.test") is False
+    assert _valid_api_origin("https://api.example.test/path") is False
+    assert _valid_api_origin("https://api.example.test?token=bad") is False
 
 
 def test_ai_agent_worker_stays_disabled_without_server_secret(monkeypatch):
