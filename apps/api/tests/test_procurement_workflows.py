@@ -284,6 +284,7 @@ def _procurement_settlement_session():
 
 def test_manual_supplier_settlement_requires_independent_bank_statement_evidence(monkeypatch):
     from datetime import datetime
+    from types import SimpleNamespace
     import app.api.procurement_workflows as workflows
     from app.core.models import AccountingAccount, AccountingInvoice
     from app.api.procurement_workflows import SettlementVerifyIn
