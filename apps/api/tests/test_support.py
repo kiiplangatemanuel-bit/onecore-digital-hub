@@ -384,3 +384,12 @@ def test_internal_support_notes_are_visible_only_to_platform_support():
 def test_internal_support_note_endpoint_is_registered():
     from app.main import app
     assert "/api/v1/support/admin/tickets/{ticket_number}/notes" in app.openapi()["paths"]
+
+
+def test_internal_note_migration_is_chained_after_current_head():
+    from pathlib import Path
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0106_support_internal_notes.py"
+    source = migration.read_text()
+    assert 'revision = "0106_support_internal_notes"' in source
+    assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
+    assert '"is_internal"' in source
