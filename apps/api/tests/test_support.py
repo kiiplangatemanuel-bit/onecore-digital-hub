@@ -353,3 +353,34 @@ def test_authenticated_support_ticket_list_is_scoped_to_selected_organization():
             assert denied.value.status_code == 403
     finally:
         engine.dispose()
+
+
+def test_internal_support_notes_are_visible_only_to_platform_support():
+    from app.api.support import _ticket_out
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, SupportTicket.__table__,
+        SupportMessage.__table__, SupportAttachment.__table__, AuditEvent.__table__,
+    ])
+    with Session(engine) as db:
+        ticket = SupportTicket(
+            ticket_number="OCS-INTERNAL001", subject="Private investigation", category="security",
+            contact_name="Requester", contact_email="requester@example.com",
+        )
+        db.add(ticket)
+        db.flush()
+        db.add_all([
+            SupportMessage(ticket_id=ticket.id, author_name="Support", body="Public update", is_staff=True),
+            SupportMessage(ticket_id=ticket.id, author_name="Support", body="Internal escalation detail", is_staff=True, is_internal=True),
+        ])
+        db.commit()
+        public_view = _ticket_out(ticket, db, include_messages=True)
+        staff_view = _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
+        assert [item["body"] for item in public_view["messages"]] == ["Public update"]
+        assert [item["body"] for item in staff_view["messages"]] == ["Public update", "Internal escalation detail"]
+    engine.dispose()
+
+
+def test_internal_support_note_endpoint_is_registered():
+    from app.main import app
+    assert "/api/v1/support/admin/tickets/{ticket_number}/notes" in app.openapi()["paths"]
