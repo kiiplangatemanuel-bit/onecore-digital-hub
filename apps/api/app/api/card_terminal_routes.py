@@ -116,6 +116,15 @@ def _refund_result_matches(result, txn):
 
 def _apply_provider_refund_result(db, refund, pos_return, txn, result, user_id):
     _refund_result_matches(result, txn)
+    if txn.get("provider_transaction_id") and txn["provider_transaction_id"] != result["transaction_id"]:
+        raise HTTPException(409, "Provider refund transaction identity changed")
+    duplicate_rows = db.query(Record).filter_by(
+        organization_id=refund.organization_id, module_key="pos",
+        record_type="card_terminal_refund_transaction",
+    ).all()
+    if any((item.data or {}).get("provider_transaction_id") == result["transaction_id"]
+           and (item.data or {}).get("refund_id") != refund.id for item in duplicate_rows):
+        raise HTTPException(409, "Provider refund transaction is already allocated to another POS refund")
     txn["provider_transaction_id"] = result["transaction_id"]
     txn["status"] = result["status"]
     txn["provider_message"] = result["message"]
