@@ -34,6 +34,7 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert request_module_action("/api/v1/workspace/organization", "GET") == ("customer-admin", "read")
     assert request_module_action("/api/v1/workspace/organization", "PUT") == ("customer-admin", "update")
     assert request_module_action("/api/v1/workspace/modules", "PUT") == ("customer-admin", "update")
+    assert request_module_action("/api/v1/workspace/audit", "GET") == ("customer-admin", "read")
     assert module_for_request_path("/api/v1/accounting/journals") == "finance"
     assert module_for_request_path("/api/v1/accounting/invoices") == "billing"
     assert module_for_request_path("/api/v1/subscriptions/current") == "billing"
@@ -46,6 +47,7 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert module_for_request_path("/api/v1/branches") == "customer-admin"
     assert module_for_request_path("/api/v1/workspace/organization") == "customer-admin"
     assert module_for_request_path("/api/v1/workspace/modules") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/audit") == "customer-admin"
     assert module_for_request_path("/api/v1/workspace/access") is None
     assert module_for_request_path("/api/v1/records/finance") == "finance"
     assert module_for_request_path("/api/v1/finance/journals") == "finance"
@@ -147,7 +149,7 @@ def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
         "/api/v1/files", "/api/v1/reports", "/api/v1/operations/audit",
         "/api/v1/integrations", "/api/v1/subscriptions",
         "/api/v1/branches", "/api/v1/members", "/api/v1/invitations",
-        "/api/v1/workspace/organization", "/api/v1/workspace/modules",
+        "/api/v1/workspace/organization", "/api/v1/workspace/modules", "/api/v1/workspace/audit",
         "/api/v1/domains", "/api/v1/branding", "/api/v1/platform/programme",
         "/api/v1/records/",
     )
