@@ -9,13 +9,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, StrictInt, model_validator
 from sqlalchemy.orm import Session
-from sqlalchemy import String, cast, or_
+from sqlalchemy import String, cast, or_, func
 from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User, Organization, Membership
-from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
+from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem
 from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
@@ -1548,3 +1548,200 @@ def activate_employee_after_onboarding(employee_id:int,payload:OnboardingActivat
     db.commit()
     return {"employee_id":employee.id,"employment_status":employee.employment_status,
         "onboarding_status":"completed","access_enabled":True}
+
+
+class OffboardingRequestIn(BaseModel):
+    final_status: str = Field(pattern="^(resigned|terminated|retired)$")
+    final_working_date: date
+    reason: str = Field(min_length=5, max_length=1000)
+    assets_to_return: list[str] = Field(default_factory=list, max_length=30)
+
+    @field_validator("assets_to_return")
+    @classmethod
+    def validate_asset_list(cls, values):
+        cleaned = [value.strip() for value in values]
+        if any(not value or len(value) > 180 for value in cleaned) or len(set(cleaned)) != len(cleaned):
+            raise ValueError("Asset return items must be unique, non-empty descriptions")
+        return cleaned
+
+
+class OffboardingDecisionIn(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    note: str = Field(min_length=5, max_length=500)
+
+
+class OffboardingCompletionIn(BaseModel):
+    final_payroll_run_id: int = Field(gt=0)
+    leave_balance_reviewed: bool
+    leave_balance_note: str = Field(min_length=5, max_length=500)
+    assets_returned: bool
+    asset_return_note: str = Field(default="", max_length=500)
+    final_documents_reference: str = Field(min_length=3, max_length=500)
+
+
+@router.get("/offboarding")
+def list_offboarding_requests(membership=Depends(active_membership), db: Session=Depends(get_db)):
+    require_hr_read(membership)
+    query = db.query(HRWorkforceRecord).filter_by(
+        organization_id=membership.organization_id, record_type="offboarding",
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(HRWorkforceRecord.branch_id.in_(allowed or ["__none__"]))
+    rows = query.order_by(HRWorkforceRecord.id.desc()).limit(300).all()
+    return [{
+        "id": row.id, "employee_id": row.employee_id, "branch_id": row.branch_id,
+        "title": row.title, "status": row.status, "payload": row.payload or {},
+        "created_by": row.created_by, "updated_by": row.updated_by,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+
+
+@router.post("/employees/{employee_id}/offboarding", status_code=201)
+def create_offboarding_request(employee_id: int, payload: OffboardingRequestIn,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    employee = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    if employee.employment_status not in {"active", "on_probation", "on_leave", "suspended"}:
+        raise HTTPException(409, "Only active or currently employed staff can enter offboarding")
+    if payload.final_working_date < employee.hire_date.date():
+        raise HTTPException(422, "Final working date cannot precede hire date")
+    existing = db.query(HRWorkforceRecord).filter(
+        HRWorkforceRecord.organization_id == membership.organization_id,
+        HRWorkforceRecord.employee_id == employee.id,
+        HRWorkforceRecord.record_type == "offboarding",
+        HRWorkforceRecord.status.in_(("pending_approval", "approved")),
+    ).first()
+    if existing:
+        raise HTTPException(409, "An active offboarding request already exists for this employee")
+    row = HRWorkforceRecord(
+        organization_id=membership.organization_id, branch_id=employee.branch_id,
+        employee_id=employee.id, record_type="offboarding",
+        title=f"Offboarding: {employee.employee_number}",
+        status="pending_approval", payload=payload.model_dump(mode="json"),
+        employee_visible=True, created_by=user.id, updated_by=user.id,
+    )
+    db.add(row); db.flush()
+    _audit(db, user, membership.organization_id, "hr.employee.offboarding_submitted",
+           "hr_offboarding", row.id, f"employee_id={employee.id};final_status={payload.final_status}")
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "employee_id": employee.id, "status": row.status, "payload": row.payload}
+
+
+@router.post("/offboarding/{record_id}/decision")
+def decide_offboarding(record_id: int, payload: OffboardingDecisionIn,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    row = db.query(HRWorkforceRecord).filter_by(
+        id=record_id, organization_id=membership.organization_id,
+        record_type="offboarding",
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Offboarding request not found")
+    if row.status != "pending_approval":
+        raise HTTPException(409, "Only pending offboarding requests can be decided")
+    if row.created_by == user.id:
+        raise HTTPException(403, "The offboarding requester cannot approve their own request")
+    row.status = payload.decision
+    row.payload = {**(row.payload or {}), "decision_note": payload.note.strip(),
+                   "decided_by": user.id, "decided_at": datetime.now(timezone.utc).isoformat()}
+    row.updated_by = user.id
+    _audit(db, user, membership.organization_id, f"hr.employee.offboarding_{payload.decision}",
+           "hr_offboarding", row.id, payload.note.strip())
+    db.commit()
+    return {"id": row.id, "status": row.status, "employee_id": row.employee_id}
+
+
+@router.post("/offboarding/{record_id}/complete")
+def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    row = db.query(HRWorkforceRecord).filter_by(
+        id=record_id, organization_id=membership.organization_id,
+        record_type="offboarding",
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Offboarding request not found")
+    if row.status != "approved":
+        raise HTTPException(409, "Only approved offboarding requests can be completed")
+    employee = db.query(HREmployee).filter_by(
+        id=row.employee_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Employee not found")
+    request_data = row.payload or {}
+    final_date = date.fromisoformat(request_data["final_working_date"])
+    if final_date > datetime.now(timezone.utc).date():
+        raise HTTPException(409, "Offboarding cannot be finalized before the approved final working date")
+    if not payload.leave_balance_reviewed:
+        raise HTTPException(422, "Outstanding leave balance must be reviewed before offboarding")
+    assets = request_data.get("assets_to_return") or []
+    if assets and (not payload.assets_returned or not payload.asset_return_note.strip()):
+        raise HTTPException(409, "All listed assets must be returned or formally cleared with evidence")
+    run = db.query(PayrollRun).filter_by(
+        id=payload.final_payroll_run_id, organization_id=membership.organization_id,
+    ).first()
+    if not run or run.period_end.date() < final_date:
+        raise HTTPException(409, "A final payroll run covering the employee's final working date is required")
+    slip = db.query(PayrollPayslip).filter_by(
+        organization_id=membership.organization_id, payroll_run_id=run.id,
+        employee_id=employee.id,
+    ).first()
+    if not slip:
+        raise HTTPException(409, "Final payroll run does not contain this employee's payslip")
+    if Decimal(str(slip.net_pay)) > 0:
+        payment_item = db.query(PayrollPaymentBatchItem).filter_by(
+            organization_id=membership.organization_id, payroll_run_id=run.id,
+            status="paid",
+        ).first()
+        if not payment_item or not payment_item.settlement_journal_id or not payment_item.paid_at:
+            raise HTTPException(409, "Final net pay must be confirmed by payroll bank-statement reconciliation before offboarding")
+    linked_users = []
+    if employee.email.strip():
+        linked_users = db.query(User).filter(func.lower(User.email) == employee.email.strip().lower()).all()
+        if len(linked_users) > 1:
+            raise HTTPException(409, "Multiple login accounts match this employee email; resolve the identity link before offboarding")
+    for linked_user in linked_users:
+        memberships = db.query(Membership).filter_by(
+            user_id=linked_user.id, organization_id=membership.organization_id, is_active=True,
+        ).with_for_update().all()
+        for member in memberships:
+            if (member.role or "").lower() == "org_admin":
+                other_admins = db.query(Membership).filter(
+                    Membership.organization_id == membership.organization_id,
+                    Membership.is_active.is_(True), Membership.role == "org_admin",
+                    Membership.user_id != linked_user.id,
+                ).count()
+                if other_admins < 1:
+                    raise HTTPException(409, "Assign another active organization administrator before deactivating this employee account")
+            member.is_active = False
+        if memberships:
+            _audit(db, user, membership.organization_id, "hr.employee.access_deactivated",
+                   "membership", memberships[0].id, f"employee_id={employee.id};final_date={final_date.isoformat()}")
+    employee.employment_status = request_data["final_status"]
+    employee.termination_date = datetime.combine(final_date, datetime.max.time(), tzinfo=timezone.utc)
+    row.status = "completed"
+    row.payload = {
+        **request_data,
+        "completion": payload.model_dump(mode="json"),
+        "completed_by": user.id,
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "employee_access_deactivated": bool(linked_users),
+    }
+    row.updated_by = user.id
+    _audit(db, user, membership.organization_id, "hr.employee.offboarding_completed",
+           "hr_employee", employee.id,
+           f"final_status={employee.employment_status};final_date={final_date.isoformat()};payroll_run={run.id}")
+    db.commit()
+    return {"id": row.id, "employee_id": employee.id, "employment_status": employee.employment_status,
+            "termination_date": employee.termination_date.isoformat(),
+            "final_payroll_run_id": run.id, "employee_access_deactivated": bool(linked_users)}
+
+
