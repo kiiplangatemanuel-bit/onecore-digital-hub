@@ -667,3 +667,30 @@ def test_malformed_target_candidate_payload_returns_conflict_not_server_error(re
     )
     assert response.status_code == 409
     assert "Candidate profile data is invalid" in response.text
+
+
+def test_branch_scoped_hiring_assigns_employee_to_the_only_authorized_branch(recruitment_api):
+    api = recruitment_api
+    branch = Branch(
+        id="branch-a", organization_id=api.org_a.id, code="A", name="Branch A", is_active=True,
+    )
+    api.db.add(branch)
+    api.admin_membership.branch_scope = "branch-a"
+    api.candidate.status = "offered"
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/hire",
+        json={
+            "branch_id": None, "employee_number": "EMP-BRANCH-01",
+            "first_name": "Branch", "last_name": "Employee",
+            "email": "branch.employee@tenant-a.test", "hire_date": "2026-12-01",
+            "base_salary": "50000.00", "currency": "KES",
+        },
+    )
+    assert response.status_code == 201, response.text
+    employee = api.db.query(HREmployee).filter_by(id=response.json()["employee_id"]).one()
+    assert employee.branch_id == "branch-a"
+    contract = api.db.query(HRWorkforceRecord).filter_by(
+        id=response.json()["contract_id"], record_type="contract",
+    ).one()
+    assert contract.branch_id == "branch-a"
