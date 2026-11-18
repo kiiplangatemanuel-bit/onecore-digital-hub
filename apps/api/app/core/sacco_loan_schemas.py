@@ -226,3 +226,26 @@ class SaccoLoanRepaymentVerificationIn(BaseModel):
         if len(value) < 5:
             raise ValueError("Repayment review note must contain at least five characters")
         return value
+
+
+class SaccoLoanAccountingMappingIn(BaseModel):
+    currency: str = Field(min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    cash_clearing_account_id: int = Field(gt=0)
+    loan_principal_receivable_account_id: int = Field(gt=0)
+    loan_interest_income_account_id: int = Field(gt=0)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def normalize_currency(cls, value):
+        return str(value or "").strip().upper()
+
+    @model_validator(mode="after")
+    def require_distinct_accounts(self):
+        ids = {
+            self.cash_clearing_account_id,
+            self.loan_principal_receivable_account_id,
+            self.loan_interest_income_account_id,
+        }
+        if len(ids) != 3:
+            raise ValueError("SACCO cash, principal and interest accounts must be different")
+        return self

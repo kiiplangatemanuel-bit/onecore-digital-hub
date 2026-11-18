@@ -39,7 +39,21 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
+  if (minimal) {
+    const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+    const platformHost = !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
+      hostname === "onecore-digital-hub.vercel.app" || hostname.endsWith(".vercel.app") ||
+      hostname === "localhost" || hostname === "127.0.0.1";
+    return (
+      <footer className="surface-ink border-t border-ink-border">
+        <div className="container-page py-5 text-center text-xs text-ink-muted">
+          {platformHost ? "© 2026 All Rights Reserved OneCore Technologies Ltd" : "Powered by OneCore Technologies Ltd"}
+        </div>
+      </footer>
+    );
+  }
+
   return (
     <footer className="surface-ink">
       <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">

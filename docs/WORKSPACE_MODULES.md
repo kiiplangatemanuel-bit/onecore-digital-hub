@@ -14,7 +14,7 @@ All workspace modules use the authenticated API client and the selected `X-Organ
 - `/app/documents`: folders, private uploads, classification, downloads, shares, revoke, version history and version uploads.
 - `/app/reports`: live audit, financial statements, invoice aging, cash flow, inventory valuation, POS operations, campaign ROI, forecast and supplier performance.
 - `/app/developer`: organization API key issuance, usage and revocation.
-- `/app/customer-admin`: members/roles/branch scopes, invitations, branches and custom domains.
+- `/app/customer-admin`: organization profile and regional settings, subscription-entitled module activation (without a two-module cap), members/roles/branch scopes, invitations, branches and read-only tenant-scoped audit history. Module selection is validated again by the API against active subscription entitlements.
 - `/app/support`: organization support tickets.
 - `/app/school`: admissions, student and guardian records, classes, attendance, assessments, fees and timetables.
 - `/app/hospital`: patient registration, appointments/triage, clinical encounters, clinical orders, admissions, wards/beds, billing and discharge.
@@ -74,7 +74,7 @@ The industry workspaces are first-party authenticated frontend modules under the
 
 These route families are frontend integration contracts, not proof that corresponding backend handlers or database migrations are deployed. Each action must be implemented and authorized server-side, tenant/branch scoped, validated, idempotent where it creates financial or inventory effects, and audited. Clinical data requires role-based access and access auditing; pharmacy dispensing must enforce prescription and batch/expiry rules; SACCO money movement and loan disbursement must post through the ledger with approval controls. The UI must not be treated as a substitute for clinical, financial, regulatory or statutory controls.
 
-Developer API credentials remain in `/app/developer`; customer membership, invitations, roles, branches and domains remain in `/app/customer-admin`. Platform-wide governance remains on the manually accessed, noindex `/superadmin` route, entered through the shared MFA sign-in at `/admin/login`; both paths stay on `https://onecore.co.ke`. Platform authorization is checked by the backend. Do not expose Superadmin in public navigation. The existing Superadmin area covers overview, organization/user status, subscriptions, subscription plans, pending payment review, notices and audit. Further platform-wide actions should be added only with explicit backend permissions, MFA/step-up authentication, reason capture and immutable audit events.
+Developer API credentials remain in `/app/developer`; customer membership, invitations, roles, branches and domains remain in `/app/customer-admin`. Platform-wide governance is served at the manually accessed, noindex `/admin` route, entered through the shared MFA sign-in at `/admin/login`; both paths stay on `https://onecore.co.ke`. The legacy `/superadmin` route remains for compatibility. Platform authorization is checked by the backend. Do not expose the administrator sign-in URL in public navigation. The existing Superadmin area covers overview, organization/user status, subscriptions, subscription plans, pending payment review, notices and audit. Further platform-wide actions should be added only with explicit backend permissions, MFA/step-up authentication, reason capture and immutable audit events.
 
 ### Required backend and production gates
 
@@ -91,7 +91,7 @@ Developer API credentials remain in `/app/developer`; customer membership, invit
 The Finance and HR & Payroll modules use the authenticated `apiRequest` client, which attaches the bearer token and selected `X-Organization-ID` header and disables cached API responses. The client now accepts both relative API paths and backend routes that explicitly include `/api/v1`, preventing accidental double-prefix requests for the FX and statutory-remittance router.
 
 Finance frontend workflows:
-- Journal creation and posting through `POST /accounting/journals`; the backend validates balanced journal lines and posts the journal atomically.
+- Journal preparation through `POST /accounting/journals` creates a pending-approval draft; independent `POST /accounting/journals/{id}/approve` revalidates and posts it, while `POST /accounting/journals/{id}/reject` records a rejection reason. Posted-only reports exclude unapproved journals.
 - Financial statements, trial balance, cash flow and bank statement import/matching/reconciliation through accounting endpoints.
 - Budget creation uses the active open fiscal-period ID and repeatable budget lines (account, optional branch and amount); approval is a separate action and performance is loaded by budget ID.
 - FX rate entry, foreign-currency posting, period-end revaluation and realized settlement use the explicitly versioned `/api/v1/accounting/fx/*` backend routes. The FX rate convention is foreign-currency units per one unit of the organization's base currency. For KES base and USD 1 = KES 130, enter approximately 0.0076923077 USD per KES; do not enter 130.
@@ -105,3 +105,12 @@ Payroll frontend workflows:
 - Statutory batches are created from approved payroll runs and use explicitly versioned `/api/v1/payroll/statutory-batches` routes. The return endpoint exports the calculation schedule; it does not file with KRA/NSSF/SHA or execute provider payments.
 
 These screens invoke live API requests and display API errors rather than substituting sample data. The frontend changes do not establish that a deployed API is reachable or that a production tenant has been tested. Run the backend integration suite and isolated-tenant acceptance checks before enabling production payroll or finance operations. Do not use example IDs, dates, rates, or idempotency keys as live transaction data.
+
+
+### General journal maker-checker workflow
+
+- `POST /api/v1/accounting/journals` creates a balanced, tenant/branch-scoped journal in `pending_approval` state. It does not affect the ledger.
+- `POST /api/v1/accounting/journals/{journal_id}/approve` requires a different finance user, rechecks the open accounting period, branch ownership, active accounts and balanced lines, then posts the journal atomically.
+- `POST /api/v1/accounting/journals/{journal_id}/reject` records a reason and rejects a pending journal. Rejected and posted journals cannot be re-approved.
+- Trial balance, cash flow, financial statements, bank reconciliation and budget actuals must read posted journals only. Draft/pending/rejected journals remain visible in the journal register but never affect reported balances.
+- Posted journals remain immutable; corrections use a separately audited reversal journal.

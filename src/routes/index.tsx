@@ -1,4 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest, getAccessToken } from "@/lib/api";
 import { ArrowRight, ArrowUpRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -24,8 +27,73 @@ const steps = [
   { n: "04", t: "Operate", b: "We monitor, maintain and improve what we ship — one team, accountable." },
 ];
 
+type PublicTenantWebsite = {
+  footer_attribution: string;
+  brand: { name: string; tagline: string; logo_url: string; primary_color: string; accent_color: string; font_family: string; contact_email: string; contact_phone: string; address: string; about: string; social_links: Record<string, string>; seo_title: string; seo_description: string };
+  pages: Array<{ id: number; slug: string; title: string; summary: string; body: string; page_type: string; published: boolean; sort_order: number }>;
+};
+
 function Home() {
   const fintech = getOffering("fintech")!;
+  const hostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const staffHost = hostname.startsWith("staff.");
+  const platformHost = staffHost || !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
+    hostname === "onecore-digital-hub.vercel.app" || hostname.endsWith(".vercel.app") ||
+    hostname === "localhost" || hostname === "127.0.0.1";
+  const tenantWebsite = useQuery({
+    queryKey: ["public-tenant-website", hostname],
+    queryFn: () => apiRequest<PublicTenantWebsite>("/website/public?host=" + encodeURIComponent(hostname)),
+    enabled: !platformHost,
+    retry: false,
+  });
+  useEffect(() => {
+    if (staffHost) window.location.replace(getAccessToken() ? "/app" : "/login");
+  }, [staffHost]);
+  useEffect(() => {
+    if (!platformHost && tenantWebsite.data?.brand) {
+      document.title = tenantWebsite.data.brand.seo_title || tenantWebsite.data.brand.name;
+      let description = document.querySelector('meta[name="description"]');
+      if (!description) {
+        description = document.createElement("meta");
+        description.setAttribute("name", "description");
+        document.head.appendChild(description);
+      }
+      description.setAttribute("content", tenantWebsite.data.brand.seo_description || tenantWebsite.data.brand.tagline || "");
+    }
+  }, [platformHost, tenantWebsite.data]);
+  if (!platformHost) {
+    if (tenantWebsite.isPending) return <main className="min-h-screen grid place-items-center p-8 text-sm text-muted-foreground">Loading website…</main>;
+    if (tenantWebsite.isError || !tenantWebsite.data) return <main className="min-h-screen grid place-items-center p-8"><div className="max-w-lg text-center"><h1 className="text-2xl font-semibold">Website unavailable</h1><p className="mt-3 text-sm text-muted-foreground">This domain is not connected to an active published website.</p></div></main>;
+    const { brand, pages } = tenantWebsite.data;
+    const requestedSlug = new URLSearchParams(window.location.search).get("page");
+    const selectedPage = pages.find(page => page.slug === requestedSlug);
+    const safeLogo = /^https?:\/\//i.test(brand.logo_url) ? brand.logo_url : "";
+    const socials = Object.entries(brand.social_links || {}).filter(([, url]) => /^https?:\/\//i.test(url));
+    return <main className="min-h-screen bg-white text-slate-900" style={{ fontFamily: brand.font_family === "system" ? "inherit" : brand.font_family }}>
+      <header className="border-b" style={{ borderColor: brand.primary_color + "33" }}>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-5">
+          <a href="/" className="flex items-center gap-3 font-semibold text-xl" style={{ color: brand.primary_color }}>
+            {safeLogo ? <img src={safeLogo} alt={brand.name} className="max-h-12 max-w-40 object-contain"/> : null}<span>{brand.name}</span>
+          </a>
+          <nav aria-label="Website navigation" className="flex flex-wrap gap-4 text-sm">
+            <a href="/">Home</a>{pages.map(page => <a key={page.id} href={"/?page=" + encodeURIComponent(page.slug)}>{page.title}</a>)}
+          </nav>
+        </div>
+      </header>
+      <section className="mx-auto max-w-6xl px-5 py-16 md:py-24">
+        <p className="text-xs font-semibold uppercase tracking-[.2em]" style={{ color: brand.accent_color }}>{brand.name}</p>
+        <h1 className="mt-4 max-w-4xl text-4xl font-bold leading-tight md:text-6xl" style={{ color: brand.primary_color }}>{selectedPage?.title || brand.name}</h1>
+        <p className="mt-5 max-w-3xl text-lg text-slate-600">{selectedPage?.summary || brand.tagline}</p>
+        <div className="mt-10 max-w-3xl whitespace-pre-wrap leading-8 text-slate-700">{selectedPage?.body || brand.about || "Welcome. Our website is being prepared."}</div>
+        {!selectedPage && pages.filter(page => page.page_type !== "home").length > 0 ? <div className="mt-14 grid gap-5 md:grid-cols-2">{pages.filter(page => page.page_type !== "home").map(page => <a key={page.id} href={"/?page=" + encodeURIComponent(page.slug)} className="rounded-xl border p-6 transition hover:shadow-md" style={{ borderColor: brand.primary_color + "33" }}><h2 className="text-xl font-semibold" style={{ color: brand.primary_color }}>{page.title}</h2><p className="mt-2 text-sm text-slate-600">{page.summary}</p></a>)}</div> : null}
+      </section>
+      <footer className="mt-10 border-t bg-slate-50"><div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-6 px-5 py-8 text-sm text-slate-600">
+        <div><p className="font-semibold text-slate-900">{brand.name}</p>{brand.address ? <p className="mt-1">{brand.address}</p> : null}</div>
+        <div className="flex flex-col gap-2">{brand.contact_email ? <a href={"mailto:" + brand.contact_email}>{brand.contact_email}</a> : null}{brand.contact_phone ? <a href={"tel:" + brand.contact_phone}>{brand.contact_phone}</a> : null}{socials.map(([name, url]) => <a key={name} href={url} target="_blank" rel="noreferrer">{name}</a>)}</div>
+      </div><div className="border-t px-5 py-4 text-center text-xs text-slate-500">{tenantWebsite.data.footer_attribution || "Powered by OneCore Technologies Ltd"}</div></footer>
+    </main>;
+  }
+
   return (
     <SiteLayout>
       <section className="surface-ink relative overflow-hidden">
@@ -65,7 +133,7 @@ function Home() {
         </div>
       </section>
 
-      <Section eyebrow="Services" title="Five disciplines. One way of working." intro="Every engagement shares the same standards for security, documentation and support.">
+      <Section eyebrow="What we deliver" title="Five disciplines. One accountable technology partner." intro="From the first architecture decision to ongoing operations, OneCore brings the people, engineering and integrations together around measurable business needs.">
         <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 lg:grid-cols-3">
           {offerings.map((o) => (
             <Link

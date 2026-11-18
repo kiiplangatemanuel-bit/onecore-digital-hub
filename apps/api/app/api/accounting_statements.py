@@ -10,7 +10,7 @@ from app.core.models import (
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.authorization import require_permission, branch_scope_ids
+from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-statements"])
 
@@ -47,6 +47,8 @@ def counterparty_statement(
         ).first()
         invoice_type = "payable"
     if not counterparty:
+        raise HTTPException(404, "Counterparty not found")
+    if counterparty_type == "customer" and not can_access_branch(membership, counterparty.branch_id):
         raise HTTPException(404, "Counterparty not found")
 
     query = db.query(AccountingInvoice).filter(
@@ -91,7 +93,7 @@ def counterparty_statement(
             "description": "Invoice",
             "debit": Decimal("0.00"),
             "credit": Decimal("0.00"),
-            "amount": Decimal(invoice.total) + sum((Decimal(note.total) for note in credits if note.invoice_id == invoice.id), Decimal("0.00")),
+            "amount": Decimal(invoice.total),
             "invoice_id": invoice.id,
             "due_date": invoice.due_date.date().isoformat(),
         })

@@ -104,5 +104,6 @@ def test_restore_verifies_archive_empty_target_and_core_schema(tmp_path, monkeyp
     output=json.loads(capsys.readouterr().out)
     assert output["restored"] is True and output["smoke_test"]=="passed"
     restore_commands=[command for command in calls if command[0]=="pg_restore" and "--exit-on-error" in command]
-    assert len(restore_commands)==1 and "--no-acl" in restore_commands[0]
+    assert len(restore_commands)==1 and "--no-acl" not in restore_commands[0]
+    assert "--no-owner" in restore_commands[0]
     assert any(command[0]=="psql" and "to_regclass" in command[-1] for command in calls)

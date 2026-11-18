@@ -7,22 +7,28 @@ No payment is settled from the initiation response.
 import base64
 import hashlib
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from urllib.parse import urljoin, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AuditEvent, Organization, MpesaPaymentIntent, MpesaRefundIntent, POSPayment,
-    POSSale, POSRefund, POSReturn,
+    POSSale, POSRefund, POSReturn, HealthcareResource,
 )
-from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context
+from app.core.sacco_loan_models import (
+    SaccoLoanApplication, SaccoLoanProduct, SaccoLoanDisbursement,
+    SaccoLoanInstallment, SaccoLoanRepayment,
+)
+from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 
@@ -59,8 +65,12 @@ def _enabled():
     if not settings.integration_mpesa_enabled or not all(required):
         raise HTTPException(503, "M-Pesa integration is not enabled or its Daraja configuration is incomplete")
     provider = urlparse(settings.mpesa_base_url)
-    if provider.scheme != "https" or not provider.hostname or not (provider.hostname == "safaricom.co.ke" or provider.hostname.endswith(".safaricom.co.ke")):
-        raise HTTPException(503, "Daraja base URL must use an HTTPS Safaricom host")
+    if provider.scheme != "https" or provider.hostname not in {
+        "sandbox.safaricom.co.ke", "api.safaricom.co.ke"
+    }:
+        raise HTTPException(503, "Daraja base URL must be the official HTTPS sandbox or production host")
+    if provider.hostname == "api.safaricom.co.ke" and not settings.mpesa_allow_live_transactions:
+        raise HTTPException(503, "Live M-Pesa transactions are disabled until sandbox UAT and explicit go-live approval are complete")
     if not settings.mpesa_callback_url.startswith("https://"):
         raise HTTPException(503, "M-Pesa callback base URL must use public HTTPS")
     if settings.mpesa_transaction_type not in {"CustomerPayBillOnline", "CustomerBuyGoodsOnline"}:
@@ -119,6 +129,16 @@ class STKPushIn(BaseModel):
 
 class B2CRefundIn(BaseModel):
     phone_number: str = Field(min_length=9, max_length=20)
+
+
+class HealthcareInvoiceSTKPushIn(BaseModel):
+    phone_number: str = Field(min_length=9, max_length=20)
+    amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
+
+
+class SaccoLoanSTKPushIn(BaseModel):
+    phone_number: str = Field(min_length=9, max_length=20)
+    amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
 
 
 def _b2c_retry_is_blocked(status: str) -> bool:
@@ -242,6 +262,263 @@ def initiate_stk_push(sale_id: int, payment_id: int, payload: STKPushIn,
             "customer_message": response.get("CustomerMessage", "Check your phone to complete M-Pesa payment")}
 
 
+
+@router.post("/healthcare/invoices/{invoice_id}/stk-push", status_code=202)
+def initiate_healthcare_invoice_stk_push(
+    invoice_id: int, payload: HealthcareInvoiceSTKPushIn,
+    membership=Depends(active_membership), user=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Request a provider-confirmed partial or full payment against an open hospital invoice."""
+    from app.api.healthcare_hospital import _need, _payload
+    require_permission(membership, "create")
+    _enabled()
+    invoice = db.query(HealthcareResource).filter(
+        HealthcareResource.id == invoice_id,
+        HealthcareResource.organization_id == membership.organization_id,
+        HealthcareResource.resource_type.in_(("invoice", "pharmacy_invoice")),
+    ).with_for_update().first()
+    if not invoice or not can_access_branch(membership, invoice.branch_id):
+        raise HTTPException(404, "Hospital invoice not found")
+    _need(db, membership, user, "billing.manage", invoice.branch_id)
+    base_currency = db.query(Organization.currency).filter_by(
+        id=membership.organization_id
+    ).scalar()
+    if invoice.currency != "KES" or base_currency != "KES":
+        raise HTTPException(422, "M-Pesa invoice payments require KES invoice and organization currency")
+    invoice_data = _payload(invoice)
+    balance = Decimal(str(invoice_data.get("balance", invoice.amount or "0"))).quantize(CENT)
+    amount = Decimal(str(payload.amount)).quantize(CENT)
+    if invoice.status not in {"issued", "partially_paid", "unpaid"} or balance <= 0:
+        raise HTTPException(409, "Invoice has no outstanding balance")
+    if amount > balance:
+        raise HTTPException(422, "Requested payment exceeds the outstanding invoice balance")
+    if amount != amount.quantize(Decimal("1")):
+        raise HTTPException(422, "Daraja STK Push accepts whole KES amounts only")
+    try:
+        phone = normalize_phone(payload.phone_number)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    active = db.query(MpesaPaymentIntent).filter(
+        MpesaPaymentIntent.organization_id == membership.organization_id,
+        MpesaPaymentIntent.healthcare_invoice_id == invoice.id,
+        MpesaPaymentIntent.status.in_(("initiating", "pending", "unknown")),
+    ).order_by(MpesaPaymentIntent.id.desc()).with_for_update().first()
+    if active:
+        return {"intent_id": active.id, "status": active.status,
+                "checkout_request_id": active.checkout_request_id,
+                "message": "An M-Pesa request is already active for this invoice; reconcile it before retrying"}
+
+    callback_token = secrets.token_urlsafe(32)
+    intent = MpesaPaymentIntent(
+        organization_id=membership.organization_id, branch_id=invoice.branch_id,
+        healthcare_invoice_id=invoice.id, payment_id=None,
+        requested_by=user.id, phone_number=phone, amount=amount,
+        callback_token_hash=hashlib.sha256(callback_token.encode()).hexdigest(),
+        status="initiating",
+    )
+    db.add(intent)
+    db.flush()
+    db.commit()
+
+    shortcode = settings.mpesa_shortcode
+    timestamp = _timestamp()
+    try:
+        response = _post("mpesa/stkpush/v1/processrequest", {
+            "BusinessShortCode": shortcode,
+            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
+            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
+            "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
+            "AccountReference": f"OC-H{invoice.id}"[:12],
+            "TransactionDesc": f"Hospital invoice {invoice.id}"[:13],
+        })
+    except HTTPException as exc:
+        if intent.status not in {"success", "failed", "exception"}:
+            intent.status = "unknown" if exc.status_code == 503 else "failed"
+            intent.result_description = str(exc.detail)[:500]
+        db.commit()
+        raise
+    if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
+        if intent.status == "success" and intent.checkout_request_id:
+            return {"intent_id": intent.id, "status": "success",
+                    "checkout_request_id": intent.checkout_request_id}
+        intent.status = "failed"
+        intent.result_description = str(response.get("ResponseDescription") or
+                                         response.get("errorMessage") or
+                                         "Daraja did not accept STK request")[:500]
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    response_checkout_id = str(response["CheckoutRequestID"])
+    response_merchant_id = str(response.get("MerchantRequestID") or "")
+    if (intent.merchant_request_id and response_merchant_id
+            and intent.merchant_request_id != response_merchant_id):
+        intent.status = "exception"
+        intent.result_description = "Daraja initiation response does not match callback-bound merchant request"
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    if intent.checkout_request_id and intent.checkout_request_id != response_checkout_id:
+        intent.status = "exception"
+        intent.result_description = "Daraja initiation response does not match callback-bound checkout request"
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    intent.checkout_request_id = response_checkout_id[:100]
+    if response_merchant_id:
+        intent.merchant_request_id = response_merchant_id[:100]
+    if intent.status == "initiating":
+        intent.status = "pending"
+    _audit(db, membership.organization_id, user.id, "mpesa.healthcare.stk.initiated",
+           "healthcare_invoice", invoice.id,
+           f"intent:{intent.id};amount:{amount};phone:{phone[-4:]}")
+    db.commit()
+    return {"intent_id": intent.id, "status": intent.status,
+            "checkout_request_id": intent.checkout_request_id,
+            "customer_message": response.get("CustomerMessage",
+                                               "Check your phone to complete M-Pesa payment")}
+
+
+
+
+@router.post("/sacco/loan-applications/{application_id}/stk-push", status_code=202)
+def initiate_sacco_loan_stk_push(
+    application_id: int, payload: SaccoLoanSTKPushIn,
+    membership=Depends(active_membership), user=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Initiate Daraja STK for an active SACCO loan; callback creates evidence for independent review."""
+    from app.api.sacco_loans import (
+        _require_permission, _application_for_membership, _product_for_application,
+    )
+    _require_permission(membership, "request_repayment")
+    _enabled()
+    application = _application_for_membership(db, membership, application_id, for_update=True)
+    if application.status != "active":
+        raise HTTPException(409, "Only active loans can receive repayments")
+    if not application.branch_id:
+        raise HTTPException(409, "Assign the SACCO loan to an active branch before initiating M-Pesa repayment")
+    if user.id in {application.created_by, application.assessed_by, application.decided_by}:
+        raise HTTPException(403, "The loan creator, assessor or credit approver cannot initiate repayment evidence")
+    product = _product_for_application(db, membership, application)
+    base_currency = db.query(Organization.currency).filter_by(
+        id=membership.organization_id
+    ).scalar()
+    if product.currency != "KES" or base_currency != "KES":
+        raise HTTPException(422, "SACCO M-Pesa repayments require a KES loan product and organization")
+    disbursement = db.query(SaccoLoanDisbursement).filter_by(
+        organization_id=membership.organization_id,
+        application_id=application.id, status="verified",
+    ).first()
+    if not disbursement:
+        raise HTTPException(409, "Verified loan disbursement is required before repayment")
+    value_date = datetime.now(ZoneInfo('Africa/Nairobi')).date()
+    if value_date < disbursement.value_date:
+        raise HTTPException(409, "Current date precedes the verified disbursement date")
+    due_rows = db.query(SaccoLoanInstallment).filter(
+        SaccoLoanInstallment.organization_id == membership.organization_id,
+        SaccoLoanInstallment.application_id == application.id,
+        SaccoLoanInstallment.due_date <= value_date,
+        SaccoLoanInstallment.status.in_(("projected", "due", "overdue", "partially_paid")),
+    ).order_by(SaccoLoanInstallment.due_date, SaccoLoanInstallment.installment_number).with_for_update().all()
+    due_outstanding = sum(
+        (row.total_due - row.principal_paid - row.interest_paid for row in due_rows),
+        Decimal("0.00"),
+    )
+    amount = Decimal(str(payload.amount)).quantize(CENT)
+    if amount != amount.quantize(Decimal("1")):
+        raise HTTPException(422, "Daraja STK Push accepts whole KES amounts only")
+    if due_outstanding <= 0:
+        raise HTTPException(409, "No contractual installment balance is currently due")
+    if amount > due_outstanding:
+        raise HTTPException(422, "Payment exceeds installments currently due; advance and early-settlement payments are disabled")
+    pending_receipt = db.query(SaccoLoanRepayment).filter_by(
+        organization_id=membership.organization_id,
+        application_id=application.id, status="pending_verification",
+    ).first()
+    if pending_receipt:
+        raise HTTPException(409, "A repayment is already awaiting independent verification")
+    active = db.query(MpesaPaymentIntent).filter(
+        MpesaPaymentIntent.organization_id == membership.organization_id,
+        MpesaPaymentIntent.sacco_loan_application_id == application.id,
+        MpesaPaymentIntent.status.in_(("initiating", "pending", "unknown")),
+    ).order_by(MpesaPaymentIntent.id.desc()).with_for_update().first()
+    if active:
+        return {"intent_id": active.id, "status": active.status,
+                "checkout_request_id": active.checkout_request_id,
+                "message": "An M-Pesa request is already active; reconcile it before retrying"}
+    try:
+        phone = normalize_phone(payload.phone_number)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    callback_token = secrets.token_urlsafe(32)
+    intent = MpesaPaymentIntent(
+        organization_id=membership.organization_id, branch_id=application.branch_id,
+        payment_id=None, healthcare_invoice_id=None,
+        sacco_loan_application_id=application.id, requested_by=user.id,
+        phone_number=phone, amount=amount,
+        callback_token_hash=hashlib.sha256(callback_token.encode()).hexdigest(),
+        status="initiating",
+    )
+    db.add(intent)
+    try:
+        db.flush()
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Another M-Pesa repayment request is already active for this loan")
+    shortcode = settings.mpesa_shortcode
+    timestamp = _timestamp()
+    try:
+        response = _post("mpesa/stkpush/v1/processrequest", {
+            "BusinessShortCode": shortcode,
+            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
+            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
+            "PhoneNumber": phone, "CallBackURL": _callback_url("stk", callback_token),
+            "AccountReference": f"OC-S{application.id}"[:12],
+            "TransactionDesc": f"SACCO loan {application.id}"[:13],
+        })
+    except HTTPException as exc:
+        if intent.status not in {"success", "failed", "exception"}:
+            intent.status = "unknown" if exc.status_code == 503 else "failed"
+            intent.result_description = str(exc.detail)[:500]
+        db.commit()
+        raise
+    if response.get("ResponseCode") != "0" or not response.get("CheckoutRequestID"):
+        if intent.status == "success" and intent.checkout_request_id:
+            return {"intent_id": intent.id, "status": "success",
+                    "checkout_request_id": intent.checkout_request_id}
+        intent.status = "failed"
+        intent.result_description = str(response.get("ResponseDescription") or
+                                         response.get("errorMessage") or
+                                         "Daraja did not accept STK request")[:500]
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    checkout_id = str(response["CheckoutRequestID"])
+    merchant_id = str(response.get("MerchantRequestID") or "")
+    if ((intent.checkout_request_id and intent.checkout_request_id != checkout_id)
+            or (intent.merchant_request_id and merchant_id
+                and intent.merchant_request_id != merchant_id)):
+        intent.status = "exception"
+        intent.result_description = "Daraja initiation response conflicts with callback-bound request identifiers"
+        db.commit()
+        raise HTTPException(502, intent.result_description)
+    intent.checkout_request_id = checkout_id[:100]
+    if merchant_id:
+        intent.merchant_request_id = merchant_id[:100]
+    if intent.status == "initiating":
+        intent.status = "pending"
+    _audit(db, membership.organization_id, user.id, "mpesa.sacco_loan.stk.initiated",
+           "sacco_loan_application", application.id,
+           f"intent:{intent.id};amount:{amount};phone:{phone[-4:]}")
+    db.commit()
+    return {"intent_id": intent.id, "status": intent.status,
+            "checkout_request_id": intent.checkout_request_id,
+            "customer_message": response.get("CustomerMessage",
+                                               "Check your phone to complete M-Pesa payment")}
+
+
 def _stk_callback(db: Session, token: str, body: dict):
     digest = hashlib.sha256(token.encode()).hexdigest()
     set_provider_callback_token_context(db, digest)
@@ -249,18 +526,26 @@ def _stk_callback(db: Session, token: str, body: dict):
     if not intent:
         return False
     set_verified_organization_context(db, intent.organization_id)
+    set_verified_branch_scope(db, intent.branch_id)
     callback = (body.get("Body") or {}).get("stkCallback") or {}
     checkout_id = str(callback.get("CheckoutRequestID") or "")
+    callback_merchant_id = str(callback.get("MerchantRequestID") or "")
     if not checkout_id:
+        return False
+    if (intent.merchant_request_id and callback_merchant_id
+            and callback_merchant_id != intent.merchant_request_id):
         return False
     if not intent.checkout_request_id and intent.status in {"initiating", "unknown"}:
         # The callback URL token securely binds the first callback if the STK
         # initiation response was lost after Safaricom accepted the request.
         intent.checkout_request_id = checkout_id[:100]
-        intent.merchant_request_id = str(callback.get("MerchantRequestID") or "")[:100]
     elif checkout_id != str(intent.checkout_request_id or ""):
         return False
-    if intent.status == "success":
+    if not intent.merchant_request_id and callback_merchant_id:
+        intent.merchant_request_id = callback_merchant_id[:100]
+    # A provider failure or quarantined callback is terminal for this token.
+    # A replay must not turn a failed/exception intent into a paid transaction.
+    if intent.status in {"success", "failed", "exception"}:
         return True
     code = callback.get("ResultCode")
     intent.result_code = str(code if code is not None else "")[:40]
@@ -271,7 +556,10 @@ def _stk_callback(db: Session, token: str, body: dict):
         try:
             if metadata.get("Amount") is None:
                 raise ValueError("missing amount")
-            paid = Decimal(str(metadata["Amount"])).quantize(CENT)
+            raw_paid = Decimal(str(metadata["Amount"]))
+            if not raw_paid.is_finite() or raw_paid <= 0 or raw_paid != raw_paid.quantize(CENT):
+                raise ValueError("amount is not a positive exact cent value")
+            paid = raw_paid
         except Exception:
             intent.status = "exception"
             intent.result_description = "Successful callback contained an invalid or missing amount"
@@ -293,9 +581,9 @@ def _stk_callback(db: Session, token: str, body: dict):
             db.commit()
             return True
         receipt = str(metadata.get("MpesaReceiptNumber") or "")
-        if not receipt:
+        if not receipt or len(receipt) > 40:
             intent.status = "exception"
-            intent.result_description = "Successful callback did not include an M-Pesa receipt number"
+            intent.result_description = "Successful callback did not include a valid M-Pesa receipt number"
             db.commit()
             return True
         duplicate_receipt = db.query(MpesaPaymentIntent).filter(
@@ -305,6 +593,183 @@ def _stk_callback(db: Session, token: str, body: dict):
         if duplicate_receipt:
             intent.status = "exception"
             intent.result_description = "M-Pesa receipt number has already been applied to another payment"
+            db.commit()
+            return True
+        if intent.sacco_loan_application_id is not None:
+            application = db.query(SaccoLoanApplication).filter_by(
+                id=intent.sacco_loan_application_id,
+                organization_id=intent.organization_id,
+            ).with_for_update().first()
+            if (not application or application.branch_id != intent.branch_id
+                    or application.status != "active" or not intent.requested_by):
+                intent.status = "exception"
+                intent.result_description = "Linked SACCO loan is missing, inactive, outside the intent branch, or has no initiating user"
+                db.commit()
+                return True
+            product = db.query(SaccoLoanProduct).filter_by(
+                id=application.product_id,
+                organization_id=intent.organization_id,
+            ).first()
+            disbursement = db.query(SaccoLoanDisbursement).filter_by(
+                organization_id=intent.organization_id,
+                application_id=application.id, status="verified",
+            ).first()
+            value_date = datetime.now(ZoneInfo('Africa/Nairobi')).date()
+            if not product or product.currency != "KES" or not disbursement or value_date < disbursement.value_date:
+                intent.status = "exception"
+                intent.result_description = "SACCO loan currency or verified disbursement requirements are not satisfied"
+                db.commit()
+                return True
+            receipt_reference = receipt.strip().upper()
+            if len(receipt_reference) < 3:
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt reference is invalid for SACCO repayment evidence"
+                db.commit()
+                return True
+            duplicate_repayment = db.query(SaccoLoanRepayment).filter_by(
+                organization_id=intent.organization_id,
+                channel="mpesa", external_reference=receipt_reference,
+            ).first()
+            if duplicate_repayment:
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt is already linked to a SACCO repayment"
+                db.commit()
+                return True
+            pending_repayment = db.query(SaccoLoanRepayment).filter_by(
+                organization_id=intent.organization_id,
+                application_id=application.id, status="pending_verification",
+            ).first()
+            if pending_repayment:
+                intent.status = "exception"
+                intent.result_description = "Another SACCO repayment is awaiting independent verification"
+                db.commit()
+                return True
+            due_rows = db.query(SaccoLoanInstallment).filter(
+                SaccoLoanInstallment.organization_id == intent.organization_id,
+                SaccoLoanInstallment.application_id == application.id,
+                SaccoLoanInstallment.due_date <= value_date,
+                SaccoLoanInstallment.status.in_(("projected", "due", "overdue", "partially_paid")),
+            ).order_by(
+                SaccoLoanInstallment.due_date,
+                SaccoLoanInstallment.installment_number,
+            ).with_for_update().all()
+            due_outstanding = sum(
+                (row.total_due - row.principal_paid - row.interest_paid for row in due_rows),
+                Decimal("0.00"),
+            )
+            if paid <= 0 or paid > due_outstanding or paid != paid.quantize(Decimal("1")):
+                intent.status = "exception"
+                intent.result_description = "Confirmed M-Pesa amount is fractional or exceeds the SACCO loan installments currently due"
+                db.commit()
+                return True
+            fingerprint_source = (
+                f"{application.id}|{paid:.2f}|KES|mpesa|{receipt_reference}|"
+                f"{value_date.isoformat()}|daraja:{intent.id}"
+            )
+            repayment = SaccoLoanRepayment(
+                organization_id=intent.organization_id,
+                application_id=application.id,
+                amount=paid, currency="KES", channel="mpesa",
+                external_reference=receipt_reference, value_date=value_date,
+                status="pending_verification",
+                request_note=f"Provider-confirmed Safaricom Daraja STK receipt; intent {intent.id}",
+                requested_by=intent.requested_by,
+                idempotency_key=f"mpesa-intent-{intent.id}",
+                request_fingerprint=hashlib.sha256(fingerprint_source.encode()).hexdigest(),
+            )
+            db.add(repayment)
+            try:
+                db.flush()
+            except IntegrityError:
+                org_id, branch_id = intent.organization_id, intent.branch_id
+                db.rollback()
+                set_provider_callback_token_context(db, digest)
+                set_verified_organization_context(db, org_id)
+                set_verified_branch_scope(db, branch_id)
+                intent = db.query(MpesaPaymentIntent).filter_by(
+                    callback_token_hash=digest
+                ).with_for_update().first()
+                if intent and intent.status not in {"success", "failed", "exception"}:
+                    intent.status = "exception"
+                    intent.result_description = "SACCO repayment conflicts with an existing receipt or pending repayment"
+                    db.commit()
+                return True
+            intent.mpesa_receipt_number = receipt_reference[:40]
+            intent.status = "success"
+            intent.completed_at = datetime.now(timezone.utc)
+            _audit(db, intent.organization_id, intent.requested_by,
+                   "mpesa.sacco_loan.stk.succeeded", "sacco_loan_repayment", repayment.id,
+                   f"application:{application.id};receipt:{receipt_reference};amount:{paid};status:pending_verification")
+            db.commit()
+            return True
+        if intent.healthcare_invoice_id is not None:
+            from types import SimpleNamespace
+            from app.api.healthcare_hospital import _payload, encrypt
+            invoice = db.query(HealthcareResource).filter_by(
+                id=intent.healthcare_invoice_id,
+                organization_id=intent.organization_id,
+            ).with_for_update().first()
+            if (not invoice or invoice.resource_type not in {"invoice", "pharmacy_invoice"}
+                    or invoice.branch_id != intent.branch_id):
+                intent.status = "exception"
+                intent.result_description = "Linked hospital invoice is missing or outside the callback tenant/branch"
+                db.commit()
+                return True
+            invoice_data = _payload(invoice)
+            balance = Decimal(str(invoice_data.get("balance", invoice.amount or "0"))).quantize(CENT)
+            if paid <= 0 or paid > balance:
+                intent.status = "exception"
+                intent.result_description = "Confirmed M-Pesa amount exceeds the current invoice balance"
+                db.commit()
+                return True
+            duplicate_payment = db.query(HealthcareResource).filter(
+                HealthcareResource.organization_id == intent.organization_id,
+                HealthcareResource.resource_type == "invoice_payment",
+                HealthcareResource.external_key == receipt,
+            ).first()
+            if duplicate_payment:
+                intent.status = "exception"
+                intent.result_description = "M-Pesa receipt is already allocated to a hospital invoice payment"
+                db.commit()
+                return True
+            patient_id = invoice.patient_id
+            payment_data = {
+                "invoice_id": invoice.id, "reference": receipt, "method": "mpesa",
+                "paid_at": datetime.now(timezone.utc).isoformat(),
+                "recorded_by": invoice.created_by, "provider": "safaricom_daraja",
+                "provider_checkout_request_id": checkout_id,
+            }
+            actor_id = intent.requested_by or invoice.created_by
+            payment = HealthcareResource(
+                organization_id=intent.organization_id, branch_id=intent.branch_id,
+                patient_id=patient_id, parent_id=invoice.id,
+                resource_type="invoice_payment", external_key=receipt,
+                idempotency_key=f"mpesa-intent-{intent.id}", status="posted",
+                amount=paid, currency=invoice.currency,
+                encrypted_payload=encrypt(payment_data),
+                created_by=actor_id, updated_by=actor_id,
+            )
+            db.add(payment)
+            db.flush()
+            prior_paid = Decimal(str(invoice_data.get("paid_amount", "0.00"))).quantize(CENT)
+            new_paid = prior_paid + paid
+            new_balance = balance - paid
+            invoice_data.update({"paid_amount": str(new_paid), "balance": str(new_balance)})
+            invoice.encrypted_payload = encrypt(invoice_data)
+            invoice.status = "paid" if new_balance == 0 else "partially_paid"
+            invoice.updated_by = actor_id
+            invoice.updated_at = datetime.now(timezone.utc)
+            from app.services.healthcare_accounting import post_healthcare_general_ledger
+            post_healthcare_general_ledger(
+                db, SimpleNamespace(organization_id=intent.organization_id),
+                SimpleNamespace(id=actor_id), payment, "payment", amount=paid,
+            )
+            intent.mpesa_receipt_number = receipt[:40]
+            intent.status = "success"
+            intent.completed_at = datetime.now(timezone.utc)
+            _audit(db, intent.organization_id, actor_id,
+                   "mpesa.healthcare.stk.succeeded", "invoice_payment", payment.id,
+                   f"invoice:{invoice.id};receipt:{receipt};amount:{paid};balance:{new_balance}")
             db.commit()
             return True
         payment = db.query(POSPayment).filter_by(
@@ -338,13 +803,40 @@ def _stk_callback(db: Session, token: str, body: dict):
                "pos_payment", payment.id, f"receipt:{receipt};journal_link:{link.status}")
     else:
         intent.status = "failed"
-        payment = db.query(POSPayment).filter_by(id=intent.payment_id).first()
-        if payment:
-            payment.status = "unsettled"
-        _audit(db, intent.organization_id, None, "mpesa.stk.failed",
-               "pos_payment", intent.payment_id, f"result_code:{intent.result_code};{intent.result_description}")
+        if intent.sacco_loan_application_id is not None:
+            _audit(db, intent.organization_id, None, "mpesa.sacco_loan.stk.failed",
+                   "sacco_loan_application", intent.sacco_loan_application_id,
+                   f"result_code:{intent.result_code};{intent.result_description}")
+        elif intent.healthcare_invoice_id is not None:
+            _audit(db, intent.organization_id, None, "mpesa.healthcare.stk.failed",
+                   "healthcare_invoice", intent.healthcare_invoice_id,
+                   f"result_code:{intent.result_code};{intent.result_description}")
+        else:
+            payment = db.query(POSPayment).filter_by(id=intent.payment_id).first()
+            if payment:
+                payment.status = "unsettled"
+            _audit(db, intent.organization_id, None, "mpesa.stk.failed",
+                   "pos_payment", intent.payment_id,
+                   f"result_code:{intent.result_code};{intent.result_description}")
     db.commit()
     return True
+
+
+@router.post("/callbacks/registration/{token}")
+async def registration_stk_callback(token: str, request: Request):
+    """Safaricom callback for first-time organization registration payments."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid callback JSON")
+    from app.api.organization_registration import _settle_registration_callback
+    db = SessionLocal()
+    try:
+        if not _settle_registration_callback(db, token, body):
+            raise HTTPException(404, "Unknown or mismatched registration payment callback")
+        return {"ResultCode": 0, "ResultDesc": "Accepted"}
+    finally:
+        db.close()
 
 
 @router.post("/callbacks/stk/{token}")
@@ -495,7 +987,10 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
     if not intent:
         return False
     set_verified_organization_context(db, intent.organization_id)
-    if intent.status == "success":
+    set_verified_branch_scope(db, intent.branch_id)
+    # Keep terminal provider results immutable across callback retries. A timeout
+    # remains non-terminal because a definitive result callback may arrive later.
+    if intent.status in {"success", "failed", "exception"}:
         return True
     result = body.get("Result") or body
     callback_conversation = str(result.get("ConversationID") or "")

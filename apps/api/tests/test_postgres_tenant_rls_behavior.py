@@ -13,7 +13,7 @@ from sqlalchemy import delete, insert, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
-from app.core.models import AuditEvent, Membership, Organization, Record, User
+from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User, WorkflowNotificationDelivery
 
 
 CI_RUNTIME_ROLE = os.getenv("ONECORE_CI_RLS_ROLE", "").strip()
@@ -55,6 +55,21 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 password_hash="not-a-real-login-hash",
                 is_active=True,
                 platform_role="customer",
+                auth_version=0,
+                supabase_auth_user_id=None,
+                created_at=now,
+            ).returning(User.id)
+        ).scalar_one()
+
+        # Cleanup respects the immutable audit trigger; never disable it in tests.
+        root_cleanup_user_id = connection.execute(
+            insert(User).values(
+                email=f"rls-root-cleanup-{suffix}@example.test",
+                full_name="RLS test cleanup root",
+                phone="",
+                password_hash="not-a-real-login-hash",
+                is_active=True,
+                platform_role="root_superadmin",
                 auth_version=0,
                 supabase_auth_user_id=None,
                 created_at=now,
@@ -107,6 +122,17 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(Membership.id)
         ).scalar_one()
 
+        branch_a1_id = f"a1-{suffix[:32]}"
+        branch_a2_id = f"a2-{suffix[:32]}"
+        connection.execute(insert(Branch).values(
+            id=branch_a1_id, organization_id=org_a_id, code="A1",
+            name="Tenant A branch 1", address="", is_active=True, created_at=now,
+        ))
+        connection.execute(insert(Branch).values(
+            id=branch_a2_id, organization_id=org_a_id, code="A2",
+            name="Tenant A branch 2", address="", is_active=True, created_at=now,
+        ))
+
         record_a_id = connection.execute(
             insert(Record).values(
                 organization_id=org_a_id,
@@ -130,6 +156,56 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 created_at=now,
                 updated_at=now,
             ).returning(Record.id)
+        ).scalar_one()
+
+        branch_a1_record_id = connection.execute(
+            insert(Record).values(
+                organization_id=org_a_id, module_key="rls-test",
+                record_type="branch-probe", data={"branch": "a1"},
+                branch_id=branch_a1_id, created_by=user_a_id,
+                created_at=now, updated_at=now,
+            ).returning(Record.id)
+        ).scalar_one()
+        branch_a2_record_id = connection.execute(
+            insert(Record).values(
+                organization_id=org_a_id, module_key="rls-test",
+                record_type="branch-probe", data={"branch": "a2"},
+                branch_id=branch_a2_id, created_by=user_a_id,
+                created_at=now, updated_at=now,
+            ).returning(Record.id)
+        ).scalar_one()
+
+        delivery_orgwide_id = connection.execute(
+            insert(WorkflowNotificationDelivery).values(
+                organization_id=org_a_id, branch_id=None, recipient_user_id=user_a_id,
+                channel="sms", event_key="a" * 64, callback_token_hash="1" * 64,
+                payload_ciphertext="encrypted", status="pending", attempts=0,
+                next_attempt_at=now, expires_at=now,
+            ).returning(WorkflowNotificationDelivery.id)
+        ).scalar_one()
+        delivery_a1_id = connection.execute(
+            insert(WorkflowNotificationDelivery).values(
+                organization_id=org_a_id, branch_id=branch_a1_id, recipient_user_id=user_a_id,
+                channel="sms", event_key="b" * 64, callback_token_hash="2" * 64,
+                payload_ciphertext="encrypted", status="pending", attempts=0,
+                next_attempt_at=now, expires_at=now,
+            ).returning(WorkflowNotificationDelivery.id)
+        ).scalar_one()
+        delivery_a2_id = connection.execute(
+            insert(WorkflowNotificationDelivery).values(
+                organization_id=org_a_id, branch_id=branch_a2_id, recipient_user_id=user_a_id,
+                channel="whatsapp", event_key="c" * 64, callback_token_hash="3" * 64,
+                payload_ciphertext="encrypted", status="pending", attempts=0,
+                next_attempt_at=now, expires_at=now,
+            ).returning(WorkflowNotificationDelivery.id)
+        ).scalar_one()
+        delivery_b_id = connection.execute(
+            insert(WorkflowNotificationDelivery).values(
+                organization_id=org_b_id, branch_id=None, recipient_user_id=user_b_id,
+                channel="sms", event_key="d" * 64, callback_token_hash="4" * 64,
+                payload_ciphertext="encrypted", status="pending", attempts=0,
+                next_attempt_at=now, expires_at=now,
+            ).returning(WorkflowNotificationDelivery.id)
         ).scalar_one()
 
         audit_a_id = connection.execute(
@@ -178,12 +254,64 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             text("SELECT set_config('app.user_id', :user_id, true)"),
             {"user_id": str(user_a_id)},
         )
+        connection.execute(
+            text("SELECT set_config('app.organization_id', :organization_id, true)"),
+            {"organization_id": str(org_a_id)},
+        )
+        connection.execute(text("SELECT set_config('app.branch_scope', '*', true)"))
+
+        # Account-level MFA audit must be attributable to the verified actor.
+        audit_account_id = connection.execute(
+            insert(AuditEvent).values(
+                organization_id=None, actor_user_id=user_a_id,
+                action="account.mfa.challenge_failed", resource_type="user_security",
+                resource_id=str(user_a_id), detail="attempt=1", created_at=now,
+            ).returning(AuditEvent.id)
+        ).scalar_one()
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(AuditEvent).values(
+                    organization_id=None, actor_user_id=user_b_id,
+                    action="account.mfa.challenge_failed", resource_type="user_security",
+                    resource_id=str(user_b_id), detail="cross-user attempt", created_at=now,
+                ))
 
         visible_records = set(connection.execute(
             text("SELECT id FROM records WHERE id IN (:a, :b)"),
             {"a": record_a_id, "b": record_b_id},
         ).scalars().all())
         assert visible_records == {record_a_id}
+
+        visible_deliveries = set(connection.execute(
+            text("SELECT id FROM workflow_notification_deliveries WHERE id IN (:a, :b)"),
+            {"a": delivery_orgwide_id, "b": delivery_b_id},
+        ).scalars().all())
+        assert visible_deliveries == {delivery_orgwide_id}
+
+        # A valid provider receipt token can reach exactly its bound delivery
+        # even when the callback arrives without an interactive user session.
+        connection.execute(
+            text("SELECT set_config('app.branch_scope', :scope, true)"),
+            {"scope": branch_a1_id},
+        )
+        connection.execute(
+            text("SELECT set_config('app.provider_callback_token_hash', :token_hash, true)"),
+            {"token_hash": "3" * 64},
+        )
+        callback_visible = set(connection.execute(
+            text("SELECT id FROM workflow_notification_deliveries WHERE id = :id"),
+            {"id": delivery_a2_id},
+        ).scalars().all())
+        assert callback_visible == {delivery_a2_id}
+        assert connection.execute(
+            text("""
+                UPDATE workflow_notification_deliveries
+                SET status = 'delivered', provider_status = 'delivered', delivered_at = :now
+                WHERE id = :id
+            """),
+            {"id": delivery_a2_id, "now": now},
+        ).rowcount == 1
+        connection.execute(text("SELECT set_config('app.provider_callback_token_hash', '', true)"))
 
         visible_memberships = set(connection.execute(
             text("SELECT id FROM memberships WHERE id IN (:a, :b)"),
@@ -196,6 +324,59 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"a": audit_a_id, "b": audit_b_id},
         ).scalars().all())
         assert visible_audit == {audit_a_id}
+
+        # Restrictive branch policy narrows the existing tenant policy. A
+        # selected branch sees its own rows plus organization-wide (NULL) rows.
+        connection.execute(
+            text("SELECT set_config('app.branch_scope', :scope, true)"),
+            {"scope": branch_a1_id},
+        )
+        visible_branch_records = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:orgwide, :a1, :a2)"),
+            {"orgwide": record_a_id, "a1": branch_a1_record_id, "a2": branch_a2_record_id},
+        ).scalars().all())
+        assert visible_branch_records == {record_a_id, branch_a1_record_id}
+        visible_branch_deliveries = set(connection.execute(
+            text("SELECT id FROM workflow_notification_deliveries WHERE id IN (:orgwide, :a1, :a2)"),
+            {"orgwide": delivery_orgwide_id, "a1": delivery_a1_id, "a2": delivery_a2_id},
+        ).scalars().all())
+        assert visible_branch_deliveries == {delivery_orgwide_id, delivery_a1_id}
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(WorkflowNotificationDelivery).values(
+                    organization_id=org_a_id, branch_id=branch_a2_id,
+                    recipient_user_id=user_a_id, channel="sms",
+                    event_key="f" * 64, callback_token_hash="6" * 64,
+                    payload_ciphertext="encrypted", status="pending", attempts=0,
+                    next_attempt_at=now, expires_at=now,
+                ))
+
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(insert(Record).values(
+                    organization_id=org_a_id, module_key="rls-test",
+                    record_type="forbidden-branch", data={"branch": "a2"},
+                    branch_id=branch_a2_id, created_by=user_a_id,
+                    created_at=now, updated_at=now,
+                ))
+
+        connection.execute(
+            text("SELECT set_config('app.branch_scope', :scope, true)"),
+            {"scope": f"{branch_a1_id},{branch_a2_id}"},
+        )
+        visible_assigned_branches = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:a1, :a2)"),
+            {"a1": branch_a1_record_id, "a2": branch_a2_record_id},
+        ).scalars().all())
+        assert visible_assigned_branches == {branch_a1_record_id, branch_a2_record_id}
+
+        connection.execute(text("SELECT set_config('app.branch_scope', '', true)"))
+        visible_org_wide = set(connection.execute(
+            text("SELECT id FROM records WHERE id IN (:orgwide, :a1, :a2)"),
+            {"orgwide": record_a_id, "a1": branch_a1_record_id, "a2": branch_a2_record_id},
+        ).scalars().all())
+        assert visible_org_wide == {record_a_id}
+        connection.execute(text("SELECT set_config('app.branch_scope', '*', true)"))
 
         assert connection.execute(
             text("SELECT count(*) FROM records WHERE organization_id = :org_id"),
@@ -216,6 +397,17 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                         created_by=user_a_id,
                         created_at=now,
                         updated_at=now,
+                    )
+                )
+
+        with pytest.raises(DBAPIError):
+            with connection.begin_nested():
+                connection.execute(
+                    insert(WorkflowNotificationDelivery).values(
+                        organization_id=org_b_id, branch_id=None, recipient_user_id=user_a_id,
+                        channel="sms", event_key="e" * 64, callback_token_hash="5" * 64,
+                        payload_ciphertext="encrypted", status="pending", attempts=0,
+                        next_attempt_at=now, expires_at=now,
                     )
                 )
 
@@ -266,8 +458,20 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         ).rowcount == 0
 
         connection.execute(text("RESET ROLE"))
-        connection.execute(delete(AuditEvent).where(AuditEvent.id.in_([audit_a_id, audit_b_id])))
-        connection.execute(delete(Record).where(Record.id.in_([record_a_id, record_b_id])))
+        connection.execute(text("SELECT set_config('app.user_id', :user_id, true)"),
+                           {"user_id": str(root_cleanup_user_id)})
+        connection.execute(text("SELECT set_config('app.audit_admin_delete', 'on', true)"))
+        connection.execute(delete(AuditEvent).where(
+            AuditEvent.id.in_([audit_a_id, audit_b_id, audit_account_id])
+        ))
+        connection.execute(text("SELECT set_config('app.audit_admin_delete', '', true)"))
+        connection.execute(delete(WorkflowNotificationDelivery).where(
+            WorkflowNotificationDelivery.id.in_([
+                delivery_orgwide_id, delivery_a1_id, delivery_a2_id, delivery_b_id,
+            ])
+        ))
+        connection.execute(delete(Record).where(Record.id.in_([record_a_id, record_b_id, branch_a1_record_id, branch_a2_record_id])))
         connection.execute(delete(Membership).where(Membership.id.in_([membership_a_id, membership_b_id])))
+        connection.execute(delete(Branch).where(Branch.id.in_([branch_a1_id, branch_a2_id])))
         connection.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
-        connection.execute(delete(User).where(User.id.in_([user_a_id, user_b_id])))
+        connection.execute(delete(User).where(User.id.in_([user_a_id, user_b_id, root_cleanup_user_id])))

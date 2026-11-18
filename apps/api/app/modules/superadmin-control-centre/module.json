@@ -2,7 +2,7 @@
   "category_number": 26,
   "name": "Superadmin Control Centre",
   "scope_from_master_specification": "Mandatory 2FA; users/tenants/modules/subscriptions/licensing; AI/provider/API/integration/SHA/eTIMS monitoring; registration visibility/approval; tenant activation/suspension; global settings/feature flags; CMS/news/careers/partners/support; reports/audit/security/health/backups/maintenance/releases/emergency disable/rollback; staged development-to-production lifecycle.",
-  "status": "scaffold",
+  "status": "partial",
   "required_before_production": [
     "domain schema and migrations",
     "service layer and API contracts",
@@ -13,5 +13,27 @@
     "automated tests and UAT",
     "monitoring, backup and recovery",
     "operator and user documentation"
+  ],
+  "implemented": [
+    "privileged dashboard and role-aware KPIs",
+    "administrator role catalogue, backend permissions, MFA policy and individual overrides",
+    "organization and user administration",
+    "subscription plans, subscriptions and payment review",
+    "platform notices and audit history",
+    "scoped feature flags and rollout evaluation",
+    "maintenance window records and approval",
+    "incident registration and lifecycle tracking"
+  ],
+  "remaining": [
+    "product/module registry and tenant entitlements",
+    "global settings and configuration rollback",
+    "full integration and provider management",
+    "CMS, media, multilingual, SEO, careers, partners, developers and support",
+    "security/privacy and access review centre",
+    "service registry, status centre and release lifecycle",
+    "backup restoration, PITR and disaster recovery",
+    "maintenance runtime enforcement and incident escalation",
+    "onboarding, advanced analytics, domains and branding",
+    "full CI, end-to-end UAT and production evidence"
   ]
 }

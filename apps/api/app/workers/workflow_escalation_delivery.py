@@ -12,6 +12,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.database import SessionLocal, engine
 from app.core.models import Organization, Record
+from app.core.security import set_verified_organization_context, set_verified_branch_scope
 
 logger = logging.getLogger("onecore.workflow_escalations")
 LOCK_KEY = 0x4F4E45434F524557  # "ONECOREW"
@@ -64,9 +65,20 @@ def build_escalation_notification(data: dict[str, Any], now: datetime) -> dict[s
     }
 
 
+def _verify_escalation_runtime_role(db) -> None:
+    """Fail closed unless hosted escalation runs under the restricted tenant role."""
+    role = db.execute(text("SELECT current_user")).scalar_one()
+    flags = db.execute(text("""
+        SELECT rolsuper AS is_superuser, rolbypassrls AS bypasses_rls
+        FROM pg_roles WHERE rolname = current_user
+    """)).mappings().one_or_none()
+    if role != "onecore_api" or not flags or flags["is_superuser"] or flags["bypasses_rls"]:
+        raise RuntimeError("Workflow escalation requires the onecore_api NOBYPASSRLS role")
+
+
 def run_due_workflow_escalations(limit_per_organization: int = 100) -> int:
     """Create at most one in-app escalation notification per overdue workflow step."""
-    if settings.app_env.strip().lower() not in {"production", "prod"}:
+    if settings.app_env.strip().lower() not in {"production", "prod", "staging"}:
         return 0
     if engine.dialect.name != "postgresql":
         return 0
@@ -80,6 +92,7 @@ def run_due_workflow_escalations(limit_per_organization: int = 100) -> int:
             return 0
         try:
             with SessionLocal() as db:
+                _verify_escalation_runtime_role(db)
                 organization_ids = [
                     row[0] for row in db.query(Organization.id).order_by(Organization.id).all()
                 ]
@@ -87,10 +100,11 @@ def run_due_workflow_escalations(limit_per_organization: int = 100) -> int:
             for organization_id in organization_ids:
                 try:
                     with SessionLocal() as db:
-                        db.execute(
-                            text("SELECT set_config('app.organization_id', :org_id, true)"),
-                            {"org_id": str(organization_id)},
-                        )
+                        set_verified_organization_context(db, organization_id)
+                        # The escalation worker is a trusted cross-branch service:
+                        # it has no interactive membership, so it explicitly
+                        # scopes this tenant transaction to all of its branches.
+                        set_verified_branch_scope(db, "*")
                         rows = (
                             db.query(Record)
                             .filter(

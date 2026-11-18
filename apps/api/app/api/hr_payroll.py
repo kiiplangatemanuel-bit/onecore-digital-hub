@@ -1,7 +1,9 @@
-"""HR and payroll APIs with tenant isolation, branch checks and maker-checker controls.
+"""HR and payroll APIs with tenant isolation, branch checks and maker-checker approvals.
 
 Statutory rates are never bundled as defaults. A rule set must cite current official
-KRA, NSSF and SHA source evidence and be approved by a different organization member.
+KRA, NSSF and SHA source evidence. Multi-member organizations require a different
+authorized approver; only a verified sole active organization administrator may
+self-approve when no second member exists.
 """
 from calendar import monthrange
 import uuid
@@ -11,14 +13,14 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
-from app.core.models import AuditEvent, Branch, Organization, User, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
+from app.core.models import AuditEvent, Branch, Organization, User, Membership, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
@@ -62,6 +64,12 @@ def require_hr_write(membership):
         raise HTTPException(403,"Employee and leave administration requires an authorized HR role")
 
 
+def assert_approval_actor(membership, user_id, creator_id, submitter_id, resource):
+    """Enforce maker-checker for every role, including organization administrators."""
+    if user_id in {creator_id, submitter_id}:
+        raise HTTPException(409, f"A different authorized user must approve this {resource}")
+
+
 def require_payroll_action(membership, action):
     allowed={
         "prepare":{"org_admin","payroll_manager"},
@@ -71,6 +79,12 @@ def require_payroll_action(membership, action):
     }
     if (membership.role or "").lower() not in allowed[action]:
         raise HTTPException(403,"Your role is not authorized for this payroll action")
+
+
+def require_payroll_reconciliation_branch_scope(membership):
+    """Bank statement lines have no branch key, so only org-wide members may reconcile them."""
+    if branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Payroll bank statement reconciliation requires organization-wide branch access")
 
 
 def branch_or_404(db, membership, branch_id):
@@ -110,6 +124,28 @@ class EmployeeIn(BaseModel):
         return values
 
 
+class EmployeeUpdateIn(BaseModel):
+    """Partial employee identity/contact profile update, not a compensation or contract amendment."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    branch_id: str | None = None
+    employee_number: str | None = Field(default=None, min_length=1, max_length=60)
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=32)
+    department: str | None = Field(default=None, max_length=120)
+    job_title: str | None = Field(default=None, max_length=120)
+    scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self):
+        nullable_fields = {"branch_id"}
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None and field_name not in nullable_fields:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
 class LeaveIn(BaseModel):
     leave_type: str = Field(pattern="^(annual|sick|maternity|paternity|compassionate|unpaid|other)$")
     start_date: date
@@ -140,6 +176,7 @@ class RuleSetIn(BaseModel):
     pension_tax_deductible_limit: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
     nssf_tiers: list[dict] = Field(min_length=1, max_length=10)
     shif_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
+    shif_minimum: Decimal = Field(default=Decimal("300.00"), ge=0, max_digits=18, decimal_places=2)
     housing_levy_employee_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     housing_levy_employer_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     source_evidence: list[dict] = Field(min_length=3, max_length=20)
@@ -180,7 +217,7 @@ class RuleSetIn(BaseModel):
             url = str(item.get("url", ""))
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower()
-            allowed = {"KRA": ("kra.go.ke",), "NSSF": ("nssf.or.ke",), "SHA": ("sha.go.ke",)}
+            allowed = {"KRA": ("kra.go.ke",), "NSSF": ("nssf.or.ke", "mygov.go.ke"), "SHA": ("sha.go.ke",)}
             if authority not in allowed or parsed.scheme != "https" or not any(host == d or host.endswith("." + d) for d in allowed.get(authority, ())):
                 raise ValueError("Evidence must link to official HTTPS KRA, NSSF or SHA sources")
             if not item.get("title") or not item.get("effective_date") or not item.get("checked_on"):
@@ -304,15 +341,20 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     one_off_deductions = rounded(one_off_deductions)
     gross = rounded(prorated_salary - unpaid_leave_deduction + overtime_earnings + one_off_earnings + sum(allowances.values(), ZERO) + sum(benefits.values(), ZERO))
     pension = rounded(dec(employee.pension_contribution) * factor)
-    deductible_pension = min(pension, dec(rules["pension_tax_deductible_limit"]))
-    taxable = max(ZERO, gross - deductible_pension)
-    paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
-    paye = rounded(paye)
     nssf_employee = _tiered_contribution(gross, rules["nssf_tiers"], "employee_rate")
     nssf_employer = _tiered_contribution(gross, rules["nssf_tiers"], "employer_rate")
-    shif = rounded(gross * dec(rules["shif_rate"]))
+    shif_rate_amount = rounded(gross * dec(rules["shif_rate"]))
+    shif = max(dec(rules.get("shif_minimum", "300.00")) if gross > ZERO else ZERO, shif_rate_amount)
+    shif = rounded(shif)
     housing_employee = rounded(gross * dec(rules["housing_levy_employee_rate"]))
     housing_employer = rounded(gross * dec(rules["housing_levy_employer_rate"]))
+    # KRA permits employee NSSF, SHIF and employee AHL deductions in arriving
+    # at taxable employment income. NSSF plus registered pension is capped
+    # at the statutory pension deduction limit.
+    deductible_pension = min(nssf_employee + pension, dec(rules["pension_tax_deductible_limit"]))
+    taxable = max(ZERO, gross - shif - housing_employee - deductible_pension)
+    paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
+    paye = rounded(paye)
     deductions = rounded(paye + nssf_employee + shif + housing_employee + pension + one_off_deductions)
     net = rounded(gross - deductions)
     if net < 0:
@@ -362,6 +404,55 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
     try:
         db.flush()
         audit(db, user, membership.organization_id, "hr.employee.created", "hr_employee", row.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Employee number already exists in this organization")
+    db.refresh(row)
+    return employee_out(row)
+
+
+@router.patch("/hr/employees/{employee_id}")
+def update_employee(employee_id: int, payload: EmployeeUpdateIn,
+                    membership=Depends(active_membership), user: User=Depends(current_user),
+                    db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    row = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Employee not found")
+    if row.employment_status == "terminated":
+        raise HTTPException(409, "Terminated employee records cannot be changed")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Provide at least one employee field to update")
+    if "email" in changes:
+        if (membership.role or "").lower() not in {"org_admin", "hr_admin"}:
+            raise HTTPException(403, "Only an organization or HR administrator can change an employee sign-in email")
+        email = (changes["email"] or "").strip()
+        if email:
+            duplicate_email = db.query(HREmployee).filter(
+                HREmployee.organization_id == membership.organization_id,
+                HREmployee.id != row.id,
+                func.lower(HREmployee.email) == email.lower(),
+            ).first()
+            if duplicate_email:
+                raise HTTPException(409, "Another employee profile already uses this email address")
+        changes["email"] = email
+    if "branch_id" in changes:
+        target_branch = changes["branch_id"]
+        if target_branch is None and row.branch_id is not None:
+            raise HTTPException(422, "An assigned employee cannot be moved to an unscoped branch")
+        allowed = branch_scope_ids(membership)
+        if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
+            raise HTTPException(404, "Branch not found")
+        branch_or_404(db, membership, target_branch)
+    for key, value in changes.items():
+        setattr(row, key, value)
+    try:
+        audit(db, user, membership.organization_id, "hr.employee.profile_updated", "hr_employee",
+              row.id, "changed_fields=" + ",".join(sorted(changes.keys())))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -483,7 +574,7 @@ def create_rule_set(payload: RuleSetIn, membership=Depends(active_membership),
     rules={"paye_bands":[{k:str(v) if v is not None else None for k,v in b.items()} for b in payload.paye_bands],
         "personal_relief":str(payload.personal_relief),"pension_tax_deductible_limit":str(payload.pension_tax_deductible_limit),
         "nssf_tiers":[{k:str(v) for k,v in t.items()} for t in payload.nssf_tiers],
-        "shif_rate":str(payload.shif_rate),"housing_levy_employee_rate":str(payload.housing_levy_employee_rate),
+        "shif_rate":str(payload.shif_rate),"shif_minimum":str(payload.shif_minimum),"housing_levy_employee_rate":str(payload.housing_levy_employee_rate),
         "housing_levy_employer_rate":str(payload.housing_levy_employer_rate)}
     row=PayrollRuleSet(organization_id=membership.organization_id,version=(version[0] if version else 0)+1,
         effective_from=datetime.combine(payload.effective_from,time.min,tzinfo=timezone.utc),
@@ -513,7 +604,7 @@ def approve_rule_set(rule_set_id:int,membership=Depends(active_membership),user:
     row=db.query(PayrollRuleSet).filter_by(id=rule_set_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Payroll rule set not found")
     if row.status!="pending_approval": raise HTTPException(409,"Rule set is not awaiting approval")
-    if row.submitted_by==user.id or row.created_by==user.id: raise HTTPException(409,"Rule-set creator and submitter cannot approve it")
+    assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "rule set")
     row_end = row.effective_to or datetime.max.replace(tzinfo=timezone.utc)
     if db.query(PayrollRuleSet).filter(PayrollRuleSet.organization_id==membership.organization_id,
         PayrollRuleSet.status=="active", PayrollRuleSet.effective_from<=row_end,
@@ -701,7 +792,7 @@ def approve_payroll_run(run_id:int,membership=Depends(active_membership),user:Us
     row=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).with_for_update().first()
     if not row or not can_access_branch(membership,row.branch_id): raise HTTPException(404,"Payroll run not found")
     if row.status!="pending_approval": raise HTTPException(409,"Payroll run is not awaiting approval")
-    if row.created_by==user.id or row.submitted_by==user.id: raise HTTPException(409,"Payroll preparer and submitter cannot approve the run")
+    assert_approval_actor(membership, user.id, row.created_by, row.submitted_by, "payroll run")
     row.status="approved"; row.approved_by=user.id; row.approved_at=datetime.now(timezone.utc)
     audit(db,user,membership.organization_id,"payroll.run.approved","payroll_run",row.id,
           "Approved immutable payroll calculation snapshot")
@@ -713,59 +804,15 @@ def approve_payroll_run(run_id:int,membership=Depends(active_membership),user:Us
 def mark_payroll_paid(run_id:int,payload:PaidIn,membership=Depends(active_membership),
                       user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_payroll_action(membership,"pay")
-    row=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).with_for_update().first()
-    if not row or not can_access_branch(membership,row.branch_id): raise HTTPException(404,"Payroll run not found")
-    if row.status!="approved": raise HTTPException(409,"Only approved payroll can be marked paid")
-    if db.query(PayrollPaymentBatchItem).filter_by(
-        organization_id=membership.organization_id, payroll_run_id=row.id
-    ).first():
-        raise HTTPException(409, "Payroll run is reserved by a payment batch; settle or cancel that batch")
-    if user.id in {row.created_by,row.submitted_by,row.approved_by}:
-        raise HTTPException(409,"Payroll preparer, submitter and approver cannot authorize its payment")
-    accounting_link=db.query(PayrollAccountingLink).filter_by(organization_id=membership.organization_id,payroll_run_id=row.id).with_for_update().first()
-    if not accounting_link or accounting_link.reversal_journal_id:
-        raise HTTPException(409,"Post the approved payroll to accounting before recording payment")
-    if user.id==accounting_link.created_by:
-        raise HTTPException(409,"The payroll accounting poster cannot authorize its payment")
-    if accounting_link.settlement_journal_id:
-        raise HTTPException(409,"Payroll settlement journal already exists")
-    if dec(row.net_total)<=0:
-        raise HTTPException(422,"Payroll with zero net pay cannot be marked paid")
-    mapping_snapshot=accounting_link.mapping_snapshot or {}
-    bank_account_id=mapping_snapshot.get("bank_account_id")
-    net_payable_account_id=mapping_snapshot.get("net_payable_account_id")
-    bank=db.query(AccountingAccount).filter_by(id=bank_account_id,
-        organization_id=membership.organization_id,is_active=True,account_type="asset").first()
-    payable=db.query(AccountingAccount).filter_by(id=net_payable_account_id,
-        organization_id=membership.organization_id,is_active=True,account_type="liability").first()
-    if not bank or not payable: raise HTTPException(409,"The payroll journal bank or payable account is no longer active")
-    settlement_date=datetime.now(timezone.utc).date()
-    _assert_accounting_date_open(db,membership.organization_id,settlement_date)
-    settlement_lines=[
-        {"account_id":net_payable_account_id,"description":"Settle net payroll payable",
-         "debit":dec(row.net_total),"credit":ZERO,"branch_id":row.branch_id},
-        {"account_id":bank_account_id,"description":"Payroll bank disbursement confirmation",
-         "debit":ZERO,"credit":dec(row.net_total),"branch_id":row.branch_id},
-    ]
-    validate_journal_lines([type("Line",(),x)() for x in settlement_lines])
-    journal=AccountingJournal(organization_id=membership.organization_id,branch_id=row.branch_id,
-        journal_number="JRN-"+uuid.uuid4().hex[:16].upper(),reference=f"PAYROLL-PAYMENT-{row.id}",
-        memo=f"Settlement for payroll run {row.id}; payment reference {payload.payment_reference}",
-        status="posted",entry_date=datetime.combine(settlement_date,time.min,tzinfo=timezone.utc),
-        created_by=user.id,posted_by=user.id,posted_at=datetime.now(timezone.utc))
-    db.add(journal); db.flush()
-    for line in settlement_lines:
-        db.add(AccountingJournalLine(organization_id=membership.organization_id,journal_id=journal.id,
-            account_id=line["account_id"],branch_id=line["branch_id"],description=line["description"],
-            debit=line["debit"],credit=line["credit"]))
-    accounting_link.settlement_journal_id=journal.id
-    row.status="paid"; row.paid_by=user.id; row.paid_at=datetime.now(timezone.utc); row.payment_reference=payload.payment_reference
-    audit(db,user,membership.organization_id,"payroll.run.marked_paid","payroll_run",row.id,
-          f"External payment confirmed; settlement journal {journal.journal_number}; no transfer initiated by this API")
-    db.commit()
-    result=_run_out(row); result["settlement_journal_id"]=journal.id
-    return result
-
+    row=db.query(PayrollRun).filter_by(
+        id=run_id,organization_id=membership.organization_id
+    ).first()
+    if not row or not can_access_branch(membership,row.branch_id):
+        raise HTTPException(404,"Payroll run not found")
+    raise HTTPException(
+        409,
+        "A payment reference alone is not proof of settlement. Submit an approved payment batch and reconcile an imported bank statement before payroll can be marked paid.",
+    )
 
 @router.get("/payroll/runs/{run_id}/payslips")
 def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -773,7 +820,7 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
     require_hr_read(membership)
     run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership,run.branch_id): raise HTTPException(404,"Payroll run not found")
-    rows=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run_id).order_by(PayrollPayslip.employee_number).all()
+    rows=_payslips_for_authorized_branch_scope(db, membership, run).all()
     return [{"id":x.id,"employee_id":x.employee_id,"employee_number":x.employee_number,
         "employee_name":x.employee_name,"currency":x.currency,"gross_pay":str(x.gross_pay),
         "taxable_pay":str(x.taxable_pay),"paye":str(x.paye),"nssf_employee":str(x.nssf_employee),
@@ -781,6 +828,156 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
         "pension_employee":str(x.pension_employee),"total_deductions":str(x.total_deductions),
         "net_pay":str(x.net_pay),"nssf_employer":str(x.nssf_employer),
         "housing_levy_employer":str(x.housing_levy_employer),"snapshot":x.snapshot} for x in rows]
+
+
+
+def _payslips_for_authorized_branch_scope(db, membership, run):
+    """Load payslips only for employees visible in the active payroll branch scope."""
+    query = db.query(PayrollPayslip).join(
+        HREmployee, HREmployee.id == PayrollPayslip.employee_id,
+    ).filter(
+        PayrollPayslip.organization_id == membership.organization_id,
+        PayrollPayslip.payroll_run_id == run.id,
+    )
+    if run.branch_id is not None:
+        # A branch payroll run contains only employees assigned to that branch.
+        query = query.filter(HREmployee.branch_id == run.branch_id)
+    else:
+        # Organization-wide runs are narrowed to explicitly assigned branches.
+        # An empty scope compiles to a false predicate; unassigned employees are
+        # not silently included in a branch-scoped export.
+        allowed = branch_scope_ids(membership)
+        if allowed is not None:
+            query = query.filter(HREmployee.branch_id.in_(allowed))
+    return query.order_by(PayrollPayslip.employee_number)
+
+
+@router.get("/payroll/runs/{run_id}/payslips.pdf")
+def download_payroll_payslips_pdf(
+    run_id: int,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return an authenticated, tenant/branch-scoped PDF of an approved payroll snapshot."""
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+
+    from fastapi import HTTPException
+    from fastapi.responses import StreamingResponse
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+    if run.status not in {"approved", "paid"}:
+        raise HTTPException(409, "Payslips can be downloaded only after payroll approval")
+    slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
+    if not slips:
+        raise HTTPException(404, "No payslips exist for this payroll run")
+
+    org = db.query(Organization).filter_by(id=membership.organization_id).first()
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm,
+        title=f"Payroll payslips {run_id}", author="OneCore Technologies Ltd.",
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "OneCorePayslipTitle", parent=styles["Title"], alignment=TA_CENTER,
+        fontSize=16, leading=20, spaceAfter=5 * mm,
+    )
+    muted_style = ParagraphStyle(
+        "OneCorePayslipMuted", parent=styles["Normal"],
+        textColor=colors.HexColor("#555555"), fontSize=8, leading=10,
+    )
+    story = []
+    period = f"{run.period_start.isoformat()} to {run.period_end.isoformat()}"
+    for index, slip in enumerate(slips):
+        if index:
+            story.append(PageBreak())
+        story.extend([
+            Paragraph(escape(org.name if org else "OneCore organisation"), title_style),
+            Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
+            Paragraph(f"Pay period: {escape(period)}", muted_style),
+            Spacer(1, 5 * mm),
+        ])
+        rows = [
+            ["Employee number", str(slip.employee_number or "")],
+            ["Employee name", str(slip.employee_name or "")],
+            ["Currency", str(slip.currency or "")],
+            ["Gross pay", str(slip.gross_pay)],
+            ["Taxable pay", str(slip.taxable_pay)],
+            ["PAYE", str(slip.paye)],
+            ["Employee NSSF", str(slip.nssf_employee)],
+            ["Employee SHIF", str(slip.shif_employee)],
+            ["Employee Housing Levy", str(slip.housing_levy_employee)],
+            ["Employee pension", str(slip.pension_employee)],
+            ["Total deductions", str(slip.total_deductions)],
+            ["Net pay", str(slip.net_pay)],
+            ["Employer NSSF", str(slip.nssf_employer)],
+            ["Employer Housing Levy", str(slip.housing_levy_employer)],
+        ]
+        table = Table(
+            [[Paragraph(escape(label), styles["BodyText"]),
+              Paragraph(escape(value), styles["BodyText"])] for label, value in rows],
+            colWidths=[68 * mm, 94 * mm],
+        )
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F1F5F9")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ]))
+        story.extend([table, Spacer(1, 5 * mm)])
+        snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
+        details = [
+            [label, str(snapshot[key])] for label, key in (
+                ("Overtime minutes", "overtime_minutes"),
+                ("Overtime earnings", "overtime_earnings"),
+                ("One-off earnings", "one_off_earnings"),
+                ("One-off deductions", "one_off_deductions"),
+            ) if key in snapshot
+        ]
+        if details:
+            story.append(Paragraph("Calculation snapshot", styles["Heading3"]))
+            detail_table = Table(details, colWidths=[68 * mm, 94 * mm])
+            detail_table.setStyle(TableStyle([
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            story.append(detail_table)
+        story.extend([
+            Spacer(1, 8 * mm),
+            Paragraph(
+                "Generated from the approved OneCore payroll calculation snapshot. Keep this document confidential.",
+                muted_style,
+            ),
+        ])
+
+    document.build(story)
+    output.seek(0)
+    return StreamingResponse(
+        output, media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="onecore-payslips-run-{run_id}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 
@@ -904,7 +1101,12 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
     if existing:
         if existing.reversal_journal_id:
             raise HTTPException(409,"The payroll journal was reversed and cannot be posted again")
-        return {"payroll_run_id":run.id,"journal_id":existing.journal_id,"status":"already_posted"}
+        journal=db.query(AccountingJournal).filter_by(
+            id=existing.journal_id,organization_id=membership.organization_id).first()
+        if not journal:
+            raise HTTPException(409,"Linked payroll accounting journal is unavailable")
+        return {"payroll_run_id":run.id,"journal_id":existing.journal_id,
+            "status":"pending_approval" if journal.status=="pending_approval" else journal.status}
     mapping=db.query(PayrollAccountingMapping).filter_by(organization_id=membership.organization_id).first()
     if not mapping:
         raise HTTPException(409,"Configure payroll accounting mappings before posting payroll")
@@ -940,8 +1142,8 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
     journal=AccountingJournal(organization_id=membership.organization_id,branch_id=run.branch_id,
         journal_number="JRN-"+uuid.uuid4().hex[:16].upper(),reference=f"PAYROLL-RUN-{run.id}",
         memo=f"Payroll accrual for {run.period_start.date().isoformat()} to {run.period_end.date().isoformat()}",
-        status="posted",entry_date=datetime.combine(run.period_end.date(),time.min,tzinfo=timezone.utc),
-        created_by=user.id,posted_by=user.id,posted_at=datetime.now(timezone.utc))
+        status="pending_approval",entry_date=datetime.combine(run.period_end.date(),time.min,tzinfo=timezone.utc),
+        created_by=user.id,posted_by=None,posted_at=None)
     db.add(journal); db.flush()
     for line in lines:
         db.add(AccountingJournalLine(organization_id=membership.organization_id,journal_id=journal.id,
@@ -955,7 +1157,7 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
             "other_deductions_payable_account_id")},
         created_by=user.id)
     db.add(link)
-    audit(db,user,membership.organization_id,"payroll.run.posted_to_accounting","payroll_run",run.id,
+    audit(db,user,membership.organization_id,"payroll.run.accounting_journal_submitted","payroll_run",run.id,
           f"Accounting journal {journal.journal_number}")
     try:
         db.commit()
@@ -963,9 +1165,8 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
         db.rollback()
         raise HTTPException(409,"Payroll accounting journal was posted concurrently")
     return {"payroll_run_id":run.id,"journal_id":journal.id,"journal_number":journal.journal_number,
-            "status":"posted","debits":str(run.gross_total+employer_contributions),
+            "status":"pending_approval","debits":str(run.gross_total+employer_contributions),
             "credits":str(run.gross_total+employer_contributions)}
-
 
 @router.post("/payroll/runs/{run_id}/reverse-accounting-journal")
 def reverse_payroll_accounting_journal(run_id:int,payload:PayrollJournalReversalIn,
@@ -1466,8 +1667,7 @@ def approve_payroll_payment_batch(batch_id: int, membership=Depends(active_membe
     _assert_payment_batch_branch_scope(db, batch, membership)
     if batch.status != "pending_approval":
         raise HTTPException(409, "Only submitted payment batches can be approved")
-    if user.id in {batch.created_by, batch.submitted_by}:
-        raise HTTPException(409, "Payment batch creator or submitter cannot approve the batch")
+    assert_approval_actor(membership, user.id, batch.created_by, batch.submitted_by, "payment batch")
     items = db.query(PayrollPaymentBatchItem).filter_by(
         organization_id=membership.organization_id, batch_id=batch.id
     ).all()
@@ -1486,118 +1686,162 @@ def approve_payroll_payment_batch(batch_id: int, membership=Depends(active_membe
     batch.approved_by = user.id
     batch.approved_at = datetime.now(timezone.utc)
     audit(db, user, membership.organization_id, "payroll.payment_batch.approved",
-          "payroll_payment_batch", batch.id)
+          "payroll_payment_batch", batch.id,
+          "Approved payment batch")
     db.commit()
     return _payment_batch_out(db, batch)
 
+
+def _require_posted_payroll_accrual(db, organization_id, link):
+    journal=db.query(AccountingJournal).filter_by(
+        id=link.journal_id,organization_id=organization_id,status="posted"
+    ).first()
+    if not journal:
+        raise HTTPException(409,"Payroll accrual journal must receive independent finance approval before settlement")
+    return journal
+
+
+def _confirm_payroll_batch_item_from_statement(db, membership, user, item, statement_line):
+    """Settle only after exact bank-statement evidence has been imported or reviewed."""
+    if item.status != "submitted":
+        raise HTTPException(409, "Only submitted payment instructions can be confirmed")
+    if statement_line.reference != item.payment_reference:
+        raise HTTPException(409, "Bank statement reference must exactly match the submitted payment instruction")
+    if statement_line.amount != item.amount or statement_line.currency != item.currency:
+        raise HTTPException(409, "Bank statement amount and currency must exactly match the payment instruction")
+    if statement_line.bank_account_id is None:
+        raise HTTPException(409, "Bank statement line has no configured bank account")
+    if db.query(PayrollBankStatementLine).filter(
+        PayrollBankStatementLine.organization_id == membership.organization_id,
+        PayrollBankStatementLine.batch_item_id == item.id,
+        PayrollBankStatementLine.id != statement_line.id,
+    ).first():
+        raise HTTPException(409, "Payment instruction is already reconciled against another bank line")
+    mapping=db.query(PayrollAccountingMapping).filter_by(
+        organization_id=membership.organization_id).first()
+    if not mapping or statement_line.bank_account_id != mapping.bank_account_id:
+        raise HTTPException(409, "Statement line does not belong to the configured payroll bank account")
+    bank=db.query(AccountingAccount).filter_by(
+        id=mapping.bank_account_id,organization_id=membership.organization_id,
+        is_active=True,account_type="asset").first()
+    payable=db.query(AccountingAccount).filter_by(
+        id=mapping.net_payable_account_id,organization_id=membership.organization_id,
+        is_active=True,account_type="liability").first()
+    if not bank or not payable:
+        raise HTTPException(409, "The mapped bank or net-payable account is no longer active")
+    if not can_access_branch(membership,item.branch_id):
+        raise HTTPException(404,"Payroll payment instruction not found")
+    run=db.query(PayrollRun).filter_by(
+        id=item.payroll_run_id,organization_id=membership.organization_id).with_for_update().first()
+    link=db.query(PayrollAccountingLink).filter_by(
+        organization_id=membership.organization_id,payroll_run_id=item.payroll_run_id).with_for_update().first()
+    if not run or run.status!="approved" or not link or link.reversal_journal_id or link.settlement_journal_id:
+        raise HTTPException(409, "Payroll run is no longer eligible for settlement")
+    _require_posted_payroll_accrual(db,membership.organization_id,link)
+    batch=db.query(PayrollPaymentBatch).filter_by(
+        id=item.batch_id,organization_id=membership.organization_id).with_for_update().first()
+    if not batch:
+        raise HTTPException(404,"Payroll payment batch not found")
+    if batch.status not in {"submitted","partially_submitted","partially_paid"}:
+        raise HTTPException(409,"Payroll payment batch is not eligible for bank confirmation")
+    if dec(run.net_total) != dec(item.amount) or run.currency != item.currency:
+        raise HTTPException(409,"Payroll run amount or currency no longer matches the submitted payment instruction")
+    if user.id in {run.created_by,run.submitted_by,run.approved_by}:
+        raise HTTPException(409,"Payroll preparer, submitter and approver cannot confirm its settlement")
+    if user.id in {batch.created_by,batch.submitted_by,batch.approved_by}:
+        raise HTTPException(409,"Batch creator, submitter and approver cannot confirm its settlement")
+    if user.id==link.created_by:
+        raise HTTPException(409,"The payroll accounting poster cannot confirm its settlement")
+    settlement_date=statement_line.transaction_date.date()
+    _assert_accounting_date_open(db,membership.organization_id,settlement_date)
+    lines=[
+        {"account_id":mapping.net_payable_account_id,"description":f"Settle payroll run {run.id} net payable",
+         "debit":dec(item.amount),"credit":ZERO,"branch_id":run.branch_id},
+        {"account_id":mapping.bank_account_id,"description":f"Bank-confirmed payroll payment {item.payment_reference}",
+         "debit":ZERO,"credit":dec(item.amount),"branch_id":run.branch_id},
+    ]
+    validate_journal_lines([type("Line",(),x)() for x in lines])
+    journal=AccountingJournal(
+        organization_id=membership.organization_id,branch_id=run.branch_id,
+        journal_number="JRN-"+uuid.uuid4().hex[:16].upper(),
+        reference=f"PAYROLL-BATCH-{item.batch_id}-RUN-{run.id}",
+        memo=f"Bank-statement-confirmed settlement; reference {item.payment_reference}; statement line {statement_line.id}",
+        status="posted",entry_date=datetime.combine(settlement_date,time.min,tzinfo=timezone.utc),
+        created_by=user.id,posted_by=user.id,posted_at=datetime.now(timezone.utc))
+    db.add(journal);db.flush()
+    for line in lines:
+        db.add(AccountingJournalLine(organization_id=membership.organization_id,journal_id=journal.id,
+            account_id=line["account_id"],branch_id=line["branch_id"],description=line["description"],
+            debit=line["debit"],credit=line["credit"]))
+    link.settlement_journal_id=journal.id
+    run.status="paid";run.paid_by=user.id;run.paid_at=datetime.now(timezone.utc)
+    run.payment_reference=item.payment_reference
+    item.status="paid";item.settlement_journal_id=journal.id
+    item.paid_by=user.id;item.paid_at=datetime.now(timezone.utc)
+    statement_line.status="matched";statement_line.batch_item_id=item.id
+    statement_line.matched_by=user.id;statement_line.matched_at=datetime.now(timezone.utc)
+    statement_line.match_note="Exact bank statement reference, amount and currency matched to submitted payroll instruction"
+    batch=db.query(PayrollPaymentBatch).filter_by(
+        id=item.batch_id,organization_id=membership.organization_id).with_for_update().first()
+    batch_items=db.query(PayrollPaymentBatchItem).filter_by(
+        organization_id=membership.organization_id,batch_id=batch.id).all()
+    if all(x.status=="paid" for x in batch_items):
+        batch.status="paid"
+    elif any(x.status=="paid" for x in batch_items):
+        batch.status="partially_paid"
+    else:
+        batch.status="submitted"
+    audit(db,user,membership.organization_id,"payroll.payment_batch.item_bank_confirmed",
+        "payroll_payment_batch_item",item.id,
+        f"Statement line {statement_line.id}; amount {item.amount} {item.currency}; reference {item.payment_reference}; settlement journal {journal.id}")
+    return journal
 
 @router.post("/payroll/payment-batches/{batch_id}/settlements")
 def settle_payroll_payment_batch(batch_id: int, payload: PayrollBatchSettlementIn,
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
+    """Record provider payment instructions; never mark payroll paid from a typed reference."""
     require_payroll_action(membership, "pay")
-    batch = db.query(PayrollPaymentBatch).filter_by(
-        id=batch_id, organization_id=membership.organization_id
-    ).with_for_update().first()
-    if not batch or batch.status not in {"approved", "partially_paid"}:
-        raise HTTPException(409, "Only approved or partially paid batches can be settled")
-    _assert_payment_batch_branch_scope(db, batch, membership)
-    if user.id in {batch.created_by, batch.submitted_by, batch.approved_by}:
-        raise HTTPException(409, "Batch creator, submitter and approver cannot authorize its payment")
-    items_by_run = {x.payroll_run_id: x for x in db.query(PayrollPaymentBatchItem).filter_by(
-        organization_id=membership.organization_id, batch_id=batch.id
-    ).with_for_update().all()}
-    mapping = db.query(PayrollAccountingMapping).filter_by(
-        organization_id=membership.organization_id
-    ).first()
-    if not mapping:
-        raise HTTPException(409, "Payroll accounting mapping is not configured")
-    bank = db.query(AccountingAccount).filter_by(
-        id=mapping.bank_account_id, organization_id=membership.organization_id,
-        is_active=True, account_type="asset"
-    ).first()
-    payable = db.query(AccountingAccount).filter_by(
-        id=mapping.net_payable_account_id, organization_id=membership.organization_id,
-        is_active=True, account_type="liability"
-    ).first()
-    if not bank or not payable:
-        raise HTTPException(409, "The mapped bank or net-payable account is no longer active")
-    settled = []
+    batch=db.query(PayrollPaymentBatch).filter_by(
+        id=batch_id,organization_id=membership.organization_id).with_for_update().first()
+    if not batch or batch.status not in {"approved","partially_submitted","partially_paid"}:
+        raise HTTPException(409,"Only approved or partially submitted batches can receive payment instructions")
+    _assert_payment_batch_branch_scope(db,batch,membership)
+    if user.id in {batch.created_by,batch.submitted_by,batch.approved_by}:
+        raise HTTPException(409,"Batch creator, submitter and approver cannot authorize payment instructions")
+    items_by_run={x.payroll_run_id:x for x in db.query(PayrollPaymentBatchItem).filter_by(
+        organization_id=membership.organization_id,batch_id=batch.id).with_for_update().all()}
+    instructions=[]
     for requested in payload.items:
-        item = items_by_run.get(requested.payroll_run_id)
-        if not item:
-            raise HTTPException(404, "A requested payroll run is not part of this batch")
-        if item.status != "pending":
-            raise HTTPException(409, "A payment batch item has already been settled")
+        item=items_by_run.get(requested.payroll_run_id)
+        if not item: raise HTTPException(404,"A requested payroll run is not part of this batch")
+        if item.status!="pending": raise HTTPException(409,"A payment instruction already exists for this payroll item")
         if db.query(PayrollPaymentBatchItem).filter(
-            PayrollPaymentBatchItem.organization_id == membership.organization_id,
-            PayrollPaymentBatchItem.payment_reference == requested.payment_reference,
-            PayrollPaymentBatchItem.id != item.id
-        ).first():
-            raise HTTPException(409, "Payment reference is already used by another payroll item")
-        run = db.query(PayrollRun).filter_by(
-            id=item.payroll_run_id, organization_id=membership.organization_id
-        ).with_for_update().first()
-        link = db.query(PayrollAccountingLink).filter_by(
-            organization_id=membership.organization_id, payroll_run_id=run.id
-        ).with_for_update().first()
-        if not run or run.status != "approved" or not link or link.reversal_journal_id or link.settlement_journal_id:
-            raise HTTPException(409, "Payroll run is no longer eligible for settlement")
-        if user.id == link.created_by:
-            raise HTTPException(409, "The payroll accounting poster cannot authorize its settlement")
-        settlement_date = datetime.now(timezone.utc).date()
-        _assert_accounting_date_open(db, membership.organization_id, settlement_date)
-        lines = [
-            {"account_id": mapping.net_payable_account_id, "description": f"Settle payroll run {run.id} net payable",
-             "debit": dec(item.amount), "credit": ZERO, "branch_id": run.branch_id},
-            {"account_id": mapping.bank_account_id, "description": f"Payroll bank payment {requested.payment_reference}",
-             "debit": ZERO, "credit": dec(item.amount), "branch_id": run.branch_id},
-        ]
-        validate_journal_lines([type("Line", (), x)() for x in lines])
-        journal = AccountingJournal(
-            organization_id=membership.organization_id, branch_id=run.branch_id,
-            journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
-            reference=f"PAYROLL-BATCH-{batch.id}-RUN-{run.id}",
-            memo=f"Payroll batch {batch.id} settlement; external payment reference {requested.payment_reference}",
-            status="posted", entry_date=datetime.combine(settlement_date, time.min, tzinfo=timezone.utc),
-            created_by=user.id, posted_by=user.id, posted_at=datetime.now(timezone.utc),
-        )
-        db.add(journal)
-        db.flush()
-        for line in lines:
-            db.add(AccountingJournalLine(
-                organization_id=membership.organization_id, journal_id=journal.id,
-                account_id=line["account_id"], branch_id=line["branch_id"],
-                description=line["description"], debit=line["debit"], credit=line["credit"],
-            ))
-        link.settlement_journal_id = journal.id
-        run.status = "paid"
-        run.paid_by = user.id
-        run.paid_at = datetime.now(timezone.utc)
-        run.payment_reference = requested.payment_reference
-        item.payment_reference = requested.payment_reference
-        item.status = "paid"
-        item.settlement_journal_id = journal.id
-        item.paid_by = user.id
-        item.paid_at = datetime.now(timezone.utc)
-        audit(db, user, membership.organization_id, "payroll.payment_batch.item_paid",
-              "payroll_payment_batch_item", item.id,
-              f"Run {run.id}; amount {item.amount} {item.currency}; external reference {requested.payment_reference}")
-        settled.append({"payroll_run_id": run.id, "payment_reference": requested.payment_reference,
-                        "settlement_journal_id": journal.id})
-    remaining = sum(1 for x in items_by_run.values() if x.status == "pending")
-    batch.status = "paid" if remaining == 0 else "partially_paid"
-    audit(db, user, membership.organization_id, "payroll.payment_batch.settled",
-          "payroll_payment_batch", batch.id, f"Settled {len(settled)} item(s); {remaining} remain")
+            PayrollPaymentBatchItem.organization_id==membership.organization_id,
+            PayrollPaymentBatchItem.payment_reference==requested.payment_reference,
+            PayrollPaymentBatchItem.id!=item.id).first():
+            raise HTTPException(409,"Payment reference is already used by another payroll item")
+        item.payment_reference=requested.payment_reference
+        item.status="submitted"
+        instructions.append({"payroll_run_id":item.payroll_run_id,"payment_reference":item.payment_reference,"status":"submitted"})
+        audit(db,user,membership.organization_id,"payroll.payment_instruction.submitted",
+            "payroll_payment_batch_item",item.id,
+            f"Payment instruction recorded for {item.amount} {item.currency}; provider confirmation pending")
+    all_items=list(items_by_run.values())
+    if any(x.status=="paid" for x in all_items):
+        batch.status="paid" if all(x.status=="paid" for x in all_items) else "partially_paid"
+    else:
+        batch.status="submitted" if all(x.status=="submitted" for x in all_items) else "partially_submitted"
     db.commit()
-    return {"batch": _payment_batch_out(db, batch), "settled": settled}
-
+    return {"batch":_payment_batch_out(db,batch),"instructions":instructions,
+        "message":"Payment instructions recorded; no funds movement or settlement is asserted. Import and reconcile the bank statement to confirm payment."}
 
 @router.post("/payroll/bank-statements/import", status_code=201)
 def import_payroll_bank_statement(payload: PayrollStatementImportIn,
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     mapping = db.query(PayrollAccountingMapping).filter_by(
         organization_id=membership.organization_id
     ).first()
@@ -1621,32 +1865,34 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
             PayrollPaymentBatch, PayrollPaymentBatch.id == PayrollPaymentBatchItem.batch_id
         ).filter(
             PayrollPaymentBatchItem.organization_id == membership.organization_id,
-            PayrollPaymentBatchItem.status == "paid",
+            PayrollPaymentBatchItem.status == "submitted",
             PayrollPaymentBatchItem.payment_reference == line.reference,
             PayrollPaymentBatchItem.amount == rounded(line.amount),
+            PayrollPaymentBatchItem.currency == line.currency,
             PayrollPaymentBatch.currency == line.currency,
         ).all()
+        db.add(row)
+        db.flush()
         if len(candidates) == 1:
             candidate = candidates[0]
             already_matched = db.query(PayrollBankStatementLine).filter_by(
                 organization_id=membership.organization_id, batch_item_id=candidate.id
             ).first()
-            if not already_matched:
-                row.status = "matched"
-                row.batch_item_id = candidate.id
-                row.matched_by = user.id
-                row.matched_at = datetime.now(timezone.utc)
-                row.match_note = "Automatically matched by exact payment reference, amount and currency"
-            else:
+            if already_matched:
                 row.status = "exception"
-                row.match_note = "Payment item already has a matched bank statement line"
+                row.match_note = "Payment instruction already has a matched bank statement line"
+            else:
+                try:
+                    _confirm_payroll_batch_item_from_statement(db,membership,user,candidate,row)
+                except HTTPException as exc:
+                    row.status = "exception"
+                    row.match_note = str(exc.detail)[:500]
         elif len(candidates) > 1:
             row.status = "exception"
-            row.match_note = "Multiple payroll payment items share this reference and amount"
+            row.match_note = "Multiple submitted payroll instructions share this reference, amount and currency"
         else:
             row.status = "unmatched"
-            row.match_note = "No exact paid payroll item matched this bank line"
-        db.add(row)
+            row.match_note = "No exact submitted payroll instruction matched this bank line"
         created.append(row)
     try:
         db.flush()
@@ -1662,11 +1908,11 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
              "status": x.status, "batch_item_id": x.batch_item_id, "match_note": x.match_note}
             for x in created]
 
-
 @router.get("/payroll/bank-statements")
 def list_payroll_bank_statement_lines(status: str | None = None,
         membership=Depends(active_membership), db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     if status and status not in {"matched", "unmatched", "exception"}:
         raise HTTPException(422, "Invalid statement reconciliation status")
     q = db.query(PayrollBankStatementLine).filter_by(organization_id=membership.organization_id)
@@ -1684,6 +1930,7 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     line = db.query(PayrollBankStatementLine).filter_by(
         id=line_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -1694,28 +1941,16 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
     item = db.query(PayrollPaymentBatchItem).filter_by(
         id=payload.batch_item_id, organization_id=membership.organization_id
     ).with_for_update().first()
-    if not item or item.status != "paid":
-        raise HTTPException(404, "Paid payroll batch item not found")
-    mapping = db.query(PayrollAccountingMapping).filter_by(
-        organization_id=membership.organization_id
-    ).first()
-    if not mapping or line.bank_account_id != mapping.bank_account_id:
-        raise HTTPException(409, "Statement line does not belong to the configured payroll bank account")
+    if not item or item.status != "submitted":
+        raise HTTPException(404, "Submitted payroll payment instruction not found")
+    if line.reference != item.payment_reference:
+        raise HTTPException(409, "Bank statement reference must exactly match the submitted payment instruction")
     if line.amount != item.amount or line.currency != item.currency:
-        raise HTTPException(409, "Statement amount and currency must exactly match the payroll payment")
-    if db.query(PayrollBankStatementLine).filter(
-        PayrollBankStatementLine.organization_id == membership.organization_id,
-        PayrollBankStatementLine.batch_item_id == item.id,
-        PayrollBankStatementLine.id != line.id
-    ).first():
-        raise HTTPException(409, "Payroll payment item is already reconciled against another statement line")
-    line.status = "matched"
-    line.batch_item_id = item.id
-    line.matched_by = user.id
-    line.matched_at = datetime.now(timezone.utc)
+        raise HTTPException(409, "Statement amount and currency must exactly match the submitted payment instruction")
+    journal=_confirm_payroll_batch_item_from_statement(db,membership,user,item,line)
     line.match_note = "Manually resolved by authorized finance reviewer: " + payload.note
     audit(db, user, membership.organization_id, "payroll.bank_statement.manually_matched",
-          "payroll_bank_statement", line.id, line.match_note)
+          "payroll_bank_statement", line.id, line.match_note+"; settlement_journal_id="+str(journal.id))
     db.commit()
     return {"id": line.id, "status": line.status, "batch_item_id": line.batch_item_id,
             "matched_by": line.matched_by, "matched_at": line.matched_at.isoformat(),

@@ -14,6 +14,14 @@ export const registerSchema = z.object({
     .regex(/[0-9]/, "Include at least one number"),
 });
 
+export const applicantRegisterSchema = z.object({
+  name: z.string().trim().min(2, "Enter your full name").max(180),
+  email: z.string().trim().email("Enter a valid email address").max(255),
+  password: z.string().min(12, "Use at least 12 characters").max(128)
+    .regex(/[A-Za-z]/, "Include at least one letter")
+    .regex(/[0-9]/, "Include at least one number"),
+});
+
 export const supportSchema = z.object({
   name: z.string().trim().min(2, "Enter your name").max(100),
   email: z.string().trim().email("Enter a valid email address").max(255),

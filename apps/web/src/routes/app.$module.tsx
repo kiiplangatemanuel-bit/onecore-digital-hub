@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
@@ -14,9 +14,45 @@ type Resource = { id: string; label: string; endpoint: string | ((org: string) =
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+export function resolveWorkflowActionPath(template: string, targetId: string): string {
+  const ids = targetId.split(",").map(value => value.trim());
+  if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
+  if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
+  if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+}
+// Resource examples are schemas, never real customer records. Strip illustrative foreign keys
+// so a new transaction cannot silently target database row 1 from a copied template.
+function clearExampleRecordIds(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(clearExampleRecordIds);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => {
+    if (/(^|_)ids$/.test(key)) return [key, []];
+    if (/(^|_)id$/.test(key) && typeof item === "number") return [key, null];
+    return [key, clearExampleRecordIds(item)];
+  }));
+}
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
-  ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
+  ({ id, label, endpoint, createPath, payload: payload ? json(clearExampleRecordIds(payload)) : "{}", actions: actions.map(action => {
+    if (!action.body) return action;
+    try { return { ...action, body: json(clearExampleRecordIds(JSON.parse(action.body))) }; }
+    catch { return action; }
+  }) });
 const modules: Record<string, ModuleConfig> = {
+  website: { title:"Website & Digital Presence", description:"Manage your branded public website, pages, SEO and customer-owned domain. Your public visitors see your brand; OneCore attribution is shown only in this staff workspace.", resources:[
+    resource("settings","Website identity, branding & SEO","/website/settings",undefined,undefined,[
+      {label:"Save website settings and publish state",method:"PUT",path:"/website/settings",body:json({site_name:"",tagline:"",logo_url:"",favicon_url:"",primary_color:"#173b67",accent_color:"#e6a23c",font_family:"system",contact_email:"",contact_phone:"",address:"",about:"",social_links:{},seo_title:"",seo_description:"",published:false})}
+    ]),
+    resource("pages","Website pages & landing pages","/website/pages","/website/pages",{slug:"about",title:"About us",summary:"A short introduction",body:"Write your public page content here.",page_type:"content",published:false,sort_order:10},[
+      {label:"Update selected page (enter its ID)",method:"PUT",path:"/website/pages/{id}",body:json({slug:"about",title:"About us",summary:"A short introduction",body:"Write your public page content here.",page_type:"content",published:false,sort_order:10})},
+      {label:"Delete selected page",method:"DELETE",path:"/website/pages/{id}"}
+    ]),
+    resource("domains","Custom domains & verification","/website/domains","/website/domains",{hostname:"www.example.co.ke"},[
+      {label:"Verify DNS ownership (enter domain ID)",path:"/website/domains/{id}/verify"},
+      {label:"Remove domain (enter domain ID)",method:"DELETE",path:"/website/domains/{id}"}
+    ])
+  ]},
   billing: { title: "Billing & Subscriptions", description: "Manage subscriptions, invoice approvals, receivables, payables and payment records.", resources: [
     resource("invoices","Invoices","/accounting/invoices","/accounting/invoices",{invoice_type:"receivable",contact_id:1,invoice_number:"INV-2026-001",issue_date:"2026-11-13",due_date:"2026-12-13",currency:"KES",control_account_id:1,lines:[{description:"Service",quantity:"1",unit_price:"1000",account_id:1,tax_rate:"0"}]},[
       {label:"Submit for approval",path:"/accounting/invoices/{id}/submit-for-approval"},
@@ -34,8 +70,11 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
-    resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]}),
-    resource("budgets","Budget Setup & Performance","/accounting/fiscal-periods","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
+    resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[
+      {label:"Approve pending journal (enter journal ID)",path:"/accounting/journals/{id}/approve"},
+      {label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Journal rejected after independent review"})}
+    ]),
+    resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
     resource("cash-flow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
@@ -48,7 +87,22 @@ const modules: Record<string, ModuleConfig> = {
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[{label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},{label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}]),
+    resource("candidates","Recruitment & Applicant Tracking","/hr/workforce/candidates","/hr/workforce/candidates",{branch_id:null,employee_id:null,title:"Candidate — Finance Officer",payload:{candidate_name:"Candidate Name",email:"candidate@example.com",phone:"+254700000000",position_title:"Finance Officer",source:"website",resume_url:"https://files.example.test/resume.pdf",skills:["accounting","reconciliation"],expected_salary:"80000",notes:"Application notes"},employee_visible:false},[
+      {label:"Advance candidate stage",method:"POST",path:"/hr/workforce/candidates/{id}/transition",body:json({status:"screening",reason:"Application reviewed"})},
+      {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"",interviewer_user_ids:[],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
+      {label:"Record interview outcome (candidate ID, interview ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",body:json({outcome:"passed",feedback:"Candidate meets the role requirements"})}
+    ]),
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[
+      {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
+      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"terminated",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
+      {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
+    ]),
+    resource("contracts","Employment Contracts","/hr/workforce/contracts","/hr/workforce/contracts",{branch_id:null,employee_id:null,title:"Employment contract — Finance Officer",payload:{employment_type:"permanent",job_title:"Finance Officer",department:"Finance",start_date:"2026-12-01",end_date:"",agreed_salary:"85000",currency:"KES",signed_contract_url:""},employee_visible:false},[
+      {label:"Issue contract for signature",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"pending_signature",reason:"Contract reviewed and issued for signature."})},
+      {label:"Record signed contract evidence",path:"/hr/workforce/contracts/{id}/signature",body:json({signed_contract_url:"https://files.example.test/contracts/signed.pdf",signed_at:"",signed_by:"Employee full name"})},
+      {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
+    ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
@@ -57,15 +111,15 @@ const modules: Record<string, ModuleConfig> = {
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
-      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF"})},
+      {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
-      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record confirmed settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
+      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Submit payment instructions (not proof of payment)",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
     ]),
     resource("payroll-bank-statements","Payroll Bank Statements & Reconciliation","/payroll/bank-statements","/payroll/bank-statements/import",{lines:[{transaction_date:"2026-11-30",reference:"BANK-REF-001",amount:"50000",currency:"KES"}]},[
-      {label:"Resolve reconciliation exception (enter statement line ID)",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Exact reference, amount and currency match"})}
+      {label:"Resolve statement exception against submitted instruction",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Verified bank statement reference, amount and currency against submitted instruction"})}
     ]),
     resource("payroll-accounting-mapping","Payroll Accounting Mapping","/payroll/accounting-mapping",undefined,undefined,[
       {label:"Save payroll ledger mappings",method:"PUT",path:"/payroll/accounting-mapping",body:json({salary_expense_account_id:1,employer_contribution_expense_account_id:2,net_payable_account_id:3,paye_payable_account_id:4,nssf_payable_account_id:5,shif_payable_account_id:6,housing_levy_payable_account_id:7,pension_payable_account_id:8,bank_account_id:9,other_deductions_payable_account_id:null})}
@@ -123,6 +177,16 @@ const modules: Record<string, ModuleConfig> = {
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
     resource("sales","Sales Transactions","/pos/sales","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Verify payment settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"MPESA-REF",evidence_note:"Confirmed in provider statement"})},{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
+    resource("payments","POS Payments & Card Terminal Authorization","/pos/payments",undefined,undefined,[
+      {label:"Authorize card payment on configured terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({terminal_config_id:1,idempotency_key:"replace-with-unique-key"})},
+      {label:"Check terminal payment status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
+      {label:"Cancel pending terminal authorization",path:"/pos/payments/{id}/terminal/cancel",body:json({reason:"Customer cancelled before authorization completed"})},
+      {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",evidence_note:"Matched against provider settlement statement"})}
+    ]),
+    resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:null,name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
+      {label:"Update terminal configuration",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true})}
+    ]),
+    resource("peripherals","Printer & Cash Drawer Commands","/pos/peripherals/commands","/pos/peripherals/commands",{device_id:1,peripheral_type:"receipt_printer",command:"test_print",payload:{message:"OneCore POS bridge test"}},[]),
     resource("loyalty","Loyalty Reward Policy","/pos/loyalty/reward-policy","",{},[{label:"Save reward policy",method:"PUT",path:"/pos/loyalty/reward-policy",body:json({earn_points_per_100_units:1,points_per_currency_unit:100,max_redemption_percent:"50.00",is_active:true})}]),
     resource("sync","Offline Sync Monitor","/pos/sync/monitor"),
     resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
@@ -181,16 +245,22 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
       {label:"Send test event",path:"/developer/webhooks/{id}/test"}
-    ]}
+    ]},
+    resource("monitoring","Application Monitoring",org=>"/developer/overview?organization_id="+encodeURIComponent(org)),
+    resource("integration-docs","Integrations & Developer Documentation","/developer/documentation")
   ]},
   "customer-admin": { title:"Customer Administration", description:"Manage organization members, role assignments, branch access, invitations, audit history and organization configuration.", resources:[
+    resource("organization-profile","Organization Profile","/workspace/organization",undefined,undefined,[{label:"Update organization profile",method:"PUT",path:"/workspace/organization",body:json({name:"Organization name",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi"})}]),
+    resource("role-permissions","Role Permissions","/workspace/permissions/roles"),
+    resource("member-overrides","Individual Permission Overrides","/workspace/permissions/overrides"),
     resource("members","Organization Members","/members","",{},[
       {label:"Update member role and access",method:"PATCH",path:"/members/{id}",body:json({role:"viewer",branch_scope:"*",is_active:true})}
     ]),
     resource("invitations","Invitations","/invitations","/invitations",{email:"new.member@example.com",role:"staff",branch_scope:"*"},[
       {label:"Revoke invitation",method:"DELETE",path:"/invitations/{id}"}
     ]),
-    resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""}),
+    resource("branches","Branches","/branches","/branches",{code:"BR-01",name:"New Branch",address:""},[{label:"Update branch",method:"PUT",path:"/branches/{id}",body:json({code:"BR-01",name:"Updated branch name",address:""})},{label:"Deactivate branch",method:"DELETE",path:"/branches/{id}"}]),
+    resource("module-activation","Module Activation","/workspace/modules"),
     resource("domains","Organization Domains","/domains","/domains",{hostname:"portal.example.com"},[
       {label:"Verify DNS",path:"/domains/{id}/verify"},{label:"Set as primary",path:"/domains/{id}/primary"}
     ]),
@@ -292,9 +362,10 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   support: { title:"Support Centre", description:"Create and track support requests for your organization.", resources:[
     resource("tickets","Support Tickets","/support/tickets","/support/tickets",{subject:"Support request",category:"general",message:"Describe your issue in at least ten characters",contact_name:"Organization Contact",contact_email:"contact@example.com",contact_phone:""})
-  ]}
+  ]},
+  permissions: { title: "Permissions", description: "Organization role permissions and individual member overrides.", resources: [] },
 };
-
+ 
 export const Route = createFileRoute("/app/$module")({
   head: ({ params }) => pageHead({ title: "OneCore workspace module", description: "Authenticated OneCore business operations.", path: "/app/" + params.module, noindex: true }),
   component: ModulePage,
@@ -316,7 +387,9 @@ const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\b\w/g, val
 const choiceFields: Record<string,string[]> = {
   source_type:["sales_order","purchase_order","work_order","manual"],
   method:["cash","mpesa","card","bank_transfer","wallet"],
-  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed"],
+  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed","applied","screening","shortlisted","interview","offered","hired","withdrawn","pending_signature","renewal_due","expired","terminated","not_started","in_progress","awaiting_documents","ready_to_work","enrolled","failed","investigation","hearing_scheduled","decision_pending","warning_issued","appealed","closed"],
+  interview_type:["phone","video","onsite","technical","panel"],
+  outcome:["passed","failed","follow_up"],
   currency:["KES","USD","EUR","GBP","TZS","UGX"],
   position_type:["asset","liability"],
   unit:["unit","piece","kg","g","litre","metre","box","pack"],
@@ -341,16 +414,65 @@ const choiceFields: Record<string,string[]> = {
   role:["owner","admin","manager","staff","viewer","teacher","registrar","bursar","clinician","nurse","pharmacist","lab_technician","pathologist","teller","credit_officer","credit_committee","finance_officer","property_manager","front_desk","housekeeping","cashier","kitchen","supervisor","technician"],
 
 };
+const accountReference = { endpoint: "/accounting/accounts", label: (row: Record<string, unknown>) => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) };
+const referenceSources: Record<string, { endpoint: string; label: (row: Record<string, unknown>) => string }> = {
+  branch_id: { endpoint: "/branches", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  interviewer_user_ids: { endpoint: "/hr/workforce/interviewers", label: row => [row.name, row.role].filter(Boolean).join(" · ") || String(row.id) },
+  account_id: accountReference,
+  control_account_id: accountReference,
+  debit_account_id: accountReference,
+  credit_account_id: accountReference,
+  payment_account_id: accountReference,
+  bank_account_id: accountReference,
+  asset_account_id: accountReference,
+  accumulated_depreciation_account_id: accountReference,
+  depreciation_expense_account_id: accountReference,
+  receivable_account_id: accountReference,
+  revenue_account_id: accountReference,
+  expense_account_id: accountReference,
+  inventory_account_id: accountReference,
+  cogs_account_id: accountReference,
+  payable_account_id: accountReference,
+  tax_account_id: accountReference,
+  clearing_account_id: accountReference,
+  payroll_account_id: accountReference,
+  employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
+  fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
+  product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  device_id: { endpoint: "/pos/devices", label: row => [row.name, row.branch_id].filter(Boolean).join(" · ") || String(row.id) },
+  terminal_config_id: { endpoint: "/pos/card-terminals", label: row => [row.name, row.provider, row.terminal_id].filter(Boolean).join(" · ") || String(row.id) },
+};
+function RecordReferenceField({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
+  const source = referenceSources[field];
+  const records = useQuery({
+    queryKey: ["module-reference-options", getActiveOrganizationId(), getActiveBranchId(), source?.endpoint],
+    queryFn: () => apiRequest<Record<string, unknown>[]>(source!.endpoint),
+    enabled: Boolean(source && getActiveOrganizationId()),
+    retry: false,
+  });
+  if (!source) return null;
+  const options = records.data ?? [];
+  return <label className="block min-w-0 text-sm">{fieldLabel(field)}
+    <select value={String(value ?? "")} onChange={event => onChange(event.target.value ? (field === "branch_id" ? event.target.value : Number(event.target.value)) : null)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" disabled={records.isPending || records.isError}>
+      <option value="">{records.isPending ? "Loading organization records…" : records.isError ? "Could not load records" : "Select a record"}</option>
+      {options.map(row => <option key={String(row.id)} value={String(row.id)}>{source.label(row)}</option>)}
+    </select>
+    {records.isError && <span className="mt-1 block text-xs text-destructive">Reference list unavailable: {describeApiError(records.error)}. No manual ID fallback is provided.</span>}
+    {!records.isPending && !records.isError && options.length === 0 && <span className="mt-1 block text-xs text-muted-foreground">No accessible records in the active organization/branch.</span>}
+  </label>;
+}
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
-const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
+const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
   const write = (next:GuidedValue) => onChange(json(next));
   const scalar = (key:string,current:unknown,update:(v:unknown)=>void) => {
     const choices=choiceFields[key];
+    if(referenceSources[key]) return <RecordReferenceField field={key} value={current} onChange={update}/>;
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
-    const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
+    const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
     return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
@@ -370,7 +492,203 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(current && typeof current==="object") return <fieldset key={prefix+key} className="space-y-3 rounded-lg border p-3 sm:col-span-2"><legend className="px-1 text-sm font-semibold">{fieldLabel(key)}</legend>{renderObject(current as GuidedValue,next=>update({...obj,[key]:next}),prefix+key)}</fieldset>;
     return <div key={prefix+key}>{scalar(key,current,next=>update({...obj,[key]:next}))}</div>;
   })}</div>;
-  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction.</p>{renderObject(data,write,"root")}</div>;
+  return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction. Example templates do not contain real customer records: related-record ID fields are deliberately blank. Enter an ID from a record in this organization; never use a guessed ID.</p>{renderObject(data,write,"root")}</div>;
+}
+
+
+
+type BankStatementRow = {
+  id: number;
+  statement_reference: string;
+  status: string;
+  lines: Array<{id:number;line_number:number;transaction_date:string;description:string;reference:string;amount:string;matched_journal_line_id:number|null}>;
+};
+type BankMatchCandidate = {
+  id:number; journal_id:number; journal_number:string; entry_date:string;
+  description:string; reference:string|null; debit:string; credit:string; amount:string;
+};
+function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Promise<void>}) {
+  const [statementId,setStatementId]=useState("");
+  const [statementLineId,setStatementLineId]=useState("");
+  const [journalLineId,setJournalLineId]=useState("");
+  const validId=/^[1-9]\d*$/.test(statementId);
+  const statement=useQuery({
+    queryKey:["finance-bank-match-statement",org,statementId],
+    queryFn:()=>apiRequest<BankStatementRow>("/accounting/bank-statements/"+encodeURIComponent(statementId)),
+    enabled:!!org&&validId,retry:false,
+  });
+  const candidates=useQuery({
+    queryKey:["finance-bank-match-candidates",org,statementId],
+    queryFn:()=>apiRequest<BankMatchCandidate[]>("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/candidates"),
+    enabled:!!org&&validId&&statement.isSuccess&&statement.data?.status==="draft",retry:false,
+  });
+  const unmatched=statement.data?.lines.filter(line=>!line.matched_journal_line_id)??[];
+  const selectedLine=unmatched.find(line=>String(line.id)===statementLineId);
+  const match=useMutation({
+    mutationFn:()=>apiRequest("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/match",{
+      method:"POST",body:{statement_line_id:Number(statementLineId),journal_line_id:Number(journalLineId)},
+    }),
+    onSuccess:async()=>{toast.success("Bank statement line matched to its posted ledger entry");setStatementLineId("");setJournalLineId("");await statement.refetch();await candidates.refetch();await onComplete();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  return <div className="rounded-xl border bg-card p-5 space-y-4">
+    <div><h3 className="font-semibold">Guided bank reconciliation</h3><p className="mt-1 text-xs text-muted-foreground">Choose a bank statement, select an unmatched statement line and match it to a posted journal line from the same organization, bank account, period and branch. The API verifies exact amount equality before saving.</p></div>
+    <label className="block text-sm">Bank statement ID<input inputMode="numeric" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId} onChange={event=>{setStatementId(event.target.value.trim());setStatementLineId("");setJournalLineId("");}} placeholder="Enter a statement ID returned by the Bank Statements list"/></label>
+    {statement.isPending&&validId&&<p className="text-sm text-muted-foreground">Loading statement…</p>}
+    {statement.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statement.error)}</p>}
+    {statement.data&&<div className="space-y-3">
+      <div className="rounded-lg bg-muted/30 p-3 text-sm"><strong>{statement.data.statement_reference}</strong><span className="ml-2 text-muted-foreground">· {statement.data.status}</span><p className="mt-1 text-xs text-muted-foreground">{unmatched.length} unmatched of {statement.data.lines.length} statement lines</p></div>
+      {statement.data.status!=="draft"?<p className="text-sm text-muted-foreground">This statement is not in draft status; matching is disabled.</p>:<>
+        <label className="block text-sm">Unmatched statement line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementLineId} onChange={event=>{setStatementLineId(event.target.value);setJournalLineId("");}}><option value="">Select a statement line</option>{unmatched.map(line=><option key={line.id} value={line.id}>Line {line.line_number} · {line.transaction_date} · {line.description} · {line.amount} · {line.reference}</option>)}</select></label>
+        {selectedLine&&<div className="rounded-lg border p-3 text-sm"><strong>Selected statement movement: {selectedLine.amount}</strong><p className="mt-1 text-muted-foreground">{selectedLine.description} · {selectedLine.transaction_date} · {selectedLine.reference}</p></div>}
+        {candidates.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(candidates.error)}</p>}
+        {statementLineId&&<label className="block text-sm">Posted journal line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={journalLineId} onChange={event=>setJournalLineId(event.target.value)} disabled={candidates.isPending||candidates.isError}><option value="">{candidates.isPending?"Loading eligible posted journal lines…":"Select a matching ledger line"}</option>{candidates.data?.map(item=><option key={item.id} value={item.id}>{item.journal_number} · {item.entry_date} · {item.description} · movement {item.amount} · ref {item.reference||"—"}</option>)}</select></label>}
+        {candidates.isSuccess&&candidates.data.length===0&&<p className="text-sm text-muted-foreground">No eligible unmatched posted journal lines were found for this statement.</p>}
+        <Button disabled={!statementLineId||!journalLineId||match.isPending||!selectedLine} onClick={()=>match.mutate()}>{match.isPending?"Matching…":"Match selected lines"}</Button>
+      </>}
+    </div>}
+  </div>;
+}
+
+type OrganizationModuleSettings = {
+  enabled_modules: string[];
+  entitled_modules: string[];
+  available_to_activate: string[];
+  not_entitled: string[];
+  subscription_status: string;
+  plan_code: string | null;
+};
+
+
+type RolePermissionRow = { role: string; permissions: Record<string, boolean> };
+
+
+type MembershipOverride = { permission_key: string; allowed: boolean; reason: string; updated_at?: string | null };
+
+function MembershipOverrideEditor({ org, role }: { org: string; role: string }) {
+  const qc = useQueryClient();
+  const [membershipId, setMembershipId] = useState("");
+  const [permissionKey, setPermissionKey] = useState("hr.read");
+  const [allowed, setAllowed] = useState(true);
+  const [reason, setReason] = useState("");
+  const validId = /^\d+$/.test(membershipId);
+  const overrides = useQuery({
+    queryKey: ["membership-permission-overrides", org, membershipId],
+    queryFn: () => apiRequest<MembershipOverride[]>("/workspace/permissions/memberships/" + membershipId + "/overrides"),
+    enabled: role === "org_admin" && validId,
+    retry: false,
+  });
+  const save = useMutation({
+    mutationFn: () => apiRequest("/workspace/permissions/memberships/" + membershipId + "/overrides/" + encodeURIComponent(permissionKey), {
+      method: "PUT", body: { allowed, reason: reason.trim() },
+    }),
+    onSuccess: async () => {
+      toast.success("Member permission override saved");
+      setReason("");
+      await qc.invalidateQueries({ queryKey: ["membership-permission-overrides", org, membershipId] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const remove = useMutation({
+    mutationFn: (key: string) => apiRequest("/workspace/permissions/memberships/" + membershipId + "/overrides/" + encodeURIComponent(key), { method: "DELETE" }),
+    onSuccess: async () => {
+      toast.success("Member override removed");
+      await qc.invalidateQueries({ queryKey: ["membership-permission-overrides", org, membershipId] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  if (role !== "org_admin") return <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">Only the organization administrator can configure individual permission overrides.</div>;
+  return <div className="space-y-4 rounded-xl border bg-card p-5">
+    <div><h3 className="font-semibold">Individual member permission overrides</h3><p className="mt-1 text-sm text-muted-foreground">Use the membership ID from Organization Members. Overrides are audited and cannot change an organization administrator's own or peer access.</p></div>
+    <label className="block max-w-sm text-sm">Membership ID<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" inputMode="numeric" value={membershipId} onChange={event => setMembershipId(event.target.value)} placeholder="Membership ID"/></label>
+    {validId && <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-sm">Permission key<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={permissionKey} onChange={event => setPermissionKey(event.target.value)} placeholder="finance.read"/></label>
+        <label className="block text-sm">Reason<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={reason} onChange={event => setReason(event.target.value)} minLength={3} maxLength={500} required/></label>
+      </div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={allowed} onChange={event => setAllowed(event.target.checked)} className="size-4"/>Allow this permission (unchecked explicitly denies it)</label>
+      <Button disabled={save.isPending || permissionKey.trim().length < 3 || reason.trim().length < 3} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save member override"}</Button>
+      {overrides.isError ? <p className="text-sm text-destructive">{describeApiError(overrides.error)}</p> : overrides.isPending ? <p className="text-sm text-muted-foreground">Loading current overrides…</p> :
+        <div className="space-y-2"><h4 className="font-medium">Current overrides</h4>{(overrides.data ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No individual overrides for this membership.</p> : overrides.data?.map(item => <div key={item.permission_key} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.permission_key} · {item.allowed ? "Allowed" : "Denied"}</p><p className="text-xs text-muted-foreground">{item.reason}</p></div><Button size="sm" variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(item.permission_key)}>Remove override</Button></div>)}</div>}
+    </div>}
+  </div>;
+}
+
+function RolePermissionEditor({ org, role }: { org: string; role: string }) {
+  const qc = useQueryClient();
+  const matrix = useQuery({
+    queryKey: ["organization-role-permissions", org],
+    queryFn: () => apiRequest<RolePermissionRow[]>("/workspace/permissions/roles"),
+    enabled: !!org && role === "org_admin",
+    retry: false,
+  });
+  const [selectedRole, setSelectedRole] = useState("");
+  const [permissions, setPermissions] = useState<Record<string, boolean>>({});
+  const editableRoles = (matrix.data ?? []).filter(item => item.role !== "org_admin");
+  const selected = editableRoles.find(item => item.role === selectedRole);
+  useEffect(() => {
+    if (!selectedRole && editableRoles.length) setSelectedRole(editableRoles[0].role);
+  }, [editableRoles, selectedRole]);
+  useEffect(() => {
+    if (selected) setPermissions(selected.permissions);
+  }, [selectedRole, matrix.data]);
+  const save = useMutation({
+    mutationFn: () => apiRequest("/workspace/permissions/roles/" + encodeURIComponent(selectedRole), {
+      method: "PUT",
+      body: { permissions: Object.entries(permissions).map(([permission_key, allowed]) => ({ permission_key, allowed })) },
+    }),
+    onSuccess: async () => {
+      toast.success("Role permissions saved");
+      await qc.invalidateQueries({ queryKey: ["organization-role-permissions", org] });
+      await qc.invalidateQueries({ queryKey: ["workspace-access", org] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  if (role !== "org_admin") return <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">Only the organization administrator can configure the organization permission matrix.</div>;
+  if (matrix.isPending) return <div className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading organization role permissions…</div>;
+  if (matrix.isError || !matrix.data) return <div role="alert" className="rounded-xl border border-destructive/30 p-4 text-sm text-destructive">{describeApiError(matrix.error)}</div>;
+  return <div className="space-y-4 rounded-xl border bg-card p-5">
+    <div><h3 className="font-semibold">Role permission configuration</h3><p className="mt-1 text-sm text-muted-foreground">Configure the complete permission matrix for each role. Organization administrator permissions are protected and cannot be changed here.</p></div>
+    <label className="block max-w-sm text-sm">Role<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={selectedRole} onChange={event => setSelectedRole(event.target.value)}>{editableRoles.map(item => <option key={item.role} value={item.role}>{item.role.replaceAll("_", " ")}</option>)}</select></label>
+    {selected && <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(permissions).sort(([a],[b]) => a.localeCompare(b)).map(([key,allowed]) => <label key={key} className="flex items-center gap-2 rounded-lg border p-2 text-sm"><input type="checkbox" checked={Boolean(allowed)} onChange={event => setPermissions(current => ({...current,[key]:event.target.checked}))} className="size-4"/><span>{key}</span></label>)}</div>}
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{Object.values(permissions).filter(Boolean).length} permissions enabled</p><Button disabled={save.isPending || !selectedRole} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save role permissions"}</Button></div>
+  </div>;
+}
+
+function ModuleActivationEditor({ org, role }: { org: string; role: string }) {
+  const qc = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["organization-module-settings", org],
+    queryFn: () => apiRequest<OrganizationModuleSettings>("/workspace/modules"),
+    enabled: !!org && role === "org_admin",
+    retry: false,
+  });
+  const [selectedModules, setSelectedModules] = useState<string[]>([]);
+  useEffect(() => {
+    if (settings.data) setSelectedModules(settings.data.enabled_modules);
+  }, [settings.data]);
+  const save = useMutation({
+    mutationFn: () => apiRequest<{ enabled_modules: string[] }>("/workspace/modules", {
+      method: "PUT", body: { modules: selectedModules },
+    }),
+    onSuccess: async () => {
+      toast.success("Organization modules updated");
+      await qc.invalidateQueries({ queryKey: ["workspace-access", org] });
+      await qc.invalidateQueries({ queryKey: ["organization-module-settings", org] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  if (role !== "org_admin") return <div className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">Only the organization administrator can activate modules. Branch administrators can manage branch operations but cannot change subscription module access.</div>;
+  if (settings.isPending) return <div className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading your subscription entitlements…</div>;
+  if (settings.isError || !settings.data) return <div role="alert" className="rounded-xl border border-destructive/30 p-4 text-sm text-destructive">{describeApiError(settings.error)}</div>;
+  return <div className="space-y-4 rounded-xl border bg-card p-5">
+    <div><h3 className="font-semibold">Activate subscribed modules</h3><p className="mt-1 text-sm text-muted-foreground">Only modules included in your active subscription can be enabled. Changes are enforced by the backend on every protected API request; disabling a module preserves its records.</p></div>
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="rounded-full bg-muted px-2 py-1">Plan: {settings.data.plan_code ?? "No active plan"}</span><span className="rounded-full bg-muted px-2 py-1">Subscription: {settings.data.subscription_status}</span></div>
+    {settings.data.entitled_modules.length === 0 ? <p className="text-sm text-muted-foreground">No modules are currently entitled. Contact OneCore subscription administration to activate an eligible plan.</p> :
+      <div className="grid gap-2 sm:grid-cols-2">{settings.data.entitled_modules.map(moduleKey => <label key={moduleKey} className="flex items-center gap-3 rounded-lg border p-3 text-sm"><input type="checkbox" checked={selectedModules.includes(moduleKey)} onChange={event => setSelectedModules(current => event.target.checked ? [...current, moduleKey].sort() : current.filter(item => item !== moduleKey))} className="size-4"/><span className="font-medium capitalize">{moduleKey.replaceAll("-", " ")}</span><span className="ml-auto text-xs text-muted-foreground">{selectedModules.includes(moduleKey) ? "Enabled" : "Disabled"}</span></label>)}</div>}
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">{selectedModules.length} of {settings.data.entitled_modules.length} entitled modules enabled</p><Button disabled={save.isPending || JSON.stringify([...selectedModules].sort()) === JSON.stringify([...settings.data.enabled_modules].sort())} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save module activation"}</Button></div>
+    {settings.data.not_entitled.length > 0 && <p className="text-xs text-muted-foreground">Not included in this plan: {settings.data.not_entitled.join(", ")}. These cannot be enabled until the subscription changes.</p>}
+  </div>;
 }
 
 function ModulePage() {
@@ -378,6 +696,7 @@ function ModulePage() {
   const config = modules[module];
   const token = getAccessToken();
   const org = getActiveOrganizationId() ?? "";
+  const access = useQuery({ queryKey: ["workspace-access", org], queryFn: () => apiRequest<{ modules: string[]; role?: string }>("/workspace/access"), enabled: !!token && !!org, retry: false });
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
@@ -390,6 +709,7 @@ function ModulePage() {
   const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
+  const [viewRecord, setViewRecord] = useState<Record<string, unknown> | null>(null);
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
   const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
   const query = useQuery({
@@ -416,11 +736,9 @@ function ModulePage() {
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || ((action.path.includes("{id}") || action.path.includes("{line_id}")) && !targetId.trim())) return;
+    if (!action) return;
     try {
-      const ids = targetId.split(",").map(x=>x.trim());
-      if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
-      const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
+      const path = resolveWorkflowActionPath(action.path, targetId);
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
@@ -472,18 +790,29 @@ function ModulePage() {
   return <SiteLayout>
     <PageHero eyebrow="Customer workspace" title={config.title} intro={config.description}>
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
+      {module === "hr" && <Link to="/app/hr-workforce" className="ml-4 inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline">Open guided HR & Workforce workspace</Link>}
     </PageHero>
     <Section>
+      <div className="grid gap-6">
+        <div>
       {!token ? <EmptyNotice title="Sign in required" body="This module requires an authenticated OneCore account." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /> :
       !org ? <EmptyNotice title="Select an organization" body="Choose an active organization in your workspace before using tenant-scoped services." action={<Link to="/app" className="text-primary underline">Open workspace</Link>} /> :
+      access.isPending ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your module access…</div> :
+      access.isError ? <EmptyNotice title="Access could not be verified" body={describeApiError(access.error)} action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
+      !access.data.modules.includes(module) ? <EmptyNotice title="Module access is not enabled" body="This module is not included in your organization's active subscription or your assigned role. Contact your organization administrator if you need access." action={<Link to="/app" className="text-primary underline">Return to workspace</Link>} /> :
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+          {module === "website" ? <div className="text-xs font-semibold text-muted-foreground">Powered by OneCore Technologies Ltd · Staff administration only</div> : null}
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
           <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>
+        {module==="customer-admin" && current?.id==="member-overrides" && <MembershipOverrideEditor org={org} role={access.data?.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
-        <div className="grid gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
+          <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}{access.data.modules.includes("ai") && <a href="/app/ai" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">OneCore AI</a>}{access.data.modules.includes("workflows") && <a href="/app/workflows" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">Workflows</a>}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
             {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
@@ -493,18 +822,19 @@ function ModulePage() {
               {query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
                query.isError ? <div role="alert" className="mt-5 rounded-lg border border-destructive/30 p-4"><p className="font-semibold">The API request failed</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p><p className="mt-2 text-xs text-muted-foreground">Check your organization role, module entitlement and API configuration. No sample records are substituted.</p></div> :
                rows.length===0 ? <p className="mt-5 rounded-lg bg-muted/40 p-5 text-sm text-muted-foreground">The OneCore API returned no records for this organization.</p> :
-               <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}</tr>)}</tbody></table></div>}
+               <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}<th className="px-3 py-3 text-right font-semibold">Record</th></tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}<td className="px-3 py-3 text-right"><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(row)}>View record</Button></td></tr>)}</tbody></table></div>}
             </div>
-            {current?.createPath && <div className="rounded-xl border bg-card p-5">
+            {viewRecord && <div role="dialog" aria-modal="true" aria-label="Persisted record details" className="rounded-xl border-2 border-primary/30 bg-card p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">Persisted record details</h3><p className="text-xs text-muted-foreground">Loaded from {endpoint}; changes are not made in this view.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(null)}>Close</Button></div><dl className="mt-4 grid gap-3 sm:grid-cols-2">{Object.entries(viewRecord).map(([key,value])=><div key={key} className="min-w-0 rounded-lg bg-muted/40 p-3"><dt className="text-xs font-medium capitalize text-muted-foreground">{key.replaceAll("_"," ")}</dt><dd className="mt-1 break-words text-sm">{value===null||value===undefined?"—":typeof value==="object"?<pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(value,null,2)}</pre>:String(value)}</dd></div>)}</dl><p className="mt-4 text-xs text-muted-foreground">Edit and delete are intentionally unavailable here until this resource exposes a dedicated, permission-checked API operation. Financial and approval-controlled records must be changed through their domain workflow actions.</p></div>}{current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
               <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
             </div>}
-            {actions.length>0 && <div className="rounded-xl border bg-card p-5">
+            {module === "finance" && current?.id === "bank-statements" && <BankStatementMatchPanel org={org} onComplete={refresh}/>}
+            {actions.length>0 && !(module === "finance" && current?.id === "bank-statements") && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}") || !!action?.path.includes("{interview_id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <div className="rounded-lg border p-3"><p className="mb-3 text-sm font-medium">Workflow details</p><GuidedPayloadForm value={actionPayload} onChange={setActionPayload}/></div>}
                 <Button type="submit">Run workflow action</Button>
               </form>
@@ -524,6 +854,8 @@ function ModulePage() {
           </div>
         </div>
       </div>}
+        </div>
+      </div>
     </Section>
   </SiteLayout>;
 }

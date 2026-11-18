@@ -2,18 +2,31 @@
 
 Master specification category: **26**
 
-## Source scope
-Mandatory 2FA; users/tenants/modules/subscriptions/licensing; AI/provider/API/integration/SHA/eTIMS monitoring; registration visibility/approval; tenant activation/suspension; global settings/feature flags; CMS/news/careers/partners/support; reports/audit/security/health/backups/maintenance/releases/emergency disable/rollback; staged development-to-production lifecycle.
+## Implemented foundations
+- Privileged platform dashboard with live database counts and role-aware financial metrics.
+- Separate platform administrator roles, mandatory MFA policy, permission catalogue and backend permission guards.
+- Root-only role assignment and individual permission overrides, with audit reasons and session invalidation.
+- Organization listing and status controls; user listing and status controls.
+- Subscription plans, subscription monitoring and payment verification/rejection workflows.
+- Platform notices with a separate publisher approval flow.
+- Platform audit history.
+- Scoped feature flags with deterministic rollout evaluation, country/plan conditions, expiry, audit and PostgreSQL RLS.
+- Maintenance window records with independent approval for restrictive modes.
+- Incident registration, severity, timeline, ownership fields and status progression.
 
-## Implementation status
-Scaffold only. This folder reserves the domain boundary; it is not a claim of production implementation.
+## Remaining implementation scope
+The Superadmin module is **not complete**. Remaining work includes:
+- Product/module catalogue, module dependencies, tenant entitlements and controlled registration visibility.
+- Global settings, configuration versioning and rollback.
+- Integration/provider registry, credential references/rotation, API/SHA/eTIMS health and reconciliation.
+- Full CMS, multilingual content, media, SEO, careers, partner, developer and support administration.
+- Security/privacy centre, suspicious activity workflows, access reviews, data requests and breach response.
+- Service directory, public status centre, releases, staged deployments and rollback evidence.
+- Backup inventory, restore verification, PITR and disaster-recovery exercises.
+- Maintenance execution controller, health checks, service restrictions and automatic reopening.
+- Incident escalation, external communications, post-incident reviews and status-page integration.
+- Tenant onboarding/provisioning, analytics, reports, domains and global branding controls.
+- End-to-end UAT, production monitoring, operational runbooks and verified restore evidence.
 
-## Required implementation
-- Define domain entities, constraints, indexes and migrations.
-- Add domain services and versioned API routes.
-- Enforce tenant, branch and role authorization at the service layer.
-- Add validation, approval workflows, audit events and idempotency where needed.
-- Build responsive user/admin workflows and accessible states.
-- Add unit, integration, security and end-to-end tests.
-- Add monitoring, retention, backup/restore and operational documentation.
-- Complete sandbox/UAT and release approval for external dependencies.
+## Production rule
+A visible tab, database record or API endpoint is not proof that a capability is production-ready. Each item requires schema/migration, backend authorization, frontend workflow, validation, audit, automated tests, monitoring, documentation, deployment and UAT evidence. Superadmin must not receive unrestricted access to confidential tenant content.

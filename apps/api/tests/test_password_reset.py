@@ -30,7 +30,7 @@ def _engine():
 def test_password_reset_request_is_non_enumerating_and_stores_only_token_hash(monkeypatch):
     monkeypatch.setattr(workflows.settings, "identity_email_encryption_key", Fernet.generate_key().decode())
     monkeypatch.setattr(workflows.settings, "integration_email_enabled", True)
-    monkeypatch.setattr(workflows.settings, "email_host", "smtp.example.test")
+    monkeypatch.setattr(workflows.settings, "resend_api_key", "re_test_key")
     monkeypatch.setattr(workflows.settings, "email_from", "no-reply@example.test")
     monkeypatch.setattr(workflows.settings, "public_site_url", "https://onecore.example.test")
     engine = _engine()
@@ -65,7 +65,7 @@ def test_password_reset_request_is_non_enumerating_and_stores_only_token_hash(mo
 def test_password_reset_queue_failure_rolls_back_token_without_account_disclosure(monkeypatch):
     monkeypatch.setattr(workflows.settings, "identity_email_encryption_key", "")
     monkeypatch.setattr(workflows.settings, "integration_email_enabled", True)
-    monkeypatch.setattr(workflows.settings, "email_host", "smtp.example.test")
+    monkeypatch.setattr(workflows.settings, "resend_api_key", "re_test_key")
     monkeypatch.setattr(workflows.settings, "email_from", "no-reply@example.test")
     monkeypatch.setattr(workflows.settings, "public_site_url", "https://onecore.example.test")
     engine = _engine()

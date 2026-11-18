@@ -45,6 +45,28 @@ def _enable(db, user):
     return pending, result
 
 
+def test_mfa_audit_rebinds_verified_subject_before_insert(monkeypatch):
+    engine = _engine()
+    calls = []
+    monkeypatch.setattr(mfa, "set_verified_user_context", lambda db, user_id: calls.append((db, user_id)))
+    with Session(engine) as db:
+        user = _user(db)
+        original_add = db.add
+
+        def add_with_verified_context(value):
+            if isinstance(value, AuditEvent):
+                assert calls == [(db, user.id)], "verified user context must be rebound before audit insertion"
+            original_add(value)
+
+        monkeypatch.setattr(db, "add", add_with_verified_context)
+        mfa._audit(db, user, "account.mfa.challenge_failed", "attempt=1")
+        assert calls == [(db, user.id)]
+        event = db.query(AuditEvent).filter_by(actor_user_id=user.id).one()
+        assert event.organization_id is None
+        assert event.action == "account.mfa.challenge_failed"
+    engine.dispose()
+
+
 def test_totp_matches_rfc6238_sha1_six_digit_vector():
     assert _totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082"
 
@@ -298,7 +320,7 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
         user = _user(db)
         user.platform_role = "root_superadmin"
         db.commit()
-        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="")
+        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
         result = login(form, db)
         assert result["mfa_enrollment_required"] is True
         assert result["token_type"] == "bearer"
@@ -313,6 +335,73 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
         assert expired_setup.value.status_code == 401
         fresh_token = create_access_token(user.id, user.auth_version, mfa_verified=True)
         assert current_user(token=fresh_token, db=db).id == user.id
+    engine.dispose()
+
+
+@pytest.mark.parametrize("platform_role", [
+    "root_superadmin", "platform_admin", "security_admin", "cms_admin", "support_admin",
+    "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
+    "analytics_admin", "recruitment_admin",
+])
+def test_login_audience_separates_customer_and_platform_administrator_sign_in(platform_role):
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        user.platform_role = platform_role
+        db.commit()
+        customer_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="customer")
+        with pytest.raises(HTTPException) as customer_blocked:
+            login(customer_form, db)
+        assert customer_blocked.value.status_code == 403
+        assert "administrator sign-in" in customer_blocked.value.detail.lower()
+        admin_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
+        admin_result = login(admin_form, db)
+        assert admin_result["mfa_enrollment_required"] is True
+    engine.dispose()
+
+
+def test_customer_account_cannot_use_administrator_login_audience():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        admin_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
+        with pytest.raises(HTTPException) as blocked:
+            login(admin_form, db)
+        assert blocked.value.status_code == 403
+        assert "not assigned" in blocked.value.detail.lower()
+    engine.dispose()
+
+
+def test_developer_login_accepts_verified_non_privileged_account():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        developer_form = OAuth2PasswordRequestForm(
+            username=user.email, password="correct-password", scope="developer"
+        )
+        result = login(developer_form, db)
+        assert result["token_type"] == "bearer"
+        assert "access_token" in result
+        session = db.query(UserSession).filter_by(user_id=user.id).one()
+        assert session.auth_method == "password"
+        assert session.mfa_verified is False
+    engine.dispose()
+
+
+def test_privileged_account_cannot_use_developer_login_audience():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        user.platform_role = "root_superadmin"
+        db.commit()
+        developer_form = OAuth2PasswordRequestForm(
+            username=user.email, password="correct-password", scope="developer"
+        )
+        with pytest.raises(HTTPException) as blocked:
+            login(developer_form, db)
+        assert blocked.value.status_code == 403
+        assert "administrator sign-in" in blocked.value.detail.lower()
+        assert db.query(UserSession).filter_by(user_id=user.id).count() == 0
     engine.dispose()
 
 
@@ -402,4 +491,79 @@ def test_mfa_status_discloses_when_setup_only_token_cannot_manage_sessions():
         db.info["onecore_mfa_setup_only"] = False
         normal = mfa_status(user=user, db=db)
         assert normal["session_management_available"] is True
+    engine.dispose()
+
+
+def test_mfa_challenge_rejects_unknown_and_already_consumed_tokens(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        with pytest.raises(HTTPException) as unknown:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token="x" * 48, code="000000"
+            ), db)
+        assert unknown.value.status_code == 401
+        assert "not valid" in unknown.value.detail.lower()
+
+        user = _user(db)
+        _enable(db, user)
+        # _enable consumed the enrollment TOTP step; use the next step so
+        # this challenge test does not accidentally exercise TOTP replay.
+        fixed_now = mfa._now() + timedelta(seconds=30)
+        monkeypatch.setattr(mfa, "_now", lambda: fixed_now)
+        challenge = issue_mfa_challenge(db, user)
+        factor = db.query(UserMFAFactor).filter_by(user_id=user.id).one()
+        code = _totp_code(mfa._decrypt_secret(factor), fixed_now.timestamp())
+        complete_mfa_challenge(MFAChallengeIn(
+            challenge_token=challenge["challenge_token"], code=code
+        ), db)
+        assert db.info.get("onecore_user_id") == user.id
+        with pytest.raises(HTTPException) as consumed:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code=code
+            ), db)
+        assert consumed.value.status_code == 401
+        assert "already been used" in consumed.value.detail.lower()
+    engine.dispose()
+
+
+def test_mfa_challenge_is_invalidated_when_factor_is_removed(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        challenge = issue_mfa_challenge(db, user)
+        factor = db.query(UserMFAFactor).filter_by(user_id=user.id).one()
+        db.delete(factor)
+        db.commit()
+        with pytest.raises(HTTPException) as invalid:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="000000"
+            ), db)
+        assert invalid.value.status_code == 401
+        assert "no longer valid" in invalid.value.detail.lower()
+    engine.dispose()
+
+
+
+def test_failed_mfa_attempt_is_audited_under_verified_user_context(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        fixed_now = mfa._now() + timedelta(seconds=30)
+        monkeypatch.setattr(mfa, "_now", lambda: fixed_now)
+        challenge = issue_mfa_challenge(db, user)
+        monkeypatch.setattr(mfa, "_verify_and_consume_code", lambda *args, **kwargs: None)
+        with pytest.raises(HTTPException) as invalid:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="000000"
+            ), db)
+        assert invalid.value.status_code == 401
+        assert db.info.get("onecore_user_id") == user.id
+        assert db.query(AuditEvent).filter_by(
+            actor_user_id=user.id, action="account.mfa.challenge_failed"
+        ).count() == 1
     engine.dispose()

@@ -1,6 +1,7 @@
 """Encrypted transactional email enqueueing for account verification and recovery."""
 import json
-from datetime import datetime, timezone
+import hashlib
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -19,19 +20,47 @@ def _fernet() -> Fernet:
         raise RuntimeError("IDENTITY_EMAIL_ENCRYPTION_KEY is invalid") from exc
 
 
+def encrypt_workflow_channel_payload(payload: dict[str, str]) -> str:
+    """Encrypt SMS/WhatsApp content before it enters the tenant delivery outbox."""
+    if not isinstance(payload, dict) or not payload or any(
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in payload.items()
+    ):
+        raise ValueError("Workflow channel payload must contain only text fields")
+    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return _fernet().encrypt(encoded).decode("ascii")
+
+
+def decrypt_workflow_channel_payload(ciphertext: str) -> dict[str, str]:
+    """Decrypt channel content only inside the dedicated delivery worker."""
+    try:
+        raw = _fernet().decrypt(ciphertext.encode("ascii"))
+        payload = json.loads(raw.decode("utf-8"))
+    except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
+        raise RuntimeError("Workflow notification payload cannot be decrypted") from exc
+    if not isinstance(payload, dict) or any(
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in payload.items()
+    ):
+        raise RuntimeError("Workflow notification payload has an invalid shape")
+    if not {"to", "body", "callback_token"}.issubset(payload):
+        raise RuntimeError("Workflow notification payload is incomplete")
+    return payload
+
+
 def _validate_delivery_configuration() -> None:
+    # Identity verification and password-reset messages are delivered through
+    # Resend's HTTPS API; SMTP settings are intentionally not required.
     if not (
         settings.integration_email_enabled
-        and settings.email_host.strip()
+        and settings.resend_api_key.strip()
         and settings.email_from.strip()
         and settings.public_site_url.strip()
     ):
-        raise RuntimeError("Transactional email delivery is not configured")
+        raise RuntimeError("Transactional email delivery is not configured for Resend")
     production = settings.app_env.strip().lower() in {"production", "prod"}
     if production and not settings.public_site_url.strip().startswith("https://"):
         raise RuntimeError("Production transactional email links must use HTTPS")
-    if production and not settings.email_use_starttls:
-        raise RuntimeError("Production SMTP delivery requires STARTTLS")
 
 
 def _enqueue(
@@ -45,7 +74,7 @@ def _enqueue(
     body: str,
     expires_at: datetime,
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -90,6 +119,7 @@ def queue_verification_email(
     token: str,
     token_hash: str,
     expires_at: datetime,
+    validity_hours: int = 24,
 ) -> IdentityEmailDelivery:
     verify_url = (
         settings.public_site_url.rstrip("/")
@@ -99,7 +129,7 @@ def queue_verification_email(
     body = (
         f"Hello {full_name},\n\n"
         "Thank you for registering your organization with OneCore. "
-        "Verify your email address within 24 hours using this link:\n\n"
+        f"Verify your email address within {validity_hours} hours using this link:\n\n"
         f"{verify_url}\n\n"
         "If you did not request this registration, you can ignore this email."
     )
@@ -112,6 +142,67 @@ def queue_verification_email(
         subject="Verify your OneCore account",
         body=body,
         expires_at=expires_at,
+    )
+
+
+def queue_organization_invitation_email(
+    db,
+    *,
+    user_id: int,
+    email: str,
+    full_name: str,
+    organization_name: str,
+    token: str,
+    token_hash: str,
+    expires_at: datetime,
+) -> IdentityEmailDelivery:
+    """Queue an encrypted, single-use organization invitation email."""
+    invite_url = (
+        settings.public_site_url.rstrip("/")
+        + "/accept-invitation?token="
+        + quote(token, safe="")
+    )
+    body = (
+        f"Hello {full_name or 'there'},\n\n"
+        f"You have been invited to join {organization_name} on OneCore. "
+        "The invitation expires in seven days. Open the secure link below, "
+        "If you are new to OneCore, create your account on that page using this invited email address and verify it. "
+        "If you already have an account, sign in with this email address to accept your role:\n\n"
+        f"{invite_url}\n\n"
+        "If you were not expecting this invitation, you can ignore this email."
+    )
+    # Reuse the existing encrypted transactional outbox delivery class and worker.
+    # The event key is tied to the invitation token digest for idempotency.
+    return _enqueue(
+        db,
+        user_id=user_id,
+        purpose="workflow_assignment",
+        token_hash=token_hash,
+        recipient_email=email,
+        subject=f"You are invited to {organization_name} on OneCore",
+        body=body,
+        expires_at=expires_at,
+    )
+
+
+def queue_organization_registration_email(
+    db, *, user_id: int, email: str, full_name: str, payment_token: str,
+    amount: str, currency: str, interval: str, expires_at: datetime,
+) -> IdentityEmailDelivery:
+    payment_url = settings.public_site_url.rstrip("/") + "/complete-registration?token=" + quote(payment_token, safe="")
+    body = (
+        f"Hello {full_name},\n\n"
+        "Your request for a OneCore business account has been received.\n\n"
+        f"Selected modules total: {currency} {amount} ({interval}).\n\n"
+        "Open the secure payment link below and complete the M-Pesa prompt to activate your business account and selected modules.\n\n"
+        f"Continue to payment: {payment_url}\n\n"
+        "This secure link expires in 48 hours. If you did not request this account, ignore this email."
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="organization_registration",
+        token_hash=hashlib.sha256(payment_token.encode("utf-8")).hexdigest(),
+        recipient_email=email, subject="OneCore business account request received",
+        body=body, expires_at=expires_at,
     )
 
 
@@ -163,3 +254,54 @@ def decrypt_identity_email_payload(row: IdentityEmailDelivery) -> dict[str, str]
     if not all(isinstance(payload[key], str) for key in payload):
         raise RuntimeError("Identity email payload fields must be text")
     return payload
+
+
+
+def queue_workflow_email(
+    db,
+    *,
+    user_id: int,
+    email: str,
+    full_name: str,
+    workflow_id: int,
+    workflow_title: str,
+    step_name: str,
+    step_index: int,
+    kind: str,
+    due_at: str,
+) -> IdentityEmailDelivery:
+    """Queue an idempotent encrypted workflow assignment or overdue reminder."""
+    if kind not in {"workflow_assignment", "workflow_escalation"}:
+        raise ValueError("Unsupported workflow email kind")
+    event_material = (
+        f"workflow:{int(workflow_id)}:step:{int(step_index)}:"
+        f"kind:{kind}:due:{str(due_at)}"
+    )
+    token_hash = hashlib.sha256(event_material.encode("utf-8")).hexdigest()
+    url = settings.public_site_url.rstrip("/") + "/app/workflows"
+    if kind == "workflow_assignment":
+        subject = f"Approval assigned: {workflow_title}"
+        intro = "A OneCore approval request has been assigned to you."
+    else:
+        subject = f"Overdue approval: {workflow_title}"
+        intro = "A OneCore approval request is overdue and needs attention."
+    body = (
+        f"Hello {full_name or 'OneCore user'},\n\n"
+        f"{intro}\n\n"
+        f"Request: {workflow_title}\n"
+        f"Approval step: {step_name}\n"
+        f"Due: {due_at}\n\n"
+        f"Open your OneCore approval queue: {url}\n\n"
+        "This message contains no sensitive request payload. Sign in to OneCore "
+        "to review the request and its authorized details."
+    )
+    return _enqueue(
+        db,
+        user_id=user_id,
+        purpose=kind,
+        token_hash=token_hash,
+        recipient_email=email,
+        subject=subject,
+        body=body,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )

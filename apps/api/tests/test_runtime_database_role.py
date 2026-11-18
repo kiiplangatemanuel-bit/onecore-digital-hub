@@ -76,3 +76,13 @@ def test_runtime_role_is_not_applied_outside_production(monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")
     monkeypatch.delenv("ONECORE_DATABASE_RUNTIME_ROLE", raising=False)
     assert apply_runtime_database_role(_RoleConnection()) is None
+
+
+
+def test_explicit_session_role_override_precedes_worker_default(monkeypatch):
+    from app.core.runtime_role import apply_runtime_database_role
+    _production(monkeypatch)
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", "onecore_identity_email_worker")
+    connection = _RoleConnection(role="onecore_api")
+    assert apply_runtime_database_role(connection, role_override="onecore_api") == "onecore_api"
+    assert 'SET LOCAL ROLE "onecore_api"' in connection.statements

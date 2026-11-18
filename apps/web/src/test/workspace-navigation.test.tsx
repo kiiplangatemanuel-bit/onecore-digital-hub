@@ -1,0 +1,91 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
+import { SiteHeader } from "@/components/site/SiteHeader";
+import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
+    <a href={to} className={className}>{children}</a>,
+}));
+
+function renderHeader() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><SiteHeader /></QueryClientProvider>);
+}
+
+function renderSidebar() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><WorkspaceSidebar /></QueryClientProvider>);
+}
+
+describe("workspace navigation", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
+  });
+
+  it("does not show Superadmin feature catalogues in the administrator menu", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "verified-admin-token");
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin",
+    });
+    vi.spyOn(api, "organizations").mockResolvedValue([]);
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    await screen.findByRole("link", { name: "Superadmin console" });
+    expect(screen.queryByText(/Superadmin features/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
+  });
+
+  it("does not show organization feature catalogues in the customer menu", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 2, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
+    });
+    vi.spyOn(api, "organizations").mockResolvedValue([
+      { id: 10, name: "Example Organization", slug: "example", role: "org_admin" },
+    ]);
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    await screen.findByRole("link", { name: "Dashboard" });
+    expect(screen.queryByText(/Organization features/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
+    await waitFor(() => expect(window.sessionStorage.getItem("onecore_active_organization_id")).toBe("10"));
+  });
+
+  it("shows every module returned by the selected organization's entitlement API", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
+    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
+      organization_id: 42, role: "org_admin", platform_role: "customer",
+      subscription: { status: "active", plan_code: "enterprise", ends_at: null },
+      modules: ["finance", "hr", "school", "custom-operations"], module_count: 4,
+      branch_scope: "*", branches: [], actions: [],
+    });
+    renderSidebar();
+    expect(await screen.findByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
+    expect(screen.getByRole("link", { name: "HR & Payroll" })).toHaveAttribute("href", "/app/hr");
+    expect(screen.getByRole("link", { name: "School Management" })).toHaveAttribute("href", "/app/school");
+    expect(screen.getByRole("link", { name: "Custom Operations" })).toHaveAttribute("href", "/app/custom-operations");
+    expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the deployed workspace sidebar limited to the workspace overview", () => {
+    renderSidebar();
+    expect(screen.getByRole("link", { name: "Workspace overview" })).toHaveAttribute("href", "/app");
+    expect(screen.queryByRole("link", { name: "Finance & Accounting" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Workspace modules/i)).not.toBeInTheDocument();
+  });
+
+  it("fails closed while no organization is selected", () => {
+    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    vi.spyOn(api, "workspaceAccess");
+    renderSidebar();
+    expect(screen.getByText(/Select an organization/i)).toBeInTheDocument();
+    expect(api.workspaceAccess).not.toHaveBeenCalled();
+  });
+});

@@ -2,80 +2,329 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, EmailVerification, Membership, Organization, PasswordResetToken, PortalAuthorizationCode, User
+from app.core.models import AuditEvent, Branch, EmailVerification, Membership, Organization, OrganizationInvitation, PasswordResetToken, PortalAuthorizationCode, PortalWorkflowRecord, User
 from app.core.identity_models import IdentityEmailDelivery, UserSession
-from app.core.schemas import EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
+from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+from app.core.platform_commerce_models import OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPlan
+from app.core.schemas import ApplicantRegistrationIn, EmailVerificationIn, OrganizationRegistrationIn, PasswordResetRequestIn, PasswordResetConfirmIn
 from app.core.security import hash_password, set_verified_user_context
-from app.services.identity_email import queue_password_reset_email, queue_verification_email
+from app.services.identity_email import queue_password_reset_email, queue_verification_email, queue_organization_registration_email
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
+
+
+class PartnerRegistrationIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    organization_name: str = Field(min_length=2, max_length=180)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    partner_type: str = Field(pattern=r"^(referral|reseller|implementation|integration|technology)$")
+    website: str | None = Field(default=None, max_length=2048)
+    overview: str = Field(min_length=30, max_length=4000)
 
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+class InvitedRegistrationIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=12, max_length=128)
+
+
+@router.post("/register-invited", status_code=202)
+def register_invited_user(payload: InvitedRegistrationIn, db: Session = Depends(get_db)):
+    """Create an inactive account and tenant membership from a verified invitation."""
+    invitation_hash = _token_hash(payload.token)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"), {"token_hash": invitation_hash})
+    invitation = db.query(OrganizationInvitation).filter_by(
+        token_hash=invitation_hash
+    ).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not invitation or invitation.accepted_at or invitation.revoked_at:
+        raise HTTPException(404, "Invitation is invalid or no longer active.")
+    expiry = invitation.expires_at if invitation.expires_at.tzinfo else invitation.expires_at.replace(tzinfo=timezone.utc)
+    if expiry <= now:
+        raise HTTPException(410, "Invitation has expired. Ask your organization administrator to resend it.")
+    # Bind the recorded inviter so tenant RLS can authorize reading the organization
+    # and inserting the role granted by this single-use invitation.
+    set_verified_user_context(db, invitation.created_by)
+    email = invitation.email.strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Sign in and accept the invitation instead.")
+    organization = db.get(Organization, invitation.organization_id)
+    if not organization or not organization.is_active:
+        raise HTTPException(404, "The invited organization is no longer available.")
+    raw_token = secrets.token_urlsafe(36)
+    verification_expires = now + timedelta(hours=24)
+    user = User(email=email, full_name=payload.full_name.strip(), phone="",
+        password_hash=hash_password(payload.password), is_active=False, platform_role="customer")
+    try:
+        db.add(user)
+        db.flush()
+        # The invitation creator is the trusted actor authorizing membership insertion.
+        # RLS verifies that actor remains an active organization administrator.
+        set_verified_user_context(db, invitation.created_by)
+        if invitation.branch_scope != "*":
+            expected_ids = {part.strip() for part in invitation.branch_scope.split(",")}
+            allowed_ids = {row[0] for row in db.query(Branch.id).filter(
+                Branch.organization_id == invitation.organization_id,
+                Branch.is_active.is_(True),
+                Branch.id.in_(expected_ids),
+            ).all()}
+            if allowed_ids != expected_ids:
+                raise HTTPException(409, "The invitation references a branch that is no longer active.")
+        if invitation.role == "org_admin":
+            raise HTTPException(403, "Organization administrator access must be provisioned by an authorized platform administrator.")
+        db.add(Membership(user_id=user.id, organization_id=invitation.organization_id,
+            role=invitation.role, branch_scope=invitation.branch_scope, is_active=True))
+        db.flush()
+        set_verified_user_context(db, user.id)
+        # Keep the invitation pending until the new user verifies email and signs in.
+        verification_hash = _token_hash(raw_token)
+        db.add(EmailVerification(user_id=user.id, token_hash=verification_hash, expires_at=verification_expires))
+        queue_verification_email(db, user_id=user.id, email=email, full_name=user.full_name,
+            token=raw_token, token_hash=verification_hash, expires_at=verification_expires)
+        db.add(AuditEvent(actor_user_id=user.id, organization_id=invitation.organization_id,
+            action="organization.invitation_registration.requested",
+            resource_type="organization_invitation", resource_id=str(invitation.id)))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists.")
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
+    return {"status": "verification_required",
+        "message": "Your account is created. Verify your email within 24 hours, then sign in to access your organization.",
+        "organization": organization.name}
+
+
+@router.post("/register-applicant", status_code=202)
+def register_applicant(payload: ApplicantRegistrationIn, db: Session = Depends(get_db)):
+    """Create a standalone job-seeker identity without creating a customer organization."""
+    email = str(payload.email).strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")
+    token = secrets.token_urlsafe(36)
+    user = User(
+        email=email, full_name=payload.full_name.strip(), phone="",
+        password_hash=hash_password(payload.password), is_active=False,
+        platform_role="customer",
+    )
+    try:
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        token_hash = _token_hash(token)
+        db.add(EmailVerification(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+        queue_verification_email(
+            db, user_id=user.id, email=email, full_name=user.full_name,
+            token=token, token_hash=token_hash, expires_at=expires_at,
+        )
+        db.add(AuditEvent(
+            actor_user_id=user.id, action="careers.applicant_registration.requested",
+            resource_type="user", resource_id=str(user.id),
+        ))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists.")
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
+    return {
+        "status": "verification_required",
+        "message": "Check your email to verify your applicant account before signing in.",
+    }
+
+
+
+@router.post("/register-partner", status_code=202)
+def register_partner(payload: PartnerRegistrationIn, db: Session = Depends(get_db)):
+    """Create a standalone partner identity and private application pending review."""
+    email = str(payload.email).strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")
+    token = secrets.token_urlsafe(36)
+    user = User(
+        email=email, full_name=payload.full_name.strip(), phone="",
+        password_hash=hash_password(payload.password), is_active=False,
+        platform_role="customer",
+    )
+    try:
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        application = PortalWorkflowRecord(
+            portal_key="partners",
+            record_type="partner_profile",
+            organization_id=None,
+            owner_user_id=user.id,
+            visibility="private",
+            status="submitted",
+            payload={
+                "contact_name": payload.full_name.strip(),
+                "organization_name": payload.organization_name.strip(),
+                "email": email,
+                "partner_type": payload.partner_type,
+                "website": payload.website.strip() if payload.website else "",
+                "overview": payload.overview.strip(),
+            },
+        )
+        db.add(application)
+        db.flush()
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        token_hash = _token_hash(token)
+        db.add(EmailVerification(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+        queue_verification_email(
+            db, user_id=user.id, email=email, full_name=user.full_name,
+            token=token, token_hash=token_hash, expires_at=expires_at,
+        )
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            action="partners.application.submitted",
+            resource_type="portal_workflow_record",
+            resource_id=str(application.id),
+            detail="Partner application submitted for review.",
+        ))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists.")
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
+    return {
+        "status": "verification_required",
+        "message": "Verify your email to activate your partner applicant account. Your partnership application will then be reviewed.",
+    }
+
+
 @router.post("/register-organization", status_code=202)
 def register_organization(payload: OrganizationRegistrationIn, db: Session = Depends(get_db)):
-    email = str(payload.email).lower()
+    """Create a disabled organization and priced module order; payment and email verification gate access."""
+    email = str(payload.email).strip().lower()
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(409, "An account with this email already exists. Sign in or contact support.")
     if db.query(Organization).filter(Organization.slug == payload.organization_slug).first():
         raise HTTPException(409, "Organization URL is already in use. Choose another slug.")
-
-    token = secrets.token_urlsafe(36)
-    user = User(
-        email=email, full_name=payload.full_name.strip(), phone=payload.phone.strip(),
-        password_hash=hash_password(payload.password), is_active=False,
-        platform_role="customer",
-    )
-    organization = Organization(
-        name=payload.organization_name.strip(), slug=payload.organization_slug,
-        industry=payload.industry, country=payload.country, currency=payload.currency,
-        timezone=payload.timezone, is_active=True,
-    )
+    requested_keys = list(dict.fromkeys(payload.module_keys))
+    rows = (db.query(PlatformModule, PlatformProduct)
+        .join(PlatformProduct, PlatformProduct.id == PlatformModule.product_id)
+        .filter(PlatformModule.module_key.in_(requested_keys),
+                PlatformModule.status == "active", PlatformProduct.status == "active").all())
+    by_key = {module.module_key: (module, product) for module, product in rows}
+    if set(requested_keys) != set(by_key):
+        raise HTTPException(422, "One or more selected modules are no longer available. Refresh the catalogue.")
+    selected_set = set(requested_keys)
+    for key in requested_keys:
+        module, _product = by_key[key]
+        missing_dependencies = set(module.dependencies or []) - selected_set
+        if missing_dependencies:
+            raise HTTPException(422, f"{module.name} requires these additional modules: {', '.join(sorted(missing_dependencies))}.")
+    pricing_snapshot = {}
+    total = Decimal("0.00")
+    for key in requested_keys:
+        module, product = by_key[key]
+        metadata = module.metadata_json if isinstance(module.metadata_json, dict) else {}
+        pricing = metadata.get("registration_pricing")
+        if not isinstance(pricing, dict) or pricing.get("enabled") is not True:
+            raise HTTPException(422, f"{module.name} is not currently available for online registration.")
+        try:
+            amount = Decimal(str(pricing.get("annual_amount" if payload.billing_interval == "annual" else "monthly_amount")))
+            currency = str(pricing.get("currency") or "KES").upper()
+            if not amount.is_finite() or amount <= 0 or currency != "KES":
+                raise ValueError()
+        except Exception:
+            raise HTTPException(422, f"Pricing for {module.name} is incomplete. Contact OneCore.")
+        if amount != amount.quantize(Decimal("1")):
+            raise HTTPException(422, f"Pricing for {module.name} must be a whole KES amount for M-Pesa.")
+        total += amount
+        pricing_snapshot[key] = {"module_name": module.name, "product_key": product.product_key,
+            "product_name": product.name, "amount": str(amount), "currency": currency}
+    if total <= 0 or total != total.quantize(Decimal("1")):
+        raise HTTPException(422, "The selected module total is invalid for M-Pesa.")
+    now = datetime.now(timezone.utc)
+    payment_token = secrets.token_urlsafe(36)
+    payment_token_hash = _token_hash(payment_token)
+    verification_token = secrets.token_urlsafe(36)
+    verification_token_hash = _token_hash(verification_token)
+    user = User(email=email, full_name=payload.full_name.strip(), phone=payload.phone.strip(),
+        password_hash=hash_password(payload.password), is_active=False, platform_role="customer")
+    organization = Organization(name=payload.organization_name.strip(), slug=payload.organization_slug,
+        industry=payload.industry, country=payload.country, currency="KES",
+        timezone=payload.timezone, is_active=False)
     try:
         db.add(user)
         db.add(organization)
         db.flush()
-        # The user ID is assigned by the database during flush; persist it as
-        # the organization owner before the RLS-protected first membership insert.
         organization.owner_user_id = user.id
         db.flush()
         set_verified_user_context(db, user.id)
-        db.add(Membership(
-            user_id=user.id, organization_id=organization.id,
-            role="org_admin", branch_scope="*", is_active=True,
-        ))
-        verification_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
-        verification_token_hash = _token_hash(token)
-        db.add(EmailVerification(
-            user_id=user.id, token_hash=verification_token_hash,
-            expires_at=verification_expires_at,
-        ))
-        queue_verification_email(
-            db,
-            user_id=user.id,
-            email=email,
-            full_name=payload.full_name,
-            token=token,
-            token_hash=verification_token_hash,
-            expires_at=verification_expires_at,
-        )
-        db.add(AuditEvent(
-            actor_user_id=user.id, organization_id=organization.id,
-            action="organization.registration.requested",
-            resource_type="organization", resource_id=str(organization.id),
-        ))
+        db.add(Membership(user_id=user.id, organization_id=organization.id,
+            role="org_admin", branch_scope="*", is_active=True))
+        price_signature = "|".join(
+            f"{key}:{pricing_snapshot[key]['amount']}" for key in sorted(requested_keys)
+        ) + f"|{payload.billing_interval}"
+        plan_code = f"signup-{payload.billing_interval}-{_token_hash(price_signature)[:24]}"
+        plan = db.query(SubscriptionPlan).filter_by(code=plan_code).first()
+        if not plan:
+            plan = SubscriptionPlan(code=plan_code,
+                name="Custom OneCore module subscription",
+                description="Custom module selection purchased during organization registration.",
+                amount=total, currency="KES", interval=payload.billing_interval,
+                entitlements={"modules": sorted(requested_keys)}, is_active=True)
+            db.add(plan)
+            db.flush()
+        subscription = OrganizationSubscription(organization_id=organization.id, plan_id=plan.id,
+            status="pending_payment", amount=total, currency="KES",
+            billing_interval=payload.billing_interval, auto_renew=False, created_by=user.id)
+        db.add(subscription)
+        db.flush()
+        order = OrganizationRegistrationOrder(organization_id=organization.id, user_id=user.id,
+            subscription_id=subscription.id, module_keys=requested_keys,
+            billing_interval=payload.billing_interval, amount=total, currency="KES",
+            pricing_snapshot=pricing_snapshot, payment_token_hash=payment_token_hash,
+            payment_status="pending", expires_at=now + timedelta(hours=48))
+        db.add(order)
+        verification_expires_at = now + timedelta(hours=48)
+        db.add(EmailVerification(user_id=user.id, token_hash=verification_token_hash,
+            expires_at=verification_expires_at))
+        queue_organization_registration_email(db, user_id=user.id, email=email,
+            full_name=user.full_name, payment_token=payment_token, amount=str(total),
+            currency="KES", interval=payload.billing_interval,
+            expires_at=now + timedelta(hours=48))
+        queue_verification_email(db, user_id=user.id, email=email, full_name=user.full_name,
+            token=verification_token, token_hash=verification_token_hash,
+            expires_at=verification_expires_at, validity_hours=48)
+        db.add(AuditEvent(actor_user_id=user.id, organization_id=organization.id,
+            action="organization.registration.requested", resource_type="organization",
+            resource_id=str(organization.id),
+            detail=f"modules={','.join(requested_keys)};interval={payload.billing_interval};amount={total};currency=KES"))
         db.commit()
     except HTTPException:
         db.rollback()
@@ -85,13 +334,11 @@ def register_organization(payload: OrganizationRegistrationIn, db: Session = Dep
         raise HTTPException(409, "An account or organization with these details already exists.")
     except RuntimeError as exc:
         db.rollback()
-        raise HTTPException(503, "Verification email delivery is not configured. Please try again later.") from exc
-
-    return {
-        "status": "verification_required",
-        "message": "Check your email to verify your account before signing in.",
+        raise HTTPException(503, "Transactional email is not configured. Please try again later.") from exc
+    return {"status": "payment_required",
+        "message": "Your request for a business account has been received. You will receive an email with a secure link to pay by M-Pesa and activate your account.",
         "organization": {"name": organization.name, "slug": organization.slug},
-    }
+        "amount": str(total), "currency": "KES", "billing_interval": payload.billing_interval}
 
 
 @router.post("/verify-email")
@@ -110,7 +357,17 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
     if not user:
         raise HTTPException(400, "Verification account could not be found.")
     set_verified_user_context(db, user.id)
-    user.is_active = True
+    membership = db.query(Membership).filter_by(user_id=user.id, is_active=True).first()
+    organization = db.get(Organization, membership.organization_id) if membership else None
+    registration_order = (
+        db.query(OrganizationRegistrationOrder).filter_by(organization_id=organization.id).first()
+        if organization else None
+    )
+    # Business registrations stay disabled until both email verification and M-Pesa settlement complete.
+    payment_complete = bool(not registration_order or registration_order.payment_status == "paid")
+    if organization and registration_order and payment_complete:
+        organization.is_active = True
+    user.is_active = bool(not organization or (organization.is_active and payment_complete))
     verification.consumed_at = datetime.now(timezone.utc)
     db.query(IdentityEmailDelivery).filter(
         IdentityEmailDelivery.user_id == user.id,
@@ -124,14 +381,15 @@ def verify_email(payload: EmailVerificationIn, db: Session = Depends(get_db)):
         },
         synchronize_session=False,
     )
-    membership = db.query(Membership).filter_by(user_id=user.id, is_active=True).first()
     db.add(AuditEvent(
         actor_user_id=user.id,
         organization_id=membership.organization_id if membership else None,
         action="account.email_verified", resource_type="user", resource_id=str(user.id),
     ))
     db.commit()
-    return {"status": "verified", "message": "Email verified. You can now sign in to OneCore."}
+    if user.is_active:
+        return {"status": "verified", "message": "Email verified. You can now sign in to OneCore."}
+    return {"status": "verified_payment_pending", "message": "Email verified. Your business account will be activated automatically after M-Pesa payment is confirmed."}
 
 
 

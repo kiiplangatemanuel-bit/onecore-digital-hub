@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, User,
+    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery,
+    DeveloperWebhookEndpoint, Membership, Organization, User,
 )
 from app.core.security import current_user
+from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
@@ -64,12 +66,114 @@ def _key_out(key: DeveloperApiKey, usage_count: int = 0) -> dict:
     }
 
 
+
+
+@router.get("/overview")
+def developer_application_overview(
+    organization_id: int = Query(gt=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    active=Depends(active_membership),
+):
+    if getattr(active, "organization_id", None) != organization_id:
+        raise HTTPException(404, "Developer resource not found")
+    membership = _membership(db, user, organization_id)
+    key_query = db.query(DeveloperApiKey).filter_by(organization_id=organization_id)
+    if membership.role != "org_admin":
+        key_query = key_query.filter_by(created_by_user_id=user.id)
+    keys = key_query.all()
+    key_ids = [key.id for key in keys]
+    now = _now()
+    since = now - timedelta(hours=24)
+    usage_query = db.query(DeveloperApiKeyUsage).filter(
+        DeveloperApiKeyUsage.organization_id == organization_id,
+        DeveloperApiKeyUsage.occurred_at >= since,
+    )
+    if membership.role != "org_admin":
+        usage_query = usage_query.filter(DeveloperApiKeyUsage.api_key_id.in_(key_ids)) if key_ids else usage_query.filter(DeveloperApiKeyUsage.id == -1)
+    total = usage_query.count()
+    errors = usage_query.filter(DeveloperApiKeyUsage.status_code >= 400).count()
+    endpoints = db.query(DeveloperWebhookEndpoint).filter_by(organization_id=organization_id).all()
+    endpoint_ids = [endpoint.id for endpoint in endpoints]
+    delivery_counts = {}
+    if endpoint_ids:
+        delivery_counts = dict(db.query(
+            DeveloperWebhookDelivery.status, func.count(DeveloperWebhookDelivery.id)
+        ).filter(
+            DeveloperWebhookDelivery.organization_id == organization_id,
+            DeveloperWebhookDelivery.endpoint_id.in_(endpoint_ids),
+        ).group_by(DeveloperWebhookDelivery.status).all())
+    active_keys = 0
+    for key in keys:
+        expires = key.expires_at
+        if expires is not None and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if key.revoked_at is None and (expires is None or expires > now):
+            active_keys += 1
+    return {
+        "generated_at": now.isoformat(),
+        "api_keys": {"total": len(keys), "active": active_keys, "revoked_or_expired": len(keys) - active_keys},
+        "requests_last_24h": total,
+        "errors_last_24h": errors,
+        "error_rate_percent": round(errors / total * 100, 2) if total else 0.0,
+        "webhooks": {
+            "total_endpoints": len(endpoints),
+            "active_endpoints": sum(1 for endpoint in endpoints if endpoint.active),
+            "delivery_counts_by_status": delivery_counts,
+        },
+    }
+
+
+@router.get("/documentation")
+def developer_documentation(
+    user: User = Depends(current_user),
+    active=Depends(active_membership),
+):
+    if (active.role or "").lower() not in {"org_admin", "developer"}:
+        raise HTTPException(404, "Developer documentation not found")
+    return {
+        "openapi_spec_path": "/openapi.json",
+        "interactive_api_docs_path": "/docs",
+        "authentication_header": "X-OneCore-API-Key",
+        "key_prefixes": {"sandbox": "oc_test_", "production": "oc_live_"},
+        "supported_scopes": sorted(ALLOWED_SCOPES),
+        "organization_read_endpoint": "GET /api/v1/developer/v1/organization",
+        "integration_api_families": [
+            {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
+            {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
+            {"name": "Documents", "api_prefix": "/api/v1/files", "module": "documents"},
+            {"name": "Approval workflows", "api_prefix": "/api/v1/workflows", "module": "workflows"},
+            {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
+        ],
+        "current_api_key_scope_limit": "organization:read",
+        "scope_note": "The currently issued developer API keys are limited to organization:read. Other module APIs require their own user-session authorization and subscription entitlement until additional least-privilege API scopes are implemented.",
+        "webhook_signature_headers": {
+            "event": "X-OneCore-Event",
+            "event_id": "X-OneCore-Event-Id",
+            "timestamp": "X-OneCore-Timestamp",
+            "signature": "X-OneCore-Signature",
+            "signature_format": "sha256=<hex HMAC-SHA256(timestamp + '.' + raw_body)>",
+        },
+        "webhook_events": ["organization.updated", "application.created", "application.updated", "sandbox.created", "sandbox.updated"],
+        "security_notes": [
+            "API key plaintext is displayed only once at issuance.",
+            "Production API keys can only be issued by an organization administrator.",
+            "Webhook endpoints must use public HTTPS destinations.",
+            "Webhook deliveries are signed, idempotent per endpoint/event and retried with bounded backoff.",
+        ],
+    }
+
+
 @router.post("/api-keys", status_code=201)
 def create_developer_api_key(
     payload: DeveloperApiKeyCreate,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    membership=Depends(active_membership),
 ):
+    active = membership if isinstance(membership, Membership) else _membership(db, user, payload.organization_id)
+    if payload.organization_id != active.organization_id:
+        raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, payload.organization_id)
     if payload.environment == "production" and membership.role != "org_admin":
         raise HTTPException(403, "Only an organization administrator may issue production API keys")
@@ -107,7 +211,10 @@ def list_developer_api_keys(
     organization_id: int = Query(gt=0),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    active=Depends(active_membership),
 ):
+    if isinstance(active, Membership) and organization_id != active.organization_id:
+        raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, organization_id)
     query = db.query(DeveloperApiKey).filter_by(organization_id=organization_id)
     if membership.role != "org_admin":
@@ -126,8 +233,13 @@ def revoke_developer_api_key(
     key_id: int,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    membership=Depends(active_membership),
 ):
-    key = db.query(DeveloperApiKey).filter_by(id=key_id).with_for_update().first()
+    query = db.query(DeveloperApiKey).filter_by(id=key_id)
+    active_org_id = getattr(membership, "organization_id", None)
+    if active_org_id is not None:
+        query = query.filter_by(organization_id=active_org_id)
+    key = query.with_for_update().first()
     if not key or not _can_manage_key(db, key, user):
         raise HTTPException(404, "Developer API key not found")
     if key.revoked_at is None:
@@ -147,8 +259,13 @@ def get_developer_api_key_usage(
     limit: int = Query(default=50, ge=1, le=100),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
+    membership=Depends(active_membership),
 ):
-    key = db.query(DeveloperApiKey).filter_by(id=key_id).first()
+    query = db.query(DeveloperApiKey).filter_by(id=key_id)
+    active_org_id = getattr(membership, "organization_id", None)
+    if active_org_id is not None:
+        query = query.filter_by(organization_id=active_org_id)
+    key = query.first()
     if not key or not _can_manage_key(db, key, user):
         raise HTTPException(404, "Developer API key not found")
     rows = db.query(DeveloperApiKeyUsage).filter_by(api_key_id=key.id).order_by(
@@ -187,6 +304,13 @@ def current_developer_api_key(
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at <= now:
             raise HTTPException(401, "Developer API key has expired")
+    from app.core.security import set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+    # The valid secret hash has resolved the key, so its stored owner and tenant
+    # are now the trusted identity used for subsequent RLS-protected lookups.
+    set_verified_user_context(db, key.created_by_user_id)
+    set_verified_organization_context(db, key.organization_id)
     organization = db.query(Organization).filter_by(id=key.organization_id, is_active=True).first()
     owner = db.get(User, key.created_by_user_id)
     membership = db.query(Membership).filter_by(
@@ -194,10 +318,11 @@ def current_developer_api_key(
     ).first()
     if not organization or not owner or not owner.is_active or not membership or membership.role not in {"org_admin", "developer"}:
         raise HTTPException(401, "Developer API key owner no longer has active organization access")
-    db.info["onecore_user_id"] = key.created_by_user_id
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.user_id', :user_id, true)"),
-                   {"user_id": str(key.created_by_user_id)})
+    set_verified_branch_scope(db, getattr(membership, "branch_scope", "") or "")
+    if not _has_active_module_entitlement(db, key.organization_id, "developer"):
+        raise HTTPException(403, "Developer module is not included in the organization's active subscription")
+    if not has_effective_permission(db, membership, "developer", "read"):
+        raise HTTPException(403, "Developer API key owner no longer has developer module access")
     request.state.developer_api_key_id = key.id
     return key
 

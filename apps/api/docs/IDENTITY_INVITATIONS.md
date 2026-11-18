@@ -40,6 +40,37 @@ required before this can be treated as complete branch management.
   Reset tokens are delivered in the URL fragment and removed from the address bar
   before submission, so the browser does not send them to web-server access logs.
 
+## Superadmin organization onboarding and lifecycle
+
+Root Superadmin can provision an organization through
+`POST /api/v1/admin/platform/organizations`. The request validates the
+organization slug and timezone, records the initial owner email, and can create
+an initial branch in the same transaction. If the owner email belongs to an
+existing active account, that account receives the initial `org_admin`
+membership. Otherwise a seven-day single-use `org_admin` invitation is created;
+the raw token is returned once and only its SHA-256 digest is stored. The token
+must be delivered through the approved secure channel and accepted by an
+account signed in with the matching email.
+
+Platform branch administration is available through:
+- `GET /api/v1/admin/platform/organizations/{id}/branches`
+- `POST /api/v1/admin/platform/organizations/{id}/branches`
+- `PATCH /api/v1/admin/platform/organizations/{id}/branches/{branch_id}/status`
+
+Branch deactivation is soft; historical records are retained. Branch IDs and
+branch scopes are validated against the selected organization.
+
+Platform invitation administration is available through:
+- `GET /api/v1/admin/platform/organizations/{id}/invitations`
+- `POST /api/v1/admin/platform/organizations/{id}/invitations`
+- `DELETE /api/v1/admin/platform/organizations/{id}/invitations/{invitation_id}`
+
+Invitation listings never return token hashes. A new invitation can be issued
+after the previous one expires or is revoked. Accepted invitations cannot be
+revoked. Every provisioning, branch and invitation lifecycle action records an
+audit event. The APIs require the relevant platform permission; provisioning
+requires Root Superadmin.
+
 ## Remaining identity requirements
 
 mandatory MFA policy for root superadmins and other privileged roles, external

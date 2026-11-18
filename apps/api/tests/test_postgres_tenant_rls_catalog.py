@@ -42,3 +42,97 @@ def test_every_organization_owned_public_table_has_forced_rls_and_policy():
         "Every public table with organization_id must ENABLE and FORCE RLS "
         f"and have at least one policy; unsafe tables: {unsafe}"
     )
+
+
+
+def test_account_global_identity_tables_are_backend_only_with_forced_rls():
+    protected_tables = (
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges",
+    )
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT c.relname,
+                   c.relrowsecurity AS rls_enabled,
+                   c.relforcerowsecurity AS rls_forced,
+                   EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = ANY(:tables)
+        """), {"tables": list(protected_tables)}).mappings().all()
+        assert {row["relname"] for row in rows} == set(protected_tables)
+        assert all(row["rls_enabled"] and row["rls_forced"] and row["has_policy"] for row in rows)
+
+        public_grants = connection.execute(text("""
+            SELECT table_name, grantee, privilege_type
+            FROM information_schema.role_table_grants
+            WHERE table_schema = 'public'
+              AND grantee IN ('anon', 'authenticated')
+        """)).mappings().all()
+        assert public_grants == []
+
+        assert connection.execute(text(
+            "SELECT has_table_privilege('onecore_api', 'public.users', 'SELECT')"
+        )).scalar_one() is True
+        assert connection.execute(text(
+            "SELECT has_table_privilege('anon', 'public.users', 'SELECT')"
+        )).scalar_one() is False
+        assert connection.execute(text(
+            "SELECT has_function_privilege('anon', 'public.onecore_is_org_admin(integer)', 'EXECUTE')"
+        )).scalar_one() is False
+        assert connection.execute(text(
+            "SELECT has_function_privilege('onecore_api', 'public.onecore_is_org_admin(integer)', 'EXECUTE')"
+        )).scalar_one() is True
+
+        alembic = connection.execute(text("""
+            SELECT relrowsecurity, relforcerowsecurity
+            FROM pg_class WHERE oid = 'public.alembic_version'::regclass
+        """)).one()
+        assert alembic[0] is True and alembic[1] is True
+        assert connection.execute(text(
+            "SELECT has_table_privilege('anon', 'public.alembic_version', 'SELECT')"
+        )).scalar_one() is False
+
+
+
+def test_supabase_data_api_roles_exist_in_postgres_ci():
+    with engine.connect() as connection:
+        roles = set(connection.execute(text("""
+            SELECT rolname FROM pg_roles
+            WHERE rolname IN ('anon', 'authenticated')
+        """)).scalars().all())
+    assert roles == {"anon", "authenticated"}
+
+
+
+def test_platform_catalog_runtime_reads_and_admin_writes_have_rls_policies():
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+                   EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid) AS has_policy
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname='public'
+              AND c.relname IN ('platform_products','platform_modules','platform_global_configs','tenant_entitlements')
+        """)).mappings().all()
+        assert {row["relname"] for row in rows} == {
+            "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements"
+        }
+        assert all(row["relrowsecurity"] and row["relforcerowsecurity"] and row["has_policy"] for row in rows)
+        policies = set(connection.execute(text("""
+            SELECT polname FROM pg_policy
+            WHERE polrelid IN (
+                'public.platform_products'::regclass,
+                'public.platform_modules'::regclass,
+                'public.tenant_entitlements'::regclass
+            )
+        """)).scalars().all())
+        assert "platform_products_tenant_catalog_read" in policies
+        assert "platform_modules_tenant_catalog_read" in policies
+        assert "tenant_entitlements_own_tenant_read" in policies
+        assert connection.execute(text(
+            "SELECT has_table_privilege('onecore_api','public.platform_products','SELECT')"
+        )).scalar_one() is True
+        assert connection.execute(text(
+            "SELECT has_table_privilege('onecore_api','public.tenant_entitlements','SELECT')"
+        )).scalar_one() is True

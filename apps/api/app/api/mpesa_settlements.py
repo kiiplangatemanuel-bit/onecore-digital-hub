@@ -183,6 +183,77 @@ def import_settlement_statement(payload: SettlementImport,
     return _batch_summary(batch)
 
 
+
+def _reconcile_unmatched_line(db: Session, organization_id: int, line: MpesaSettlementLine) -> bool:
+    """Retry matching an unmatched statement line after a late provider callback.
+
+    Only previously-unmatched rows are eligible. Duplicate, amount-mismatch and
+    already-imported exceptions remain explicit review items and are never
+    silently overwritten by this operation.
+    """
+    if line.status != "unmatched":
+        return False
+    entry = SettlementEntry(
+        receipt_number=line.receipt_number,
+        transaction_type=line.transaction_type,
+        transaction_at=line.transaction_at,
+        amount=Decimal(str(line.amount)),
+        account_reference=line.account_reference or "",
+    )
+    kind, matched, expected, status, detail = _match_entry(db, organization_id, entry)
+    if status == "unmatched":
+        return False
+    line.matched_type = kind
+    line.matched_id = matched.id if matched else None
+    line.expected_amount = expected
+    line.status = status
+    line.exception_detail = detail
+    return True
+
+
+def _recalculate_batch(batch: MpesaSettlementBatch, lines: list[MpesaSettlementLine]) -> None:
+    batch.total_lines = len(lines)
+    batch.matched_lines = sum(1 for line in lines if line.status == "matched")
+    batch.exception_lines = batch.total_lines - batch.matched_lines
+    batch.total_amount = sum((Decimal(str(line.amount)) for line in lines), Decimal("0.00"))
+    batch.matched_amount = sum(
+        (Decimal(str(line.amount)) for line in lines if line.status == "matched"),
+        Decimal("0.00"),
+    )
+    batch.status = "reconciled" if batch.exception_lines == 0 else "review_required"
+
+
+@router.post("/{batch_id}/reconcile")
+def reconcile_late_provider_callbacks(batch_id: int,
+                                      membership=Depends(active_membership),
+                                      user=Depends(current_user),
+                                      db: Session = Depends(get_db)):
+    """Re-match unmatched lines when authoritative callbacks arrive after import."""
+    require_permission(membership, "update")
+    batch = db.query(MpesaSettlementBatch).filter_by(
+        id=batch_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not batch:
+        raise HTTPException(404, "Settlement batch not found")
+    lines = db.query(MpesaSettlementLine).filter_by(
+        batch_id=batch.id, organization_id=membership.organization_id
+    ).with_for_update().all()
+    updated = 0
+    for line in lines:
+        if _reconcile_unmatched_line(db, membership.organization_id, line):
+            updated += 1
+    _recalculate_batch(batch, lines)
+    if updated:
+        db.add(AuditEvent(
+            organization_id=membership.organization_id, actor_user_id=user.id,
+            action="mpesa.settlement.reconciled", resource_type="mpesa_settlement_batch",
+            resource_id=str(batch.id),
+            detail=f"updated_lines:{updated};matched:{batch.matched_lines};exceptions:{batch.exception_lines}",
+        ))
+    db.commit()
+    db.refresh(batch)
+    return {**_batch_summary(batch), "updated_lines": updated}
+
 def _batch_summary(batch):
     return {
         "id": batch.id, "status": batch.status, "source": batch.source,

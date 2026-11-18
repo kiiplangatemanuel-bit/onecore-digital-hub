@@ -1,8 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Building2, Smartphone, Receipt, Server, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
+import { api, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/docs")({
@@ -25,10 +27,19 @@ const areas = [
 ];
 
 function Docs() {
+  const configured = isApiConfigured();
+  const guides = useQuery({ queryKey: ["public-documentation-guides"], queryFn: ({ signal }) => api.listPublicPortalContent("docs", "guide", signal), enabled: configured, staleTime: 60_000, retry: 1 });
   return (
     <SiteLayout>
       <PageHero eyebrow="Documentation" title="Guides and references." intro="Documentation is organised by area. Guides are being published progressively — if you need one that isn't online yet, our team will send it to you." />
-      <Section>
+      <Section eyebrow="Published resources" title="Guides and articles">
+        {!configured ? <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">The live documentation library will appear when the OneCore API is configured. The topic map below is a guide to available documentation areas, not a list of published articles.</p> :
+          guides.isPending ? <div className="grid gap-4 md:grid-cols-2">{[1,2].map(n=><div key={n} className="h-28 animate-pulse rounded-xl bg-muted/40"/>)}</div> :
+          guides.isError ? <p role="alert" className="rounded-xl border p-5 text-sm text-muted-foreground">{describeApiError(guides.error)}</p> :
+          guides.data?.length ? <div className="grid gap-4 md:grid-cols-2">{guides.data.map((guide: PublicPortalRecord)=><article key={guide.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(guide.payload.title ?? "Documentation guide")}</h2>{guide.payload.summary && <p className="mt-2 text-sm text-muted-foreground">{String(guide.payload.summary)}</p>}<div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{String(guide.payload.body ?? "")}</div><p className="mt-4 text-xs text-muted-foreground">Updated {new Date(guide.updated_at).toLocaleDateString()}</p></article>)}</div> :
+          <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">No public guides have been published yet. Use the topic map below or request a guide from our team.</p>}
+      </Section>
+      <Section eyebrow="Documentation map" title="Browse by area">
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {areas.map((a) => (
             <div key={a.t} className="rounded-xl border bg-card p-6">

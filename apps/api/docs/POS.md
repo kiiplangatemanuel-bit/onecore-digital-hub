@@ -309,3 +309,26 @@ Migration 0047 adds a tenant-scoped reward policy and immutable sale/line snapsh
 - Loyalty points are earned from the final discounted sale amount. A checkout redemption is part of the canonical offline request hash; zero-point sales preserve the legacy hash so old offline queue items remain replay-compatible.
 - Point redemption is online-only because the authoritative customer balance must be checked at checkout; the API also rejects redemption requests with a missing or stale checkout timestamp. Normal zero-redemption sales continue to work offline. The legacy standalone points-deduction endpoint is disabled because it had no sale price, tender or accounting evidence.
 - Receipts retain redeemed points and discount allocations. Returns restore redeemed points and reverse earned points proportionally to cumulative returned value, with idempotent loyalty ledger entries.
+
+
+### M-Pesa provider statement reconciliation
+
+- `POST /api/v1/integrations/mpesa/settlements` imports a KES Daraja/provider statement using an organization-scoped idempotency key. Only receipts already confirmed by a successful STK/B2C callback (or a provider-confirmed supplier payout) can match; amount differences, duplicate receipts and unknown references remain exceptions.
+- `GET /api/v1/integrations/mpesa/settlements` lists batches and `GET /api/v1/integrations/mpesa/settlements/{batch_id}` returns their lines.
+- If a statement is imported before its asynchronous provider callback arrives, an authorized finance user can call `POST /api/v1/integrations/mpesa/settlements/{batch_id}/reconcile` after the callback. This retries only `unmatched` lines, recalculates batch totals and records an audit event. It does not initiate a payment, create a journal, or auto-clear duplicate/already-imported/amount-mismatch exceptions.
+- Statement matching is reconciliation evidence, not a bank transfer or journal posting. Accounting posting remains a separate controlled finance action; no settlement is inferred from a client-supplied reference.
+
+
+## Local physical hardware bridge
+
+The repository now includes \`apps/pos-bridge/\`, a workstation-side service for approved ESC/POS receipt printers and cash drawers. It supports:
+- USB/office printers through an installed CUPS or Windows OS print queue;
+- fixed private-LAN Ethernet printers on raw TCP 9100;
+- paired Bluetooth Serial Port Profile devices through a configured COM or \`/dev/rfcomm*\` serial port (pyserial);
+- explicitly mapped ESC/POS cash-drawer kick pulses.
+
+Install and configure the bridge using \`apps/pos-bridge/README.md\` and \`config.example.json\`. The listener binds only to loopback. The browser bridge API requires an exact allowed Origin and a local bridge key. Device polling and acknowledgements use the high-entropy POS device token only; they do not require a long-lived human JWT on the cashier workstation. The device must still be approved, active and within its authorization lease. Device revocation takes effect on the next successful online poll.
+
+The bridge accepts bounded text receipt lines only; it does not accept arbitrary printer bytes, shell commands, serial paths or network destinations from the browser. Network printers must be preconfigured with a private IP and TCP 9100. Proprietary BLE GATT printers require a vendor-specific adapter and are not claimed as supported by this bridge.
+
+A successful API acknowledgement proves the bridge reported the command result; it does not prove paper quality or physical output. Complete real-device acceptance for each model/OS/firmware before marking it supported.

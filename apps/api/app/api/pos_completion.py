@@ -1,17 +1,19 @@
 import hashlib
 import secrets
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
-from sqlalchemy import func
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Organization, POSShift, POSSale, POSPayment, POSRefund
+from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSSale, POSPayment, POSRefund, POSReturn
 from app.core.pos_completion_models import POSDevice, POSOfflineConflict, POSCustomer, POSLoyaltyEntry, POSPeripheralCommand, POSCustomerSale, POSLoyaltyRewardPolicy
 from app.core.security import current_user
-from app.core.tenancy import active_membership
+from app.core.tenancy import active_membership, _has_active_module_entitlement
+from app.core.security import set_verified_organization_context, set_verified_branch_scope
 from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
 
 router = APIRouter(prefix="/api/v1/pos", tags=["POS completion"])
@@ -51,6 +53,11 @@ class ConflictIn(BaseModel):
     conflict_type: str = Field(pattern=r"^(stale_stock|shift_closed|price_changed|duplicate_transaction|device_revoked|offline_expired|unknown_product)$")
     server_snapshot: dict = Field(default_factory=dict)
     client_snapshot: dict = Field(default_factory=dict)
+class POSRefundSettlementIn(BaseModel):
+    provider_reference: str = Field(min_length=3, max_length=120)
+    evidence_note: str = Field(min_length=5, max_length=500)
+
+
 class ResolveIn(BaseModel):
     decision: str = Field(pattern=r"^(accept_server|discard_local)$")
     note: str = Field(min_length=3,max_length=500)
@@ -80,7 +87,15 @@ class PeripheralIn(BaseModel):
     payload: dict = Field(default_factory=dict)
 class PeripheralAckIn(BaseModel):
     status: str = Field(pattern=r"^(completed|failed)$")
+    delivery_attempt: int = Field(ge=1, le=5)
     result: dict = Field(default_factory=dict)
+
+    @field_validator("result")
+    @classmethod
+    def limit_result_size(cls, value):
+        if len(json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")) > 8192:
+            raise ValueError("Peripheral acknowledgement result must not exceed 8 KB")
+        return value
 class SettlementIn(BaseModel):
     provider_reference: str = Field(min_length=3,max_length=120)
     evidence_note: str = Field(min_length=5,max_length=500)
@@ -330,22 +345,148 @@ def queue_peripheral(payload:PeripheralIn,membership=Depends(active_membership),
     db.add(row); db.flush(); _audit(db,user,membership.organization_id,"pos.peripheral.queued","pos_peripheral_command",row.id); db.commit()
     return {"id":row.id,"status":row.status,"delivery":"queued for trusted device agent; physical hardware is driven by the local device bridge"}
 
+def _trusted_device_by_token(db, device_id: int, token: str, organization_id: str = ""):
+    """Authenticate the local hardware agent without requiring a human JWT session."""
+    try:
+        tenant_id = int(organization_id)
+    except (TypeError, ValueError):
+        raise HTTPException(401, "Trusted POS device authentication failed")
+    # The untrusted organization header only narrows the RLS context. The
+    # device secret is still verified against the row before any command access.
+    set_verified_organization_context(db, tenant_id)
+    set_verified_branch_scope(db, "*")
+    row = db.query(POSDevice).filter_by(
+        id=device_id, organization_id=tenant_id, status="active"
+    ).first()
+    if not row or not token or not row.credential_hash or not secrets.compare_digest(row.credential_hash, _hash(token)):
+        raise HTTPException(401, "Trusted POS device authentication failed")
+    expires = row.offline_until
+    if expires and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if expires and expires < datetime.now(timezone.utc):
+        raise HTTPException(401, "Device authorization expired; an administrator must renew it")
+    set_verified_branch_scope(db, row.branch_id)
+    row.last_seen_at = datetime.now(timezone.utc)
+    return row
+
+
+PERIPHERAL_COMMAND_LEASE_SECONDS = 60
+PERIPHERAL_COMMAND_MAX_DELIVERY_ATTEMPTS = 5
+
+
+def _claim_peripheral_commands(db: Session, device, now: datetime | None = None):
+    """Claim queued commands and reclaim unacknowledged deliveries after a lease."""
+    now = now or datetime.now(timezone.utc)
+    lease_expired_before = now - timedelta(seconds=PERIPHERAL_COMMAND_LEASE_SECONDS)
+    eligible = or_(
+        POSPeripheralCommand.status == "queued",
+        and_(
+            POSPeripheralCommand.status == "delivered",
+            or_(
+                POSPeripheralCommand.delivered_at.is_(None),
+                POSPeripheralCommand.delivered_at <= lease_expired_before,
+            ),
+        ),
+    )
+    rows = db.query(POSPeripheralCommand).filter(
+        POSPeripheralCommand.organization_id == device.organization_id,
+        POSPeripheralCommand.branch_id == device.branch_id,
+        POSPeripheralCommand.device_id == device.id,
+        eligible,
+    ).order_by(POSPeripheralCommand.id).limit(25).with_for_update(skip_locked=True).all()
+    claimed = []
+    for row in rows:
+        if row.delivery_attempts >= PERIPHERAL_COMMAND_MAX_DELIVERY_ATTEMPTS:
+            row.status = "failed"
+            row.result = {
+                "error": "acknowledgement_timeout",
+                "delivery_attempts": row.delivery_attempts,
+            }
+            row.acknowledged_at = now
+            continue
+        row.status = "delivered"
+        row.delivered_at = now
+        row.delivery_attempts += 1
+        claimed.append(row)
+    return claimed
+
+
 @router.get("/devices/{device_id}/peripherals/commands")
-def poll_peripheral(device_id:int,x_pos_device_token:str=Header(default=""),membership=Depends(active_membership),db:Session=Depends(get_db)):
-    device=_device(db,membership,device_id,x_pos_device_token)
-    rows=db.query(POSPeripheralCommand).filter_by(organization_id=membership.organization_id,device_id=device.id,status="queued").order_by(POSPeripheralCommand.id).limit(25).all()
-    for row in rows:row.status="delivered"
+def poll_peripheral(
+    device_id: int,
+    x_pos_device_token: str = Header(default=""),
+    x_organization_id: str = Header(default=""),
+    db: Session = Depends(get_db),
+):
+    device = _trusted_device_by_token(db, device_id, x_pos_device_token, x_organization_id)
+    rows = _claim_peripheral_commands(db, device)
     db.commit()
-    return [{"id":x.id,"peripheral_type":x.peripheral_type,"command":x.command,"payload":x.payload,"sale_id":x.sale_id} for x in rows]
+    return [{"id": x.id, "peripheral_type": x.peripheral_type, "command": x.command,
+             "payload": x.payload, "sale_id": x.sale_id,
+             "delivery_attempt": x.delivery_attempts} for x in rows]
+
 
 @router.post("/devices/{device_id}/peripherals/commands/{command_id}/ack")
-def acknowledge_peripheral(device_id:int,command_id:int,payload:PeripheralAckIn,x_pos_device_token:str=Header(default=""),membership=Depends(active_membership),db:Session=Depends(get_db)):
-    device=_device(db,membership,device_id,x_pos_device_token)
-    row=db.query(POSPeripheralCommand).filter_by(id=command_id,organization_id=membership.organization_id,device_id=device.id).with_for_update().first()
-    if not row:raise HTTPException(404,"Peripheral command not found")
-    if row.status in {"completed","failed"}:return {"id":row.id,"status":row.status,"idempotent":True}
-    row.status=payload.status; row.result=payload.result; row.acknowledged_at=datetime.now(timezone.utc); db.commit()
-    return {"id":row.id,"status":row.status}
+def acknowledge_peripheral(
+    device_id: int, command_id: int, payload: PeripheralAckIn,
+    x_pos_device_token: str = Header(default=""),
+    x_organization_id: str = Header(default=""),
+    db: Session = Depends(get_db),
+):
+    device = _trusted_device_by_token(db, device_id, x_pos_device_token, x_organization_id)
+    row = db.query(POSPeripheralCommand).filter_by(
+        id=command_id, organization_id=device.organization_id,
+        branch_id=device.branch_id, device_id=device.id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Peripheral command not found")
+    if row.status in {"completed", "failed"}:
+        return {"id": row.id, "status": row.status, "idempotent": True}
+    if row.status != "delivered":
+        raise HTTPException(409, "Peripheral command is not awaiting acknowledgement")
+    if payload.delivery_attempt != row.delivery_attempts:
+        raise HTTPException(409, "Stale delivery attempt; poll again for the current attempt")
+    row.status = payload.status
+    row.result = payload.result
+    row.acknowledged_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+@router.get("/payments")
+def list_pos_payments(
+    status: str | None = None,
+    branch_id: str | None = None,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    if not _has_active_module_entitlement(db, membership.organization_id, "pos"):
+        raise HTTPException(403, "POS is not included in the active organization subscription")
+    if status and status not in {"recorded", "unsettled"}:
+        raise HTTPException(422, "Status must be recorded or unsettled")
+    query = db.query(POSPayment, POSSale).join(
+        POSSale, POSPayment.sale_id == POSSale.id
+    ).filter(
+        POSPayment.organization_id == membership.organization_id,
+        POSSale.organization_id == membership.organization_id,
+    )
+    allowed = branch_scope_ids(membership)
+    if branch_id:
+        _branch(membership, branch_id)
+        query = query.filter(POSSale.branch_id == branch_id)
+    elif allowed is not None:
+        query = query.filter(POSSale.branch_id.in_(allowed or ["__none__"]))
+    if status:
+        query = query.filter(POSPayment.status == status)
+    rows = query.order_by(POSPayment.id.desc()).limit(500).all()
+    return [{
+        "id": payment.id, "sale_id": sale.id, "branch_id": sale.branch_id,
+        "method": payment.method, "amount": str(payment.amount),
+        "currency": sale.currency, "status": payment.status,
+        "provider_reference": payment.provider_reference,
+        "created_at": payment.created_at.isoformat() if payment.created_at else None,
+    } for payment, sale in rows]
+
 
 @router.post("/payments/{payment_id}/verify-settlement")
 def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(active_membership),user=Depends(current_user),db:Session=Depends(get_db)):
@@ -360,7 +501,13 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
         raise HTTPException(409,"Payment is already recorded against another reference")
     if payment.provider_reference and payment.provider_reference!=payload.provider_reference:raise HTTPException(409,"Provider reference does not match payment intent")
     payment.provider_reference=payload.provider_reference; payment.status="recorded"
-    _audit(db,user,membership.organization_id,"pos.payment.settlement_verified","pos_payment",payment.id,payload.evidence_note.strip()); db.commit()
+    from app.api.accounting_pos import post_pos_source
+    accounting_link = post_pos_source(
+        db, membership.organization_id, sale.branch_id, "sale", sale.id, user.id
+    )
+    _audit(db,user,membership.organization_id,"pos.payment.settlement_verified","pos_payment",payment.id,
+           f"{payload.evidence_note.strip()};accounting_status={accounting_link.status}")
+    db.commit()
     return {"payment_id":payment.id,"status":payment.status,"note":"Manual supervisor verification recorded. Automated bank/provider settlement matching still requires a provider feed."}
 
 @router.get("/operations/report")
@@ -446,3 +593,101 @@ def bind_device_shift(device_id:int,shift_id:int=Query(gt=0),x_pos_device_token:
     _audit(db,user,membership.organization_id,"pos.device.shift_bound","pos_shift",shift.id,f"device:{device.id}")
     db.commit()
     return {"device_id":device.id,"shift_id":shift.id,"cashier_user_id":shift.cashier_user_id,"status":"bound"}
+
+
+@router.get("/refunds")
+def list_pos_refunds(
+    status: str | None = None,
+    branch_id: str | None = None,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    if not _has_active_module_entitlement(db, membership.organization_id, "pos"):
+        raise HTTPException(403, "POS is not included in the active organization subscription")
+    if status and status not in {"pending", "recorded"}:
+        raise HTTPException(422, "Status must be pending or recorded")
+    query = db.query(POSRefund, POSReturn, POSSale).join(
+        POSReturn, POSRefund.return_id == POSReturn.id
+    ).join(POSSale, POSReturn.sale_id == POSSale.id).filter(
+        POSRefund.organization_id == membership.organization_id,
+        POSReturn.organization_id == membership.organization_id,
+        POSSale.organization_id == membership.organization_id,
+    )
+    allowed = branch_scope_ids(membership)
+    if branch_id:
+        _branch(membership, branch_id)
+        query = query.filter(POSReturn.branch_id == branch_id)
+    elif allowed is not None:
+        query = query.filter(POSReturn.branch_id.in_(allowed or ["__none__"]))
+    if status:
+        query = query.filter(POSRefund.status == status)
+    rows = query.order_by(POSRefund.id.desc()).limit(500).all()
+    return [{
+        "id": refund.id, "return_id": result.id, "sale_id": sale.id,
+        "branch_id": result.branch_id, "method": refund.method,
+        "amount": str(refund.amount), "status": refund.status,
+        "provider_reference": refund.provider_reference,
+        "created_at": refund.created_at.isoformat() if refund.created_at else None,
+    } for refund, result, sale in rows]
+
+
+@router.post("/refunds/{refund_id}/verify-settlement")
+def verify_pos_refund_settlement(
+    refund_id: int, payload: POSRefundSettlementIn,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    if not _has_active_module_entitlement(db, membership.organization_id, "pos"):
+        raise HTTPException(403, "POS is not included in the active organization subscription")
+    row = db.query(POSRefund, POSReturn, POSSale).join(
+        POSReturn, POSRefund.return_id == POSReturn.id
+    ).join(POSSale, POSReturn.sale_id == POSSale.id).filter(
+        POSRefund.id == refund_id,
+        POSRefund.organization_id == membership.organization_id,
+        POSReturn.organization_id == membership.organization_id,
+        POSSale.organization_id == membership.organization_id,
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "POS refund not found")
+    refund, result, sale = row
+    _branch(membership, sale.branch_id)
+    if refund.method not in {"card", "bank"}:
+        raise HTTPException(409, "Only card or bank refunds use manual external settlement verification")
+    reference = payload.provider_reference.strip()
+    if refund.status == "recorded":
+        if refund.provider_reference == reference:
+            return {"id": refund.id, "status": "already_recorded"}
+        raise HTTPException(409, "POS refund is already settled with a different reference")
+    if refund.status != "pending":
+        raise HTTPException(409, "POS refund is not awaiting settlement")
+    duplicate = db.query(POSRefund).filter(
+        POSRefund.organization_id == membership.organization_id,
+        POSRefund.provider_reference == reference,
+        POSRefund.status == "recorded",
+        POSRefund.id != refund.id,
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "Refund settlement reference has already been used")
+    refund.provider_reference = reference
+    refund.status = "recorded"
+    from app.api.accounting_pos import post_pos_source
+    accounting_link = post_pos_source(
+        db, membership.organization_id, result.branch_id, "return", result.id, user.id
+    )
+    refund_id_value = refund.id
+    refund_status = refund.status
+    accounting_status = accounting_link.status
+    accounting_journal_id = accounting_link.journal_id
+    _audit(db, user, membership.organization_id, "pos.refund.settlement_verified",
+           "pos_refund", refund.id,
+           f"return_id={result.id};reference={reference};accounting_status={accounting_status};{payload.evidence_note.strip()}")
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Refund settlement reference has already been used")
+    return {"id": refund_id_value, "status": refund_status,
+            "accounting_status": accounting_status,
+            "accounting_journal_id": accounting_journal_id}

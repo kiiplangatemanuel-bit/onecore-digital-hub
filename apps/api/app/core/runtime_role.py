@@ -15,13 +15,13 @@ from app.core.config import settings
 _ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
-def apply_runtime_database_role(connection, stage_callback=None) -> str | None:
+def apply_runtime_database_role(connection, stage_callback=None, role_override: str | None = None) -> str | None:
     if connection.dialect.name != "postgresql":
         return None
     environment = settings.app_env.strip().lower()
     if environment not in {"production", "prod"}:
         return None
-    role = os.getenv("ONECORE_DATABASE_RUNTIME_ROLE", "").strip()
+    role = (role_override or os.getenv("ONECORE_DATABASE_RUNTIME_ROLE", "")).strip()
     if not role or not _ROLE_PATTERN.fullmatch(role):
         raise RuntimeError(
             "ONECORE_DATABASE_RUNTIME_ROLE must name a pre-provisioned least-privilege PostgreSQL role"
@@ -49,4 +49,7 @@ def apply_runtime_database_role(connection, stage_callback=None) -> str | None:
 
 @event.listens_for(Session, "after_begin")
 def _assume_runtime_database_role(session, transaction, connection):
-    apply_runtime_database_role(connection)
+    apply_runtime_database_role(
+        connection,
+        role_override=session.info.get("onecore_runtime_database_role"),
+    )
