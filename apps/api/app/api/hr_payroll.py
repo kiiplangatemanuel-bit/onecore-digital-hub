@@ -833,21 +833,15 @@ def _payslips_for_authorized_branch_scope(db, membership, run):
         PayrollPayslip.payroll_run_id == run.id,
     )
     if run.branch_id is not None:
-        # A branch payroll run must never contain another branch's payslip,
-        # even if the caller has access to multiple branches.
-        query = query.filter(or_(
-            HREmployee.branch_id.is_(None),
-            HREmployee.branch_id == run.branch_id,
-        ))
+        # A branch payroll run contains only employees assigned to that branch.
+        query = query.filter(HREmployee.branch_id == run.branch_id)
     else:
-        # An organization-wide run is narrowed to the caller's selected or
-        # assigned branches unless the membership is explicitly unrestricted.
+        # Organization-wide runs are narrowed to explicitly assigned branches.
+        # An empty scope compiles to a false predicate; unassigned employees are
+        # not silently included in a branch-scoped export.
         allowed = branch_scope_ids(membership)
         if allowed is not None:
-            query = query.filter(or_(
-                HREmployee.branch_id.is_(None),
-                HREmployee.branch_id.in_(allowed),
-            ))
+            query = query.filter(HREmployee.branch_id.in_(allowed))
     return query.order_by(PayrollPayslip.employee_number)
 
 
