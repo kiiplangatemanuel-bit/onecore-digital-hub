@@ -165,3 +165,27 @@ def test_employee_self_service_identity_respects_membership_branch_scope():
         except HTTPException as exc:
             assert exc.status_code == 404
     engine.dispose()
+
+
+
+def test_structured_interview_models_enforce_unique_panel_and_evaluation_records():
+    from app.core.hr_workforce_models import (
+        HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore,
+    )
+    assert HRInterview.__tablename__ == "hr_interviews"
+    assert HRInterviewPanelist.__table__.constraints
+    panel_uniques = {constraint.name for constraint in HRInterviewPanelist.__table__.constraints
+                     if getattr(constraint, "name", None)}
+    evaluation_uniques = {constraint.name for constraint in HRInterviewEvaluation.__table__.constraints
+                          if getattr(constraint, "name", None)}
+    score_uniques = {constraint.name for constraint in HRInterviewEvaluationScore.__table__.constraints
+                     if getattr(constraint, "name", None)}
+    assert "uq_hr_interview_panelist" in panel_uniques
+    assert "uq_hr_interview_evaluator" in evaluation_uniques
+    assert "uq_hr_eval_criterion" in score_uniques
+
+
+def test_structured_interview_routes_are_registered():
+    paths = app.openapi()["paths"]
+    assert "/api/v1/hr/workforce/candidates/{candidate_id}/interviews" in paths
+    assert "/api/v1/hr/interviews/{interview_id}/evaluations" in paths
