@@ -220,21 +220,21 @@ function WorkflowWorkspace() {
   const submitRequest = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); startWorkflow.mutate(); };
 
   return <SiteLayout>
-    <PageHero eyebrow="Workspace approvals" title="Workflow task queue" intro="Submit requests, review assigned approvals, enforce maker/checker separation and monitor overdue work across your organization." />
+    <PageHero eyebrow="Operations and governance" title="Approvals and workflows" intro="Coordinate requests, review assigned decisions, enforce maker-checker controls and monitor overdue work across your organization." />
     <Section>
-      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="grid gap-5 pb-8 lg:grid-cols-[232px_minmax(0,1fr)] xl:gap-7">
         <WorkspaceSidebar />
         <div>
       {!token ? <EmptyNotice title="Sign in required" body="Approval tasks are private to your organization." action={<Link to="/login" className="font-semibold text-primary underline">Sign in</Link>} /> :
       !organizationId ? <EmptyNotice title="Select an organization" body="Choose an active organization before opening its approval queue." action={<Link to="/app" className="font-semibold text-primary underline">Open workspace</Link>} /> :
-      <div className="space-y-6">
+      <div className="min-w-0 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm text-muted-foreground">Organization-scoped approvals · branch access is enforced by the API</div>
           <Button variant="outline" onClick={refresh} disabled={definitions.isFetching || tasks.isFetching || escalations.isFetching}><RefreshCw className="mr-2 size-4"/>Refresh queue</Button>
         </div>
         {(definitions.isError || tasks.isError) && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{describeApiError(definitions.error ?? tasks.error)}</div>}
 
-        <section className="space-y-4 rounded-xl border bg-card p-5">
+        <section className="space-y-4 rounded-2xl border border-border/80 bg-card p-5 shadow-elevated">
           <div><h2 className="text-lg font-semibold">My employee dashboard</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
           {employeeDashboard.isError ? <p className="text-sm text-muted-foreground">{describeApiError(employeeDashboard.error)}</p> : employeeDashboard.isPending ? <p className="text-sm text-muted-foreground">Loading dashboard…</p> :
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -248,7 +248,7 @@ function WorkflowWorkspace() {
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved on time</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.on_time_approved_tasks}</p></div>
             </div>}
         </section>
-        <section className="space-y-5 rounded-xl border bg-card p-5">
+        <section className="space-y-5 rounded-2xl border border-border/80 bg-card p-5 shadow-elevated">
           <div><h2 className="text-lg font-semibold">Department operations</h2><p className="text-sm text-muted-foreground">Organization setup, manager task assignment, employee submissions and department reporting.</p></div>
           <div className="grid gap-5 xl:grid-cols-2">
             {["org_admin","hr_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartment.mutate(); }} className="space-y-3 rounded-lg border p-4">
