@@ -89,7 +89,7 @@ const modules: Record<string, ModuleConfig> = {
     ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
-    resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
+    resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",insurance_relief_rate:"0",insurance_relief_monthly_limit:"0",mortgage_interest_monthly_limit:"0",post_retirement_medical_monthly_limit:"0",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
     ]),
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
