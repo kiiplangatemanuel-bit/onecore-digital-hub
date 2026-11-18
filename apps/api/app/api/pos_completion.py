@@ -280,6 +280,7 @@ def create_customer(payload:CustomerIn,membership=Depends(active_membership),use
 
 @router.get("/customers")
 def search_customers(q:str=Query(default="",max_length=120),membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     query=db.query(POSCustomer).filter_by(organization_id=membership.organization_id,is_active=True)
     allowed=branch_scope_ids(membership)
     if allowed is not None:query=query.filter((POSCustomer.branch_id.is_(None))|(POSCustomer.branch_id.in_(allowed or ["__none__"])))
@@ -312,6 +313,7 @@ def link_customer_sale(customer_id:int,payload:CustomerSaleIn,membership=Depends
 
 @router.get("/customers/{customer_id}/history")
 def customer_history(customer_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     customer=db.query(POSCustomer).filter_by(id=customer_id,organization_id=membership.organization_id).first()
     if not customer:raise HTTPException(404,"Customer not found")
     allowed=branch_scope_ids(membership)
@@ -542,6 +544,7 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
 
 @router.get("/operations/report")
 def operations_report(branch_id:str|None=None,membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSSale).filter_by(organization_id=membership.organization_id,status="posted")
     allowed=branch_scope_ids(membership)
     if branch_id:
