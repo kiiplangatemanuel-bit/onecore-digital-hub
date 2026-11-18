@@ -602,7 +602,14 @@ def record_candidate_interview_outcome(
     interview["feedback"] = payload.feedback.strip()
     interview["completed_at"] = datetime.now(timezone.utc).isoformat()
     candidate.payload = {**(candidate.payload or {}), "interviews": interviews}
-    if payload.outcome == "failed" and candidate.status == "interview":
+    # A panel may contain multiple scheduled interviews. Do not reject a
+    # candidate while another scheduled interview is still outstanding.
+    all_interviews_completed = bool(interviews) and all(
+        item.get("status") == "completed" for item in interviews
+    )
+    if all_interviews_completed and any(
+        item.get("outcome") == "failed" for item in interviews
+    ):
         candidate.status = "rejected"
     candidate.updated_by = user.id
     candidate.updated_at = datetime.now(timezone.utc)
