@@ -544,7 +544,7 @@ class OrganizationProfileUpdateIn(BaseModel):
         return self
 
 
-@router.patch("/organizations/{organization_id}")
+# Compatibility helper; the HTTP route is registered once above.
 def update_platform_organization_profile(
     organization_id: int,
     payload: OrganizationProfileUpdateIn,
