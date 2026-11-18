@@ -264,3 +264,57 @@ def test_member_override_cannot_target_another_organizations_membership(admin_ap
     assert api.db.query(MembershipPermissionOverride).filter_by(
         organization_id=api.org_a.id, membership_id=api.other_tenant_membership.id,
     ).count() == 0
+
+
+def test_branch_list_returns_all_active_authorized_branches_not_only_selected_branch(admin_api):
+    api = admin_api
+    second_branch = Branch(
+        id="tenant-a-branch-two", organization_id=api.org_a.id,
+        code="A2", name="Second A Branch", is_active=True,
+    )
+    api.db.add(second_branch)
+    api.db.commit()
+
+    # Simulate the user working inside branch A1. Organization administration
+    # must still be able to assign A2, while never exposing tenant B's branch.
+    api.admin_membership._active_branch_id = api.branch_a.id
+    response = api.client.get("/api/v1/branches")
+    assert response.status_code == 200, response.text
+    ids = {item["id"] for item in response.json()}
+    assert ids == {api.branch_a.id, second_branch.id}
+    assert api.branch_b.id not in ids
+
+
+def test_organization_admin_branch_lifecycle_is_tenant_scoped_and_audited(admin_api):
+    api = admin_api
+    listed = api.client.get("/api/v1/branches/admin")
+    assert listed.status_code == 200, listed.text
+    assert {row["id"] for row in listed.json()} == {api.branch_a.id}
+
+    foreign = api.client.patch(f"/api/v1/branches/{api.branch_b.id}/status", json={
+        "is_active": False, "reason": "Attempt cross-tenant branch update",
+    })
+    assert foreign.status_code == 404
+    assert api.branch_b.is_active is True
+
+    deactivate = api.client.patch(f"/api/v1/branches/{api.branch_a.id}/status", json={
+        "is_active": False, "reason": "Branch temporarily closed",
+    })
+    assert deactivate.status_code == 200, deactivate.text
+    assert deactivate.json()["is_active"] is False
+    api.db.refresh(api.branch_a)
+    assert api.branch_a.is_active is False
+
+    # Inactive branches remain visible to tenant administrators so they can be reactivated.
+    assert api.client.get("/api/v1/branches/admin").json()[0]["is_active"] is False
+    reactivate = api.client.patch(f"/api/v1/branches/{api.branch_a.id}/status", json={
+        "is_active": True, "reason": "Approved branch reopening",
+    })
+    assert reactivate.status_code == 200
+    api.db.refresh(api.branch_a)
+    assert api.branch_a.is_active is True
+    events = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="organization.branch_status_updated",
+    ).order_by(AuditEvent.id).all()
+    assert len(events) == 2
+    assert all(event.actor_user_id == api.admin.id for event in events)

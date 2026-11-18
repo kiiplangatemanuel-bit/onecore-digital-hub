@@ -1,3 +1,4 @@
+from pydantic import BaseModel, Field
 import json, re, uuid, hashlib, secrets
 from decimal import Decimal
 from sqlalchemy import func, and_, or_
@@ -105,11 +106,21 @@ def integrations(user: User = Depends(current_user)):
     return public_provider_status()
 
 
+@router.get("/branches/admin")
+def list_organization_branches_for_admin(membership=Depends(active_membership), db:Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    rows=db.query(Branch).filter_by(organization_id=membership.organization_id).order_by(Branch.name).all()
+    return [{"id":b.id,"code":b.code,"name":b.name,"address":b.address,"is_active":b.is_active} for b in rows]
+
 @router.get("/branches")
 def list_branches(membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
     query=db.query(Branch).filter_by(organization_id=membership.organization_id,is_active=True)
-    allowed=branch_scope_ids(membership)
+    # Branch administration needs the full set of branches the member is
+    # entitled to manage, not only the currently selected working branch.
+    # Still enforce the membership allow-list so branch-scoped staff cannot
+    # enumerate branches outside their assigned scope.
+    allowed=branch_scope_ids(membership, include_selected=False)
     if allowed is not None:
         if not allowed: return []
         query=query.filter(Branch.id.in_(allowed))
@@ -135,6 +146,26 @@ def update_branch(branch_id:str,payload:BranchIn,membership=Depends(active_membe
     row.code=payload.code;row.name=payload.name;row.address=payload.address;db.commit()
     audit(db,user.id,membership.organization_id,"branch.updated","branch",row.id)
     return {"id":row.id,"code":row.code,"name":row.name,"address":row.address}
+
+class BranchStatusIn(BaseModel):
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.patch("/branches/{branch_id}/status")
+def set_organization_branch_status(branch_id:str,payload:BranchStatusIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_permission(membership,"manage")
+    row=db.query(Branch).filter_by(id=branch_id,organization_id=membership.organization_id).with_for_update().first()
+    if not row: raise HTTPException(404,"Branch not found")
+    if row.is_active == payload.is_active:
+        return {"id":row.id,"is_active":row.is_active,"updated":False}
+    row.is_active=payload.is_active
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
+                      action="organization.branch_status_updated",resource_type="branch",resource_id=row.id,
+                      detail=f"is_active={row.is_active};reason={payload.reason.strip()}"))
+    db.commit()
+    return {"id":row.id,"is_active":row.is_active,"updated":True}
+
 
 @router.delete("/branches/{branch_id}",status_code=204)
 def deactivate_branch(branch_id:str,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
