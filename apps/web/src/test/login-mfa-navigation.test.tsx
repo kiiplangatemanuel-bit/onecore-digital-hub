@@ -61,6 +61,20 @@ describe("MFA login navigation", () => {
     expect(form).toHaveAttribute("method", "dialog");
   });
 
+  it("prevents native navigation on the MFA form when client handlers are unavailable", async () => {
+    vi.spyOn(api, "login").mockResolvedValue({
+      mfa_required: true,
+      challenge_token: "test-challenge-token",
+    });
+    renderLogin(false);
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await screen.findByText(/Enter the six-digit code/i);
+    const form = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
+    expect(form).toHaveAttribute("method", "dialog");
+  });
+
   it("clears cached identity before a new account is routed", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     client.setQueryData(["current-user"], { platform_role: "root_superadmin" });
