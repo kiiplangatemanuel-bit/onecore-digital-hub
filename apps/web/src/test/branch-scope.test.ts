@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { toggleAllBranches, toggleBranchScope } from "@/lib/branch-scope";
+import {
+  toggleAllBranches,
+  toggleBranchScope,
+  toggleAllMemberBranches,
+  toggleMemberBranchScope,
+} from "@/lib/branch-scope";
 
 describe("deployed organization branch assignment controls", () => {
   it("supports multiple branch assignments in stable order", () => {
@@ -18,5 +23,18 @@ describe("deployed organization branch assignment controls", () => {
     expect(toggleAllBranches(false, [])).toBe("*");
     expect(toggleAllBranches(true, ["branch-a"])).toBe("*");
     expect(toggleAllBranches(false, ["branch-a", "branch-b"])).toBe("branch-a");
+  });
+});
+
+describe("organization-admin branch-scope compatibility exports", () => {
+  it("keeps the member helper names behaviorally identical to canonical helpers", () => {
+    const legacyMemberScope = toggleMemberBranchScope("branch-b", "branch-a", true);
+    const canonicalMemberScope = toggleBranchScope("branch-b", "branch-a", true);
+    const legacyAllScope = toggleAllMemberBranches(false, ["branch-a", "branch-b"]);
+    const canonicalAllScope = toggleAllBranches(false, ["branch-a", "branch-b"]);
+
+    expect(legacyMemberScope).toBe(canonicalMemberScope);
+    expect(legacyAllScope).toBe(canonicalAllScope);
+    expect(toggleAllMemberBranches(false, [])).toBe("*");
   });
 });

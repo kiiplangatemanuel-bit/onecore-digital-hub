@@ -15,6 +15,14 @@ type Resource = { id: string; label: string; endpoint: string | ((org: string) =
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+export function resolveWorkflowActionPath(template: string, targetId: string): string {
+  const ids = targetId.split(",").map(value => value.trim());
+  if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
+  if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
+  if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+}
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
 const modules: Record<string, ModuleConfig> = {
@@ -62,7 +70,22 @@ const modules: Record<string, ModuleConfig> = {
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
   ]},
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[{label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},{label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}]),
+    resource("candidates","Recruitment & Applicant Tracking","/hr/workforce/candidates","/hr/workforce/candidates",{branch_id:null,employee_id:null,title:"Candidate — Finance Officer",payload:{candidate_name:"Candidate Name",email:"candidate@example.com",phone:"+254700000000",position_title:"Finance Officer",source:"website",resume_url:"https://files.example.test/resume.pdf",skills:["accounting","reconciliation"],expected_salary:"80000",notes:"Application notes"},employee_visible:false},[
+      {label:"Advance candidate stage",method:"POST",path:"/hr/workforce/candidates/{id}/transition",body:json({status:"screening",reason:"Application reviewed"})},
+      {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"",interviewer_user_ids:[],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
+      {label:"Record interview outcome (candidate ID, interview ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",body:json({outcome:"passed",feedback:"Candidate meets the role requirements"})}
+    ]),
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[
+      {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
+      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"terminated",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
+      {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
+    ]),
+    resource("contracts","Employment Contracts","/hr/workforce/contracts","/hr/workforce/contracts",{branch_id:null,employee_id:null,title:"Employment contract — Finance Officer",payload:{employment_type:"permanent",job_title:"Finance Officer",department:"Finance",start_date:"2026-12-01",end_date:"",agreed_salary:"85000",currency:"KES",signed_contract_url:""},employee_visible:false},[
+      {label:"Issue contract for signature",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"pending_signature",reason:"Contract reviewed and issued for signature."})},
+      {label:"Record signed contract evidence",path:"/hr/workforce/contracts/{id}/signature",body:json({signed_contract_url:"https://files.example.test/contracts/signed.pdf",signed_at:"",signed_by:"Employee full name"})},
+      {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
+    ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
@@ -350,7 +373,9 @@ const fieldLabel = (key: string) => key.replaceAll("_"," ").replace(/\b\w/g, val
 const choiceFields: Record<string,string[]> = {
   source_type:["sales_order","purchase_order","work_order","manual"],
   method:["cash","mpesa","card","bank_transfer","wallet"],
-  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed"],
+  status:["draft","pending","submitted","approved","rejected","cancelled","quarantined","released","active","inactive","present","absent","late","excused","available","occupied","cleaning","maintenance","received","validated","completed","applied","screening","shortlisted","interview","offered","hired","withdrawn","pending_signature","renewal_due","expired","terminated","not_started","in_progress","awaiting_documents","ready_to_work","enrolled","failed","investigation","hearing_scheduled","decision_pending","warning_issued","appealed","closed"],
+  interview_type:["phone","video","onsite","technical","panel"],
+  outcome:["passed","failed","follow_up"],
   currency:["KES","USD","EUR","GBP","TZS","UGX"],
   position_type:["asset","liability"],
   unit:["unit","piece","kg","g","litre","metre","box","pack"],
@@ -376,7 +401,7 @@ const choiceFields: Record<string,string[]> = {
 
 };
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
-const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
+const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
   const write = (next:GuidedValue) => onChange(json(next));
@@ -384,7 +409,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     const choices=choiceFields[key];
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
-    const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
+    const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
     return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
@@ -596,11 +621,9 @@ function ModulePage() {
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || ((action.path.includes("{id}") || action.path.includes("{line_id}")) && !targetId.trim())) return;
+    if (!action) return;
     try {
-      const ids = targetId.split(",").map(x=>x.trim());
-      if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
-      const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
+      const path = resolveWorkflowActionPath(action.path, targetId);
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
@@ -752,7 +775,7 @@ function ModulePage() {
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}") || !!action?.path.includes("{interview_id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <div className="rounded-lg border p-3"><p className="mb-3 text-sm font-medium">Workflow details</p><GuidedPayloadForm value={actionPayload} onChange={setActionPayload}/></div>}
                 <Button type="submit">Run workflow action</Button>
               </form>

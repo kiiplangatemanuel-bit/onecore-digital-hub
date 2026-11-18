@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.authorization import ROLE_PERMISSIONS
 from app.core.database import Base, get_db
-from app.core.models import Organization, User, Branch, AccountingAccount
+from app.core.models import Organization, User, Branch, AccountingAccount, AuditEvent
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.main import app
@@ -295,6 +295,75 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 "base_salary": "18000.00", "currency": "KES",
             })
             assert new_employee.status_code == 201, new_employee.text
+            employee_id = new_employee.json()["id"]
+
+            linked_email = client.patch(f"/api/v1/hr/employees/{employee.json()['id']}", json={
+                "email": "amina@example.test",
+            })
+            assert linked_email.status_code == 200, linked_email.text
+            duplicate_email = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "email": "AMINA@example.test",
+            })
+            assert duplicate_email.status_code == 409
+            actor["role"] = "hr_manager"
+            restricted_email_change = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "email": "new-employee@example.test",
+            })
+            assert restricted_email_change.status_code == 403
+            actor["role"] = "hr_admin"
+
+            # Employee master-data updates are partial, audited and branch-scoped.
+            updated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Senior Finance Officer", "department": "Finance",
+            })
+            assert updated_profile.status_code == 200, updated_profile.text
+            assert updated_profile.json()["job_title"] == "Senior Finance Officer"
+            assert updated_profile.json()["department"] == "Finance"
+            assert updated_profile.json()["base_salary"] == "18000.00"
+
+            audit_db = TestingSession()
+            try:
+                profile_event = audit_db.query(AuditEvent).filter_by(
+                    organization_id=org_id, action="hr.employee.profile_updated",
+                    resource_id=str(employee_id),
+                ).one()
+                assert "job_title" in profile_event.detail
+                assert "department" in profile_event.detail
+                assert "base_salary" not in profile_event.detail
+                assert "18000" not in profile_event.detail
+            finally:
+                audit_db.close()
+
+            actor["role"] = "staff"
+            unauthorized_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Unauthorized change",
+            })
+            assert unauthorized_edit.status_code == 403
+            actor["role"] = "hr_admin"
+
+            duplicate_number = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "employee_number": "PAY-001",
+            })
+            assert duplicate_number.status_code == 409
+
+            cross_branch_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "branch_id": other_branch_id,
+            })
+            assert cross_branch_edit.status_code == 404
+            unscoped_branch_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "branch_id": None,
+            })
+            assert unscoped_branch_edit.status_code == 422
+
+            empty_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={})
+            assert empty_edit.status_code == 422
+            null_salary = client.patch(f"/api/v1/hr/employees/{employee_id}", json={"base_salary": None})
+            assert null_salary.status_code == 422
+            unapproved_salary_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Changed without contract", "base_salary": "30000.00",
+            })
+            assert unapproved_salary_edit.status_code == 422
+
             terminated = client.post(
                 f"/api/v1/hr/employees/{new_employee.json()['id']}/employment-status",
                 json={"status": "terminated", "termination_date": "2026-11-15",
@@ -303,6 +372,10 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert terminated.status_code == 200, terminated.text
             assert terminated.json()["employment_status"] == "terminated"
             assert terminated.json()["termination_date"] == "2026-11-15"
+            immutable_terminated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Archived role",
+            })
+            assert immutable_terminated_profile.status_code == 409
 
             actor["user"], actor["role"] = users[0], "payroll_manager"
             excluded = client.post("/api/v1/payroll/runs", json={

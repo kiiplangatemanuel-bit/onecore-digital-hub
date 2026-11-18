@@ -17,18 +17,22 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
     db.commit()
 
 def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
-    """Normalize and validate a member's branch scope within one organization."""
+    """Normalize and validate a member's branch scope against active tenant branches."""
     scope = (raw_scope or "").strip()
     if scope == "*":
         return scope
-    branch_ids = list(dict.fromkeys(part.strip() for part in scope.split(",") if part.strip()))
-    if not branch_ids:
-        raise HTTPException(422, "Select at least one branch or use * for all branches")
+    branch_ids = [part.strip() for part in scope.split(",")]
+    if (not branch_ids
+            or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", branch_id) for branch_id in branch_ids)
+            or len(branch_ids) != len(set(branch_ids))):
+        raise HTTPException(422, "Branch scope must contain unique valid branch IDs")
     valid = {row.id for row in db.query(Branch).filter(
-        Branch.organization_id == organization_id, Branch.id.in_(branch_ids)
+        Branch.organization_id == organization_id,
+        Branch.is_active.is_(True),
+        Branch.id.in_(branch_ids),
     ).all()}
     if valid != set(branch_ids):
-        raise HTTPException(422, "Branch scope contains a branch outside this organization")
+        raise HTTPException(422, "Branch scope must reference active branches in this organization")
     return ",".join(branch_ids)
 
 
@@ -226,7 +230,7 @@ def withdraw_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_
 
 class InvitationIn(BaseModel):
     email: EmailStr
-    role: str = Field(pattern="^(branch_admin|manager|accountant|staff|viewer|hr_admin|hr_manager|payroll_manager|payroll_approver|payroll_payment|payroll_accounting|sacco_officer|sacco_manager|sacco_kyc_approver|sacco_treasurer|sacco_auditor)$")
+    role: str = Field(pattern="^(branch_admin|manager|accountant|staff|viewer|hr_admin|hr_manager|payroll_manager|payroll_approver|payroll_payment|payroll_accounting|sacco_officer|sacco_manager|sacco_kyc_approver|sacco_treasurer|sacco_auditor|sacco_credit_officer|sacco_credit_approver|sacco_guarantor_verifier)$")
     branch_scope: str = Field(default="*", max_length=500)
 
 class AcceptInvitationIn(BaseModel):
@@ -370,6 +374,46 @@ class OrganizationMemberUpdateIn(BaseModel):
     is_active: bool = True
 
 
+@router.get("/audit-history")
+def organization_audit_history(
+    limit: int = Query(default=50, ge=1, le=100),
+    before_id: int | None = Query(default=None, ge=1),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Read-only, tenant-scoped audit history for organization administrators."""
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organization administrator can view audit history")
+    require_permission(membership, "manage")
+    query = db.query(AuditEvent, User).outerjoin(
+        User, User.id == AuditEvent.actor_user_id
+    ).filter(AuditEvent.organization_id == membership.organization_id)
+    if before_id is not None:
+        query = query.filter(AuditEvent.id < before_id)
+    rows = query.order_by(AuditEvent.id.desc()).limit(limit + 1).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    items = [
+        {
+            "id": event.id,
+            "actor_user_id": event.actor_user_id,
+            "actor_name": actor.full_name if actor else None,
+            "actor_email": actor.email if actor else None,
+            "action": event.action,
+            "resource_type": event.resource_type,
+            "resource_id": event.resource_id,
+            "detail": event.detail,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+        }
+        for event, actor in rows
+    ]
+    return {
+        "items": items,
+        "has_more": has_more,
+        "next_before_id": items[-1]["id"] if has_more and items else None,
+    }
+
+
 @router.get("/members")
 def list_organization_members(membership=Depends(active_membership), db: Session = Depends(get_db)):
     if membership.role != "org_admin":
@@ -413,7 +457,7 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
         ).first()
         if not other_admin:
             raise HTTPException(409, "The organization must retain at least one active administrator")
-    scope = _validated_member_branch_scope(db, membership.organization_id, payload.branch_scope)
+    scope = _validated_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope
     target.is_active = payload.is_active
