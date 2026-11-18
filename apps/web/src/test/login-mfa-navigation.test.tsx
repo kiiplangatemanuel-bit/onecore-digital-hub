@@ -83,6 +83,18 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
+  it("lets a customer retry a failed account profile check after MFA", async () => {
+    const profile = vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError("Profile temporarily unavailable.", 503))
+      .mockResolvedValue({ id: 7, email: "customer@example.test", full_name: "Customer", platform_role: "customer" });
+
+    await completeMfaLogin(false);
+    await screen.findByText("Profile temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
+    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
     let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
