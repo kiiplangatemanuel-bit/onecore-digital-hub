@@ -189,3 +189,4 @@ def test_structured_interview_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/hr/workforce/candidates/{candidate_id}/interviews" in paths
     assert "/api/v1/hr/interviews/{interview_id}/evaluations" in paths
+    assert "get" in paths["/api/v1/hr/interviews/{interview_id}/evaluations"]
