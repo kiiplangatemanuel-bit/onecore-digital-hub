@@ -479,7 +479,7 @@ def provision_platform_organization(
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     try:
         ZoneInfo(payload.timezone)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise HTTPException(422, "Unknown organization timezone") from exc
     if db.query(Organization).filter_by(slug=payload.slug).first():
         raise HTTPException(409, "Organization slug already exists")
