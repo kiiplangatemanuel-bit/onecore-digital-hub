@@ -49,7 +49,16 @@ def _scope(db, membership, kind, record_id=None):
     q = db.query(HRWorkforceRecord).filter_by(organization_id=membership.organization_id, record_type=kind)
     allowed = branch_scope_ids(membership)
     if allowed is not None:
+        # Legacy records may have a NULL record branch even though their linked
+        # employee belongs to a branch. Apply both scopes so those rows cannot
+        # leak across branches while genuinely org-wide records remain visible.
+        q = q.outerjoin(HREmployee, HRWorkforceRecord.employee_id == HREmployee.id)
         q = q.filter(or_(HRWorkforceRecord.branch_id.is_(None), HRWorkforceRecord.branch_id.in_(allowed)))
+        q = q.filter(or_(
+            HRWorkforceRecord.employee_id.is_(None),
+            HREmployee.branch_id.is_(None),
+            HREmployee.branch_id.in_(allowed),
+        ))
     if record_id is not None:
         q = q.filter(HRWorkforceRecord.id == record_id)
     return q
@@ -63,13 +72,35 @@ def _audit(db,user,org,action,kind,row,detail=""):
     db.add(AuditEvent(actor_user_id=user.id,organization_id=org,action=action,
                       resource_type="hr_"+kind,resource_id=str(row),detail=detail))
 
+def _resolve_workforce_branch(employee, requested_branch_id, allowed_branch_ids):
+    """Bind employee-linked HR records to the employee's branch and enforce membership scope."""
+    employee_branch_id = employee.branch_id if employee is not None else None
+    if employee_branch_id is not None:
+        if allowed_branch_ids is not None and employee_branch_id not in allowed_branch_ids:
+            raise HTTPException(404, "Employee not found")
+        if requested_branch_id is not None and requested_branch_id != employee_branch_id:
+            raise HTTPException(422, "Employee and workflow branch do not match")
+        if requested_branch_id is None:
+            requested_branch_id = employee_branch_id
+    if allowed_branch_ids is not None and requested_branch_id is not None and requested_branch_id not in allowed_branch_ids:
+        raise HTTPException(404, "Branch not found")
+    return requested_branch_id
+
+
 def _employee_for_user(db, membership, user):
     # Self-service identity is deliberately matched by verified account email; never accept employee_id from the client.
-    matches = db.query(HREmployee).filter(
+    employee_query = db.query(HREmployee).filter(
         HREmployee.organization_id == membership.organization_id,
         HREmployee.employment_status == "active",
         HREmployee.email.ilike(user.email),
-    ).limit(2).all()
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        employee_query = employee_query.filter(or_(
+            HREmployee.branch_id.is_(None),
+            HREmployee.branch_id.in_(allowed),
+        ))
+    matches = employee_query.limit(2).all()
     if not matches:
         raise HTTPException(404,"No active employee profile is linked to this account")
     if len(matches) > 1:
@@ -89,19 +120,19 @@ def create_workforce_record(collection: str,payload: RecordIn,membership=Depends
                             user: User=Depends(current_user),db: Session=Depends(get_db)):
     if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
     require_hr_write(membership)
+    employee = None
     if payload.employee_id is not None:
         employee=db.query(HREmployee).filter_by(id=payload.employee_id,organization_id=membership.organization_id).first()
         if not employee: raise HTTPException(404,"Employee not found")
-        if payload.branch_id and employee.branch_id and payload.branch_id != employee.branch_id:
-            raise HTTPException(422,"Employee and workflow branch do not match")
     allowed=branch_scope_ids(membership)
-    if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
-        raise HTTPException(404,"Branch not found")
+    branch_id = _resolve_workforce_branch(employee, payload.branch_id, allowed)
+    # Verify that the effective branch is an active branch of this tenant.
+    branch_or_404(db, membership, branch_id)
     kind=KINDS[collection][0]
     initial={"candidates":"applied","contracts":"draft","onboarding":"not_started","shifts":"draft",
              "reviews":"draft","training":"planned","disciplinary":"open","statutory-filings":"draft",
              "payment-instructions":"draft"}[collection]
-    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=payload.branch_id,
+    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=branch_id,
         employee_id=payload.employee_id,record_type=kind,title=payload.title,status=initial,
         payload=payload.payload,employee_visible=payload.employee_visible,created_by=user.id,updated_by=user.id)
     db.add(row); db.flush(); _audit(db,user,membership.organization_id,kind+".created",kind,row.id)
