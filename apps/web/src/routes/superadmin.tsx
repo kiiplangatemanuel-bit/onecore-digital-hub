@@ -714,7 +714,7 @@ function OrganizationModuleActivationEditor({profile,can,onSaved}:{profile:Row;c
     try{
       await apiRequest(`/admin/platform/modules/${moduleId}/${action}`,{
         method:"POST",
-        ...(action==="publish-request"?{body:{reason:reason.trim()}}:{}),
+        body:{reason:reason.trim()},
       });
       toast.success(action==="publish-request"?"Module publication request submitted for independent approval":"Module unpublished from the platform catalogue");
       onSaved();
@@ -745,7 +745,7 @@ function OrganizationModuleActivationEditor({profile,can,onSaved}:{profile:Row;c
           <input type="checkbox" checked={checked} disabled={!eligible||saving} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,key])].sort():current.filter(value=>value!==key))} className="size-4"/>
           <span className="min-w-0 flex-1"><span className="block font-medium">{String(item.name??key)}</span><span className="block text-xs text-muted-foreground">{key} · {eligible?(checked?"Enabled":"Disabled"):"Not entitled / unavailable"} · Catalogue: {String(item.catalog_status??"unknown")}</span>
             {can("modules.publish")&&<span className="mt-2 flex flex-wrap gap-2">
-              {item.catalog_status==="active"
+              {["active","beta"].includes(String(item.catalog_status))
                 ? <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"unpublish");}}>Unpublish</Button>
                 : item.publication_status==="pending"
                   ? <span className="text-xs text-amber-700">Publication awaiting independent approval</span>
