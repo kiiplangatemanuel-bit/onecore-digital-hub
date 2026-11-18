@@ -2133,6 +2133,7 @@ def reject_module_publication(module_id: int, payload: PublicationDecisionIn,
 
 @router.post("/modules/{module_id}/unpublish")
 def unpublish_module(module_id: int,
+                     payload: PublicationDecisionIn | None = None,
                      user: User = Depends(require_platform_permission("modules.publish")),
                      db: Session = Depends(get_db)):
     row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
@@ -2142,7 +2143,8 @@ def unpublish_module(module_id: int,
     metadata["publication_approval"] = {"status": "not_requested"}
     row.metadata_json = metadata
     row.status = "draft"
-    _audit(db, user, None, "platform.module_unpublished", "module", row.id)
+    reason = payload.reason.strip() if payload else "Unpublished through the platform catalogue"
+    _audit(db, user, None, "platform.module_unpublished", "module", row.id, reason)
     db.commit(); db.refresh(row)
     return _module(row)
 
