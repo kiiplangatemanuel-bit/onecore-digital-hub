@@ -697,6 +697,44 @@ class PlatformOrganizationMemberUpdateIn(BaseModel):
         return value.strip()
 
 
+@router.get("/organizations/{organization_id}/members")
+def list_platform_organization_members(
+    organization_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    search: str | None = Query(default=None, max_length=100),
+    role: str | None = Query(default=None, max_length=40),
+    is_active: bool | None = None,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.query(Organization.id).filter_by(id=organization_id).first():
+        raise HTTPException(404, "Organization not found")
+    query = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == organization_id)
+    if search and search.strip():
+        pattern = "%" + search.strip().replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.filter(or_(
+            User.full_name.ilike(pattern, escape="\\"),
+            User.email.ilike(pattern, escape="\\"),
+        ))
+    if role:
+        query = query.filter(Membership.role == role.strip())
+    if is_active is not None:
+        query = query.filter(Membership.is_active.is_(is_active))
+    total = query.count()
+    rows = query.order_by(User.full_name.asc(), Membership.id.asc()).offset(offset).limit(limit).all()
+    items = [
+        {"id": membership.id, "user_id": member.id, "full_name": member.full_name,
+         "email": member.email, "role": membership.role,
+         "branch_scope": membership.branch_scope, "is_active": membership.is_active}
+        for membership, member in rows
+    ]
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
 @router.patch("/organizations/{organization_id}/members/{membership_id}")
 def update_platform_organization_member(
     organization_id: int,
