@@ -26,9 +26,10 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
+  const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
   const challengeSubmitted = useRef(false);
-  const login = useMutation({ mutationFn: api.login, onSuccess: () => { queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
+  const login = useMutation({ mutationFn: api.login, onSuccess: () => { setLoginStatus(""); queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
@@ -53,9 +54,10 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setAccessMessage("");
+    setLoginStatus("Connecting to OneCore…");
     challengeSubmitted.current = false;
     challenge.reset();
-    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer"});
+    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer", onStatus: setLoginStatus});
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -157,7 +159,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
-          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
+          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a></p>}
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
