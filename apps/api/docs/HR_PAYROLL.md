@@ -144,3 +144,18 @@ The statutory package and payment-instruction workflows are integration-ready re
 ### UAT and deployment gate
 
 Migration 0098 and the new API/UI tests must pass on a disposable PostgreSQL database with the same RLS/runtime-role configuration as production. UAT must include two organisations and multiple branches; recruitment-to-hire; contract signature and renewal; onboarding tasks; shift assignment and attendance/payroll handoff; employee self-service with cross-employee denial; performance/training/disciplinary approvals; statutory package reconciliation to payslips; maker-checker denial; payment instruction role checks; audit immutability; and tenant/branch isolation. No production migration is authorised by this PR.
+
+
+## Structured recruitment interviews and evaluations (migration 0099)
+
+The recruitment lifecycle now has dedicated relational records for interview scheduling, panel assignment, independent interviewer evaluations and criterion-level scores. This is intentionally separate from the legacy candidate workflow payload.
+
+- Schedule first-round, technical, panel and final interviews against an organisation-owned candidate record.
+- Interview timestamps must include an explicit offset and retain the named time zone. Candidate and interviewer overlapping bookings are rejected. Candidate-row and interviewer-user locks serialize competing booking attempts.
+- Every interviewer must be an active member of the same organisation and have access to the candidate branch.
+- Each assigned interviewer may submit one independent evaluation. Evaluations are immutable after submission and include weighted criterion scores (0–5), evidence, strengths, weaknesses, feedback and recommendation.
+- The overall score is calculated server-side as the weighted average. Duplicate criteria, invalid scores, duplicate panelists and duplicate interviewer submissions are rejected.
+- HR-authorized users can retrieve consolidated panel evaluations. Tenant and branch RLS is enforced on all four new tables; the API table guard requires FORCE RLS.
+- API paths: `POST /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `GET /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `POST /api/v1/hr/interviews/{interview_id}/evaluations`, and `GET /api/v1/hr/interviews/{interview_id}/evaluations`.
+
+Migration 0099 is additive and reversible. It has not been applied to production. Run the full migration chain and PostgreSQL RLS tests on a disposable/staging database before release.
