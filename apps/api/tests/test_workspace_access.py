@@ -252,3 +252,13 @@ def test_sacco_specialist_roles_are_supported_by_both_invitation_contracts():
         email = f"sacco-role-{index}@example.test"
         assert InvitationIn(email=email, role=role).role == role
         assert PlatformInvitationIn(email=email, role=role, reason="Approved SACCO access").role == role
+
+
+def test_organization_administration_module_is_not_granted_to_branch_admins():
+    from app.core.authorization import ROLE_MODULES
+
+    assert "customer-admin" in ROLE_MODULES["org_admin"]
+    assert "customer-admin" not in ROLE_MODULES["branch_admin"]
+    assert "platform-admin" not in ROLE_MODULES["org_admin"]
+    assert "platform-admin" not in ROLE_MODULES["branch_admin"]
+
