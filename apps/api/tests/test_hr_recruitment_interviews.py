@@ -552,8 +552,10 @@ def test_onboarding_checklist_assignment_and_completion_are_tenant_scoped(recrui
     assert updated.json()["payload"]["checklist"][-1]["completed"] is True
     assert updated.json()["payload"]["checklist"][-1]["updated_by"] == api.interviewer.id
 
+    api.state["user"] = api.foreign
+    api.state["membership"] = api.foreign_membership
     foreign_update = api.client.patch(
         f"/api/v1/hr/workforce/onboarding/{onboarding.id}/checklist/{item['id']}",
         json={"completed": False, "notes": "Attempt from another tenant."},
     )
-    assert foreign_update.status_code == 200
+    assert foreign_update.status_code == 404
