@@ -386,6 +386,8 @@ def test_offer_acceptance_is_required_before_hiring_and_not_a_generic_transition
     paths=app.openapi()["paths"]
     assert "/api/v1/hr/workforce/candidates/{candidate_id}/offers" in paths
     assert "/api/v1/hr/workforce/offers/{offer_id}/accept" in paths
+    assert "/api/v1/hr/self-service/offers" in paths
+    assert "/api/v1/hr/self-service/offers/{offer_id}/accept" in paths
     assert "/api/v1/hr/workforce/candidates/{record_id}/hire" in paths
     # Only the dedicated applicant acceptance route may move a candidate to
     # offer_accepted; generic HR status transitions cannot forge acceptance.
