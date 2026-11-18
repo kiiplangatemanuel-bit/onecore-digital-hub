@@ -92,6 +92,37 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
 }
+
+const API_READY_RETRY_DELAYS_MS = [0, 3000, 6000, 9000, 12000, 12000] as const;
+
+/** Wait for the existing Render API's database-aware readiness endpoint before sending credentials. */
+async function waitForApiReady(base: string, onStatus?: (message: string) => void): Promise<void> {
+  onStatus?.("Waking up the OneCore sign-in service. This can take about 80 seconds…");
+  for (const delayMs of API_READY_RETRY_DELAYS_MS) {
+    if (delayMs) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(`${base}/ready`, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        const result = await response.json().catch(() => null) as { status?: string } | null;
+        if (result?.status === "ready") {
+          onStatus?.("OneCore is ready. Signing you in…");
+          return;
+        }
+      }
+    } catch {
+      // A sleeping Render instance or temporary network startup failure is retried using this safe GET.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw new ApiError("The OneCore API did not become ready. Please try again shortly.", 503);
+}
 export function describeApiError(err: unknown): string {
   if (err instanceof ApiNotConfiguredError || err instanceof ApiError) return err.message;
   if (err instanceof TypeError) return "We couldn't reach the OneCore service. Check your connection and try again.";
@@ -110,20 +141,36 @@ const categoryFor = (topic: string) => {
   return "general";
 };
 export const api = {
-  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer" }) => {
+  login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer"; onStatus?: (message: string) => void }) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
     clearAccessToken();
     setActiveOrganizationId(null);
-    // The API authorizes the requested sign-in boundary from the OAuth2 scope.
-    // Keep the query audience explicit as well for gateways and access logs.
+    await waitForApiReady(base, body.onStatus);
+    // FastAPI validates the OAuth2 scope; the audience query remains diagnostic metadata only.
     const audience = body.audience ?? "customer";
-    const scope = audience;
-    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope });
+    const form = new URLSearchParams({ username: body.email.trim().toLowerCase(), password: body.password, scope: audience });
     const url = new URL(`${base}/api/v1/auth/login`);
     url.searchParams.set("audience", audience);
-    const res = await fetch(url.toString(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), cache: "no-store" });
-    return persistAuth(await parseResponse<AuthResponse>(res));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(url.toString(), {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      return persistAuth(await parseResponse<AuthResponse>(res));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new ApiError("The OneCore sign-in request timed out. Please try again.", 408);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
   },
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
