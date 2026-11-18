@@ -22,6 +22,13 @@ type OrganizationModuleSettings = {
   subscription_status: string;
   plan_code: string | null;
 };
+export function buildModuleActivationPayload(selectedModules: string[], entitledModules: string[]) {
+  const selected = [...new Set(selectedModules.map(module => module.trim().toLowerCase()))].sort();
+  const entitled = new Set(entitledModules.map(module => module.trim().toLowerCase()));
+  const unsupported = selected.filter(module => !entitled.has(module));
+  if (unsupported.length) throw new Error("Modules are not included in this organization's active subscription: " + unsupported.join(", "));
+  return { modules: selected };
+}
 const moduleLabels: Record<string, string> = {
   crm: "CRM & Sales", billing: "Billing & Invoices", finance: "Finance & Accounting",
   hr: "HR & Payroll", inventory: "Inventory", procurement: "Procurement", pos: "Point of Sale",
@@ -35,7 +42,7 @@ const MEMBER_ROLES = ["org_admin","branch_admin","manager","accountant","staff",
 const INVITATION_ROLES = ["branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor"];
 
 export const Route = createFileRoute("/app/customer-admin")({
-  head: () => pageHead({ title: "Organization administration", description: "Manage staff membership, roles, branch access and invitations.", path: "/app/customer-admin", noindex: true }),
+  head: () => pageHead({ title: "Organization administration", description: "Manage organization profile, assigned modules, staff membership, roles, branch access and invitations.", path: "/app/customer-admin", noindex: true }),
   component: OrganizationAdministration,
 });
 
@@ -85,7 +92,7 @@ function OrganizationAdministration() {
   });
   const saveModules = useMutation({
     mutationFn: () => apiRequest<{ enabled_modules: string[] }>("/workspace/modules", {
-      method: "PUT", body: { modules: selectedModules },
+      method: "PUT", body: buildModuleActivationPayload(selectedModules, moduleSettings.data?.entitled_modules ?? []),
     }),
     onSuccess: async () => {
       toast.success("Assigned modules updated");
