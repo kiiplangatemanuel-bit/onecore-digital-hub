@@ -1196,6 +1196,8 @@ def update_support_ticket(
         raise HTTPException(404, "Support ticket not found")
     now = datetime.now(timezone.utc)
     previous_status = ticket.status
+    previous_priority = ticket.priority
+    previous_assignee_id = ticket.assigned_to_user_id
     allowed = {
         "pending_verification": {"open", "rejected"},
         "open": {"assigned", "in_progress", "waiting_on_customer", "waiting_on_internal", "escalated", "resolved", "rejected"},
