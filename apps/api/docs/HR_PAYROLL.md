@@ -137,6 +137,14 @@ Employee self-service:
 
 The guided workspace is available at `/app/hr-workforce` and linked from the HR module.
 
+Recruitment and contract controls added in the current implementation:
+- Candidate interviews can be scheduled only for shortlisted/in-interview candidates. Interview times must be future and timezone-aware; meeting links must use HTTPS.
+- `GET /api/v1/hr/workforce/interviewers` returns only active, authorized interviewer memberships in the selected organisation and branch scope. Scheduling revalidates every interviewer and serializes on interviewer membership rows to prevent concurrent double-booking at the same time.
+- `POST /api/v1/hr/workforce/candidates/{id}/interviews` stores the panel, schedule, meeting details and status in the candidate record, writes an audit event and queues notifications for interviewers.
+- `POST /api/v1/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome` is limited to an assigned interviewer or HR administrator; stale, already-completed and out-of-scope outcomes are rejected. The recruiting record creator receives an outcome notification.
+- Hiring an offered candidate creates the employee profile, employee-visible onboarding checklist and an inactive draft contract in the same transaction. The contract is not activated automatically.
+- `POST /api/v1/hr/workforce/contracts/{id}/signature` records HTTPS signed-document evidence, signer and timezone-aware signature time. The contract lifecycle refuses activation until this evidence exists.
+
 ### External integration release gate
 
 The statutory package and payment-instruction workflows are integration-ready records, not proof of electronic filing or money movement. KRA iTax, NSSF, SHA and bank/M-Pesa integrations require the organisation's approved provider contract/API specification, sandbox credentials, callback/signature details, settlement account configuration and authorised production secrets. No provider endpoint, credentials, filing acceptance, transfer or settlement is fabricated by this implementation. Until those provider details are supplied and sandbox callbacks are tested, filing submission and payment confirmation must be recorded against genuine external receipts/references by an authorised operator. The payroll engine does not silently transfer funds.
