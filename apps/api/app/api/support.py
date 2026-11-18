@@ -223,16 +223,17 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         if not branch or not can_access_branch(membership, branch.id):
             raise HTTPException(403, "You do not have access to the selected branch")
     created_at = datetime.now(timezone.utc)
+    ticket_priority = payload.priority if user and membership and membership.role in {"org_admin", "branch_admin"} else "normal"
     ticket = SupportTicket(
         ticket_number=_ticket_number(), subject=payload.subject.strip(),
-        category=payload.category, contact_name=payload.contact_name.strip(),
+        category=payload.category, priority=ticket_priority, contact_name=payload.contact_name.strip(),
         contact_email=str(payload.contact_email).lower(), contact_phone=payload.contact_phone.strip(),
         organization_id=organization.id if organization else None,
         branch_id=payload.branch_id if organization else None, module_key=payload.module_key,
         created_by_user_id=user.id if user else None,
         guest_token_hash=guest_token_hash,
-        response_due_at=_support_sla_deadline(created_at, settings.support_sla_first_response_minutes, "normal"),
-        sla_due_at=_support_sla_deadline(created_at, settings.support_sla_resolution_minutes, "normal"),
+        response_due_at=_support_sla_deadline(created_at, settings.support_sla_first_response_minutes, ticket_priority),
+        sla_due_at=_support_sla_deadline(created_at, settings.support_sla_resolution_minutes, ticket_priority),
     )
     db.add(ticket)
     db.flush()
