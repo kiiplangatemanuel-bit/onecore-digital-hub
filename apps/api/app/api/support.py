@@ -232,7 +232,7 @@ def _safe_attachment_name(value: str) -> str:
 
 
 def _create_attachment_upload(ticket: SupportTicket, payload: SupportAttachmentIntent,
-                              user: User, db: Session) -> dict:
+                              user: User | None, db: Session) -> dict:
     content_type = payload.content_type.lower().strip()
     if content_type not in _ALLOWED_ATTACHMENT_TYPES:
         raise HTTPException(422, "Unsupported attachment type")
@@ -249,13 +249,13 @@ def _create_attachment_upload(ticket: SupportTicket, payload: SupportAttachmentI
     except Exception as exc:
         raise HTTPException(503, "Could not prepare a secure attachment upload") from exc
     attachment = SupportAttachment(
-        ticket_id=ticket.id, uploaded_by_user_id=user.id, file_name=file_name,
+        ticket_id=ticket.id, uploaded_by_user_id=user.id if user else None, file_name=file_name,
         object_key=object_key, content_type=content_type,
         size_bytes=payload.size_bytes, status="pending",
     )
     db.add(attachment)
     db.flush()
-    _audit(db, user.id, ticket.organization_id, "support.attachment.upload_started",
+    _audit(db, user.id if user else None, ticket.organization_id, "support.attachment.upload_started",
            ticket, f"attachment_id={attachment.id};size_bytes={attachment.size_bytes}")
     db.commit()
     db.refresh(attachment)
@@ -315,7 +315,7 @@ def _scan_attachment_object(storage, object_key: str) -> tuple[str, str | None]:
     except Exception as exc:
         raise HTTPException(503, 'Automated attachment scan failed; file remains quarantined') from exc
 
-def _complete_attachment(ticket: SupportTicket, attachment_id: int, user: User, db: Session) -> dict:
+def _complete_attachment(ticket: SupportTicket, attachment_id: int, user: User | None, db: Session) -> dict:
     attachment = db.query(SupportAttachment).filter_by(
         id=attachment_id, ticket_id=ticket.id
     ).with_for_update().first()
@@ -342,11 +342,11 @@ def _complete_attachment(ticket: SupportTicket, attachment_id: int, user: User, 
         attachment.scanned_at = datetime.now(timezone.utc)
         attachment.status = "available" if result == "clean" else "rejected"
         action = "support.attachment.scan_clean" if result == "clean" else "support.attachment.scan_infected"
-        _audit(db, user.id, ticket.organization_id, action, ticket,
+        _audit(db, user.id if user else None, ticket.organization_id, action, ticket,
                f"attachment_id={attachment.id};engine=clamav;result={result}")
     else:
         attachment.status = "pending_scan"
-        _audit(db, user.id, ticket.organization_id, "support.attachment.upload_completed",
+        _audit(db, user.id if user else None, ticket.organization_id, "support.attachment.upload_completed",
                ticket, f"attachment_id={attachment.id};status=pending_scan")
     db.commit()
     return {"id": attachment.id, "status": attachment.status,
@@ -603,6 +603,39 @@ def reply_my_ticket(
     db.commit()
     return _ticket_out(ticket, db, include_messages=True)
 
+
+
+@router.post("/public/tickets/{ticket_number}/attachments", status_code=201)
+def create_public_ticket_attachment(
+    ticket_number: str, payload: SupportAttachmentIntent,
+    x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
+    db: Session = Depends(get_db),
+):
+    ticket = _guest_ticket(db, ticket_number, x_support_access_token)
+    return _create_attachment_upload(ticket, payload, None, db)
+
+
+@router.post("/public/tickets/{ticket_number}/attachments/{attachment_id}/complete")
+def complete_public_ticket_attachment(
+    ticket_number: str, attachment_id: int,
+    x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
+    db: Session = Depends(get_db),
+):
+    ticket = _guest_ticket(db, ticket_number, x_support_access_token)
+    return _complete_attachment(ticket, attachment_id, None, db)
+
+
+@router.get("/public/tickets/{ticket_number}/attachments/{attachment_id}/download")
+def download_public_ticket_attachment(
+    ticket_number: str, attachment_id: int,
+    x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
+    db: Session = Depends(get_db),
+):
+    ticket = _guest_ticket(db, ticket_number, x_support_access_token)
+    attachment = db.query(SupportAttachment).filter_by(id=attachment_id, ticket_id=ticket.id).first()
+    if not attachment:
+        raise HTTPException(404, "Support attachment not found")
+    return _attachment_download(attachment)
 
 
 @router.post("/tickets/{ticket_number}/attachments", status_code=201)
