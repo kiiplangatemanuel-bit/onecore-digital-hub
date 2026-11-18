@@ -45,6 +45,8 @@ def upgrade() -> None:
         if "onecore_api" not in roles:
             raise RuntimeError("onecore_api role must exist before support email outbox migration")
         policy_roles = ", ".join('"' + role.replace('"', '""') + '"' for role in sorted(roles))
+        op.execute(f"GRANT SELECT, INSERT, UPDATE ON TABLE public.support_email_outbox TO {policy_roles}")
+        op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.support_email_outbox_id_seq TO {policy_roles}")
         op.execute("ALTER TABLE support_email_outbox ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE support_email_outbox FORCE ROW LEVEL SECURITY")
         op.execute(f"""
