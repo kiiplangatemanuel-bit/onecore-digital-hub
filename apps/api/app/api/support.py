@@ -623,6 +623,8 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
     db.add(SupportTicketEvent(ticket_id=ticket.id, event_type="access_key_rotated" if previous_status != "pending_verification" else "verified",
                               previous_value=previous_status, new_value=ticket.status,
                               reason="Requester email ownership verified; previous access key invalidated"))
+    _queue_support_notifications(db, ticket, "ticket_verified", "Support ticket verified",
+        ticket.ticket_number + " email ownership was verified.")
     db.commit()
     return {"ticket_number": ticket.ticket_number, "status": ticket.status, "access_token": access_token}
 
