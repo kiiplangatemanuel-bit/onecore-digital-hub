@@ -648,7 +648,7 @@ def update_onboarding_checklist_item(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    require_permission(membership, "write")
+    require_permission(membership, "update")
     require_hr_read(membership)
     onboarding = _scope(db, membership, "onboarding", record_id).with_for_update().first()
     if onboarding is None:
