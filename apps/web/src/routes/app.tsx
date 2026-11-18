@@ -12,7 +12,22 @@ import { pageHead } from "@/lib/site";
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
   component: Workspace,
+  errorComponent: WorkspaceRouteError,
 });
+
+function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+  return <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <section role="alert" className="w-full max-w-xl rounded-xl border border-destructive/30 bg-card p-6 shadow-sm">
+      <h1 className="text-lg font-semibold">Your workspace could not be displayed</h1>
+      <p className="mt-2 text-sm text-muted-foreground">The workspace encountered an unexpected rendering error. Your sign-in session has not been cleared. Retry the page or return to sign in.</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button onClick={reset}>Try again</Button>
+        <Button variant="outline" onClick={() => window.location.assign("/app")}>Reload workspace</Button>
+        <Button variant="ghost" onClick={() => window.location.assign("/login")}>Sign in</Button>
+      </div>
+    </section>
+  </main>;
+}
 
 export function getWorkspaceDashboardState(activeOrg: string, isPending: boolean, isError: boolean): "organization_required" | "loading" | "error" | "ready" {
   if (!activeOrg) return "organization_required";
