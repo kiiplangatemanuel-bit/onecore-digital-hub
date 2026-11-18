@@ -1685,6 +1685,11 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
         organization_id=membership.organization_id,payroll_run_id=item.payroll_run_id).with_for_update().first()
     if not run or run.status!="approved" or not link or link.reversal_journal_id or link.settlement_journal_id:
         raise HTTPException(409, "Payroll run is no longer eligible for settlement")
+    accrual=db.query(AccountingJournal).filter_by(
+        id=link.journal_id,organization_id=membership.organization_id,status="posted"
+    ).first()
+    if not accrual:
+        raise HTTPException(409,"Payroll accrual journal must receive independent finance approval before settlement")
     batch=db.query(PayrollPaymentBatch).filter_by(
         id=item.batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not batch:
