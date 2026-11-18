@@ -1,9 +1,10 @@
 import hashlib
 import secrets
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -87,6 +88,13 @@ class PeripheralIn(BaseModel):
 class PeripheralAckIn(BaseModel):
     status: str = Field(pattern=r"^(completed|failed)$")
     result: dict = Field(default_factory=dict)
+
+    @field_validator("result")
+    @classmethod
+    def limit_result_size(cls, value):
+        if len(json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")) > 8192:
+            raise ValueError("Peripheral acknowledgement result must not exceed 8 KB")
+        return value
 class SettlementIn(BaseModel):
     provider_reference: str = Field(min_length=3,max_length=120)
     evidence_note: str = Field(min_length=5,max_length=500)
