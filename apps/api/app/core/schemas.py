@@ -380,6 +380,13 @@ class AccountingBudgetIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     lines: list[AccountingBudgetLineIn] = Field(min_length=1, max_length=500)
 
+    @model_validator(mode="after")
+    def unique_account_branch_lines(self):
+        keys=[(line.account_id,line.branch_id) for line in self.lines]
+        if len(keys)!=len(set(keys)):
+            raise ValueError("A budget can contain only one line per account and branch")
+        return self
+
 
 class AccountingFixedAssetIn(BaseModel):
     asset_code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9._/-]+$")
