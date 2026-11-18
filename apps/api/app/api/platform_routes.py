@@ -16,6 +16,22 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
                       resource_type=kind, resource_id=str(resource_id), detail=detail))
     db.commit()
 
+def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
+    """Normalize and validate a member's branch scope within one organization."""
+    scope = (raw_scope or "").strip()
+    if scope == "*":
+        return scope
+    branch_ids = list(dict.fromkeys(part.strip() for part in scope.split(",") if part.strip()))
+    if not branch_ids:
+        raise HTTPException(422, "Select at least one branch or use * for all branches")
+    valid = {row.id for row in db.query(Branch).filter(
+        Branch.organization_id == organization_id, Branch.id.in_(branch_ids)
+    ).all()}
+    if valid != set(branch_ids):
+        raise HTTPException(422, "Branch scope contains a branch outside this organization")
+    return ",".join(branch_ids)
+
+
 def _hostname(value: str) -> str:
     host = value.strip().lower().rstrip(".")
     if len(host) > 253 or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
@@ -370,6 +386,14 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
         raise HTTPException(403, "Only an organization administrator can change member access")
     if payload.role not in ROLE_PERMISSIONS and payload.role != "developer":
         raise HTTPException(422, "Unsupported organization role")
+    # Serialize membership administration per tenant. Without this lock, two
+    # concurrent requests can each observe the other's active admin and remove
+    # both, leaving the organization without an administrator.
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id
+    ).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
     target = db.query(Membership).filter_by(
         id=membership_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -385,16 +409,7 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
         ).first()
         if not other_admin:
             raise HTTPException(409, "The organization must retain at least one active administrator")
-    scope = payload.branch_scope.strip()
-    if scope != "*":
-        branch_ids = [x.strip() for x in scope.split(",") if x.strip()]
-        if not branch_ids:
-            raise HTTPException(422, "Select at least one branch or use * for all branches")
-        valid = {x.id for x in db.query(Branch).filter(
-            Branch.organization_id == membership.organization_id, Branch.id.in_(branch_ids)
-        ).all()}
-        if valid != set(branch_ids):
-            raise HTTPException(422, "Branch scope contains a branch outside this organization")
+    scope = _validated_member_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope
     target.is_active = payload.is_active
