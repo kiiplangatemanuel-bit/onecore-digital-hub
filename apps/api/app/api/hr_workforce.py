@@ -13,7 +13,7 @@ from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User, Organization, Membership
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
-from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore
+from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
@@ -113,6 +113,17 @@ class InterviewEvaluationIn(BaseModel):
         if len(codes) != len(set(codes)):
             raise ValueError("Evaluation criteria must be unique")
         return self
+
+
+
+
+class OnboardingTaskCompleteIn(BaseModel):
+    completion_note: str = Field(min_length=3, max_length=2000)
+    evidence_reference: str = Field(default="", max_length=500)
+
+
+class OnboardingActivateIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class TransitionIn(BaseModel):
@@ -479,7 +490,7 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
       recurring_allowances={k:str(v) for k,v in payload.recurring_allowances.items()},
       recurring_benefits={k:str(v) for k,v in payload.recurring_benefits.items()},
       pension_contribution=payload.pension_contribution,scheduled_minutes_per_day=payload.scheduled_minutes_per_day,
-      overtime_multiplier=payload.overtime_multiplier,created_by=user.id)
+      overtime_multiplier=payload.overtime_multiplier,employment_status="pending_onboarding",created_by=user.id)
     db.add(employee)
     try:
         db.flush()
@@ -494,6 +505,21 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
             "Policy acknowledgement","Equipment and system access","Induction and role training"]},
           employee_visible=True,created_by=user.id,updated_by=user.id)
         db.add(onboarding); db.flush()
+        onboarding_tasks=[
+          ("employment_contract","Approve and accept employment contract"),
+          ("identity_employment_documents","Verify identity and employment documents"),
+          ("bank_payment_details","Verify bank and payment information"),
+          ("tax_statutory_information","Verify tax and statutory information"),
+          ("department_branch_manager_assignment","Confirm department, branch and reporting manager"),
+          ("equipment_issuance","Record equipment issuance"),
+          ("system_account_provisioning","Provision and verify employee system account"),
+          ("policy_acknowledgement","Record policy acknowledgement"),
+          ("induction_role_training","Complete induction and role training"),
+        ]
+        for task_code,title in onboarding_tasks:
+            db.add(HROnboardingTask(organization_id=membership.organization_id,branch_id=branch_id,
+                employee_id=employee.id,task_code=task_code,title=title,required=True,
+                assigned_to_user_id=user.id,status="pending",created_by=user.id))
         _audit(db,user,membership.organization_id,"candidate.hired","candidate",candidate.id,
           "Created employee profile "+str(employee.id)+" and onboarding record "+str(onboarding.id))
         _audit(db,user,membership.organization_id,"hr.employee.created_from_recruitment","hr_employee",employee.id,
@@ -507,7 +533,7 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
         raise
     db.refresh(employee)
     return {"candidate_id":candidate.id,"employee_id":employee.id,"employee_number":employee.employee_number,
-      "employment_status":employee.employment_status,"message":"Candidate hired and employee profile created"}
+      "employment_status":employee.employment_status,"onboarding_status":"pending","message":"Employee profile created; self-service access remains disabled until required onboarding tasks are completed and independently activated"}
 
 
 @router.post("/workforce/candidates/{candidate_id}/interviews", status_code=201)
@@ -709,3 +735,85 @@ def record_interview_attendance(interview_id: int,payload: InterviewAttendanceIn
     db.commit()
     return {"interview_id":interview.id,"interviewer_user_id":panelist.user_id,
         "attendance_status":panelist.attendance_status}
+
+
+@router.get("/hr/employees/{employee_id}/onboarding/tasks")
+def list_employee_onboarding_tasks(employee_id:int,membership=Depends(active_membership),
+    db:Session=Depends(get_db)):
+    require_hr_read(membership); require_permission(membership,"read")
+    employee=db.query(HREmployee).filter_by(
+        id=employee_id,organization_id=membership.organization_id
+    ).first()
+    if not employee or not can_access_branch(membership,employee.branch_id):
+        raise HTTPException(404,"Employee not found")
+    rows=db.query(HROnboardingTask).filter_by(
+        organization_id=membership.organization_id,employee_id=employee.id
+    ).order_by(HROnboardingTask.id.asc()).all()
+    return [{"id":row.id,"task_code":row.task_code,"title":row.title,"required":row.required,
+        "assigned_to_user_id":row.assigned_to_user_id,"due_date":row.due_date.isoformat() if row.due_date else None,
+        "status":row.status,"completed_by":row.completed_by,
+        "completed_at":row.completed_at.isoformat() if row.completed_at else None,
+        "completion_note":row.completion_note,"evidence_reference":row.evidence_reference} for row in rows]
+
+
+@router.post("/hr/employees/{employee_id}/onboarding/tasks/{task_id}/complete")
+def complete_employee_onboarding_task(employee_id:int,task_id:int,payload:OnboardingTaskCompleteIn,
+    membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_hr_write(membership)
+    employee=db.query(HREmployee).filter_by(
+        id=employee_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership,employee.branch_id):
+        raise HTTPException(404,"Employee not found")
+    if employee.employment_status!="pending_onboarding":
+        raise HTTPException(409,"Onboarding tasks can only be completed before employee activation")
+    task=db.query(HROnboardingTask).filter_by(
+        id=task_id,organization_id=membership.organization_id,employee_id=employee.id
+    ).with_for_update().first()
+    if not task: raise HTTPException(404,"Onboarding task not found")
+    if task.status=="completed": raise HTTPException(409,"Onboarding task is already completed")
+    task.status="completed";task.completed_by=user.id;task.completed_at=datetime.now(timezone.utc)
+    task.completion_note=payload.completion_note.strip()
+    task.evidence_reference=payload.evidence_reference.strip()
+    _audit(db,user,membership.organization_id,"hr.onboarding.task_completed","hr_onboarding_task",task.id,
+        f"employee_id={employee.id};task_code={task.task_code};evidence={task.evidence_reference}")
+    db.commit()
+    return {"id":task.id,"employee_id":employee.id,"task_code":task.task_code,"status":task.status}
+
+
+@router.post("/hr/employees/{employee_id}/onboarding/activate")
+def activate_employee_after_onboarding(employee_id:int,payload:OnboardingActivateIn,
+    membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_hr_write(membership)
+    employee=db.query(HREmployee).filter_by(
+        id=employee_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not employee or not can_access_branch(membership,employee.branch_id):
+        raise HTTPException(404,"Employee not found")
+    if employee.employment_status!="pending_onboarding":
+        raise HTTPException(409,"Only pending-onboarding employees can be activated")
+    if employee.created_by==user.id:
+        raise HTTPException(403,"An independent HR administrator must activate this employee")
+    tasks=db.query(HROnboardingTask).filter_by(
+        organization_id=membership.organization_id,employee_id=employee.id,required=True
+    ).all()
+    if not tasks or any(task.status!="completed" for task in tasks):
+        raise HTTPException(409,"All required onboarding tasks must be completed before activation")
+    duplicate=db.query(HREmployee).filter(
+        HREmployee.organization_id==membership.organization_id,
+        HREmployee.id!=employee.id,HREmployee.email.ilike(employee.email),
+        HREmployee.employment_status=="active"
+    ).first()
+    if duplicate:
+        raise HTTPException(409,"Another active employee already uses this work email")
+    employee.employment_status="active";employee.updated_at=datetime.now(timezone.utc)
+    onboarding=db.query(HRWorkforceRecord).filter_by(
+        organization_id=membership.organization_id,employee_id=employee.id,record_type="onboarding"
+    ).first()
+    if onboarding:
+        onboarding.status="completed";onboarding.updated_by=user.id;onboarding.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.employee.activated_after_onboarding","hr_employee",employee.id,
+        f"reason={payload.reason.strip()};tasks_completed={len(tasks)}")
+    db.commit()
+    return {"employee_id":employee.id,"employment_status":employee.employment_status,
+        "onboarding_status":"completed","access_enabled":True}
