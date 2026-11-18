@@ -17,6 +17,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services.provider_http import safe_provider_post
 from app.core.database import SessionLocal, create_worker_engine, get_db
 from app.core.models import (
     AuditEvent, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
@@ -437,15 +438,14 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
     delivery.attempts += 1
     delivery.response_status = None
     try:
-        with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=False, trust_env=False) as client:
-            response = client.post(url, content=body, headers={
-                "Content-Type": "application/json",
-                "User-Agent": "OneCore-Webhooks/1.0",
-                "X-OneCore-Event": delivery.event_type,
-                "X-OneCore-Event-Id": delivery.event_id,
-                "X-OneCore-Timestamp": timestamp,
-                "X-OneCore-Signature": "sha256=" + signature,
-            })
+        response = safe_provider_post(url, content=body, headers={
+            "Content-Type": "application/json",
+            "User-Agent": "OneCore-Webhooks/1.0",
+            "X-OneCore-Event": delivery.event_type,
+            "X-OneCore-Event-Id": delivery.event_id,
+            "X-OneCore-Timestamp": timestamp,
+            "X-OneCore-Signature": "sha256=" + signature,
+        })
         delivery.response_status = response.status_code
         if 200 <= response.status_code < 300:
             delivery.status = "delivered"
@@ -454,7 +454,7 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
         else:
             raise RuntimeError(f"Destination returned HTTP {response.status_code}")
     except Exception as exc:
-        delivery.last_error = str(exc)[:500]
+        delivery.last_error = type(exc).__name__[:120]
         if delivery.attempts >= MAX_ATTEMPTS:
             delivery.status = "failed"
         else:
@@ -483,7 +483,7 @@ def process_webhook_deliveries(db: Session, limit: int = 25) -> list[dict]:
             results.append(_deliver_one(db, row))
         except Exception as exc:
             row.attempts += 1
-            row.last_error = str(exc)[:500]
+            row.last_error = type(exc).__name__[:120]
             row.status = "failed" if row.attempts >= MAX_ATTEMPTS else "pending"
             row.next_attempt_at = _now() + timedelta(seconds=min(3600, 15 * (2 ** (row.attempts - 1))))
             results.append({"id": row.id, "status": row.status, "attempts": row.attempts})

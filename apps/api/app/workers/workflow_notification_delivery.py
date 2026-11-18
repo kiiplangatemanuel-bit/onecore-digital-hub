@@ -1,6 +1,9 @@
 """Durable, retrying SMS/WhatsApp workflow delivery with provider receipts."""
+import ipaddress
 import logging
+import socket
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import and_, or_
@@ -10,6 +13,10 @@ from app.core.config import settings
 from app.core.models import WorkflowNotificationDelivery
 from app.core.security import set_verified_branch_scope
 from app.services.identity_email import decrypt_workflow_channel_payload
+from app.services.provider_http import (
+    ProviderDeliveryError, check_provider_response as _check_provider_response,
+    safe_provider_post as _provider_post,
+)
 from app.workers.identity_email_delivery import _assert_worker_role, _worker_engine
 
 logger = logging.getLogger("onecore.workflow_channel_delivery")
@@ -19,32 +26,8 @@ STALE_SENDING_AFTER = timedelta(minutes=10)
 REQUEST_TIMEOUT_SECONDS = 20
 
 
-class ProviderDeliveryError(RuntimeError):
-    def __init__(self, message: str, *, retryable: bool):
-        super().__init__(message)
-        self.retryable = retryable
-
-
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
-def _response_payload(response: httpx.Response) -> dict:
-    try:
-        value = response.json()
-    except ValueError:
-        value = {}
-    return value if isinstance(value, dict) else {}
-
-
-def _check_provider_response(response: httpx.Response) -> dict:
-    if response.status_code >= 400:
-        retryable = response.status_code in {408, 425, 429} or response.status_code >= 500
-        raise ProviderDeliveryError(
-            f"Provider returned HTTP {response.status_code}",
-            retryable=retryable,
-        )
-    return _response_payload(response)
 
 
 def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
@@ -65,7 +48,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
             or f"/Accounts/{account_sid}/Messages.json" not in settings.sms_base_url
         ):
             raise ProviderDeliveryError("Twilio endpoint does not match the configured account", retryable=False)
-        response = httpx.post(
+        response = _provider_post(
             settings.sms_base_url,
             auth=(account_sid, auth_token),
             data={
@@ -78,7 +61,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     else:
-        response = httpx.post(
+        response = _provider_post(
             settings.sms_base_url,
             headers={
                 "Authorization": f"Bearer {settings.sms_api_key}",
@@ -112,7 +95,7 @@ def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]
     endpoint = base if base.endswith("/messages") else (
         f"{base}/{settings.whatsapp_phone_number_id}/messages"
     )
-    response = httpx.post(
+    response = _provider_post(
         endpoint,
         headers={
             "Authorization": f"Bearer {settings.whatsapp_token}",
