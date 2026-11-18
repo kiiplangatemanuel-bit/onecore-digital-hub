@@ -18,6 +18,7 @@ export function SupportInbox() {
   const [source,setSource] = useState<Source>("organization");
   const [selected,setSelected] = useState("");
   const [reply,setReply] = useState("");
+  const [internalNote,setInternalNote] = useState("");
   const queue = useQuery({
     queryKey:["superadmin-support-tickets",source],
     queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250`),
@@ -40,6 +41,16 @@ export function SupportInbox() {
       await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}/messages`,{method:"POST",body:{body:reply.trim()}});
       setReply("");
       toast.success("Support reply sent");
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+  }
+  async function addInternalNote(e:React.FormEvent){
+    e.preventDefault();
+    if(internalNote.trim().length<2)return;
+    try{
+      await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}/notes`,{method:"POST",body:{body:internalNote.trim()}});
+      setInternalNote("");
+      toast.success("Internal note added");
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
   }
@@ -84,6 +95,7 @@ export function SupportInbox() {
           {(ticket.data.messages??[]).map((message:Row)=><article key={message.id} className="rounded-md bg-muted/50 p-3"><div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{message.author_name}{message.is_staff?" · OneCore Support":""}</span><time>{new Date(message.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap text-sm">{message.body}</p></article>)}
         </div>
         <form onSubmit={sendReply} className="space-y-2"><label className="block text-sm font-medium" htmlFor="support-admin-reply">Reply to requester</label><textarea id="support-admin-reply" required minLength={2} rows={4} value={reply} onChange={e=>setReply(e.target.value)} className="w-full rounded-md border bg-background p-3 text-sm"/><Button type="submit" disabled={!reply.trim()||ticket.isFetching}>Send reply</Button></form>
+        <form onSubmit={addInternalNote} className="space-y-2 rounded-lg border border-dashed p-3"><label className="block text-sm font-medium" htmlFor="support-admin-note">Internal note (visible only to authorised support staff)</label><textarea id="support-admin-note" minLength={2} rows={3} value={internalNote} onChange={e=>setInternalNote(e.target.value)} className="w-full rounded-md border bg-background p-3 text-sm"/><Button type="submit" variant="outline" disabled={!internalNote.trim()||ticket.isFetching}>Add internal note</Button></form>
       </div>}
     </section>
   </div>;
