@@ -419,7 +419,7 @@ def test_worker_claims_and_persists_one_delivery_per_transaction(monkeypatch):
             return self
         def __exit__(self, *args):
             return False
-        def post(self, *args, **kwargs):
+        def request(self, *args, **kwargs):
             return Response()
 
     monkeypatch.setattr(webhooks.httpx, "Client", Client)
