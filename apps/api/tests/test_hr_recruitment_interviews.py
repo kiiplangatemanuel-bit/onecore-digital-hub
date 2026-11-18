@@ -45,7 +45,12 @@ def recruitment_api(monkeypatch):
         status="applied", payload={"candidate_name": "B. Candidate"},
         employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
     )
-    db.add_all([candidate, second_candidate]); db.commit(); db.refresh(candidate)
+    onboarding = HRWorkforceRecord(
+        organization_id=org_a.id, record_type="onboarding", title="A. Candidate onboarding",
+        status="in_progress", payload={"checklist": []},
+        employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
+    )
+    db.add_all([candidate, second_candidate, onboarding]); db.commit(); db.refresh(candidate); db.refresh(onboarding)
     state = {"user": hr_admin, "membership": admin_membership}
 
     def override_db():
@@ -60,7 +65,7 @@ def recruitment_api(monkeypatch):
         "admin": hr_admin, "interviewer": interviewer, "general_manager": general_manager, "foreign": foreign,
         "admin_membership": admin_membership, "interviewer_membership": interviewer_membership,
         "general_manager_membership": general_manager_membership,
-        "foreign_membership": foreign_membership, "candidate": candidate,
+        "foreign_membership": foreign_membership, "candidate": candidate, "onboarding": onboarding,
     })()
     app.dependency_overrides.clear()
     db.close()
@@ -402,3 +407,64 @@ def test_contract_cannot_activate_without_signature_evidence_and_records_signed_
         organization_id=api.org_a.id, action="hr.contract.signature_recorded",
     ).one()
     assert event.actor_user_id == api.admin.id
+
+
+def test_onboarding_checklist_assignment_and_completion_are_tenant_scoped(recruitment_api):
+    api = recruitment_api
+    url = f"/api/v1/hr/workforce/onboarding/{api.onboarding.id}/checklist"
+    created = api.client.post(url, json={
+        "title": "Verify employee identity and right-to-work documents",
+        "assigned_user_id": api.interviewer.id,
+        "due_date": (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat(),
+    })
+    assert created.status_code == 201, created.text
+    item = created.json()["payload"]["checklist"][0]
+    assert item["assigned_user_id"] == api.interviewer.id
+    assert item["completed"] is False
+
+    notification = api.db.query(Record).filter_by(
+        record_type="workflow.notification",
+    ).one()
+    assert notification.data["recipient_user_ids"] == [api.interviewer.id]
+    assert notification.data["notification_type"] == "hr_onboarding_checklist_assigned"
+
+    api.state["user"] = api.general_manager
+    api.state["membership"] = api.general_manager_membership
+    forbidden = api.client.patch(url + f"/{item['id']}", json={
+        "completed": True, "notes": "Documents checked",
+    })
+    assert forbidden.status_code == 403
+
+    api.state["user"] = api.interviewer
+    api.state["membership"] = api.interviewer_membership
+    completed = api.client.patch(url + f"/{item['id']}", json={
+        "completed": True, "notes": "Identity and eligibility documents verified",
+    })
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["payload"]["checklist"][0]["completed"] is True
+    assert completed.json()["payload"]["checklist"][0]["updated_by"] == api.interviewer.id
+
+    audit = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="hr.onboarding.checklist_item_updated",
+    ).one()
+    assert audit.actor_user_id == api.interviewer.id
+
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    foreign_assignee = api.client.post(url, json={
+        "title": "Foreign tenant task", "assigned_user_id": api.foreign.id,
+    })
+    assert foreign_assignee.status_code == 422
+
+
+def test_onboarding_checklist_cannot_change_closed_or_foreign_tenant_records(recruitment_api):
+    api = recruitment_api
+    api.onboarding.status = "completed"
+    api.db.commit()
+    url = f"/api/v1/hr/workforce/onboarding/{api.onboarding.id}/checklist"
+    closed = api.client.post(url, json={"title": "Post-completion task"})
+    assert closed.status_code == 409
+
+    foreign_url = "/api/v1/hr/workforce/onboarding/999999/checklist"
+    hidden = api.client.post(foreign_url, json={"title": "Cross tenant task"})
+    assert hidden.status_code == 404
