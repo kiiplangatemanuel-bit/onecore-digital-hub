@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.database import Base
-from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, User, AuditEvent
+from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User, AuditEvent
 from app.core.schemas import SupportMessageIn, SupportTicketCreateIn
 from app.api.support import _create_ticket, _guest_ticket, _user_ticket
 
@@ -16,6 +16,7 @@ def test_support_tables_and_indexes_are_registered():
     assert SupportTicketVerification.__tablename__ == "support_ticket_verifications"
     assert SupportTicketEvent.__tablename__ == "support_ticket_events"
     assert SupportNotification.__tablename__ == "support_notifications"
+    assert SupportEmailOutbox.__tablename__ == "support_email_outbox"
     assert "ix_support_tickets_ticket_number" in {i.name for i in SupportTicket.__table__.indexes}
     assert "ix_support_message_ticket_created" in {i.name for i in SupportMessage.__table__.indexes}
 
