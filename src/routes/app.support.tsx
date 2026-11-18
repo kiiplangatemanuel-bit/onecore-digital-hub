@@ -188,7 +188,7 @@ function SupportWorkspace() {
 
   const currentTicket = detail.data;
   const isClosed =
-    currentTicket?.status === "resolved" || currentTicket?.status === "closed";
+    currentTicket?.status === "resolved" || currentTicket?.status === "closed" || currentTicket?.status === "rejected";
 
   return (
     <SiteLayout>
