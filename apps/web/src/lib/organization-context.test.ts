@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveActiveOrganizationId, type Organization } from "@/lib/api";
+import { resolveActiveBranchId, resolveActiveOrganizationId, type Organization } from "@/lib/api";
 
 const memberships: Organization[] = [
   { id: 12, name: "Current", slug: "current", role: "org_admin" },
@@ -21,5 +21,21 @@ describe("active organization membership reconciliation", () => {
 
   it("clears tenant selection when no active memberships remain", () => {
     expect(resolveActiveOrganizationId("12", [])).toBeNull();
+  });
+});
+
+describe("active branch membership reconciliation", () => {
+  const branches = [{ id: "branch-a" }, { id: "branch-b" }];
+
+  it("preserves a branch while it remains in the selected membership scope", () => {
+    expect(resolveActiveBranchId("branch-b", branches)).toBe("branch-b");
+  });
+
+  it("clears a branch removed from the selected membership scope", () => {
+    expect(resolveActiveBranchId("revoked-branch", branches)).toBeNull();
+  });
+
+  it("keeps organization-wide scope when no branch is selected", () => {
+    expect(resolveActiveBranchId(null, branches)).toBeNull();
   });
 });
