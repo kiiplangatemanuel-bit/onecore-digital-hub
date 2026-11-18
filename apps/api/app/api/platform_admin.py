@@ -321,6 +321,60 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
     if "*" in permissions or "subscriptions.read" in permissions or "payments.read" in permissions:
         result["pending_subscription_payments"] = db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0
         result["active_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0
+        result["expired_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter(
+            OrganizationSubscription.status == "active", OrganizationSubscription.ends_at.is_not(None),
+            OrganizationSubscription.ends_at <= now,
+        ).scalar() or 0
+        result["payment_status_counts"] = {str(status): int(count) for status, count in db.query(
+            SubscriptionPayment.status, func.count(SubscriptionPayment.id)
+        ).group_by(SubscriptionPayment.status).all()}
+        # Revenue uses only explicitly verified payment records; currencies remain separate.
+        result["verified_subscription_revenue_by_currency"] = [
+            {"currency": str(currency), "amount": str(amount or 0), "payments": int(count)}
+            for currency, amount, count in db.query(
+                SubscriptionPayment.currency, func.sum(SubscriptionPayment.amount),
+                func.count(SubscriptionPayment.id),
+            ).filter(SubscriptionPayment.status == "verified").group_by(
+                SubscriptionPayment.currency
+            ).order_by(SubscriptionPayment.currency.asc()).all()
+        ]
+
+    if "*" in permissions or "organizations.read" in permissions:
+        result["suspended_organizations"] = db.query(func.count(Organization.id)).filter_by(is_active=False).scalar() or 0
+        result["pending_owner_invitations"] = db.query(func.count(OrganizationInvitation.id)).filter(
+            OrganizationInvitation.accepted_at.is_(None), OrganizationInvitation.revoked_at.is_(None),
+            OrganizationInvitation.expires_at > now,
+        ).scalar() or 0
+        result["branches"] = db.query(func.count(Branch.id)).scalar() or 0
+        result["active_branches"] = db.query(func.count(Branch.id)).filter_by(is_active=True).scalar() or 0
+
+    if "*" in permissions or "products.read" in permissions:
+        result["products_by_status"] = {str(status): int(count) for status, count in db.query(
+            PlatformProduct.status, func.count(PlatformProduct.id)
+        ).group_by(PlatformProduct.status).all()}
+    if "*" in permissions or "modules.read" in permissions:
+        result["modules_by_status"] = {str(status): int(count) for status, count in db.query(
+            PlatformModule.status, func.count(PlatformModule.id)
+        ).group_by(PlatformModule.status).all()}
+
+    if "*" in permissions or "security.read" in permissions or "audit.read" in permissions:
+        security_filters = or_(
+            AuditEvent.action.ilike("%security%"), AuditEvent.action.ilike("%auth%"),
+            AuditEvent.action.ilike("%permission%"), AuditEvent.action.ilike("%denied%"),
+            AuditEvent.action.ilike("%failed%"),
+        )
+        result["security_events_last_7_days"] = db.query(func.count(AuditEvent.id)).filter(
+            AuditEvent.created_at >= now - timedelta(days=7), security_filters,
+        ).scalar() or 0
+        result["recent_security_events"] = [
+            {"id": event.id, "action": event.action, "resource_type": event.resource_type,
+             "resource_id": event.resource_id, "actor_user_id": event.actor_user_id,
+             "created_at": event.created_at.isoformat() if event.created_at else None}
+            for event in db.query(AuditEvent).filter(
+                AuditEvent.created_at >= now - timedelta(days=7), security_filters,
+            ).order_by(AuditEvent.created_at.desc()).limit(10).all()
+        ]
+
     return result
 
 
