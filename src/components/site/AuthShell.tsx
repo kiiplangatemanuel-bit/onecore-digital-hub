@@ -13,10 +13,13 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
           <ThemeToggle />
         </div>
         <main id="main" className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
-          <div className="rounded-2xl border border-border/80 bg-card p-6 shadow-elevated sm:p-8">\n          <p className="eyebrow mb-3 text-primary">Secure OneCore access</p>\n          <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+          <div className="rounded-2xl border border-border/80 bg-card p-6 shadow-elevated sm:p-8">
+          <p className="eyebrow mb-3 text-primary">Secure OneCore access</p>
+          <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{subtitle}</p>
           <div className="mt-8">{children}</div>
-          <div className="mt-8 border-t border-border/70 pt-5 text-sm text-muted-foreground">{footer}</div>\n          </div>
+          <div className="mt-8 border-t border-border/70 pt-5 text-sm text-muted-foreground">{footer}</div>
+          </div>
         </main>
         <p className="text-xs text-muted-foreground">
           <Link to="/" className="hover:text-foreground">← Back to OneCore</Link>
