@@ -280,6 +280,7 @@ def test_webhook_test_event_is_endpoint_scoped_and_rate_limited():
         assert queued["queued_deliveries"] == 1
         delivery = db.query(DeveloperWebhookDelivery).one()
         assert delivery.payload["data"]["test"] is True
+        assert db.query(AuditEvent).filter_by(action="developer.webhook.test_queued").count() == 1
         with pytest.raises(HTTPException) as limited:
             webhooks.send_webhook_test(record.id, user, db)
         assert limited.value.status_code == 429
@@ -340,6 +341,7 @@ def test_failed_webhook_delivery_can_be_retried_by_active_developer():
         assert result["status"] == "pending"
         assert delivery.attempts == 0
         assert delivery.next_attempt_at is not None
+        assert db.query(AuditEvent).filter_by(action="developer.webhook.delivery_retried").count() == 1
     engine.dispose()
 
 
