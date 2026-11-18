@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import hashlib
 
 import pytest
 from fastapi import HTTPException
@@ -7,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.security import create_access_token, current_user
-from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User
-from app.api.platform_routes import AcceptInvitationIn, accept_invitation
+from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User, CustomDomain
+from app.api.platform_routes import AcceptInvitationIn, accept_invitation, revoke_invitation, DomainIn, request_domain, remove_domain
 from app.api.portal_workflows import (
     PortalRecordCreate, PortalRecordUpdate, create_portal_record,
     list_portal_records, list_public_portal_content, read_portal_record,
@@ -21,7 +22,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__,
+        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, CustomDomain.__table__,
     ])
     return engine
 
@@ -34,6 +35,136 @@ def _identity(db, email, org, role="staff"):
     db.add(membership)
     db.flush()
     return user
+
+
+
+def test_accepting_organization_invitation_persists_audit_with_membership_and_consumption():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Invited Org", slug="invited-org")
+        inviter = User(email="inviter@example.com", full_name="Inviter", password_hash="unused")
+        invited = User(email="new.member@example.com", full_name="New Member", password_hash="unused")
+        db.add_all([org, inviter, invited])
+        db.flush()
+        token = "invitation-secret"
+        invitation = OrganizationInvitation(
+            organization_id=org.id, email=invited.email, role="staff", branch_scope="*",
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=1), created_by=inviter.id,
+        )
+        db.add(invitation)
+        db.commit()
+
+        result = accept_invitation(AcceptInvitationIn(token=token), invited, db)
+
+        assert result["organization_id"] == org.id
+        assert invitation.accepted_at is not None
+        membership = db.query(Membership).filter_by(
+            user_id=invited.id, organization_id=org.id, is_active=True,
+        ).one()
+        assert membership.role == "staff"
+        audit = db.query(AuditEvent).filter_by(
+            action="invitation.accepted", resource_id=str(invitation.id),
+        ).one()
+        assert audit.actor_user_id == invited.id
+        assert audit.organization_id == org.id
+    engine.dispose()
+
+
+def test_revoking_organization_invitation_persists_audit_atomically():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Revocation Org", slug="revocation-org")
+        admin = User(email="admin@example.com", full_name="Admin", password_hash="unused")
+        db.add_all([org, admin])
+        db.flush()
+        membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        invitation = OrganizationInvitation(
+            organization_id=org.id, email="staff@example.com", role="staff", branch_scope="*",
+            token_hash="a" * 64,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=1), created_by=admin.id,
+        )
+        db.add_all([membership, invitation])
+        db.commit()
+
+        revoke_invitation(invitation.id, membership, admin, db)
+
+        assert invitation.revoked_at is not None
+        audit = db.query(AuditEvent).filter_by(
+            action="invitation.revoked", resource_id=str(invitation.id),
+        ).one()
+        assert audit.actor_user_id == admin.id
+        assert audit.organization_id == org.id
+    engine.dispose()
+
+
+
+def test_custom_domain_create_and_remove_commit_with_audit_records():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Domain Org", slug="domain-org")
+        admin = User(email="domain-admin@example.com", full_name="Domain Admin", password_hash="unused")
+        db.add_all([org, admin])
+        db.flush()
+        membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        db.add(membership)
+        db.commit()
+
+        created = request_domain(DomainIn(hostname="tenant.example.com"), membership, admin, db)
+        domain = db.query(CustomDomain).filter_by(id=created["id"]).one()
+        created_audit = db.query(AuditEvent).filter_by(
+            action="domain.requested", resource_id=str(domain.id),
+        ).one()
+        assert created_audit.organization_id == org.id
+
+        remove_domain(domain.id, membership, admin, db)
+        assert db.query(CustomDomain).filter_by(id=domain.id).first() is None
+        removed_audit = db.query(AuditEvent).filter_by(
+            action="domain.removed", resource_id=str(domain.id),
+        ).one()
+        assert removed_audit.organization_id == org.id
+    engine.dispose()
+
+
+
+def test_custom_domain_mutation_rolls_back_when_audit_write_fails(monkeypatch):
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Atomic Domain Org", slug="atomic-domain-org")
+        admin = User(email="atomic-admin@example.com", full_name="Atomic Admin", password_hash="unused")
+        db.add_all([org, admin])
+        db.flush()
+        membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        db.add(membership)
+        db.commit()
+
+        def fail_audit(*_args, **_kwargs):
+            raise RuntimeError("simulated audit storage failure")
+
+        monkeypatch.setattr("app.api.platform_routes._audit", fail_audit)
+        with pytest.raises(RuntimeError, match="simulated audit storage failure"):
+            request_domain(DomainIn(hostname="create.example.com"), membership, admin, db)
+        db.rollback()
+        assert db.query(CustomDomain).filter_by(
+            organization_id=org.id, hostname="create.example.com",
+        ).first() is None
+
+        existing = CustomDomain(
+            organization_id=org.id, hostname="delete.example.com", verification_token="test-token",
+        )
+        db.add(existing)
+        db.commit()
+        with pytest.raises(RuntimeError, match="simulated audit storage failure"):
+            remove_domain(existing.id, membership, admin, db)
+        db.rollback()
+        assert db.query(CustomDomain).filter_by(id=existing.id).first() is not None
+    engine.dispose()
 
 
 def test_portal_records_are_tenant_scoped_and_private_records_are_owner_only():

@@ -44,8 +44,9 @@ def request_domain(payload: DomainIn, membership=Depends(active_membership), use
         raise HTTPException(409, "Hostname is already registered")
     token = secrets.token_urlsafe(24)
     row = CustomDomain(organization_id=membership.organization_id, hostname=host, verification_token=token)
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row); db.flush()
     _audit(db,user.id,membership.organization_id,"domain.requested","custom_domain",row.id,host)
+    db.refresh(row)
     return {"id":row.id,"hostname":host,"status":row.status,"tls_status":row.tls_status,
             "dns_record":{"type":"TXT","name":f"_onecore-verification.{host}","value":token}}
 
@@ -70,7 +71,6 @@ def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=
     if not found:
         raise HTTPException(409,"DNS TXT verification record not found. Allow DNS propagation and retry.")
     row.status="verified"; row.verified_at=datetime.now(timezone.utc)
-    db.commit()
     _audit(db,user.id,membership.organization_id,"domain.verified","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"status":row.status,"tls_status":row.tls_status,
             "next_step":"Configure the verified hostname in the hosting ingress and provision TLS before activation."}
@@ -88,7 +88,7 @@ def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:S
                     raise ssl.SSLError("No peer certificate")
     except Exception:
         raise HTTPException(409,"A valid HTTPS certificate for this hostname is not available")
-    row.status="active";row.tls_status="active";db.commit()
+    row.status="active";row.tls_status="active"
     _audit(db,user.id,row.organization_id,"domain.activated","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"status":row.status,"tls_status":row.tls_status}
 
@@ -98,7 +98,7 @@ def set_primary_domain(domain_id:int,membership=Depends(active_membership),user:
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id,status="active",tls_status="active").first()
     if not row: raise HTTPException(409,"Only active HTTPS domains can be primary")
     db.query(CustomDomain).filter_by(organization_id=membership.organization_id).update({"is_primary":False})
-    row.is_primary=True; db.commit()
+    row.is_primary=True
     _audit(db,user.id,membership.organization_id,"domain.primary_changed","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"is_primary":True}
 
@@ -107,7 +107,7 @@ def remove_domain(domain_id:int,membership=Depends(active_membership),user:User=
     require_permission(membership,"manage")
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Domain not found")
-    host=row.hostname; db.delete(row); db.commit()
+    host=row.hostname; db.delete(row)
     _audit(db,user.id,membership.organization_id,"domain.removed","custom_domain",domain_id,host)
 
 @router.get("/admin/notices")
@@ -133,8 +133,9 @@ def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms
     row=SystemNotice(title=payload.title,message=payload.message,severity=payload.severity,
         audience=payload.audience,organization_id=payload.organization_id,status="draft",
         starts_at=starts,expires_at=expires,created_by=user.id)
-    db.add(row);db.commit();db.refresh(row)
+    db.add(row);db.flush()
     _audit(db,user.id,payload.organization_id,"notice.created","system_notice",row.id)
+    db.refresh(row)
     return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat()}
 
 @router.put("/admin/notices/{notice_id}")
@@ -152,7 +153,6 @@ def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platfor
     row.title=payload.title;row.message=payload.message;row.severity=payload.severity
     row.audience=payload.audience;row.organization_id=payload.organization_id
     row.starts_at=starts;row.expires_at=expires;row.updated_at=datetime.now(timezone.utc)
-    db.commit()
     _audit(db,user.id,row.organization_id,"notice.edited","system_notice",row.id)
     return {"id":row.id,"status":row.status}
 
@@ -162,7 +162,7 @@ def publish_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_a
     if not row or row.status!="draft": raise HTTPException(404,"Draft notice not found")
     if row.created_by==user.id:
         raise HTTPException(403,"A different platform administrator must approve and publish this notice")
-    row.status="published";row.approved_by=user.id;db.commit()
+    row.status="published";row.approved_by=user.id
     _audit(db,user.id,row.organization_id,"notice.published","system_notice",row.id)
     return {"id":row.id,"status":row.status,"approved_by":user.id}
 
@@ -203,7 +203,7 @@ def dismiss_notice(notice_id:int,user:User=Depends(current_user),db:Session=Depe
 def withdraw_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row: raise HTTPException(404,"Notice not found")
-    row.status="withdrawn";db.commit()
+    row.status="withdrawn"
     _audit(db,user.id,row.organization_id,"notice.withdrawn","system_notice",row.id)
     return {"id":row.id,"status":row.status}
 
@@ -259,7 +259,7 @@ def create_invitation(payload:InvitationIn,membership=Depends(active_membership)
             db,user_id=user.id,email=email,full_name="",organization_name=organization.name if organization else "your organization",
             token=token,token_hash=token_hash,expires_at=expires_at,
         )
-        db.commit()
+        _audit(db,user.id,membership.organization_id,"invitation.created","organization_invitation",row.id,email)
         db.refresh(row)
     except RuntimeError as exc:
         db.rollback()
@@ -267,7 +267,6 @@ def create_invitation(payload:InvitationIn,membership=Depends(active_membership)
     except Exception:
         db.rollback()
         raise
-    _audit(db,user.id,membership.organization_id,"invitation.created","organization_invitation",row.id,email)
     return {"id":row.id,"email":email,"role":row.role,"expires_at":row.expires_at.isoformat(),
             "delivery":"queued"}
 
@@ -324,8 +323,11 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     row.accepted_at=datetime.now(timezone.utc)
     db.flush()
     set_verified_user_context(db,user.id)
-    db.commit()
+    # Persist the membership, invitation consumption and audit record in the
+    # same transaction. Committing the invitation first would leave a partial
+    # state change if the subsequent immutable audit insert failed.
     _audit(db,user.id,row.organization_id,"invitation.accepted","organization_invitation",row.id,row.email)
+    db.commit()
     return {"organization_id":row.organization_id,"organization_name":org.name,"role":row.role}
 
 @router.delete("/invitations/{invitation_id}",status_code=204)
@@ -336,8 +338,10 @@ def revoke_invitation(invitation_id:int,membership=Depends(active_membership),us
     row=db.query(OrganizationInvitation).filter_by(id=invitation_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Invitation not found")
     if row.accepted_at: raise HTTPException(409,"Accepted invitations cannot be revoked")
-    row.revoked_at=datetime.now(timezone.utc);db.commit()
+    row.revoked_at=datetime.now(timezone.utc)
+    # Keep revocation and its immutable audit event atomic.
     _audit(db,user.id,membership.organization_id,"invitation.revoked","organization_invitation",row.id,row.email)
+    db.commit()
 
 @router.get("/branding/footer")
 def mandatory_footer():
