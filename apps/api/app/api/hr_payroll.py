@@ -312,13 +312,14 @@ def employee_out(x):
             "overtime_multiplier": str(x.overtime_multiplier) if x.overtime_multiplier is not None else None}
 
 
-def _assert_complete_statutory_rules(rules):
+def _assert_complete_statutory_rules(rules, source_evidence=None):
     required = (
         "shif_minimum", "insurance_relief_rate", "insurance_relief_monthly_limit",
         "mortgage_interest_monthly_limit", "post_retirement_medical_monthly_limit",
     )
     missing = [key for key in required if key not in (rules or {}) or dec((rules or {}).get(key, ZERO)) <= ZERO]
-    authorities = {item.get("authority") for item in (rules or {}).get("source_evidence", []) if isinstance(item, dict)}
+    evidence = source_evidence if source_evidence is not None else (rules or {}).get("source_evidence", [])
+    authorities = {item.get("authority") for item in evidence if isinstance(item, dict)}
     missing_authorities = {"KRA", "NSSF", "SHA"} - authorities
     if missing or missing_authorities:
         details = []
@@ -843,7 +844,7 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
         PayrollRuleSet.status=="active",PayrollRuleSet.effective_from<=start,
         ((PayrollRuleSet.effective_to.is_(None))|(PayrollRuleSet.effective_to>=end))).order_by(PayrollRuleSet.version.desc()).first()
     if not rules: raise HTTPException(409,"No approved statutory rule set covers the complete payroll period")
-    _assert_complete_statutory_rules(rules.rules or {})
+    _assert_complete_statutory_rules(rules.rules or {}, rules.source_evidence or [])
     q=db.query(HREmployee).filter(HREmployee.organization_id==membership.organization_id,
         HREmployee.id.in_(payload.employee_ids),
         or_(
