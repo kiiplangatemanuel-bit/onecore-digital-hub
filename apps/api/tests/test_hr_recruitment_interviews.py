@@ -194,3 +194,13 @@ def test_candidate_interviewer_directory_is_tenant_scoped_and_uses_user_ids(recr
     assert returned_ids == {api.admin.id, api.interviewer.id}
     assert all(row["id"] == row["user_id"] for row in response.json())
     assert api.foreign.id not in returned_ids
+
+
+def test_candidate_interviewer_directory_respects_branch_scope(recruitment_api):
+    api = recruitment_api
+    api.admin_membership.branch_scope = "branch-A"
+    api.interviewer_membership.branch_scope = "branch-B"
+    api.db.commit()
+    response = api.client.get("/api/v1/hr/workforce/interviewers")
+    assert response.status_code == 200, response.text
+    assert {row["user_id"] for row in response.json()} == {api.admin.id}
