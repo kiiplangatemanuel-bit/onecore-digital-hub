@@ -165,6 +165,14 @@ class EmployeeUpdateIn(BaseModel):
     scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
     overtime_multiplier: Decimal | None = Field(default=None, ge=1, le=5, max_digits=5, decimal_places=2)
 
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self):
+        nullable_fields = {"branch_id", "overtime_multiplier"}
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None and field_name not in nullable_fields:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
     @field_validator("recurring_allowances", "recurring_benefits")
     @classmethod
     def valid_update_components(cls, values):
