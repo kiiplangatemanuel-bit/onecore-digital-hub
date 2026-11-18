@@ -1872,6 +1872,39 @@ def update_product(product_id: int, payload: ProductIn, user: User = Depends(req
     return _product(row)
 
 
+@router.post("/products/{product_id}/publish")
+def publish_product_direct(
+    product_id: int,
+    payload: PublicationRequestIn,
+    user: User = Depends(require_platform_permission("products.publish")),
+    db: Session = Depends(get_db),
+):
+    """Publish a product immediately by Root Superadmin without a second approver."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(403, "Direct product publication is reserved for Root Superadmin")
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    if row.status == "active" and metadata.get("public_listing") is True:
+        raise HTTPException(409, "Product is already published")
+    now = datetime.now(timezone.utc)
+    metadata["public_listing"] = True
+    metadata["publication_approval"] = {
+        "status": "published_directly",
+        "published_by": user.id,
+        "published_at": now.isoformat(),
+        "reason": payload.reason.strip(),
+    }
+    row.metadata_json = metadata
+    row.status = "active"
+    _audit(db, user, None, "platform.product_published_directly", "product", row.id,
+           f"product_key={row.product_key};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _product(row)
+
+
 @router.post("/products/{product_id}/publish-request", status_code=202)
 def request_product_publication(product_id: int, payload: PublicationRequestIn,
                                 user: User = Depends(require_platform_permission("products.publish")),
@@ -2073,7 +2106,9 @@ def publish_module_direct(
     user: User = Depends(require_platform_permission("modules.publish")),
     db: Session = Depends(get_db),
 ):
-    """Publish a module immediately by an authorized Superadmin; no second request/approval."""
+    """Publish a module immediately by Root Superadmin; no second request/approval."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(403, "Direct module publication is reserved for Root Superadmin")
     row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Module not found")
