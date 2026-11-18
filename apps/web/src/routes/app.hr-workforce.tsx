@@ -143,7 +143,9 @@ function HRWorkforcePage(){
      </div>)}
      {r.status!=="completed"&&r.status!=="cancelled"&&<div className="grid gap-2 sm:grid-cols-2">
       <label className="text-xs sm:col-span-2">Checklist task<input className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.title} onChange={e=>setChecklistDraft(v=>({...v,title:e.target.value}))} placeholder="Verify identity and employment documents"/></label>
-      <label className="text-xs">Assign to<select className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.assigned_user_id} onChange={e=>setChecklistDraft(v=>({...v,assigned_user_id:e.target.value}))}><option value="">Unassigned</option>{assignees.data?.map(person=><option key={person.user_id} value={person.user_id}>{person.name} · {person.role.replaceAll("_"," ")}</option>)}</select></label>
+      <label className="text-xs">Assign to<select disabled={assignees.isLoading||assignees.isError} className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.assigned_user_id} onChange={e=>setChecklistDraft(v=>({...v,assigned_user_id:e.target.value}))}><option value="">Unassigned</option>{assignees.data?.map(person=><option key={person.user_id} value={person.user_id}>{person.name} · {person.role.replaceAll("_"," ")}</option>)}</select></label>
+      {assignees.isLoading&&<p className="text-xs text-muted-foreground">Loading active members…</p>}
+      {assignees.isError&&<p role="alert" className="text-xs text-destructive">{describeApiError(assignees.error)}</p>}
       <label className="text-xs">Due date<input type="date" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.due_date} onChange={e=>setChecklistDraft(v=>({...v,due_date:e.target.value}))}/></label>
       <Button className="sm:col-span-2" disabled={checklistDraft.title.trim().length<3||addChecklistItem.isPending} onClick={()=>addChecklistItem.mutate(r.id)}>Add onboarding task</Button>
      </div>}
