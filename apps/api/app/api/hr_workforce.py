@@ -516,7 +516,11 @@ def schedule_candidate_interview(
         if candidate.branch_id is not None and not can_access_branch(interviewer, candidate.branch_id):
             raise HTTPException(422, "An interviewer is not assigned to the candidate's branch")
     scheduled_at_utc = payload.scheduled_at.astimezone(timezone.utc)
-    other_candidates = _scope(db, membership, "candidate").all()
+    # Check the tenant's interview calendar across branches without returning or
+    # exposing any other candidate record to the caller.
+    other_candidates = db.query(HRWorkforceRecord).filter_by(
+        organization_id=membership.organization_id, record_type="candidate",
+    ).all()
     for other_candidate in other_candidates:
         for existing in (other_candidate.payload or {}).get("interviews", []):
             if not isinstance(existing, dict) or existing.get("status") != "scheduled":
