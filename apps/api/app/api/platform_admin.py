@@ -670,6 +670,12 @@ class PlatformInvitationIn(BaseModel):
     branch_scope: str = Field(default="*", max_length=500)
     reason: str = Field(min_length=3, max_length=500)
 
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
+
 
 def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str:
     normalized = scope.strip()
@@ -688,6 +694,107 @@ def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str
     if found != set(ids):
         raise HTTPException(422, "Branch scope must reference active branches in this organization")
     return ",".join(ids)
+
+
+class PlatformOrganizationMemberUpdateIn(BaseModel):
+    role: str = Field(min_length=2, max_length=40)
+    branch_scope: str = Field(min_length=1, max_length=500)
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
+
+    @field_validator("role", "branch_scope", "reason", mode="before")
+    @classmethod
+    def normalize_member_fields(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Member role, branch scope and reason must be non-blank strings")
+        return value.strip()
+
+
+@router.get("/organizations/{organization_id}/members")
+def list_platform_organization_members(
+    organization_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    search: str | None = Query(default=None, max_length=100),
+    role: str | None = Query(default=None, max_length=40),
+    is_active: bool | None = None,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.query(Organization.id).filter_by(id=organization_id).first():
+        raise HTTPException(404, "Organization not found")
+    query = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == organization_id)
+    if search and search.strip():
+        pattern = "%" + search.strip().replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.filter(or_(
+            User.full_name.ilike(pattern, escape="\\"),
+            User.email.ilike(pattern, escape="\\"),
+        ))
+    if role:
+        query = query.filter(Membership.role == role.strip())
+    if is_active is not None:
+        query = query.filter(Membership.is_active.is_(is_active))
+    total = query.count()
+    rows = query.order_by(User.full_name.asc(), Membership.id.asc()).offset(offset).limit(limit).all()
+    items = [
+        {"id": membership.id, "user_id": member.id, "full_name": member.full_name,
+         "email": member.email, "role": membership.role,
+         "branch_scope": membership.branch_scope, "is_active": membership.is_active}
+        for membership, member in rows
+    ]
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
+@router.patch("/organizations/{organization_id}/members/{membership_id}")
+def update_platform_organization_member(
+    organization_id: int,
+    membership_id: int,
+    payload: PlatformOrganizationMemberUpdateIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Manage one tenant membership with tenant-bound branch validation and last-admin protection."""
+    from app.core.authorization import ROLE_PERMISSIONS
+
+    if payload.role not in ROLE_PERMISSIONS and payload.role != "developer":
+        raise HTTPException(422, "Unsupported organization role")
+    organization = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if organization is None:
+        raise HTTPException(404, "Organization not found")
+    target = db.query(Membership).filter_by(
+        id=membership_id, organization_id=organization_id
+    ).with_for_update().first()
+    if target is None:
+        raise HTTPException(404, "Organization member not found")
+    scope = _platform_branch_scope(db, organization_id, payload.branch_scope)
+    if target.role == "org_admin" and target.is_active and (payload.role != "org_admin" or not payload.is_active):
+        other_admin = db.query(Membership).filter(
+            Membership.organization_id == organization_id,
+            Membership.role == "org_admin", Membership.is_active.is_(True),
+            Membership.id != target.id,
+        ).first()
+        if other_admin is None:
+            raise HTTPException(409, "The organization must retain at least one active administrator")
+    previous = {"role": target.role, "branch_scope": target.branch_scope, "is_active": target.is_active}
+    target.role = payload.role
+    target.branch_scope = scope
+    target.is_active = payload.is_active
+    _audit(db, user, organization_id, "platform.organization_member_access_updated",
+           "membership", target.id,
+           f"before={previous};after={{'role': '{target.role}', 'branch_scope': '{scope}', 'is_active': {target.is_active}}};reason={payload.reason}")
+    db.commit()
+    db.refresh(target)
+    return {"id": target.id, "user_id": target.user_id, "role": target.role,
+            "branch_scope": target.branch_scope, "is_active": target.is_active}
 
 
 @router.get("/organizations/{organization_id}/branches")
