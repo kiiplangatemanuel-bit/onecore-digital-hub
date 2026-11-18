@@ -40,6 +40,8 @@ Status is based on repository evidence, not the presence of a module folder.
 ## PR #294 continued administration increment
 
 - Expanded the protected platform overview with inactive users, total modules, suspended organisations, pending owner invitations, branch totals, expired subscription terms, payment status counts, verified subscription revenue grouped by currency, product/module status counts and recent security-related audit events.
+- Added open, unanswered (latest message from requester) and unassigned support ticket counts using persisted support tickets and their latest messages.
+- Added organisation directory search, active/suspended and industry filters, and client pagination over up to 500 records; the backend already supports bounded organisation listing and search.
 - Revenue totals are derived only from subscription payment rows with status `verified`; different currencies are never combined. The dashboard labels these as verified subscription revenue, not total company revenue.
 - Added the Superadmin integrations readiness endpoint and tab. It reports provider enablement and missing configuration names for M-Pesa, eTIMS, SHA, bank, email, SMS, WhatsApp and AI. It never returns secret values and deliberately reports `connection_verified=false` because no live probe is performed.
 - Added organisation billing UI backed by existing subscription plans, current subscriptions and payment history. Organisation administrators can request a plan and submit external payment references; submissions remain pending until existing authorised payment review verifies them.
