@@ -665,6 +665,7 @@ class PlatformInvitationIn(BaseModel):
         "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
         "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
         "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+        "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
     ] = "staff"
     branch_scope: str = Field(default="*", max_length=500)
     reason: str = Field(min_length=3, max_length=500)
