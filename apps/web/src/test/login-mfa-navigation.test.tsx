@@ -55,10 +55,19 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
-  it("prevents a native browser navigation when the login client has not hydrated", () => {
+  it("does not submit automatically and waits for an explicit Log in click", () => {
     renderLogin(false);
-    const form = screen.getByRole("button", { name: "Log in" }).closest("form");
-    expect(form).toHaveAttribute("method", "dialog");
+    const button = screen.getByRole("button", { name: "Log in" });
+    const form = button.closest("form");
+    expect(button).toHaveAttribute("type", "button");
+    expect(form).not.toHaveAttribute("method");
+    if (!form) throw new Error("Login form was not rendered");
+    fireEvent.submit(form);
+    expect(api.login).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.click(button);
+    expect(api.login).toHaveBeenCalledTimes(1);
   });
 
   it("prevents native navigation on the MFA form when client handlers are unavailable", async () => {
@@ -72,7 +81,7 @@ describe("MFA login navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
     const form = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
-    expect(form).toHaveAttribute("method", "dialog");
+    expect(form).not.toHaveAttribute("method");
   });
 
   it("clears cached identity before a new account is routed", async () => {
