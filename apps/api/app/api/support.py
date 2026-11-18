@@ -415,6 +415,8 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
 def resend_public_ticket_verification(payload: PublicSupportResendIn, request: Request, db: Session = Depends(get_db)):
     enforce_public_write_limit(request, "support-ticket-verification-resend")
     # Always return the same response so references and email addresses cannot be enumerated.
+    db.execute(text("SELECT set_config('app.support_ticket_reference', :reference, true)"), {"reference": payload.ticket_number})
+    db.execute(text("SELECT set_config('app.support_ticket_email', :email, true)"), {"email": payload.email.strip().lower()})
     ticket = db.query(SupportTicket).filter(
         SupportTicket.ticket_number == payload.ticket_number,
         SupportTicket.contact_email == payload.email.strip().lower(),
@@ -444,8 +446,10 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
 def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request, db: Session = Depends(get_db)):
     enforce_public_write_limit(request, "support-ticket-verify")
     now = datetime.now(timezone.utc)
+    token_hash = _hash_token(payload.token)
+    db.execute(text("SELECT set_config('app.support_verification_token_hash', :token_hash, true)"), {"token_hash": token_hash})
     verification = db.query(SupportTicketVerification).filter_by(
-        token_hash=_hash_token(payload.token)
+        token_hash=token_hash
     ).with_for_update().first()
     if not verification or verification.ticket_id is None:
         raise HTTPException(404, "Support verification request not found")
