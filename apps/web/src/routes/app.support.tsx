@@ -12,7 +12,7 @@ import { pageHead } from "@/lib/site";
 type TicketMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
 type Ticket = {
   ticket_number: string; subject: string; category: string; status: string; priority: string;
-  contact_name: string; contact_email: string; organization_id: number | null;
+  contact_name: string; contact_email: string; organization_id: number | null; branch_id?:string|null; module_key?:string|null;
   created_at: string; updated_at: string; messages?: TicketMessage[];
 };
 
@@ -31,11 +31,20 @@ function OrganizationSupport() {
   const [selected, setSelected] = useState("");
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("technical");
+  const [moduleKey,setModuleKey] = useState("general");
+  const [branchId,setBranchId] = useState("");
+  const [priority,setPriority] = useState("normal");
+  const [feedbackRating,setFeedbackRating] = useState(5);
+  const [feedbackComment,setFeedbackComment] = useState("");
+  const [reopenReason,setReopenReason] = useState("");
   const [message, setMessage] = useState("");
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [reply, setReply] = useState("");
 
+  const branches = useQuery({queryKey:["support-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!token&&!!organizationId,retry:false});
+  const notifications = useQuery({queryKey:["my-support-notifications"],queryFn:api.mySupportNotifications,enabled:!!token,retry:false});
+  const markRead = async(id:number)=>{try{await api.markMySupportNotificationRead(id);await client.invalidateQueries({queryKey:["my-support-notifications"]});}catch(error){toast.error(describeApiError(error));}};
   const tickets = useQuery({
     queryKey: ["organization-support-tickets", organizationId],
     queryFn: () => apiRequest<Ticket[]>("/support/tickets"),
@@ -58,7 +67,7 @@ function OrganizationSupport() {
     mutationFn: () => apiRequest<Ticket>("/support/tickets", {
       method: "POST",
       body: {
-        subject: subject.trim(), category, message: message.trim(),
+        subject: subject.trim(), category, priority, module_key:moduleKey, branch_id:branchId||null, message: message.trim(),
         contact_name: (contactName.trim() || me.data?.full_name || me.data?.email || "").trim(), contact_email: (me.data?.email ?? "").trim().toLowerCase(),
         contact_phone: "", organization_id: organizationId,
       },
@@ -101,6 +110,7 @@ function OrganizationSupport() {
     <Section>
       {!organizationId ? <EmptyNotice title="Select an organization" body="Choose an organization before opening its support centre." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/> :
       <div className="grid gap-6">
+        {!!notifications.data?.unread_count&&<div className="rounded-xl border p-4"><h3 className="font-semibold">Support notifications · {notifications.data.unread_count} unread</h3>{notifications.data.items.filter((item:any)=>!item.is_read).slice(0,5).map((item:any)=><div key={item.id} className="mt-2 flex items-center justify-between gap-2 text-sm"><span>{item.title}: {item.message}</span><button className="text-primary underline" onClick={()=>markRead(Number(item.id))}>Mark read</button></div>)}</div>}
         <div className="grid gap-6 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.2fr)]">
           <div className="space-y-5">
             <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">Your organization tickets</h2><Button variant="outline" size="sm" onClick={() => void refresh()} disabled={tickets.isFetching}><RefreshCw className="mr-2 size-4"/>Refresh</Button></div>
@@ -115,6 +125,9 @@ function OrganizationSupport() {
               <label className="block text-sm">Your name<input required minLength={2} value={contactName || me.data?.full_name || ""} onChange={e=>setContactName(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
               <label className="block text-sm">Signed-in work email<input required type="email" readOnly value={me.data?.email ?? ""} className="mt-1 h-10 w-full rounded-md border bg-muted px-3" />{me.isPending && <span className="text-xs text-muted-foreground">Loading account email…</span>}</label>
               <label className="block text-sm">Subject<input required minLength={4} value={subject} onChange={e=>setSubject(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
+              <label className="block text-sm">Priority (subject to role permissions)<select value={priority} onChange={e=>setPriority(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select></label>
+              <label className="block text-sm">Affected module<select value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select></label>
+              <label className="block text-sm">Affected branch<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Organization-wide / not branch-specific</option>{(branches.data??[]).map(b=><option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}</select></label>
               <label className="block text-sm">Category<select value={category} onChange={e=>setCategory(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="technical">Technical issue</option><option value="account">Account access</option><option value="billing">Billing</option><option value="integration">Integration</option><option value="general">General</option><option value="security">Security</option></select></label>
               <label className="block text-sm">Describe the issue<textarea required minLength={10} rows={4} value={message} onChange={e=>setMessage(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3" /></label>
               <Button type="submit" disabled={create.isPending || me.isPending || !me.data?.email} className="w-full">{create.isPending ? "Creating…" : "Submit ticket"}</Button>
@@ -127,7 +140,7 @@ function OrganizationSupport() {
               <div className="space-y-4">
                 <div className="border-b pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">{detail.data.subject}</h2><span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{statusLabel(detail.data.status)}</span></div><p className="mt-1 text-xs text-muted-foreground">{detail.data.ticket_number} · {detail.data.priority} priority</p></div>
                 <div className="max-h-[520px] space-y-3 overflow-y-auto">{(detail.data.messages ?? []).map(item => <div key={item.id} className={`max-w-[92%] rounded-lg p-3 ${item.is_staff ? "ml-auto bg-primary/10" : "bg-muted"}`}><div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{item.is_staff ? "OneCore Support" : item.author_name}</span><span>{new Date(item.created_at).toLocaleString()}</span></div><p className="mt-2 whitespace-pre-wrap text-sm">{item.body}</p></div>)}</div>
-                {["resolved","closed"].includes(detail.data.status) ? <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">This ticket is closed. Create a new ticket if you need further help.</p> :
+                {["resolved","closed","rejected"].includes(detail.data.status) ? <div className="space-y-3 rounded-md border p-3"><p className="text-sm text-muted-foreground">This ticket is {statusLabel(detail.data.status)}. Rate the resolution or request reopening within the support policy.</p><div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(Number(e.target.value))} className="h-10 rounded-md border bg-background px-2">{[5,4,3,2,1].map(x=><option key={x} value={x}>{x}/5</option>)}</select><input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Optional feedback" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3"/><Button type="button" variant="outline" onClick={()=>api.submitMySupportFeedback(detail.data.ticket_number,feedbackRating,feedbackComment).then(()=>toast.success("Feedback submitted")).catch(e=>toast.error(describeApiError(e)))}>Submit feedback</Button></div><textarea value={reopenReason} onChange={e=>setReopenReason(e.target.value)} placeholder="Reason to reopen (at least 5 characters)" className="w-full rounded-md border bg-background p-3"/><Button type="button" variant="outline" disabled={reopenReason.trim().length<5} onClick={()=>api.reopenMySupportTicket(detail.data.ticket_number,reopenReason).then(()=>refresh()).catch(e=>toast.error(describeApiError(e)))}>Request reopening</Button></div> :
                   <form onSubmit={submitReply} className="flex items-end gap-2 border-t pt-4"><label className="min-w-0 flex-1 text-sm">Your reply<textarea rows={3} value={reply} onChange={e=>setReply(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3" placeholder="Add information for the support team…" /></label><Button type="submit" disabled={sendReply.isPending || !reply.trim()}><Send className="mr-2 size-4"/>Send</Button></form>}
               </div>}
           </div>
