@@ -719,6 +719,7 @@ class CRMCampaignIn(BaseModel):
 class SupportTicketCreateIn(BaseModel):
     subject: str = Field(min_length=4, max_length=180)
     category: str = Field(default="general", pattern=r"^(general|billing|technical|account|security|integration|other)$")
+    priority: str = Field(default="normal", pattern=r"^(low|normal|high|urgent)$")
     message: str = Field(min_length=10, max_length=10000)
     contact_name: str = Field(min_length=2, max_length=180)
     contact_email: EmailStr
