@@ -356,3 +356,49 @@ def test_hiring_candidate_creates_employee_onboarding_and_draft_contract_atomica
     assert contract.payload["source_candidate_id"] == api.candidate.id
     api.db.refresh(api.candidate)
     assert api.candidate.status == "hired" and api.candidate.employee_id == employee.id
+
+
+def test_contract_cannot_activate_without_signature_evidence_and_records_signed_reference(recruitment_api):
+    api = recruitment_api
+    created = api.client.post(
+        "/api/v1/hr/workforce/contracts",
+        json={
+            "branch_id": None, "employee_id": None, "title": "Employment contract — Finance Officer",
+            "payload": {"employment_type": "permanent", "agreed_salary": "85000", "currency": "KES"},
+            "employee_visible": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    contract_id = created.json()["id"]
+    pending = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract_id}/transition",
+        json={"status": "pending_signature", "reason": "Contract reviewed and issued for signature."},
+    )
+    assert pending.status_code == 200, pending.text
+
+    premature = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract_id}/transition",
+        json={"status": "active", "reason": "Attempt activation before evidence."},
+    )
+    assert premature.status_code == 409
+
+    signature = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract_id}/signature",
+        json={
+            "signed_contract_url": "https://files.example.test/contracts/tenant-a-signed.pdf",
+            "signed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+            "signed_by": "Amina Candidate",
+        },
+    )
+    assert signature.status_code == 200, signature.text
+    assert signature.json()["payload"]["signed_by"] == "Amina Candidate"
+    activated = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract_id}/transition",
+        json={"status": "active", "reason": "Signature evidence checked and approved."},
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["status"] == "active"
+    event = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="hr.contract.signature_recorded",
+    ).one()
+    assert event.actor_user_id == api.admin.id
