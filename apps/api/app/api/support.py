@@ -491,8 +491,8 @@ def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[Sup
     now = datetime.now(timezone.utc)
     raw_token = secrets.token_urlsafe(40)
     verification = SupportTicketVerification(
-        ticket_id=ticket.id, email=ticket.contact_email.lower(),
-        token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
+        ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash or "", branch_id=ticket.branch_id,
+        email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
     )
     db.add(verification)
     db.commit()
@@ -583,8 +583,8 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
                 latest.consumed_at = now
             raw_token = secrets.token_urlsafe(40)
             verification = SupportTicketVerification(
-                ticket_id=ticket.id, email=ticket.contact_email.lower(),
-                token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
+                ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash or "", branch_id=ticket.branch_id,
+                email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
             )
             db.add(verification)
             db.commit()
