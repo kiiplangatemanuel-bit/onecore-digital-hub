@@ -361,17 +361,40 @@ def self_service_leave(membership=Depends(active_membership),user: User=Depends(
       "end_date":r.end_date.date().isoformat(),"days":str(r.days),"reason":r.reason,
       "status":r.status,"decision_note":r.decision_note} for r in rows]
 
+def _leave_periods_overlap(existing_start, existing_end, requested_start, requested_end):
+    """Inclusive date overlap; adjacent non-overlapping days remain valid."""
+    return existing_start <= requested_end and existing_end >= requested_start
+
+
 @router.post("/self-service/leave",status_code=201)
 def self_service_submit_leave(payload: LeaveIn,membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_permission(membership,"read")
     employee=_employee_for_user(db,membership,user)
+    # Lock the tenant-owned employee row so concurrent submissions for this employee
+    # serialize before checking pending/approved leave windows.
+    locked_employee=db.query(HREmployee).filter_by(
+        id=employee.id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not locked_employee or locked_employee.employment_status != "active":
+        raise HTTPException(409,"An active employee profile is required to request leave")
+    start=datetime.combine(payload.start_date,datetime.min.time(),tzinfo=timezone.utc)
+    end=datetime.combine(payload.end_date,datetime.min.time(),tzinfo=timezone.utc)
+    overlaps=db.query(HRLeaveRequest).filter(
+        HRLeaveRequest.organization_id == membership.organization_id,
+        HRLeaveRequest.employee_id == employee.id,
+        HRLeaveRequest.status.in_(("pending","approved")),
+        HRLeaveRequest.start_date <= end,
+        HRLeaveRequest.end_date >= start,
+    ).first()
+    if overlaps:
+        raise HTTPException(409,"This leave period overlaps an existing pending or approved request")
     row=HRLeaveRequest(organization_id=membership.organization_id,branch_id=employee.branch_id,
       employee_id=employee.id,leave_type=payload.leave_type,
-      start_date=datetime.combine(payload.start_date,datetime.min.time(),tzinfo=timezone.utc),
-      end_date=datetime.combine(payload.end_date,datetime.min.time(),tzinfo=timezone.utc),
+      start_date=start,end_date=end,
       days=payload.days,reason=payload.reason,status="pending",requested_by=user.id)
     db.add(row); db.flush()
-    _audit(db,user,membership.organization_id,"hr.leave.self_service_submitted","hr_leave_request",row.id)
+    _audit(db,user,membership.organization_id,"hr.leave.self_service_submitted","hr_leave_request",row.id,
+      "employee_id="+str(employee.id)+"; period="+payload.start_date.isoformat()+".."+payload.end_date.isoformat())
     db.commit(); db.refresh(row)
     return {"id":row.id,"employee_id":employee.id,"leave_type":row.leave_type,
       "start_date":row.start_date.date().isoformat(),"end_date":row.end_date.date().isoformat(),
