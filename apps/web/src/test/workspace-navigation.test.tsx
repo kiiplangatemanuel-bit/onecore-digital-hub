@@ -55,11 +55,27 @@ describe("workspace navigation", () => {
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
   });
 
-  it("keeps the in-page sidebar limited to the workspace overview entry", () => {
+  it("shows every entitled module returned by the workspace API without a two-module cap", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    window.sessionStorage.setItem("onecore_active_organization_id", "10");
+    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
+      modules: ["finance", "hr", "inventory", "procurement", "school"],
+      role: "org_admin", organization_id: 10,
+    } as Awaited<ReturnType<typeof api.workspaceAccess>>);
     renderSidebar();
-    expect(screen.getByRole("link", { name: "Workspace overview" })).toHaveAttribute("href", "/app");
-    expect(screen.queryByText(/Your modules/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Finance & Accounting" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+    for (const label of ["Finance & Accounting", "HR & Payroll", "Inventory", "Procurement", "School Management"]) {
+      expect(await screen.findByRole("link", { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getByText("5 available")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "OneCore AI" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Platform Administration" })).not.toBeInTheDocument();
+  });
+
+  it("fails closed while no organization is selected", () => {
+    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    vi.spyOn(api, "workspaceAccess");
+    renderSidebar();
+    expect(screen.getByText(/Select an organization/i)).toBeInTheDocument();
+    expect(api.workspaceAccess).not.toHaveBeenCalled();
   });
 });
