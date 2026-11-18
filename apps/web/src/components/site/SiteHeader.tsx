@@ -71,9 +71,8 @@ export function SiteHeader() {
 
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
-  const isDesignatedRootIdentity = user.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
-  const isPlatformAdmin = privilegedRoles.has(role) || isDesignatedRootIdentity;
-  const administrationPath = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
+  const isPlatformAdmin = privilegedRoles.has(role);
+  const administrationPath = role === "root_superadmin" ? "/superadmin" : "/admin";
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
 
   const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready && !!token && user.isSuccess && isPlatformAdmin,retry:false,staleTime:30_000});
