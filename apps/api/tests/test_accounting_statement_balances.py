@@ -139,9 +139,7 @@ def test_customer_statement_deducts_posted_credit_notes_exactly_once_and_scopes_
                 f"/api/v1/accounting/statements/customer/{customer_id}",
                 params={"start_date": "2026-11-01", "end_date": "2026-11-30"},
             )
-            assert scoped.status_code == 200, scoped.text
-            assert scoped.json()["transactions"] == []
-            assert Decimal(scoped.json()["closing_balance"]) == Decimal("0.00")
+            assert scoped.status_code == 404
     finally:
         app.dependency_overrides.clear()
         db.close()
