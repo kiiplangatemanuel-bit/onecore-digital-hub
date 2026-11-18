@@ -3547,9 +3547,14 @@ def depreciate_accounting_fixed_asset(asset_id:int,payload:AccountingDepreciatio
 
 
 @router.get("/accounting/financial-statements")
-def accounting_financial_statements(start_date:date,end_date:date,
+def accounting_financial_statements(start_date:date|None=None,end_date:date|None=None,
     membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
+    # The workspace overview may request the report without date controls.
+    # Default to year-to-date while preserving explicit report periods.
+    today=datetime.now(timezone.utc).date()
+    start_date=start_date or date(today.year,1,1)
+    end_date=end_date or today
     if end_date<start_date: raise HTTPException(422,"End date must not precede start date")
     end=datetime.combine(end_date,time.max,tzinfo=timezone.utc)
     start=datetime.combine(start_date,time.min,tzinfo=timezone.utc)
