@@ -647,15 +647,15 @@ def test_approved_planned_offboarding_date_prorates_final_pay_before_account_dea
 
 def test_payroll_run_rejects_legacy_rule_sets_missing_current_statutory_relief_configuration():
     rules = valid_rules()
-    _assert_complete_statutory_rules(rules)
+    evidence_items = rules.pop("source_evidence")
+    _assert_complete_statutory_rules(rules, evidence_items)
     legacy = dict(rules)
     legacy.pop("insurance_relief_rate")
     with pytest.raises(HTTPException) as error:
-        _assert_complete_statutory_rules(legacy)
+        _assert_complete_statutory_rules(legacy, evidence_items)
     assert error.value.status_code == 409
-    legacy = dict(rules)
-    legacy["source_evidence"] = [item for item in rules["source_evidence"] if item["authority"] != "SHA"]
+    incomplete_evidence = [item for item in evidence_items if item["authority"] != "SHA"]
     with pytest.raises(HTTPException) as error:
-        _assert_complete_statutory_rules(legacy)
+        _assert_complete_statutory_rules(rules, incomplete_evidence)
     assert error.value.status_code == 409
 
