@@ -17,6 +17,25 @@ type AdminOverview = { provider_configured: boolean };
 type ChatResult = { session_id?: number; answer: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
+export function resolveOneCoreAiSurface(
+  pathname: string,
+  authenticated: boolean,
+  platformRole?: string,
+): "hidden" | "public" | "organization" | "platform-admin" {
+  const authRoute = /(^|\\/)(login|register|verify-email|forgot-password|reset-password|mfa)(\\/|$)/.test(pathname);
+  if (authRoute) return "hidden";
+
+  const adminRoute = pathname.startsWith("/superadmin") ||
+    pathname.startsWith("/admin") || pathname.startsWith("/administrator");
+  if (adminRoute) {
+    return authenticated && platformRole === "root_superadmin" ? "platform-admin" : "hidden";
+  }
+
+  const inWorkspace = pathname === "/app" || pathname.startsWith("/app/");
+  if (inWorkspace) return authenticated ? "organization" : "hidden";
+  return "public";
+}
+
 export function OneCoreAIFloatingAssistant() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const [authenticated, setAuthenticated] = useState(false);
@@ -27,7 +46,7 @@ export function OneCoreAIFloatingAssistant() {
   const [error, setError] = useState<string | null>(null);
   const organizationId = getActiveOrganizationId();
   const adminRoute = pathname.startsWith("/superadmin") || pathname.startsWith("/admin") || pathname.startsWith("/administrator");
-  const authRoute = /(^|\\/)(login|register|verify-email|forgot-password|reset-password|mfa)(\\/|$)/.test(pathname);
+  const authRoute = /(^|\/)(login|register|verify-email|forgot-password|reset-password|mfa)(\/|$)/.test(pathname);
   const adminIdentity = useQuery({
     queryKey: ["onecore-ai-admin-identity"],
     queryFn: api.me,
@@ -40,14 +59,13 @@ export function OneCoreAIFloatingAssistant() {
     setAuthenticated(Boolean(getAccessToken()));
   }, [pathname]);
 
-  const inWorkspace = pathname === "/app" || pathname.startsWith("/app/");
-  const adminMode = adminRoute && !authRoute && authenticated && adminIdentity.data?.platform_role === "root_superadmin";
-  const publicPage = !inWorkspace && !adminRoute && !authRoute;
-  const visible = !authRoute && (inWorkspace ? authenticated : adminMode || publicPage);
-  const publicMode = publicPage;
+  const surface = resolveOneCoreAiSurface(pathname, authenticated, adminIdentity.data?.platform_role);
+  const adminMode = surface === "platform-admin";
+  const publicMode = surface === "public";
+  const visible = surface !== "hidden";
 
   const status = useQuery({
-    queryKey: ["onecore-ai-floating-status", publicMode ? "public" : organizationId],
+    queryKey: ["onecore-ai-floating-status", adminMode ? "platform-admin" : publicMode ? "public" : organizationId],
     queryFn: async () => {
       if (publicMode) return publicApiRequest<AiStatus>("/ai/public/status");
       if (adminMode) {
@@ -186,7 +204,7 @@ export function OneCoreAIFloatingAssistant() {
                 }
               }}
               rows={2}
-              maxLength={publicMode ? 4000 : 20000}
+              maxLength={adminMode ? 2000 : publicMode ? 4000 : 20000}
               placeholder="Ask OneCore AI…"
               className="max-h-32 min-h-14 w-full resize-y rounded-xl border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
