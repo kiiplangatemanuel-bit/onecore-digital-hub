@@ -503,6 +503,11 @@ def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
         HRInterview.candidate_record_id==candidate.id, HRInterview.status.in_(active),
         HRInterview.starts_at < end, HRInterview.ends_at > start).first()
     if candidate_conflict: raise HTTPException(409,"Candidate already has an interview during this time")
+    # Lock interviewer identities in deterministic order so overlapping bookings
+    # across different candidates cannot race each other.
+    locked_users=db.query(User).filter(User.id.in_(sorted(payload.interviewer_user_ids))).order_by(User.id).with_for_update().all()
+    if len(locked_users) != len(payload.interviewer_user_ids):
+        raise HTTPException(422,"Every interviewer must be an active user")
     for interviewer_id in payload.interviewer_user_ids:
         member=db.query(Membership).filter_by(organization_id=membership.organization_id,user_id=interviewer_id,is_active=True).first()
         if not member: raise HTTPException(422,"Every interviewer must be an active member of this organization")
@@ -511,7 +516,8 @@ def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
                 HRInterviewPanelist.user_id==interviewer_id,HRInterview.status.in_(active),
                 HRInterview.starts_at < end,HRInterview.ends_at > start).first())
         if conflict: raise HTTPException(409,"An interviewer already has an interview during this time")
-        if allowed is not None and member.branch_scope not in {"*",candidate.branch_id}:
+        interviewer_scope=branch_scope_ids(member)
+        if interviewer_scope is not None and (candidate.branch_id is None or candidate.branch_id not in interviewer_scope):
             raise HTTPException(422,"Interviewer is not assigned to the candidate's branch")
     interview=HRInterview(organization_id=membership.organization_id,branch_id=candidate.branch_id,
         candidate_record_id=candidate.id,stage=payload.stage,starts_at=start,ends_at=end,
