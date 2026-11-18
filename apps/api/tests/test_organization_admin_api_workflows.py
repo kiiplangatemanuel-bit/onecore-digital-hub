@@ -264,3 +264,22 @@ def test_member_override_cannot_target_another_organizations_membership(admin_ap
     assert api.db.query(MembershipPermissionOverride).filter_by(
         organization_id=api.org_a.id, membership_id=api.other_tenant_membership.id,
     ).count() == 0
+
+
+def test_branch_list_returns_all_active_authorized_branches_not_only_selected_branch(admin_api):
+    api = admin_api
+    second_branch = Branch(
+        id="tenant-a-branch-two", organization_id=api.org_a.id,
+        code="A2", name="Second A Branch", is_active=True,
+    )
+    api.db.add(second_branch)
+    api.db.commit()
+
+    # Simulate the user working inside branch A1. Organization administration
+    # must still be able to assign A2, while never exposing tenant B's branch.
+    api.admin_membership._active_branch_id = api.branch_a.id
+    response = api.client.get("/api/v1/branches")
+    assert response.status_code == 200, response.text
+    ids = {item["id"] for item in response.json()}
+    assert ids == {api.branch_a.id, second_branch.id}
+    assert api.branch_b.id not in ids
