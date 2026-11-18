@@ -665,10 +665,26 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
             "Policy acknowledgement","Equipment and system access","Induction and role training"]},
           employee_visible=True,created_by=user.id,updated_by=user.id)
         db.add(onboarding); db.flush()
+        # Hiring creates a draft contract for review and signature; it is never
+        # activated automatically and remains hidden from employee self-service.
+        contract = HRWorkforceRecord(
+          organization_id=membership.organization_id, branch_id=branch_id, employee_id=employee.id,
+          record_type="contract", title="Employment contract - "+payload.first_name+" "+payload.last_name,
+          status="draft", payload={
+            "employee_number": payload.employee_number, "employment_type": payload.employment_type,
+            "job_title": payload.job_title, "department": payload.department,
+            "start_date": payload.hire_date.isoformat(), "agreed_salary": str(payload.base_salary),
+            "currency": payload.currency, "signed_contract_url": "", "source_candidate_id": candidate.id,
+          }, employee_visible=False, created_by=user.id, updated_by=user.id,
+        )
+        db.add(contract); db.flush()
         _audit(db,user,membership.organization_id,"candidate.hired","candidate",candidate.id,
-          "Created employee profile "+str(employee.id)+" and onboarding record "+str(onboarding.id))
+          "Created employee profile "+str(employee.id)+", onboarding record "+str(onboarding.id)+
+          " and draft contract "+str(contract.id))
         _audit(db,user,membership.organization_id,"hr.employee.created_from_recruitment","hr_employee",employee.id,
           "Hired from applicant record "+str(candidate.id))
+        _audit(db,user,membership.organization_id,"hr.contract.created_from_recruitment","contract",contract.id,
+          "Draft contract requires review and signature before activation")
         db.commit()
     except Exception as exc:
         db.rollback()
