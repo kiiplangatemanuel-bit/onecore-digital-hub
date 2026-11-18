@@ -29,7 +29,6 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
   const challengeSubmitted = useRef(false);
-  const loginFormRef = useRef<HTMLFormElement>(null);
 
   // Clean credentials left in the URL by an older deployed login bundle or
   // accidental native GET submission. Preserve unrelated query parameters.
@@ -61,19 +60,25 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-  };
-  const onLoginClick = () => {
-    const form = loginFormRef.current;
-    if (!form) return;
-    const fd = new FormData(form);
-    const parsed = loginSchema.safeParse({ email: fd.get("email"), password: fd.get("password") });
-    if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
+    const formData = new FormData(e.currentTarget);
+    const parsed = loginSchema.safeParse({
+      email: formData.get("email"),
+      password: formData.get("password"),
+    });
+    if (!parsed.success) {
+      setErrors(fieldErrors(parsed.error.issues));
+      return;
+    }
     setErrors({});
     setAccessMessage("");
     setLoginStatus("Connecting to OneCore…");
     challengeSubmitted.current = false;
     challenge.reset();
-    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer", onStatus: setLoginStatus});
+    login.mutate({
+      ...parsed.data,
+      audience: adminMode ? "admin" : developerMode ? "developer" : "customer",
+      onStatus: setLoginStatus,
+    });
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -176,11 +181,11 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           )}
         </div>
       ) : (
-        <form ref={loginFormRef} onSubmit={onSubmit} noValidate className="space-y-4">
+        <form onSubmit={onSubmit} noValidate className="space-y-4">
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
-          <Button type="button" onClick={onLoginClick} variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
+          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a></p>}
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
