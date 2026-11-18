@@ -158,6 +158,25 @@ def _audit(db,user,org,action,kind,row,detail=""):
     db.add(AuditEvent(actor_user_id=user.id,organization_id=org,action=action,
                       resource_type="hr_"+kind,resource_id=str(row),detail=detail))
 
+def _default_onboarding_checklist(created_by: int):
+    now = datetime.now(timezone.utc).isoformat()
+    titles = [
+        "Employment contract",
+        "Identity and statutory documents",
+        "Payroll and bank details",
+        "Policy acknowledgement",
+        "Equipment and system access",
+        "Induction and role training",
+    ]
+    return [
+        {
+            "id": str(uuid4()), "title": title, "assigned_user_id": None,
+            "due_date": None, "completed": False, "notes": "",
+            "created_by": created_by, "created_at": now,
+        }
+        for title in titles
+    ]
+
 def _resolve_workforce_branch(employee, requested_branch_id, allowed_branch_ids):
     """Bind employee-linked HR records to the employee's branch and enforce membership scope."""
     employee_branch_id = employee.branch_id if employee is not None else None
@@ -826,8 +845,7 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
         onboarding=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=branch_id,
           employee_id=employee.id,record_type="onboarding",
           title="Onboarding - "+payload.first_name+" "+payload.last_name,status="not_started",
-          payload={"checklist":["Employment contract","Identity and statutory documents","Payroll and bank details",
-            "Policy acknowledgement","Equipment and system access","Induction and role training"]},
+          payload={"checklist": _default_onboarding_checklist(user.id)},
           employee_visible=True,created_by=user.id,updated_by=user.id)
         db.add(onboarding); db.flush()
         # Hiring creates a draft contract for review and signature; it is never
