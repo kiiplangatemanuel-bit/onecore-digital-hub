@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from app.workers import onecore_ai_agent_worker as worker
 from app.workers.onecore_ai_agent_worker import _worker_configuration
 
 
@@ -94,3 +95,81 @@ def test_ai_worker_requires_https_endpoint_and_shared_token(monkeypatch):
     endpoint, headers = _worker_configuration()
     assert endpoint == "https://onecore-api.example/api/v1/ai-platform/internal/agent-worker/tick"
     assert headers == {"x-onecore-ai-worker-token": "test-worker-token"}
+
+
+def test_ai_worker_fails_fast_on_authentication_rejection(monkeypatch):
+    class Response:
+        status_code = 401
+        headers = {}
+
+        def raise_for_status(self):
+            raise AssertionError("401 should fail before raise_for_status")
+
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["follow_redirects"] is False
+            assert kwargs["trust_env"] is False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-token")
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "https://onecore-api.example")
+    monkeypatch.setattr(worker.httpx, "Client", Client)
+    monkeypatch.setattr(worker.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(worker, "stopping", False)
+
+    with pytest.raises(RuntimeError, match="HTTP 401"):
+        worker.run()
+
+
+def test_ai_worker_retries_transient_errors_with_bounded_backoff(monkeypatch):
+    import httpx
+
+    responses = [
+        httpx.Response(503, request=httpx.Request("POST", "https://onecore-api.example/tick")),
+        httpx.Response(200, json={"processed": False}, request=httpx.Request("POST", "https://onecore-api.example/tick")),
+    ]
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            return responses.pop(0)
+
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            worker.stopping = True
+
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-token")
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "https://onecore-api.example")
+    monkeypatch.setattr(worker.httpx, "Client", Client)
+    monkeypatch.setattr(worker.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(worker.time, "sleep", fake_sleep)
+    monkeypatch.setattr(worker, "stopping", False)
+
+    worker.run()
+    assert sleeps == [1, 4]
+
+
+def test_ai_worker_respects_bounded_retry_after(monkeypatch):
+    response = type("Response", (), {"headers": {"retry-after": "120"}})()
+    assert worker._retry_delay(response, 1) == 60
+    response.headers["retry-after"] = "5"
+    assert worker._retry_delay(response, 2) == 5
