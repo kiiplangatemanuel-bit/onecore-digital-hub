@@ -33,6 +33,8 @@ def test_pos_completion_routes_registered():
         "/api/v1/pos/payments",
         "/api/v1/pos/refunds",
         "/api/v1/pos/refunds/{refund_id}/verify-settlement",
+        "/api/v1/pos/refunds/{refund_id}/terminal/execute",
+        "/api/v1/pos/refunds/{refund_id}/terminal/status",
         "/api/v1/pos/card-terminals",
         "/api/v1/pos/card-terminals/{terminal_id}",
         "/api/v1/pos/payments/{payment_id}/terminal/authorize",
@@ -322,4 +324,34 @@ def test_pos_operational_read_endpoints_require_read_permission_before_database_
         with pytest.raises(HTTPException) as error:
             endpoint(membership=unauthorized, db=object())
         assert error.value.status_code == 403
+
+def test_card_terminal_refund_adapter_uses_provider_configured_signed_contract(monkeypatch):
+    from app.services import card_terminals
+
+    captured = {}
+    monkeypatch.setattr(card_terminals, "provider_config", lambda provider: {
+        "merchant_id": "merchant-1",
+        "refund_path": "/gateway/refunds",
+        "refund_status_path": "/gateway/refunds/{transaction_id}",
+    })
+
+    def fake_request(config, method, path, payload=None, idempotency_key=None):
+        captured.update(method=method, path=path, payload=payload, idempotency_key=idempotency_key)
+        return {
+            "transaction_id": "refund-123", "status": "approved", "amount": "25.00",
+            "currency": "KES", "merchant_reference": "ONECORE-REFUND-123",
+            "terminal_id": "TERM-1",
+        }
+
+    monkeypatch.setattr(card_terminals, "_signed_request", fake_request)
+    result = card_terminals.refund_transaction(
+        "test", terminal_id="TERM-1", original_transaction_id="sale-123",
+        amount="25.00", currency="KES", merchant_reference="ONECORE-REFUND-123",
+        idempotency_key="refund-idempotency-001",
+    )
+    assert result["status"] == "approved"
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/gateway/refunds"
+    assert captured["payload"]["original_transaction_id"] == "sale-123"
+    assert captured["idempotency_key"] == "refund-idempotency-001"
 
