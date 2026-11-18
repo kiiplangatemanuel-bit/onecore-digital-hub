@@ -817,6 +817,33 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
 
 
 
+def _payslips_for_authorized_branch_scope(db, membership, run):
+    """Load payslips only for employees visible in the active payroll branch scope."""
+    query = db.query(PayrollPayslip).join(
+        HREmployee, HREmployee.id == PayrollPayslip.employee_id,
+    ).filter(
+        PayrollPayslip.organization_id == membership.organization_id,
+        PayrollPayslip.payroll_run_id == run.id,
+    )
+    if run.branch_id is not None:
+        # A branch payroll run must never contain another branch's payslip,
+        # even if the caller has access to multiple branches.
+        query = query.filter(or_(
+            HREmployee.branch_id.is_(None),
+            HREmployee.branch_id == run.branch_id,
+        ))
+    else:
+        # An organization-wide run is narrowed to the caller's selected or
+        # assigned branches unless the membership is explicitly unrestricted.
+        allowed = branch_scope_ids(membership)
+        if allowed is not None:
+            query = query.filter(or_(
+                HREmployee.branch_id.is_(None),
+                HREmployee.branch_id.in_(allowed),
+            ))
+    return query.order_by(PayrollPayslip.employee_number)
+
+
 @router.get("/payroll/runs/{run_id}/payslips.pdf")
 def download_payroll_payslips_pdf(
     run_id: int,
@@ -843,9 +870,7 @@ def download_payroll_payslips_pdf(
         raise HTTPException(404, "Payroll run not found")
     if run.status not in {"approved", "paid"}:
         raise HTTPException(409, "Payslips can be downloaded only after payroll approval")
-    slips = db.query(PayrollPayslip).filter_by(
-        organization_id=membership.organization_id, payroll_run_id=run_id
-    ).order_by(PayrollPayslip.employee_number).all()
+    slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
     if not slips:
         raise HTTPException(404, "No payslips exist for this payroll run")
 
