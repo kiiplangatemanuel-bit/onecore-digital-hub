@@ -264,3 +264,38 @@ def test_candidate_interview_scheduling_rejects_double_booked_interviewer(recrui
     assert second.status_code == 409
     api.db.refresh(second_candidate)
     assert second_candidate.payload.get("interviews", []) == []
+
+
+def test_candidate_is_not_rejected_until_all_panel_interviews_have_outcomes(recruitment_api):
+    api = recruitment_api
+    url = f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews"
+    first = api.client.post(url, json={
+        "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        "interviewer_user_ids": [api.interviewer.id], "interview_type": "technical",
+    })
+    assert first.status_code == 201, first.text
+    second = api.client.post(url, json={
+        "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+        "interviewer_user_ids": [api.admin.id], "interview_type": "panel",
+    })
+    assert second.status_code == 201, second.text
+    interviews = second.json()["payload"]["interviews"]
+    first_id, second_id = interviews[0]["id"], interviews[1]["id"]
+
+    api.state["user"] = api.interviewer
+    api.state["membership"] = api.interviewer_membership
+    failed = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews/{first_id}/outcome",
+        json={"outcome": "failed", "feedback": "Technical assessment was unsuccessful."},
+    )
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["status"] == "interview"
+
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    passed = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews/{second_id}/outcome",
+        json={"outcome": "passed", "feedback": "Panel assessment was successful."},
+    )
+    assert passed.status_code == 200, passed.text
+    assert passed.json()["status"] == "rejected"
