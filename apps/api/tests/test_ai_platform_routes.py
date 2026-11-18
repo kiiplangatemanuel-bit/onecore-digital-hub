@@ -133,7 +133,7 @@ def test_ai_worker_tick_route_is_bound_to_authenticated_worker_handler(monkeypat
     from fastapi import HTTPException
     route = next(
         item for item in router.routes
-        if getattr(item, "path", None) == "/api/v1/ai-platform/internal/worker/run-once"
+        if getattr(item, "path", None) == "/api/v1/ai-platform/internal/agent-worker/tick"
     )
     assert route.endpoint is run_ai_agent_worker_once
     monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "test-worker-secret")
