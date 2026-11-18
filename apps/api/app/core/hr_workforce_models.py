@@ -30,6 +30,7 @@ class HRWorkforceRecord(Base):
     )
 
 
+from decimal import Decimal
 from sqlalchemy import Numeric, Text, UniqueConstraint, CheckConstraint
 
 
