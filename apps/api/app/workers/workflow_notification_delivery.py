@@ -1,6 +1,9 @@
 """Durable, retrying SMS/WhatsApp workflow delivery with provider receipts."""
+import ipaddress
 import logging
+import socket
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import and_, or_
@@ -47,6 +50,82 @@ def _check_provider_response(response: httpx.Response) -> dict:
     return _response_payload(response)
 
 
+def _provider_post(url: str, **request_kwargs) -> httpx.Response:
+    """Send a bounded HTTPS request to a DNS-validated public provider IP.
+
+    Pinning the validated address prevents DNS rebinding between validation and
+    connection. The original Host header and TLS SNI preserve certificate and
+    virtual-host verification. Redirects and environment proxies are disabled
+    so bearer credentials and message content cannot be forwarded elsewhere.
+    """
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+        raw_host = parsed.hostname
+    except ValueError as exc:
+        raise ProviderDeliveryError("Provider endpoint is invalid", retryable=False) from exc
+    if (
+        parsed.scheme != "https" or not raw_host or port not in (None, 443)
+        or parsed.username or parsed.password or parsed.fragment
+    ):
+        raise ProviderDeliveryError("Provider endpoint must be an HTTPS public origin on port 443", retryable=False)
+    try:
+        try:
+            ipaddress.ip_address(raw_host)
+            host = raw_host.lower()
+        except ValueError:
+            host = raw_host.rstrip(".").encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise ProviderDeliveryError("Provider hostname is invalid", retryable=False) from exc
+    try:
+        answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ProviderDeliveryError("Provider hostname could not be resolved", retryable=True) from exc
+    addresses = sorted({item[4][0].split("%", 1)[0] for item in answers})
+    if not addresses:
+        raise ProviderDeliveryError("Provider hostname has no addresses", retryable=True)
+    for address in addresses:
+        try:
+            parsed_ip = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise ProviderDeliveryError("Provider hostname returned an invalid IP address", retryable=False) from exc
+        if not parsed_ip.is_global:
+            raise ProviderDeliveryError("Provider hostname must resolve only to public IP addresses", retryable=False)
+
+    target = httpx.URL(url).copy_with(host=addresses[0])
+    headers = dict(request_kwargs.pop("headers", {}) or {})
+    headers["Host"] = host
+    extensions = {}
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        extensions["sni_hostname"] = host.encode("ascii")
+    try:
+        with httpx.Client(
+            timeout=httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=8.0),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            with client.stream(
+                "POST", target, headers=headers, extensions=extensions, **request_kwargs,
+            ) as response:
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    if len(body) + len(chunk) > 256_000:
+                        raise ProviderDeliveryError("Provider response exceeded the 256 KB limit", retryable=False)
+                    body.extend(chunk)
+                return httpx.Response(
+                    status_code=response.status_code,
+                    headers=response.headers,
+                    content=bytes(body),
+                    request=response.request,
+                )
+    except ProviderDeliveryError:
+        raise
+    except httpx.RequestError:
+        raise
+
+
 def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
     if not (
         settings.integration_sms_enabled
@@ -65,7 +144,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
             or f"/Accounts/{account_sid}/Messages.json" not in settings.sms_base_url
         ):
             raise ProviderDeliveryError("Twilio endpoint does not match the configured account", retryable=False)
-        response = httpx.post(
+        response = _provider_post(
             settings.sms_base_url,
             auth=(account_sid, auth_token),
             data={
@@ -78,7 +157,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     else:
-        response = httpx.post(
+        response = _provider_post(
             settings.sms_base_url,
             headers={
                 "Authorization": f"Bearer {settings.sms_api_key}",
@@ -112,7 +191,7 @@ def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]
     endpoint = base if base.endswith("/messages") else (
         f"{base}/{settings.whatsapp_phone_number_id}/messages"
     )
-    response = httpx.post(
+    response = _provider_post(
         endpoint,
         headers={
             "Authorization": f"Bearer {settings.whatsapp_token}",
