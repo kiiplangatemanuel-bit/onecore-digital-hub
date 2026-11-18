@@ -397,6 +397,13 @@ def retry_webhook_delivery(
     delivery.next_attempt_at = _now()
     delivery.response_status = None
     delivery.last_error = ""
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=record.organization_id,
+        action="developer.webhook.delivery_retried",
+        resource_type="developer_webhook_delivery",
+        resource_id=str(delivery.id),
+        detail=f"Webhook delivery {delivery.event_id} manually requeued",
+    ))
     db.commit()
     return {"event_id": delivery.event_id, "status": "pending"}
 
@@ -438,6 +445,13 @@ def send_webhook_test(
         status="pending", attempts=0, next_attempt_at=_now(),
     )
     db.add(delivery)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=record.organization_id,
+        action="developer.webhook.test_queued",
+        resource_type="developer_webhook_delivery",
+        resource_id=event_id,
+        detail="Developer portal test delivery queued",
+    ))
     db.commit()
     return {"event_id": event_id, "queued_deliveries": 1}
 
