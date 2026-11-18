@@ -80,3 +80,9 @@ def test_organization_module_activation_routes_are_registered():
     assert "put" in paths["/api/v1/workspace/modules"]
     assert "/api/v1/admin/platform/organizations/{organization_id}/modules" in paths
     assert "put" in paths["/api/v1/admin/platform/organizations/{organization_id}/modules"]
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-request" in paths
+    assert "post" in paths["/api/v1/admin/platform/modules/{module_id}/publish-request"]
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-approval" in paths
+    assert "post" in paths["/api/v1/admin/platform/modules/{module_id}/publish-approval"]
+    assert "/api/v1/admin/platform/modules/{module_id}/unpublish" in paths
+    assert "post" in paths["/api/v1/admin/platform/modules/{module_id}/unpublish"]
