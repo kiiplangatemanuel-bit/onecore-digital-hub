@@ -1,19 +1,21 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import datetime, timezone
 from decimal import Decimal
+from decimal import Decimal
+from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User, Organization
+from app.core.models import AuditEvent, User, Organization, Membership
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
-from app.core.hr_workforce_models import HRWorkforceRecord
+from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
@@ -35,6 +37,60 @@ class RecordIn(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     payload: dict[str, Any] = Field(default_factory=dict)
     employee_visible: bool = False
+
+
+class InterviewIn(BaseModel):
+    stage: str = Field(pattern="^(first_round|technical|panel|final)$")
+    starts_at: datetime
+    ends_at: datetime
+    timezone_name: str = Field(min_length=1, max_length=80)
+    location: str = Field(default="", max_length=240)
+    meeting_url: str = Field(default="", max_length=1000)
+    interviewer_user_ids: list[int] = Field(min_length=1, max_length=20)
+
+    @staticmethod
+    def _aware(value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Interview timestamps must include a timezone offset")
+        return value
+
+    @classmethod
+    def validate_times(cls, values):
+        return values
+
+    @model_validator(mode="after")
+    def valid_window(self):
+        self._aware(self.starts_at); self._aware(self.ends_at)
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Interview end must be after its start")
+        if len(set(self.interviewer_user_ids)) != len(self.interviewer_user_ids):
+            raise ValueError("Interviewer IDs must be unique")
+        return self
+
+
+class InterviewEvaluationScoreIn(BaseModel):
+    criterion_code: str = Field(min_length=1, max_length=64, pattern="^[a-z0-9_-]+$")
+    criterion_label: str = Field(min_length=2, max_length=120)
+    weight: Decimal = Field(gt=0, max_digits=7, decimal_places=3)
+    score: Decimal = Field(ge=0, le=5, max_digits=4, decimal_places=2)
+    evidence: str = Field(default="", max_length=2000)
+
+
+class InterviewEvaluationIn(BaseModel):
+    recommendation: str = Field(pattern="^(strong_yes|yes|hold|no|strong_no)$")
+    feedback: str = Field(min_length=3, max_length=5000)
+    strengths: str = Field(default="", max_length=2000)
+    weaknesses: str = Field(default="", max_length=2000)
+    scores: list[InterviewEvaluationScoreIn] = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def unique_criteria(self):
+        codes=[item.criterion_code for item in self.scores]
+        if len(codes) != len(set(codes)):
+            raise ValueError("Evaluation criteria must be unique")
+        return self
+
+
 class TransitionIn(BaseModel):
     status: str = Field(min_length=2, max_length=32)
     reason: str = Field(min_length=3, max_length=500)
@@ -428,3 +484,90 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     db.refresh(employee)
     return {"candidate_id":candidate.id,"employee_id":employee.id,"employee_number":employee.employee_number,
       "employment_status":employee.employment_status,"message":"Candidate hired and employee profile created"}
+
+
+@router.post("/workforce/candidates/{candidate_id}/interviews", status_code=201)
+def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    candidate=_scope(db,membership,"candidate",candidate_id).with_for_update().first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    if candidate.status not in {"shortlisted","interview"}:
+        raise HTTPException(409,"Only shortlisted or interviewing candidates can be scheduled")
+    allowed=branch_scope_ids(membership)
+    if not can_access_branch(membership,candidate.branch_id): raise HTTPException(404,"Candidate not found")
+    start=payload.starts_at.astimezone(timezone.utc); end=payload.ends_at.astimezone(timezone.utc)
+    active={"scheduled","confirmed"}
+    candidate_conflict=db.query(HRInterview).filter(
+        HRInterview.organization_id==membership.organization_id,
+        HRInterview.candidate_record_id==candidate.id, HRInterview.status.in_(active),
+        HRInterview.starts_at < end, HRInterview.ends_at > start).first()
+    if candidate_conflict: raise HTTPException(409,"Candidate already has an interview during this time")
+    for interviewer_id in payload.interviewer_user_ids:
+        member=db.query(Membership).filter_by(organization_id=membership.organization_id,user_id=interviewer_id,is_active=True).first()
+        if not member: raise HTTPException(422,"Every interviewer must be an active member of this organization")
+        conflict=(db.query(HRInterviewPanelist).join(HRInterview,HRInterview.id==HRInterviewPanelist.interview_id)
+            .filter(HRInterviewPanelist.organization_id==membership.organization_id,
+                HRInterviewPanelist.user_id==interviewer_id,HRInterview.status.in_(active),
+                HRInterview.starts_at < end,HRInterview.ends_at > start).first())
+        if conflict: raise HTTPException(409,"An interviewer already has an interview during this time")
+        if allowed is not None and member.branch_scope not in {"*",candidate.branch_id}:
+            raise HTTPException(422,"Interviewer is not assigned to the candidate's branch")
+    interview=HRInterview(organization_id=membership.organization_id,branch_id=candidate.branch_id,
+        candidate_record_id=candidate.id,stage=payload.stage,starts_at=start,ends_at=end,
+        timezone_name=payload.timezone_name,location=payload.location.strip(),meeting_url=payload.meeting_url.strip(),
+        status="scheduled",created_by=user.id,updated_by=user.id)
+    db.add(interview); db.flush()
+    for interviewer_id in payload.interviewer_user_ids:
+        db.add(HRInterviewPanelist(organization_id=membership.organization_id,branch_id=candidate.branch_id,
+            interview_id=interview.id,user_id=interviewer_id))
+    if candidate.status=="shortlisted": candidate.status="interview"; candidate.updated_by=user.id
+    _audit(db,user,membership.organization_id,"hr.interview.scheduled","hr_interview",interview.id,
+        f"candidate_id={candidate.id};stage={payload.stage};panel={payload.interviewer_user_ids}")
+    db.commit(); db.refresh(interview)
+    return {"id":interview.id,"candidate_id":candidate.id,"stage":interview.stage,"starts_at":interview.starts_at.isoformat(),
+        "ends_at":interview.ends_at.isoformat(),"timezone":interview.timezone_name,"status":interview.status,
+        "interviewer_user_ids":payload.interviewer_user_ids}
+
+
+@router.get("/workforce/candidates/{candidate_id}/interviews")
+def list_candidate_interviews(candidate_id: int,membership=Depends(active_membership),db: Session=Depends(get_db)):
+    require_hr_read(membership); require_permission(membership,"read")
+    candidate=_scope(db,membership,"candidate",candidate_id).first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    rows=db.query(HRInterview).filter_by(organization_id=membership.organization_id,candidate_record_id=candidate.id).order_by(HRInterview.starts_at.desc()).all()
+    result=[]
+    for row in rows:
+        panel=db.query(HRInterviewPanelist).filter_by(organization_id=membership.organization_id,interview_id=row.id).all()
+        result.append({"id":row.id,"stage":row.stage,"starts_at":row.starts_at.isoformat(),"ends_at":row.ends_at.isoformat(),
+            "timezone":row.timezone_name,"location":row.location,"meeting_url":row.meeting_url,"status":row.status,
+            "panel":[{"user_id":p.user_id,"invitation_status":p.invitation_status,"attendance_status":p.attendance_status} for p in panel]})
+    return result
+
+
+@router.post("/interviews/{interview_id}/evaluations",status_code=201)
+def submit_interview_evaluation(interview_id: int,payload: InterviewEvaluationIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    interview=db.query(HRInterview).filter_by(id=interview_id,organization_id=membership.organization_id).with_for_update().first()
+    if not interview or not can_access_branch(membership,interview.branch_id): raise HTTPException(404,"Interview not found")
+    panelist=db.query(HRInterviewPanelist).filter_by(organization_id=membership.organization_id,interview_id=interview.id,user_id=user.id).first()
+    if not panelist: raise HTTPException(403,"Only an assigned interviewer may submit an evaluation")
+    existing=db.query(HRInterviewEvaluation).filter_by(organization_id=membership.organization_id,interview_id=interview.id,evaluator_user_id=user.id).first()
+    if existing: raise HTTPException(409,"Your evaluation has already been submitted and is immutable")
+    total_weight=sum((item.weight for item in payload.scores),Decimal("0"))
+    if total_weight<=0: raise HTTPException(422,"Evaluation weights must total more than zero")
+    overall=sum((item.weight*item.score for item in payload.scores),Decimal("0"))/total_weight
+    evaluation=HRInterviewEvaluation(organization_id=membership.organization_id,branch_id=interview.branch_id,
+        interview_id=interview.id,evaluator_user_id=user.id,overall_score=overall,
+        recommendation=payload.recommendation,feedback=payload.feedback.strip(),strengths=payload.strengths.strip(),weaknesses=payload.weaknesses.strip())
+    db.add(evaluation); db.flush()
+    for item in payload.scores:
+        db.add(HRInterviewEvaluationScore(organization_id=membership.organization_id,branch_id=interview.branch_id,
+            evaluation_id=evaluation.id,criterion_code=item.criterion_code,criterion_label=item.criterion_label,
+            weight=item.weight,score=item.score,evidence=item.evidence.strip()))
+    _audit(db,user,membership.organization_id,"hr.interview.evaluation_submitted","hr_interview_evaluation",evaluation.id,
+        f"interview_id={interview.id};weighted_score={overall};recommendation={payload.recommendation}")
+    db.commit(); db.refresh(evaluation)
+    return {"id":evaluation.id,"interview_id":interview.id,"overall_score":str(evaluation.overall_score),
+        "recommendation":evaluation.recommendation,"submitted_at":evaluation.submitted_at.isoformat()}
