@@ -190,3 +190,39 @@ def test_structured_interview_routes_are_registered():
     assert "/api/v1/hr/workforce/candidates/{candidate_id}/interviews" in paths
     assert "/api/v1/hr/interviews/{interview_id}/evaluations" in paths
     assert "get" in paths["/api/v1/hr/interviews/{interview_id}/evaluations"]
+
+
+
+def test_interview_input_requires_timezone_and_unique_interviewers():
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from app.api.hr_workforce import InterviewIn
+
+    with pytest.raises(ValueError):
+        InterviewIn(stage="first_round", starts_at=datetime(2026, 12, 1, 9),
+                    ends_at=datetime(2026, 12, 1, 10), timezone_name="Africa/Nairobi",
+                    interviewer_user_ids=[1])
+    with pytest.raises(ValueError):
+        InterviewIn(stage="panel", starts_at=datetime(2026, 12, 1, 9, tzinfo=timezone.utc),
+                    ends_at=datetime(2026, 12, 1, 10, tzinfo=timezone.utc), timezone_name="UTC",
+                    interviewer_user_ids=[1, 1])
+    with pytest.raises(ValueError):
+        InterviewIn(stage="technical", starts_at=datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
+                    ends_at=datetime(2026, 12, 1, 9, tzinfo=timezone.utc), timezone_name="UTC",
+                    interviewer_user_ids=[1])
+
+
+def test_interview_evaluation_input_rejects_duplicate_criteria_and_out_of_range_scores():
+    import pytest
+    from app.api.hr_workforce import InterviewEvaluationIn
+
+    base = {"recommendation":"yes","feedback":"Evidence-based assessment"}
+    with pytest.raises(ValueError):
+        InterviewEvaluationIn(**base, scores=[
+            {"criterion_code":"technical","criterion_label":"Technical ability","weight":"1","score":"4"},
+            {"criterion_code":"technical","criterion_label":"Technical ability","weight":"1","score":"3"},
+        ])
+    with pytest.raises(ValueError):
+        InterviewEvaluationIn(**base, scores=[
+            {"criterion_code":"technical","criterion_label":"Technical ability","weight":"1","score":"6"},
+        ])
