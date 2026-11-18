@@ -1608,17 +1608,30 @@ def create_platform_maintenance_window(
     db: Session = Depends(get_db),
 ):
     high_impact = payload.mode != "announcement_only"
+    # Root Superadmin is the platform authority and can publish maintenance directly.
+    # Delegated maintenance administrators retain the independent approval gate.
+    direct_publish = user.platform_role == "root_superadmin"
+    status = "scheduled" if (not high_impact or direct_publish) else "pending_approval"
     row = PlatformMaintenanceWindow(
         title=payload.title.strip(), description=payload.description,
-        mode=payload.mode, status="pending_approval" if high_impact else "scheduled",
+        mode=payload.mode, status=status,
         scope=payload.scope, timezone=payload.timezone,
         starts_at=payload.starts_at, ends_at=payload.ends_at,
-        requires_approval=high_impact, created_by_user_id=user.id,
+        requires_approval=high_impact and not direct_publish, created_by_user_id=user.id,
+        approved_by_user_id=user.id if direct_publish else None,
         reason=payload.reason.strip(),
     )
     db.add(row)
-    _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", "pending",
-           f"mode={payload.mode};scope={payload.scope};reason={payload.reason.strip()}")
+    db.flush()
+    if status == "scheduled":
+        db.add(SystemNotice(
+            organization_id=None, title=f"Scheduled maintenance: {payload.title.strip()}",
+            message=payload.description or f"OneCore maintenance is scheduled from {payload.starts_at.isoformat()} to {payload.ends_at.isoformat()}.",
+            severity="warning", audience={}, status="published", starts_at=datetime.now(timezone.utc),
+            created_by=user.id, approved_by=user.id,
+        ))
+    _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", row.id,
+           f"mode={payload.mode};scope={payload.scope};status={status};reason={payload.reason.strip()}")
     db.commit()
     db.refresh(row)
     return _maintenance(row)
@@ -1859,6 +1872,39 @@ def update_product(product_id: int, payload: ProductIn, user: User = Depends(req
     return _product(row)
 
 
+@router.post("/products/{product_id}/publish")
+def publish_product_direct(
+    product_id: int,
+    payload: PublicationRequestIn,
+    user: User = Depends(require_platform_permission("products.publish")),
+    db: Session = Depends(get_db),
+):
+    """Publish a product immediately by Root Superadmin without a second approver."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(403, "Direct product publication is reserved for Root Superadmin")
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    if row.status == "active" and metadata.get("public_listing") is True:
+        raise HTTPException(409, "Product is already published")
+    now = datetime.now(timezone.utc)
+    metadata["public_listing"] = True
+    metadata["publication_approval"] = {
+        "status": "published_directly",
+        "published_by": user.id,
+        "published_at": now.isoformat(),
+        "reason": payload.reason.strip(),
+    }
+    row.metadata_json = metadata
+    row.status = "active"
+    _audit(db, user, None, "platform.product_published_directly", "product", row.id,
+           f"product_key={row.product_key};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _product(row)
+
+
 @router.post("/products/{product_id}/publish-request", status_code=202)
 def request_product_publication(product_id: int, payload: PublicationRequestIn,
                                 user: User = Depends(require_platform_permission("products.publish")),
@@ -2051,6 +2097,50 @@ def mark_module_in_development(
     db.refresh(row)
     return {"module": _module(row), "notice_id": notice.id, "notice_status": notice.status,
             "audience": "all_authenticated_users"}
+
+
+@router.post("/modules/{module_id}/publish")
+def publish_module_direct(
+    module_id: int,
+    payload: PublicationRequestIn,
+    user: User = Depends(require_platform_permission("modules.publish")),
+    db: Session = Depends(get_db),
+):
+    """Publish a module immediately by Root Superadmin; no second request/approval."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(403, "Direct module publication is reserved for Root Superadmin")
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if row.status == "active":
+        raise HTTPException(409, "Module is already published")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status != "active":
+        raise HTTPException(409, "Publish the parent product before publishing this module")
+    metadata = dict(row.metadata_json or {})
+    pricing = metadata.get("registration_pricing", {})
+    if pricing.get("enabled") and (
+        not str(pricing.get("monthly_amount", "")).isdigit()
+        or int(pricing["monthly_amount"]) <= 0
+        or not str(pricing.get("annual_amount", "")).isdigit()
+        or int(pricing["annual_amount"]) <= 0
+        or pricing.get("currency", "KES") != "KES"
+    ):
+        raise HTTPException(422, "Valid monthly and annual KES prices are required before publication")
+    now = datetime.now(timezone.utc)
+    row.status = "active"
+    metadata["publication_approval"] = {
+        "status": "published_directly",
+        "published_by": user.id,
+        "published_at": now.isoformat(),
+        "reason": payload.reason.strip(),
+    }
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_published_directly", "module", row.id,
+           f"module_key={row.module_key};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _module(row)
 
 
 @router.post("/modules/{module_id}/publish-request", status_code=202)

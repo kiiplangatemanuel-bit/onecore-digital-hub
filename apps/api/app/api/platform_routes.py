@@ -150,13 +150,15 @@ def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms
         raise HTTPException(422,"Expiry must be after publication time")
     if payload.organization_id and not db.get(Organization,payload.organization_id):
         raise HTTPException(404,"Organization not found")
+    # Superadmin notice creation is a direct publication action. A global notice
+    # (organization_id=None, empty audience filters) is visible to every signed-in user.
     row=SystemNotice(title=payload.title,message=payload.message,severity=payload.severity,
-        audience=payload.audience,organization_id=payload.organization_id,status="draft",
-        starts_at=starts,expires_at=expires,created_by=user.id)
+        audience=payload.audience,organization_id=payload.organization_id,status="published",
+        starts_at=starts,expires_at=expires,created_by=user.id,approved_by=user.id)
     db.add(row);db.flush()
-    _audit(db,user.id,payload.organization_id,"notice.created","system_notice",row.id)
-    db.refresh(row)
-    return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat()}
+    _audit(db,user.id,payload.organization_id,"notice.created_and_published","system_notice",row.id)
+    db.commit();db.refresh(row)
+    return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat(),"published_by":user.id}
 
 @router.put("/admin/notices/{notice_id}")
 def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
@@ -180,8 +182,7 @@ def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platfor
 def publish_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row or row.status!="draft": raise HTTPException(404,"Draft notice not found")
-    if row.created_by==user.id:
-        raise HTTPException(403,"A different platform administrator must approve and publish this notice")
+    # Legacy drafts can also be published directly by an authorized CMS administrator.
     row.status="published";row.approved_by=user.id
     _audit(db,user.id,row.organization_id,"notice.published","system_notice",row.id)
     return {"id":row.id,"status":row.status,"approved_by":user.id}

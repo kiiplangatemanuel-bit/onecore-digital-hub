@@ -564,7 +564,7 @@ def list_support_queue(
         query = query.filter(SupportTicket.created_by_user_id.is_(None))
     if status:
         query = query.filter_by(status=status)
-    rows = query.order_by(SupportTicket.updated_at.asc()).limit(limit).all()
+    rows = query.order_by(SupportTicket.updated_at.desc()).limit(limit).all()
     return [_ticket_out(row, db) for row in rows]
 
 

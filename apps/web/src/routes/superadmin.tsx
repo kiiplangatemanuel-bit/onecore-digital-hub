@@ -268,7 +268,7 @@ export function Superadmin() {
     event.preventDefault();
     try{
       await apiRequest("/admin/notices",{method:"POST",body:{...notice,audience:{}}});
-      toast.success("Notice draft saved. A different authorized administrator must publish it.");
+      toast.success("Notice published and delivered to its selected audience.");
       setNotice({title:"",message:"",severity:"info"});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
@@ -300,7 +300,7 @@ export function Superadmin() {
     event.preventDefault();
     try{
       await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
-      toast.success(maintenance.mode==="announcement_only"?"Maintenance notice scheduled":"Maintenance window submitted for independent approval");
+      toast.success(me.data?.platform_role==="root_superadmin"||maintenance.mode==="announcement_only"?"Maintenance update published to all OneCore users":"Maintenance window submitted for independent approval");
       await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
@@ -713,17 +713,17 @@ function OrganizationModuleActivationEditor({profile,can,onSaved}:{profile:Row;c
   useEffect(()=>{
     setEnabledModules(entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
   },[profile.id,JSON.stringify(moduleRows)]);
-  async function publicationAction(item:Row,action:"publish-request"|"unpublish"){
+  async function publicationAction(item:Row,action:"publish"|"unpublish"){
     const moduleId=Number(item.module_id);
     if(!Number.isInteger(moduleId)||moduleId<=0){toast.error("Module catalogue ID is missing; refresh the organization profile.");return;}
-    if(action==="publish-request"&&reason.trim().length<3){toast.error("Enter a reason before requesting publication.");return;}
+    if(reason.trim().length<3){toast.error("Enter a reason for this catalogue change.");return;}
     setSaving(true);
     try{
       await apiRequest(`/admin/platform/modules/${moduleId}/${action}`,{
         method:"POST",
         body:{reason:reason.trim()},
       });
-      toast.success(action==="publish-request"?"Module publication request submitted for independent approval":"Module unpublished from the platform catalogue");
+      toast.success(action==="publish"?"Module published directly to the platform catalogue":"Module unpublished from the platform catalogue");
       onSaved();
     }catch(error){toast.error(describeApiError(error));}
     finally{setSaving(false);}
@@ -755,8 +755,8 @@ function OrganizationModuleActivationEditor({profile,can,onSaved}:{profile:Row;c
               {["active","beta"].includes(String(item.catalog_status))
                 ? <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"unpublish");}}>Unpublish</Button>
                 : item.publication_status==="pending"
-                  ? <span className="text-xs text-amber-700">Publication awaiting independent approval</span>
-                  : <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"publish-request");}}>Request publish</Button>}
+                  ? <span className="text-xs text-amber-700">Publication is managed directly by Superadmin</span>
+                  : <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"publish");}}>Publish module</Button>}
             </span>}
           </span>
         </label>;
