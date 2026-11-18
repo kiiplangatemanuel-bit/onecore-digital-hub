@@ -17,18 +17,22 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
     db.commit()
 
 def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
-    """Normalize and validate a member's branch scope within one organization."""
+    """Normalize and validate a member's branch scope against active tenant branches."""
     scope = (raw_scope or "").strip()
     if scope == "*":
         return scope
-    branch_ids = list(dict.fromkeys(part.strip() for part in scope.split(",") if part.strip()))
-    if not branch_ids:
-        raise HTTPException(422, "Select at least one branch or use * for all branches")
+    branch_ids = [part.strip() for part in scope.split(",")]
+    if (not branch_ids
+            or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", branch_id) for branch_id in branch_ids)
+            or len(branch_ids) != len(set(branch_ids))):
+        raise HTTPException(422, "Branch scope must contain unique valid branch IDs")
     valid = {row.id for row in db.query(Branch).filter(
-        Branch.organization_id == organization_id, Branch.id.in_(branch_ids)
+        Branch.organization_id == organization_id,
+        Branch.is_active.is_(True),
+        Branch.id.in_(branch_ids),
     ).all()}
     if valid != set(branch_ids):
-        raise HTTPException(422, "Branch scope contains a branch outside this organization")
+        raise HTTPException(422, "Branch scope must reference active branches in this organization")
     return ",".join(branch_ids)
 
 
