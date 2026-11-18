@@ -554,3 +554,88 @@ def test_support_branch_and_module_migration_is_chained():
     assert 'revision = "0110_support_module_branch_scope"' in source
     assert 'down_revision = "0109_support_feedback_reopen"' in source
     assert "onecore_branch_scope_restrictive" in source
+
+
+def test_public_email_verification_grants_ticket_scoped_access_once(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from starlette.requests import Request
+    from app.api import support as support_api
+    from app.core.schemas import PublicSupportVerificationIn
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketVerification.__table__,SupportTicketEvent.__table__,
+    ])
+    request=Request({"type":"http","method":"POST","path":"/api/v1/support/public/tickets/verify",
+        "headers":[],"query_string":b"","client":("127.0.0.1",1234),"server":("test",80),"scheme":"http"})
+    monkeypatch.setattr(support_api,"enforce_public_write_limit",lambda request,key:None)
+    try:
+        with Session(engine) as db:
+            original_execute=db.execute
+            def execute_with_rls_context(statement,params=None,*args,**kwargs):
+                if "set_config" in str(statement):
+                    return None
+                return original_execute(statement,params,*args,**kwargs)
+            monkeypatch.setattr(db,"execute",execute_with_rls_context)
+            raw="high-entropy-one-time-verification-token-0123456789"
+            ticket=SupportTicket(ticket_number="OCS-PUBLICVERIFY1",subject="Public access",
+                category="general",status="pending_verification",contact_name="Guest",
+                contact_email="guest@example.test",guest_token_hash=support_api._hash_token("discarded-provisional-token"))
+            db.add(ticket);db.flush()
+            verification=SupportTicketVerification(ticket_id=ticket.id,email=ticket.contact_email,
+                token_hash=support_api._hash_token(raw),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+            db.add(verification);db.commit()
+            result=support_api.verify_public_ticket(
+                PublicSupportVerificationIn(ticket_number=ticket.ticket_number,token=raw),request,db)
+            assert result["status"]=="open"
+            assert result["access_token"]
+            assert ticket.guest_token_hash==support_api._hash_token(result["access_token"])
+            assert verification.consumed_at is not None
+            with pytest.raises(HTTPException) as reused:
+                support_api.verify_public_ticket(
+                    PublicSupportVerificationIn(ticket_number=ticket.ticket_number,token=raw),request,db)
+            assert reused.value.status_code==410
+    finally:
+        engine.dispose()
+
+
+def test_public_email_verification_rejects_expired_and_mismatched_tokens(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from starlette.requests import Request
+    from app.api import support as support_api
+    from app.core.schemas import PublicSupportVerificationIn
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketVerification.__table__,SupportTicketEvent.__table__,
+    ])
+    request=Request({"type":"http","method":"POST","path":"/api/v1/support/public/tickets/verify",
+        "headers":[],"query_string":b"","client":("127.0.0.1",1234),"server":("test",80),"scheme":"http"})
+    monkeypatch.setattr(support_api,"enforce_public_write_limit",lambda request,key:None)
+    try:
+        with Session(engine) as db:
+            original_execute=db.execute
+            monkeypatch.setattr(db,"execute",lambda statement,params=None,*a,**kw: None if "set_config" in str(statement) else original_execute(statement,params,*a,**kw))
+            ticket=SupportTicket(ticket_number="OCS-PUBLICEXPIRE1",subject="Expired token",
+                category="general",status="pending_verification",contact_name="Guest",
+                contact_email="guest@example.test",guest_token_hash=support_api._hash_token("provisional"))
+            db.add(ticket);db.flush()
+            expired=SupportTicketVerification(ticket_id=ticket.id,email=ticket.contact_email,
+                token_hash=support_api._hash_token("expired-token-012345678901234567890123456789"),
+                expires_at=datetime.now(timezone.utc)-timedelta(minutes=1))
+            db.add(expired);db.commit()
+            with pytest.raises(HTTPException) as expired_error:
+                support_api.verify_public_ticket(PublicSupportVerificationIn(
+                    ticket_number=ticket.ticket_number,token="expired-token-012345678901234567890123456789"),request,db)
+            assert expired_error.value.status_code==410
+            fresh="valid-token-012345678901234567890123456789"
+            row=SupportTicketVerification(ticket_id=ticket.id,email=ticket.contact_email,
+                token_hash=support_api._hash_token(fresh),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+            db.add(row);db.commit()
+            with pytest.raises(HTTPException) as mismatch:
+                support_api.verify_public_ticket(PublicSupportVerificationIn(
+                    ticket_number="OCS-WRONGREFERENCE1",token=fresh),request,db)
+            assert mismatch.value.status_code==404
+            assert row.attempts==1
+    finally:
+        engine.dispose()
