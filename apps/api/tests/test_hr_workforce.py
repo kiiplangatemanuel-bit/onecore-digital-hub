@@ -1,3 +1,5 @@
+import pytest
+
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn
@@ -179,7 +181,7 @@ def test_candidate_interview_input_requires_timezone_future_date_unique_intervie
         "meeting_url": "https://meet.example.test/room/one", "notes": "Technical panel",
     }
     assert CandidateInterviewIn(**valid).interviewer_user_ids == [10, 11]
-    with __import__("pytest").raises(ValidationError):
+    with pytest.raises(ValidationError):
         CandidateInterviewIn(**{**valid, "interviewer_user_ids": [10, 10]})
     with __import__("pytest").raises(ValidationError):
         CandidateInterviewIn(**{**valid, "meeting_url": "http://meet.example.test/room/one"})
