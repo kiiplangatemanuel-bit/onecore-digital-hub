@@ -128,6 +128,7 @@ function OrganizationAdmin() {
     </section>
     <OrganizationNotifications members={members.data??[]}/>
     <OrganizationBillingAdmin/>
+    <OrganizationIntegrationAdmin/>
     <OrganizationDepartmentAdmin branches={branches.data??[]} members={members.data??[]}/>
     <OrganizationPermissionControls members={members.data??[]}/>
     <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
@@ -138,6 +139,32 @@ function OrganizationAdmin() {
 type OrganizationPlan = {id:number;code:string;name:string;description:string;amount:string;currency:string;interval:string;entitlements:Record<string,unknown>;is_active:boolean};
 type OrganizationSubscription = {id:number;plan_id:number;plan:OrganizationPlan|null;amount:string;currency:string;billing_interval:string;status:string;starts_at:string|null;ends_at:string|null;auto_renew:boolean;created_at:string};
 type OrganizationSubscriptionPayment = {id:number;subscription_id:number;amount:string;currency:string;method:string;external_reference:string;status:string;review_note:string;created_at:string;verified_at:string|null};
+type OrganizationIntegration = {id:number;key:string;name:string;status:string;config:Record<string,unknown>;created_at:string;version:number};
+function OrganizationIntegrationAdmin() {
+  const client=useQueryClient();
+  const integrations=useQuery({queryKey:["org-admin-integrations"],queryFn:()=>apiRequest<OrganizationIntegration[]>("/platform/programme/subscriptions/integration"),retry:false});
+  const [key,setKey]=useState("");
+  const [name,setName]=useState("");
+  const [provider,setProvider]=useState("mpesa");
+  const [secretRef,setSecretRef]=useState("");
+  const [environment,setEnvironment]=useState("sandbox");
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-integrations"]});
+  const create=useMutation({mutationFn:()=>apiRequest("/platform/programme/subscriptions/integration",{method:"POST",body:{key:key.trim(),name:name.trim(),config:{provider,environment,secret_manager_ref:secretRef.trim()},metadata:{scope:"organization"}}}),onSuccess:()=>{toast.success("Integration configuration record created; provider connectivity has not been tested");setKey("");setName("");setSecretRef("");void refresh();},onError:error=>toast.error(describeApiError(error))});
+  const transition=useMutation({mutationFn:(item:OrganizationIntegration)=>apiRequest("/platform/programme/subscriptions/integration/"+item.id+"/transition",{method:"POST",body:{status:item.status==="draft"?"sandbox":"disabled",reason:"Organization administrator integration lifecycle update"}}),onSuccess:()=>{toast.success("Integration lifecycle state updated");void refresh();},onError:error=>toast.error(describeApiError(error))});
+  return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
+    <div><h2 className="text-lg font-semibold">Organisation integrations</h2><p className="mt-1 text-sm text-muted-foreground">Register organisation-scoped provider configuration using a secret-manager reference. Never enter an API secret here. Saving a record does not establish a live connection.</p></div>
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();create.mutate();}}>
+      <label className="text-sm">Integration key<input required minLength={2} maxLength={100} pattern="[A-Za-z0-9][A-Za-z0-9._:-]*" value={key} onChange={event=>setKey(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Display name<input required minLength={2} maxLength={180} value={name} onChange={event=>setName(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Provider<select value={provider} onChange={event=>setProvider(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="mpesa">M-Pesa</option><option value="bank">Bank</option><option value="card_terminal">Card terminal</option><option value="email">Email</option><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option><option value="etims">KRA eTIMS</option><option value="sha">SHA</option><option value="external_api">External API</option></select></label>
+      <label className="text-sm">Environment<select value={environment} onChange={event=>setEnvironment(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="sandbox">Sandbox</option><option value="production">Production (certification required)</option></select></label>
+      <label className="text-sm sm:col-span-2">Secret-manager reference<input required minLength={3} maxLength={500} value={secretRef} onChange={event=>setSecretRef(event.target.value)} placeholder="vault://organisation/provider/credential-version" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <Button type="submit" disabled={create.isPending||key.trim().length<2||name.trim().length<2||secretRef.trim().length<3}>{create.isPending?"Saving…":"Register integration"}</Button>
+    </form>
+    <div className="border-t pt-4"><h3 className="font-semibold">Registered integrations</h3>{integrations.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading integrations…</p>:integrations.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(integrations.error)}</p>:!integrations.data?.length?<p className="mt-2 text-sm text-muted-foreground">No organisation integration records found. The integration registry requires the existing platform-programme entitlement.</p>:<div className="mt-3 space-y-2">{integrations.data.map(item=><article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><p className="font-medium">{item.name} <span className="text-xs text-muted-foreground">· {item.key}</span></p><p className="text-xs text-muted-foreground">Provider: {String(item.config?.provider??"unknown")} · Environment: {String(item.config?.environment??"unknown")} · State: {item.status} · Version {item.version}</p><p className="text-xs text-muted-foreground">Credential reference stored; connectivity not verified.</p></div><Button size="sm" variant="outline" disabled={transition.isPending} onClick={()=>transition.mutate(item)}>{item.status==="draft"?"Enable sandbox":"Disable"}</Button></article>)}</div>}</div>
+  </section>;
+}
+
 function OrganizationBillingAdmin() {
   const client=useQueryClient();
   const plans=useQuery({queryKey:["org-billing-plans"],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),retry:false});
