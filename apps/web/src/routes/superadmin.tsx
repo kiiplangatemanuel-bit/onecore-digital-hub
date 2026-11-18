@@ -15,8 +15,9 @@ type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subsc
 type Row = Record<string,unknown>;
 export const ORGANIZATION_INVITATION_ROLES = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
-  "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
-  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
+  "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+  "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+  "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
 ] as const;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
