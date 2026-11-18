@@ -145,8 +145,8 @@ class EmployeeIn(BaseModel):
 
 
 class EmployeeUpdateIn(BaseModel):
-    """Partial employee master-data update; employment status has its own audited lifecycle endpoint."""
-    model_config = ConfigDict(str_strip_whitespace=True)
+    """Partial employee identity/contact profile update, not a compensation or contract amendment."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     branch_id: str | None = None
     employee_number: str | None = Field(default=None, min_length=1, max_length=60)
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -155,35 +155,15 @@ class EmployeeUpdateIn(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
     department: str | None = Field(default=None, max_length=120)
     job_title: str | None = Field(default=None, max_length=120)
-    employment_type: str | None = Field(default=None, pattern="^(permanent|contract|casual|intern)$")
-    hire_date: date | None = None
-    base_salary: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
-    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
-    recurring_allowances: dict[str, Decimal] | None = None
-    recurring_benefits: dict[str, Decimal] | None = None
-    pension_contribution: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
-    overtime_multiplier: Decimal | None = Field(default=None, ge=1, le=5, max_digits=5, decimal_places=2)
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self):
-        nullable_fields = {"branch_id", "overtime_multiplier"}
+        nullable_fields = {"branch_id"}
         for field_name in self.model_fields_set:
             if getattr(self, field_name) is None and field_name not in nullable_fields:
                 raise ValueError(f"{field_name} cannot be null")
         return self
-
-    @field_validator("recurring_allowances", "recurring_benefits")
-    @classmethod
-    def valid_update_components(cls, values):
-        if values is not None and (
-            len(values) > 30
-            or any(not key.strip() or len(key) > 80 or not dec(value).is_finite()
-                   or dec(value) < 0 or dec(value).quantize(CENT) != dec(value)
-                   for key, value in values.items())
-        ):
-            raise ValueError("Pay components must have named, finite, non-negative amounts with at most two decimal places")
-        return values
 
 
 class LeaveIn(BaseModel):
@@ -475,13 +455,6 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
             raise HTTPException(404, "Branch not found")
         branch_or_404(db, membership, target_branch)
-    if "hire_date" in changes and changes["hire_date"] is not None:
-        if changes["hire_date"] > date.today():
-            raise HTTPException(422, "Hire date cannot be in the future")
-        changes["hire_date"] = datetime.combine(changes["hire_date"], time.min, tzinfo=timezone.utc)
-    for key in ("recurring_allowances", "recurring_benefits"):
-        if key in changes and changes[key] is not None:
-            changes[key] = {name: str(amount) for name, amount in changes[key].items()}
     for key, value in changes.items():
         setattr(row, key, value)
     try:
