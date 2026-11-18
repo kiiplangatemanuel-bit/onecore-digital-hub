@@ -27,6 +27,7 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - `GET/POST /api/v1/hr/employees`
 - `POST /api/v1/hr/employees/{employee_id}/employment-status`
 - `GET/PUT /api/v1/hr/employees/{employee_id}/tax-profile`
+- `GET/POST /api/v1/hr/self-service/offboarding`
 - `POST /api/v1/hr/employees/{employee_id}/offboarding`
 - `POST /api/v1/hr/offboarding/{record_id}/decision`
 - `POST /api/v1/hr/offboarding/{record_id}/complete`
