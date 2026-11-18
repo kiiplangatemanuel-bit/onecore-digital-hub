@@ -1642,9 +1642,16 @@ class SupportTicket(Base):
     resolution_sla_breached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    feedback_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    feedback_comment: Mapped[str] = mapped_column(String(2000), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
-    __table_args__ = (Index("uq_support_ticket_guest_token_hash", "guest_token_hash", unique=True),)
+    __table_args__ = (
+        Index("uq_support_ticket_guest_token_hash", "guest_token_hash", unique=True),
+        Index("ix_support_tickets_response_sla_due", "response_due_at", "response_sla_warning_at", "response_sla_breached_at"),
+        Index("ix_support_tickets_resolution_sla_due", "sla_due_at", "resolution_sla_warning_at", "resolution_sla_breached_at"),
+    )
 
 
 class SupportTicketVerification(Base):
