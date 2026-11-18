@@ -3654,7 +3654,7 @@ def _parse_accounting_bank_statement_csv(csv_text: str):
             amount = Decimal((row.get(normalized["amount"]) or "").replace(",", "").strip())
             reference_key = normalized.get("reference")
             reference = (row.get(reference_key) or "").strip() if reference_key else ""
-            fingerprint = (date_value.isoformat(), reference, amount) if reference else None
+            fingerprint = (date_value.isoformat(), reference) if reference else None
             if fingerprint and fingerprint in seen_references:
                 raise HTTPException(422, f"Duplicate bank reference on CSV row {row_number}")
             if fingerprint:
