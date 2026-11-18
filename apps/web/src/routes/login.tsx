@@ -181,7 +181,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           )}
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-4">
+        <form method="post" action="/login" onSubmit={onSubmit} noValidate className="space-y-4">
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
