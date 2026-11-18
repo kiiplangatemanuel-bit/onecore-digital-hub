@@ -35,6 +35,7 @@ def test_pos_completion_routes_registered():
         "/api/v1/pos/refunds/{refund_id}/verify-settlement",
         "/api/v1/pos/refunds/{refund_id}/terminal/execute",
         "/api/v1/pos/refunds/{refund_id}/terminal/status",
+        "/api/v1/pos/refunds/{refund_id}/verify-cash-disbursement",
         "/api/v1/pos/card-terminals",
         "/api/v1/pos/card-terminals/{terminal_id}",
         "/api/v1/pos/payments/{payment_id}/terminal/authorize",
