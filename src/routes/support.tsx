@@ -86,7 +86,7 @@ function Support() {
               <p className="mt-1 text-sm text-muted-foreground">We have recorded your request. Verify your email address using the secure link sent to your inbox before accessing or replying to the ticket.</p>
               {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
                 <div><p className="text-xs font-semibold text-muted-foreground">Ticket reference</p><p className="mt-1 font-mono text-sm">{mutation.data.ticket_number}</p></div>
-                <p className="text-xs text-muted-foreground">Check your email for the verification link. If it does not arrive, check spam or request another link.</p>
+                <p className="text-xs text-muted-foreground">If email delivery is configured, check your inbox for the verification link. If it does not arrive, check spam or request another link.</p>
                 <Button type="button" variant="outline" size="sm" onClick={async () => { try { await api.resendSupportVerification(mutation.data.ticket_number, submittedEmail); toast.success("If the ticket and email match, verification instructions will be sent."); } catch (error) { toast.error(describeApiError(error)); } }}>Resend verification email</Button>
               </div>}
               <Button variant="outline" className="mt-6" onClick={() => mutation.reset()}>Send another</Button>
