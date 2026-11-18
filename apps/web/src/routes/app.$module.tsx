@@ -9,7 +9,7 @@ import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrgan
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Action = { label: string; method?: string; path: string; body?: string };
+type Action = { label: string; method?: string; path: string; body?: string; reasonPrompt?: string };
 type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
@@ -62,7 +62,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
-    resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[{label:"Approve journal",method:"POST",path:"/accounting/journals/{id}/approve"},{label:"Reject journal",method:"POST",path:"/accounting/journals/{id}/reject",body:json({reason:"Provide a reason for rejection"})}]),
+    resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[{label:"Approve journal",method:"POST",path:"/accounting/journals/{id}/approve"},{label:"Reject journal",method:"POST",path:"/accounting/journals/{id}/reject",body:json({}),reasonPrompt:"Enter the reason for rejecting this journal (at least 3 characters)"}]),
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
@@ -646,7 +646,13 @@ function ModulePage() {
       const ids = targetId.split(",").map(x=>x.trim());
       if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
       const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
-      const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
+      let body = action.body === undefined ? undefined : JSON.parse(actionPayload);
+      if (action.reasonPrompt) {
+        const reason = window.prompt(action.reasonPrompt);
+        if (reason === null) return;
+        if (reason.trim().length < 3) { toast.error("A reason of at least 3 characters is required"); return; }
+        body = { ...(body && typeof body === "object" ? body as Record<string,unknown> : {}), reason: reason.trim() };
+      }
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
