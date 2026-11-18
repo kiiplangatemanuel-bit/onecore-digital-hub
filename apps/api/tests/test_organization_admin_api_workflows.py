@@ -458,3 +458,27 @@ def test_invitation_rejects_inactive_duplicate_and_malformed_branch_scopes(admin
     assert api.db.query(OrganizationInvitation).filter_by(
         organization_id=api.org_a.id, email="invalid.scope@tenant-a.test",
     ).count() == 0
+
+def test_member_update_rejects_inactive_duplicate_and_malformed_branch_scopes(admin_api):
+    api = admin_api
+    inactive = Branch(
+        id="tenant-a-inactive-member-branch", organization_id=api.org_a.id,
+        code="A4", name="Inactive Member Branch", is_active=False,
+    )
+    api.db.add(inactive)
+    api.db.commit()
+
+    invalid_scopes = [
+        inactive.id,
+        f"{api.branch_a.id},{api.branch_a.id}",
+        "tenant-a-branch,../foreign",
+    ]
+    for scope in invalid_scopes:
+        response = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+            "role": "manager", "branch_scope": scope, "is_active": True,
+        })
+        assert response.status_code == 422, (scope, response.text)
+
+    api.db.refresh(api.invited_membership)
+    assert api.invited_membership.role == "staff"
+    assert api.invited_membership.branch_scope == "*"
