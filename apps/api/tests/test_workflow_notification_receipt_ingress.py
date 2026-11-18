@@ -72,3 +72,9 @@ def test_failed_receipt_cannot_be_reopened_by_late_delivery_status():
     now = datetime.now(timezone.utc)
     row = SimpleNamespace(status="failed", provider_updated_at=now - timedelta(seconds=1))
     assert receipt_is_stale(row, "delivered", now) is True
+
+def test_advanced_delivery_receipt_is_not_rejected_for_small_provider_clock_skew():
+    now = datetime.now(timezone.utc)
+    row = SimpleNamespace(status="accepted", provider_status="accepted", provider_updated_at=now)
+    assert receipt_is_stale(row, "delivered", now - timedelta(seconds=2)) is False
+    assert receipt_is_stale(row, "queued", now - timedelta(seconds=2)) is True
