@@ -746,3 +746,15 @@ def test_superadmin_organization_member_routes_are_registered():
     paths = app.openapi()["paths"]
     assert "get" in paths["/api/v1/admin/platform/organizations/{organization_id}/members"]
     assert "patch" in paths["/api/v1/admin/platform/organizations/{organization_id}/members/{membership_id}"]
+
+
+def test_superadmin_organization_profile_patch_route_is_registered_once():
+    from app.api import platform_admin
+
+    routes = [
+        route for route in platform_admin.router.routes
+        if getattr(route, "path", None) == "/organizations/{organization_id}"
+        and "PATCH" in getattr(route, "methods", set())
+    ]
+    assert len(routes) == 1
+    assert routes[0].endpoint is platform_admin.update_platform_organization
