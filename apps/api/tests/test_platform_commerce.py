@@ -924,5 +924,8 @@ def test_platform_subscription_lifecycle_reason_is_normalized_and_nonblank():
     with pytest.raises(ValueError):
         PlatformSubscriptionLifecycleIn(action="cancel", reason="  x  ")
 
-    payload = PlatformSubscriptionLifecycleIn(action="suspend", reason="  Compliance review  ")
+    payload = PlatformSubscriptionLifecycleIn(
+        action="suspend",
+        reason="  Compliance review  ",
+    )
     assert payload.reason == "Compliance review"
