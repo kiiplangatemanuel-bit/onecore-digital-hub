@@ -120,6 +120,36 @@ def test_global_published_notices_are_visible_only_through_recipient_scoped_api_
 
 
 
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="PostgreSQL catalog/RLS test")
+def test_support_admin_and_two_way_reply_notifications_have_scoped_rls_policies():
+    expected = {
+        "support_ticket_support_admin_read",
+        "support_ticket_support_admin_update",
+        "support_message_support_admin_insert",
+        "support_attachment_support_admin_update",
+        "system_notice_support_user_reply_insert",
+        "system_notice_support_staff_reply_insert",
+    }
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT p.polname, p.polcmd, pg_get_expr(p.polqual, p.polrelid) AS using_expression,
+                   pg_get_expr(p.polwithcheck, p.polrelid) AS check_expression
+            FROM pg_policy p
+            WHERE p.polname = ANY(:policy_names)
+        """), {"policy_names": sorted(expected)}).mappings().all()
+
+    assert {row["polname"] for row in rows} == expected
+    expressions = " ".join(
+        f"{row['using_expression'] or ''} {row['check_expression'] or ''}"
+        for row in rows
+    )
+    assert "support_admin" in expressions
+    assert "support_ticket_id" in expressions
+    assert "user_ids" in expressions
+    assert "platform_roles" in expressions
+
+
+
 def test_supabase_data_api_roles_exist_in_postgres_ci():
     with engine.connect() as connection:
         roles = set(connection.execute(text("""
