@@ -96,6 +96,19 @@ def branch_or_404(db, membership, branch_id):
         raise HTTPException(404, "Branch not found")
 
 
+def is_single_member_organization(db, membership):
+    """Return true only when this organization has exactly one active member."""
+    active_member_count = (
+        db.query(func.count(func.distinct(Membership.user_id)))
+        .filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.is_active.is_(True),
+        )
+        .scalar()
+    )
+    return active_member_count == 1
+
+
 class EmployeeIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     branch_id: str | None = None
