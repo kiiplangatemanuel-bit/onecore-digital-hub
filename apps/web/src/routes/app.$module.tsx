@@ -95,6 +95,11 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
       {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
     ]),
+    resource("contracts","Employment Contracts","/hr/workforce/contracts","/hr/workforce/contracts",{branch_id:null,employee_id:null,title:"Employment contract — Finance Officer",payload:{employment_type:"permanent",job_title:"Finance Officer",department:"Finance",start_date:"2026-12-01",end_date:"",agreed_salary:"85000",currency:"KES",signed_contract_url:""},employee_visible:false},[
+      {label:"Issue contract for signature",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"pending_signature",reason:"Contract reviewed and issued for signature."})},
+      {label:"Record signed contract evidence",path:"/hr/workforce/contracts/{id}/signature",body:json({signed_contract_url:"https://files.example.test/contracts/signed.pdf",signed_at:"",signed_by:"Employee full name"})},
+      {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
+    ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
@@ -443,7 +448,7 @@ function RecordReferenceField({ field, value, onChange }: { field: string; value
   </label>;
 }
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
-const dateKey = (key:string) => /date|scheduled_at|expires_at|created_at|offline_created_at/i.test(key);
+const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
   const write = (next:GuidedValue) => onChange(json(next));
@@ -452,7 +457,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(referenceSources[key]) return <RecordReferenceField field={key} value={current} onChange={update}/>;
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
-    const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
+    const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
     return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
