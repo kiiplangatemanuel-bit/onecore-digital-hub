@@ -514,8 +514,13 @@ class OrganizationProfileUpdateIn(BaseModel):
     @model_validator(mode="after")
     def validate_changes(self):
         changes = self.model_dump(exclude={"reason"}, exclude_unset=True)
-        if not changes or any(value is None for value in changes.values()):
-            raise ValueError("Provide at least one non-null organization profile field")
+        if not changes or any(
+            value is None or (isinstance(value, str) and not value.strip())
+            for value in changes.values()
+        ):
+            raise ValueError("Provide at least one non-blank organization profile field")
+        if not self.reason.strip():
+            raise ValueError("A non-blank administrative reason is required")
         return self
 
 
