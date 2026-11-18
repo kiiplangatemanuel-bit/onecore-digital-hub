@@ -584,17 +584,14 @@ def put_employee_tax_profile(employee_id: int, payload: EmployeeTaxProfileIn,
 
 
 class EmploymentChangeIn(BaseModel):
-    status: str = Field(pattern="^(draft|pending_approval|active|on_probation|on_leave|suspended|resigned|terminated|retired|archived)$")
+    status: str = Field(pattern="^(draft|pending_approval|active|on_probation|on_leave|suspended|archived)$")
     termination_date: date | None = None
     reason: str = Field(min_length=3, max_length=500)
 
     @model_validator(mode="after")
-    def termination_date_required(self):
-        final_statuses = {"resigned", "terminated", "retired"}
-        if self.status in final_statuses and self.termination_date is None:
-            raise ValueError("A final employment date is required for resignation, termination or retirement")
-        if self.status not in final_statuses and self.termination_date is not None:
-            raise ValueError("A final employment date is only valid for a final employment status")
+    def final_dates_are_offboarding_only(self):
+        if self.termination_date is not None:
+            raise ValueError("Final employment dates and resignation/termination/retirement status are controlled by approved offboarding")
         return self
 
 
@@ -602,10 +599,10 @@ FINAL_EMPLOYMENT_STATUSES = {"resigned", "terminated", "retired", "archived"}
 EMPLOYMENT_TRANSITIONS = {
     "draft": {"pending_approval"},
     "pending_approval": {"draft", "active"},
-    "active": {"on_probation", "on_leave", "suspended", "resigned", "terminated", "retired"},
-    "on_probation": {"active", "on_leave", "suspended", "resigned", "terminated"},
-    "on_leave": {"active", "suspended", "resigned", "terminated"},
-    "suspended": {"active", "resigned", "terminated"},
+    "active": {"on_probation", "on_leave", "suspended"},
+    "on_probation": {"active", "on_leave", "suspended"},
+    "on_leave": {"active", "suspended"},
+    "suspended": {"active"},
     "resigned": {"archived"},
     "terminated": {"archived"},
     "retired": {"archived"},
@@ -631,11 +628,9 @@ def change_employment_status(employee_id: int, payload: EmploymentChangeIn,
         raise HTTPException(409, f"Employment status transition from {current} to {payload.status} is not permitted")
     if current == "pending_approval" and payload.status == "active" and row.created_by == user.id:
         raise HTTPException(403, "The employee record creator cannot approve their own activation")
-    if payload.termination_date and payload.termination_date < row.hire_date.date():
-        raise HTTPException(422, "Final employment date cannot precede hire date")
-    if payload.status in FINAL_EMPLOYMENT_STATUSES and payload.status != "archived":
-        row.termination_date=datetime.combine(payload.termination_date,time.max,tzinfo=timezone.utc)
-    elif payload.status != "archived":
+    if payload.status == "archived" and current not in {"resigned", "terminated", "retired"}:
+        raise HTTPException(409, "Only an employee finalized through approved offboarding can be archived")
+    if payload.status != "archived":
         row.termination_date=None
     row.employment_status=payload.status
     audit(db,user,membership.organization_id,"hr.employee.status_changed","hr_employee",row.id,
