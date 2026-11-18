@@ -3,7 +3,6 @@ from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import uuid4
 from urllib.parse import urlsplit
-from urllib.parse import urlsplit
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
