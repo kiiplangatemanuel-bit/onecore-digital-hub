@@ -360,12 +360,18 @@ class PlatformOrganizationProfileUpdateIn(BaseModel):
 
     @model_validator(mode="after")
     def validate_profile(self):
-        if not any(getattr(self, key) is not None for key in ("name", "industry", "country", "currency", "timezone")):
-            raise ValueError("Provide at least one non-null organization profile field")
+        changes = self.model_dump(exclude={"reason"}, exclude_unset=True)
+        if not changes or any(
+            value is None or (isinstance(value, str) and not value)
+            for value in changes.values()
+        ):
+            raise ValueError("Provide at least one non-blank organization profile field")
+        if not self.reason:
+            raise ValueError("A non-blank administrative reason is required")
         if self.timezone is not None:
             try:
                 ZoneInfo(self.timezone)
-            except ZoneInfoNotFoundError as exc:
+            except (ZoneInfoNotFoundError, ValueError) as exc:
                 raise ValueError("Timezone must be a valid IANA timezone") from exc
         return self
 
@@ -384,12 +390,12 @@ def update_platform_organization(
     changes = payload.model_dump(exclude_unset=True, exclude_none=True, exclude={"reason"})
     before = {key: getattr(org, key) for key in changes}
     for key, value in changes.items():
-        setattr(org, key, value.strip() if isinstance(value, str) else value)
+        setattr(org, key, value)
     changed = {key: {"from": before[key], "to": getattr(org, key)}
                for key in changes if before[key] != getattr(org, key)}
     if changed:
         _audit(db, user, org.id, "platform.organization_profile_updated", "organization", org.id,
-               f"changes={changed};reason={payload.reason.strip()}")
+               f"changes={changed};reason={payload.reason}")
     db.commit()
     db.refresh(org)
     return _org(org)
@@ -521,55 +527,6 @@ def get_platform_organization(
             for event in audit_events
         ],
     }
-
-
-class OrganizationProfileUpdateIn(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=200)
-    industry: str | None = Field(default=None, min_length=2, max_length=100)
-    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
-    timezone: str | None = Field(default=None, min_length=1, max_length=80)
-    reason: str = Field(min_length=3, max_length=500)
-
-    @model_validator(mode="after")
-    def validate_changes(self):
-        changes = self.model_dump(exclude={"reason"}, exclude_unset=True)
-        if not changes or any(
-            value is None or (isinstance(value, str) and not value.strip())
-            for value in changes.values()
-        ):
-            raise ValueError("Provide at least one non-blank organization profile field")
-        if not self.reason.strip():
-            raise ValueError("A non-blank administrative reason is required")
-        return self
-
-
-@router.patch("/organizations/{organization_id}")
-def update_platform_organization_profile(
-    organization_id: int,
-    payload: OrganizationProfileUpdateIn,
-    user: User = Depends(require_platform_permission("organizations.manage")),
-    db: Session = Depends(get_db),
-):
-    org = db.get(Organization, organization_id)
-    if not org:
-        raise HTTPException(404, "Organization not found")
-    changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
-    if "timezone" in changes:
-        try:
-            ZoneInfo(changes["timezone"])
-        except ZoneInfoNotFoundError as exc:
-            raise HTTPException(422, "Unknown organization timezone") from exc
-    before = {key: getattr(org, key) for key in changes}
-    for key, value in changes.items():
-        setattr(org, key, value.strip() if isinstance(value, str) else value)
-    _audit(db, user, org.id, "platform.organization_profile_updated", "organization", org.id,
-           f"reason={payload.reason}; changes=" + ",".join(
-               f"{key}:{before[key]}->{getattr(org, key)}" for key in sorted(changes)
-           ))
-    db.commit()
-    db.refresh(org)
-    return _org(org)
 
 
 class OrganizationProvisionIn(BaseModel):
@@ -708,9 +665,16 @@ class PlatformInvitationIn(BaseModel):
         "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
         "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
         "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+        "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
     ] = "staff"
     branch_scope: str = Field(default="*", max_length=500)
     reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
 
 
 def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str:
@@ -730,6 +694,107 @@ def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str
     if found != set(ids):
         raise HTTPException(422, "Branch scope must reference active branches in this organization")
     return ",".join(ids)
+
+
+class PlatformOrganizationMemberUpdateIn(BaseModel):
+    role: str = Field(min_length=2, max_length=40)
+    branch_scope: str = Field(min_length=1, max_length=500)
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
+
+    @field_validator("role", "branch_scope", "reason", mode="before")
+    @classmethod
+    def normalize_member_fields(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Member role, branch scope and reason must be non-blank strings")
+        return value.strip()
+
+
+@router.get("/organizations/{organization_id}/members")
+def list_platform_organization_members(
+    organization_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    search: str | None = Query(default=None, max_length=100),
+    role: str | None = Query(default=None, max_length=40),
+    is_active: bool | None = None,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.query(Organization.id).filter_by(id=organization_id).first():
+        raise HTTPException(404, "Organization not found")
+    query = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == organization_id)
+    if search and search.strip():
+        pattern = "%" + search.strip().replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.filter(or_(
+            User.full_name.ilike(pattern, escape="\\"),
+            User.email.ilike(pattern, escape="\\"),
+        ))
+    if role:
+        query = query.filter(Membership.role == role.strip())
+    if is_active is not None:
+        query = query.filter(Membership.is_active.is_(is_active))
+    total = query.count()
+    rows = query.order_by(User.full_name.asc(), Membership.id.asc()).offset(offset).limit(limit).all()
+    items = [
+        {"id": membership.id, "user_id": member.id, "full_name": member.full_name,
+         "email": member.email, "role": membership.role,
+         "branch_scope": membership.branch_scope, "is_active": membership.is_active}
+        for membership, member in rows
+    ]
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
+@router.patch("/organizations/{organization_id}/members/{membership_id}")
+def update_platform_organization_member(
+    organization_id: int,
+    membership_id: int,
+    payload: PlatformOrganizationMemberUpdateIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Manage one tenant membership with tenant-bound branch validation and last-admin protection."""
+    from app.core.authorization import ROLE_PERMISSIONS
+
+    if payload.role not in ROLE_PERMISSIONS and payload.role != "developer":
+        raise HTTPException(422, "Unsupported organization role")
+    organization = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if organization is None:
+        raise HTTPException(404, "Organization not found")
+    target = db.query(Membership).filter_by(
+        id=membership_id, organization_id=organization_id
+    ).with_for_update().first()
+    if target is None:
+        raise HTTPException(404, "Organization member not found")
+    scope = _platform_branch_scope(db, organization_id, payload.branch_scope)
+    if target.role == "org_admin" and target.is_active and (payload.role != "org_admin" or not payload.is_active):
+        other_admin = db.query(Membership).filter(
+            Membership.organization_id == organization_id,
+            Membership.role == "org_admin", Membership.is_active.is_(True),
+            Membership.id != target.id,
+        ).first()
+        if other_admin is None:
+            raise HTTPException(409, "The organization must retain at least one active administrator")
+    previous = {"role": target.role, "branch_scope": target.branch_scope, "is_active": target.is_active}
+    target.role = payload.role
+    target.branch_scope = scope
+    target.is_active = payload.is_active
+    _audit(db, user, organization_id, "platform.organization_member_access_updated",
+           "membership", target.id,
+           f"before={previous};after={{'role': '{target.role}', 'branch_scope': '{scope}', 'is_active': {target.is_active}}};reason={payload.reason}")
+    db.commit()
+    db.refresh(target)
+    return {"id": target.id, "user_id": target.user_id, "role": target.role,
+            "branch_scope": target.branch_scope, "is_active": target.is_active}
 
 
 @router.get("/organizations/{organization_id}/branches")
@@ -1023,6 +1088,25 @@ def delete_audit_event(event_id: int, payload: AuditEventDeleteIn,
     return {"deleted": True, "event_id": event_id, "audit_recorded": True}
 
 
+@router.get("/subscriptions")
+def list_platform_subscriptions(status: str = Query(default="all"),
+                                user: User = Depends(require_platform_permission("subscriptions.read")), db: Session = Depends(get_db)):
+    query = db.query(OrganizationSubscription)
+    if status != "all":
+        query = query.filter_by(status=status)
+    rows = query.order_by(OrganizationSubscription.created_at.desc()).limit(500).all()
+    plans = {x.id: x for x in db.query(SubscriptionPlan).filter(
+        SubscriptionPlan.id.in_([r.plan_id for r in rows])).all()} if rows else {}
+    orgs = {x.id: x for x in db.query(Organization).filter(
+        Organization.id.in_([r.organization_id for r in rows])).all()} if rows else {}
+    return [{"id": x.id, "organization_id": x.organization_id,
+             "organization": orgs[x.organization_id].name if x.organization_id in orgs else "Unknown",
+             "plan": plans[x.plan_id].name if x.plan_id in plans else "Unknown",
+             "status": x.status, "starts_at": x.starts_at.isoformat() if x.starts_at else None,
+             "ends_at": x.ends_at.isoformat() if x.ends_at else None,
+             "created_at": x.created_at.isoformat()} for x in rows]
+
+
 class PlatformSubscriptionLifecycleIn(BaseModel):
     action: Literal["suspend", "reactivate", "cancel"]
     reason: str = Field(min_length=3, max_length=500)
@@ -1030,10 +1114,10 @@ class PlatformSubscriptionLifecycleIn(BaseModel):
     @field_validator("reason")
     @classmethod
     def normalize_reason(cls, value: str) -> str:
-        value = value.strip()
-        if len(value) < 3:
+        normalized = value.strip()
+        if len(normalized) < 3:
             raise ValueError("A meaningful subscription lifecycle reason is required")
-        return value
+        return normalized
 
 
 @router.post("/subscriptions/{subscription_id}/lifecycle")
@@ -1043,6 +1127,7 @@ def change_platform_subscription_lifecycle(
     user: User = Depends(require_platform_permission("subscriptions.manage")),
     db: Session = Depends(get_db),
 ):
+    """Apply an audited platform-level subscription lifecycle transition."""
     row = db.query(OrganizationSubscription).filter_by(
         id=subscription_id
     ).with_for_update().first()
@@ -1050,6 +1135,7 @@ def change_platform_subscription_lifecycle(
         raise HTTPException(404, "Subscription not found")
     previous = row.status
     now = datetime.now(timezone.utc)
+
     if payload.action == "suspend":
         if previous not in {"pending_payment", "active", "trialing", "past_due"}:
             raise HTTPException(409, "Subscription cannot be suspended from its current state")
@@ -1057,7 +1143,9 @@ def change_platform_subscription_lifecycle(
     elif payload.action == "reactivate":
         if previous != "suspended":
             raise HTTPException(409, "Only suspended subscriptions can be reactivated")
-        organization = db.query(Organization).filter_by(id=row.organization_id, is_active=True).first()
+        organization = db.query(Organization).filter_by(
+            id=row.organization_id, is_active=True
+        ).first()
         plan = db.get(SubscriptionPlan, row.plan_id)
         starts, ends = row.starts_at, row.ends_at
         if starts and starts.tzinfo is None:
@@ -1082,40 +1170,26 @@ def change_platform_subscription_lifecycle(
         prior_status = (suspension.detail or "").split(marker, 1)[1].split(";", 1)[0] if marker in (suspension.detail or "") else ""
         if prior_status not in {"active", "trialing", "past_due", "pending_payment"}:
             raise HTTPException(409, "The prior subscription state is invalid; reconcile payment and audit history before reactivation")
-        # Restore the verified pre-suspension state. In particular, do not turn
-        # a pending-payment or past-due subscription into an entitled active one.
+        # Preserve trial and unpaid states; only a previously active subscription returns to active.
         row.status = prior_status
     else:
         if previous not in {"pending_payment", "active", "trialing", "past_due", "suspended", "payment_rejected"}:
             raise HTTPException(409, "Subscription cannot be cancelled from its current state")
         row.status = "canceled"
         row.auto_renew = False
-    _audit(db, user, row.organization_id, f"platform.subscription_{payload.action}",
+
+    _audit(
+        db, user, row.organization_id, f"platform.subscription_{payload.action}",
         "subscription", row.id,
-        f"previous_status={previous};new_status={row.status};reason={payload.reason.strip()}")
+        f"previous_status={previous};new_status={row.status};reason={payload.reason.strip()}",
+    )
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "organization_id": row.organization_id,
-        "status": row.status, "previous_status": previous, "auto_renew": row.auto_renew}
-
-
-@router.get("/subscriptions")
-def list_platform_subscriptions(status: str = Query(default="all"),
-                                user: User = Depends(require_platform_permission("subscriptions.read")), db: Session = Depends(get_db)):
-    query = db.query(OrganizationSubscription)
-    if status != "all":
-        query = query.filter_by(status=status)
-    rows = query.order_by(OrganizationSubscription.created_at.desc()).limit(500).all()
-    plans = {x.id: x for x in db.query(SubscriptionPlan).filter(
-        SubscriptionPlan.id.in_([r.plan_id for r in rows])).all()} if rows else {}
-    orgs = {x.id: x for x in db.query(Organization).filter(
-        Organization.id.in_([r.organization_id for r in rows])).all()} if rows else {}
-    return [{"id": x.id, "organization_id": x.organization_id,
-             "organization": orgs[x.organization_id].name if x.organization_id in orgs else "Unknown",
-             "plan": plans[x.plan_id].name if x.plan_id in plans else "Unknown",
-             "status": x.status, "starts_at": x.starts_at.isoformat() if x.starts_at else None,
-             "ends_at": x.ends_at.isoformat() if x.ends_at else None,
-             "created_at": x.created_at.isoformat()} for x in rows]
+    return {
+        "id": row.id, "organization_id": row.organization_id,
+        "status": row.status, "previous_status": previous,
+        "auto_renew": row.auto_renew,
+    }
 
 
 class PlanIn(BaseModel):
@@ -1149,6 +1223,48 @@ def _plan(row):
     return {"id": row.id, "code": row.code, "name": row.name, "description": row.description,
             "amount": str(row.amount), "currency": row.currency, "interval": row.interval,
             "entitlements": row.entitlements or {}, "is_active": row.is_active}
+
+
+class PlatformSubscriptionCancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("A non-blank cancellation reason is required")
+        return value.strip()
+
+
+@router.post("/subscriptions/{subscription_id}/cancel")
+def cancel_platform_subscription(
+    subscription_id: int,
+    payload: PlatformSubscriptionCancelIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Cancel a tenant subscription without deleting its billing or payment history."""
+    row = db.query(OrganizationSubscription).filter_by(
+        id=subscription_id
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Subscription not found")
+    if row.status not in {"pending_payment", "active", "trialing", "past_due"}:
+        raise HTTPException(409, "Only pending, active, trialing or past-due subscriptions can be canceled")
+    previous_status = row.status
+    row.status = "canceled"
+    row.auto_renew = False
+    _audit(
+        db, user, row.organization_id, "platform.subscription_canceled",
+        "subscription", row.id,
+        f"previous_status={previous_status};auto_renew=false;reason={payload.reason}",
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "organization_id": row.organization_id,
+        "status": row.status, "auto_renew": row.auto_renew,
+    }
 
 
 @router.get("/subscription-plans")

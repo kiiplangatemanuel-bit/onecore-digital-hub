@@ -167,6 +167,33 @@ def test_member_api_role_branch_scope_last_admin_and_tenant_isolation(admin_api)
     assert last_admin.status_code == 409
 
 
+def test_member_branch_scope_rejects_inactive_duplicate_and_malformed_ids_without_mutation(admin_api):
+    api = admin_api
+    inactive = Branch(
+        id="tenant-a-inactive", organization_id=api.org_a.id,
+        code="A2", name="Inactive Branch", is_active=False,
+    )
+    api.db.add(inactive)
+    api.db.commit()
+    original_role = api.invited_membership.role
+    original_scope = api.invited_membership.branch_scope
+
+    for invalid_scope in (
+        inactive.id,
+        f"{api.branch_a.id},{api.branch_a.id}",
+        f"{api.branch_a.id},bad;scope",
+        "",
+    ):
+        response = api.client.patch(
+            f"/api/v1/members/{api.invited_membership.id}",
+            json={"role": "manager", "branch_scope": invalid_scope, "is_active": True},
+        )
+        assert response.status_code == 422, (invalid_scope, response.text)
+        api.db.refresh(api.invited_membership)
+        assert api.invited_membership.role == original_role
+        assert api.invited_membership.branch_scope == original_scope
+
+
 def test_member_override_api_and_unauthorized_role_denial(admin_api):
     api = admin_api
     membership_id = api.invited_membership.id
@@ -318,3 +345,92 @@ def test_organization_admin_branch_lifecycle_is_tenant_scoped_and_audited(admin_
     ).order_by(AuditEvent.id).all()
     assert len(events) == 2
     assert all(event.actor_user_id == api.admin.id for event in events)
+
+
+def test_organization_audit_history_is_tenant_scoped_read_only_and_paginated(admin_api):
+    api = admin_api
+    api.db.add_all([
+        AuditEvent(organization_id=api.org_a.id, actor_user_id=api.admin.id,
+                   action="tenant-a.newest", resource_type="invoice", resource_id="a-2", detail="newest event"),
+        AuditEvent(organization_id=api.org_a.id, actor_user_id=api.admin.id,
+                   action="tenant-a.older", resource_type="member", resource_id="m-1", detail="older event"),
+        AuditEvent(organization_id=api.org_b.id, actor_user_id=api.invited.id,
+                   action="tenant-b.private", resource_type="payroll", resource_id="p-9", detail="must not leak"),
+    ])
+    api.db.commit()
+
+    first = api.client.get("/api/v1/audit-history", params={"limit": 1})
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert len(body["items"]) == 1
+    assert body["items"][0]["action"] == "tenant-a.newest"
+    assert body["items"][0]["actor_email"] == api.admin.email
+    assert body["has_more"] is True
+    assert body["next_before_id"] == body["items"][0]["id"]
+
+    second = api.client.get("/api/v1/audit-history", params={
+        "limit": 10, "before_id": body["next_before_id"],
+    })
+    assert second.status_code == 200, second.text
+    actions = {item["action"] for item in second.json()["items"]}
+    assert "tenant-a.older" in actions
+    assert "tenant-b.private" not in actions
+
+    api.state["membership"] = api.invited_membership
+    denied = api.client.get("/api/v1/audit-history")
+    assert denied.status_code == 403
+
+    # The endpoint is strictly read-only: neither pagination nor retrieval mutates audit rows.
+    assert api.db.query(AuditEvent).filter_by(organization_id=api.org_a.id).count() == 2
+
+
+def test_staff_invitation_supports_specialist_roles_and_multiple_tenant_branches(admin_api):
+    api = admin_api
+    second = Branch(
+        id="tenant-a-second-branch", organization_id=api.org_a.id,
+        code="A2", name="A Second Branch", is_active=True,
+    )
+    api.db.add(second)
+    api.db.commit()
+
+    response = api.client.post("/api/v1/invitations", json={
+        "email": "payroll.approver@tenant-a.test",
+        "role": "payroll_approver",
+        "branch_scope": f"{api.branch_a.id},{second.id}",
+    })
+    assert response.status_code == 201, response.text
+    invitation = api.db.query(OrganizationInvitation).filter_by(id=response.json()["id"]).one()
+    assert invitation.role == "payroll_approver"
+    assert set(invitation.branch_scope.split(",")) == {api.branch_a.id, second.id}
+
+
+def test_organization_admin_notification_inbox_is_recipient_scoped_and_marks_read(admin_api):
+    api = admin_api
+    from app.api.workflow_engine import _queue_notification
+
+    _queue_notification(
+        api.db, organization_id=api.org_a.id, branch_id=api.branch_a.id,
+        created_by=api.admin.id, notification_type="workflow_assignment",
+        title="Approval assigned", message="Review the purchase request",
+        recipient_user_ids=[api.admin.id], module_key="procurement",
+    )
+    _queue_notification(
+        api.db, organization_id=api.org_b.id, branch_id=api.branch_b.id,
+        created_by=api.invited.id, notification_type="workflow_assignment",
+        title="Private tenant notification", message="Must not be exposed",
+        recipient_user_ids=[api.admin.id], module_key="payroll",
+    )
+    api.db.commit()
+
+    inbox = api.client.get("/api/v1/workflows/notifications")
+    assert inbox.status_code == 200, inbox.text
+    items = inbox.json()
+    assert len(items) == 1
+    assert items[0]["title"] == "Approval assigned"
+    assert items[0]["is_read"] is False
+
+    marked = api.client.post(f"/api/v1/workflows/notifications/{items[0]['id']}/read")
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["is_read"] is True
+    again = api.client.get("/api/v1/workflows/notifications")
+    assert again.json()[0]["is_read"] is True
