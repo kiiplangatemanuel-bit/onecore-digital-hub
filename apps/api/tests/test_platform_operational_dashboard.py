@@ -51,10 +51,18 @@ def test_platform_dashboard_includes_operational_metrics_only_for_authorized_rol
             assert "scheduled_maintenance_windows" not in incident_only
 
             monkeypatch.setattr(platform_admin, "platform_permissions_for_user",
+                lambda user, session: {"dashboard.read", "maintenance.read"})
+            maintenance_only = platform_admin.platform_overview(user=root, db=db)
+            assert maintenance_only["pending_maintenance_approvals"] == 1
+            assert "open_incidents" not in maintenance_only
+            assert "critical_open_incidents" not in maintenance_only
+
+            monkeypatch.setattr(platform_admin, "platform_permissions_for_user",
                 lambda user, session: {"dashboard.read"})
             restricted = platform_admin.platform_overview(user=root, db=db)
             assert "open_incidents" not in restricted
             assert "critical_open_incidents" not in restricted
             assert "pending_maintenance_approvals" not in restricted
+            assert "scheduled_maintenance_windows" not in restricted
     finally:
         engine.dispose()
