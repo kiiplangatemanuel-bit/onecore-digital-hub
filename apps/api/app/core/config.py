@@ -278,7 +278,13 @@ try:
     settings = Settings()
 except ValidationError as exc:
     safe_errors = exc.errors(include_input=False, include_context=False)
-    messages = "; ".join(str(item.get("msg", "Invalid configuration")) for item in safe_errors)
+    # Validator messages are developer-controlled but may interpolate rejected
+    # values. Report schema field names only; never forward arbitrary error text.
+    fields = sorted({
+        ".".join(str(part) for part in item.get("loc", ())) or "configuration"
+        for item in safe_errors
+    })
+    field_summary = ", ".join(fields) if fields else "configuration"
     raise RuntimeError(
-        f"Invalid OneCore configuration: {messages}. Secret values are redacted."
+        f"Invalid OneCore configuration for fields: {field_summary}. Secret values are redacted."
     ) from None
