@@ -337,7 +337,8 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
                one_off_earnings=ZERO, one_off_deductions=ZERO, one_off_items=None):
     total_days = (period_end - period_start).days + 1
     hired = employee.hire_date.date() if isinstance(employee.hire_date, datetime) else employee.hire_date
-    terminated = employee.termination_date.date() if isinstance(employee.termination_date, datetime) else employee.termination_date
+    effective_termination = employee.termination_date or employee.planned_termination_date
+    terminated = effective_termination.date() if isinstance(effective_termination, datetime) else effective_termination
     eligible_start = max(period_start, hired)
     eligible_end = min(period_end, terminated or period_end)
     eligible_days = max(0, (eligible_end - eligible_start).days + 1)
