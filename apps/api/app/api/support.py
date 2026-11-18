@@ -893,6 +893,9 @@ def download_support_attachment_admin(
 def list_support_queue(
     status: str | None = Query(default=None, pattern=r"^(pending_verification|open|assigned|in_progress|waiting_on_customer|waiting_on_internal|escalated|resolved|closed|reopened|rejected)$"),
     priority: str | None = Query(default=None, pattern=r"^(low|normal|high|urgent)$"),
+    category: str | None = Query(default=None, max_length=48),
+    created_from: date | None = None,
+    created_to: date | None = None,
     assigned_to_user_id: int | None = Query(default=None, gt=0),
     organization_id: int | None = Query(default=None, gt=0),
     search: str | None = Query(default=None, max_length=120),
@@ -912,6 +915,12 @@ def list_support_queue(
         query = query.filter_by(status=status)
     if priority:
         query = query.filter_by(priority=priority)
+    if category:
+        query = query.filter_by(category=category)
+    if created_from:
+        query = query.filter(SupportTicket.created_at >= datetime.combine(created_from, datetime.min.time(), tzinfo=timezone.utc))
+    if created_to:
+        query = query.filter(SupportTicket.created_at < datetime.combine(created_to + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc))
     if assigned_to_user_id is not None:
         query = query.filter_by(assigned_to_user_id=assigned_to_user_id)
     if organization_id is not None:
