@@ -449,6 +449,8 @@ def test_kenya_2026_nssf_tier_cap_and_shif_minimum_boundaries():
 
 
 def test_payroll_bank_settlement_requires_posted_accrual_journal():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
     engine=create_engine("sqlite://")
     from app.core.database import Base
     Base.metadata.create_all(engine)
