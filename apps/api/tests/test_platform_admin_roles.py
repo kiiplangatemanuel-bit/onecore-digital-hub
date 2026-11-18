@@ -542,3 +542,59 @@ def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
         OrganizationProfileUpdateIn(name="Valid Name", reason="   ")
     with pytest.raises(ValidationError):
         OrganizationProfileUpdateIn(reason="Approved profile correction")
+
+
+def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_deleting_subscription():
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import PlatformSubscriptionCancelIn, cancel_platform_subscription
+    from app.core.database import Base
+    from app.core.models import AuditEvent, Organization, User
+    from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, AuditEvent.__table__,
+        SubscriptionPlan.__table__, OrganizationSubscription.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            root = User(email="billing-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            org = Organization(name="Billing Tenant", slug="billing-tenant", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            plan = SubscriptionPlan(code="billing-test", name="Billing Test", amount=Decimal("100"), currency="KES", interval="monthly", entitlements={"finance": True}, is_active=True)
+            db.add_all([root, org, plan]); db.commit(); db.refresh(root); db.refresh(org); db.refresh(plan)
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status="active",
+                amount=Decimal("100"), currency="KES", billing_interval="monthly",
+                auto_renew=True, created_by=root.id,
+            )
+            db.add(subscription); db.commit(); db.refresh(subscription)
+            result = cancel_platform_subscription(
+                subscription.id,
+                PlatformSubscriptionCancelIn(reason="Customer contract termination approved"),
+                user=root, db=db,
+            )
+            db.refresh(subscription)
+            event = db.query(AuditEvent).filter_by(
+                action="platform.subscription_canceled", resource_id=str(subscription.id),
+            ).one()
+            assert result["status"] == "canceled"
+            assert subscription.status == "canceled" and subscription.auto_renew is False
+            assert db.get(OrganizationSubscription, subscription.id) is not None
+            assert event.organization_id == org.id and event.actor_user_id == root.id
+            assert "Customer contract termination approved" in event.detail
+            with pytest.raises(HTTPException) as repeated:
+                cancel_platform_subscription(
+                    subscription.id,
+                    PlatformSubscriptionCancelIn(reason="Repeat cancellation"),
+                    user=root, db=db,
+                )
+            assert repeated.value.status_code == 409
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_subscription_cancellation_rejects_blank_reason():
+    with pytest.raises(ValidationError):
+        PlatformSubscriptionCancelIn(reason="   ")
