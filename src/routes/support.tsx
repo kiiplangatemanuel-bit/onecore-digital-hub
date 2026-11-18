@@ -41,6 +41,7 @@ function Support() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
+  const [moduleKey,setModuleKey] = useState("general");
   const [submittedEmail, setSubmittedEmail] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
@@ -54,7 +55,7 @@ function Support() {
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setSubmittedEmail(parsed.data.email);
-    mutation.mutate(parsed.data);
+    mutation.mutate({...parsed.data,module_key:moduleKey});
   };
 
   if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your organization support centre…</div></SiteLayout>;
