@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { SiteHeader } from "@/components/site/SiteHeader";
@@ -53,22 +53,15 @@ describe("workspace navigation", () => {
     await screen.findByRole("link", { name: "Dashboard" });
     expect(screen.queryByText(/Organization features/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
+    await waitFor(() => expect(window.sessionStorage.getItem("onecore_active_organization_id")).toBe("10"));
   });
 
-  it("shows every entitled module returned by the workspace API without a two-module cap", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "customer-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "10");
-    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
-      modules: ["finance", "hr", "inventory", "procurement", "school"],
-      role: "org_admin", organization_id: 10,
-    } as Awaited<ReturnType<typeof api.workspaceAccess>>);
+  it("keeps the deployed workspace sidebar limited to the workspace overview", () => {
     renderSidebar();
-    for (const label of ["Finance & Accounting", "HR & Payroll", "Inventory", "Procurement", "School Management"]) {
-      expect(await screen.findByRole("link", { name: label })).toBeInTheDocument();
-    }
-    expect(screen.getByText("5 available")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "OneCore AI" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Platform Administration" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Workspace overview" })).toHaveAttribute("href", "/app");
+    expect(screen.queryByRole("link", { name: "Finance & Accounting" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Workspace modules/i)).not.toBeInTheDocument();
   });
 
   it("fails closed while no organization is selected", () => {
