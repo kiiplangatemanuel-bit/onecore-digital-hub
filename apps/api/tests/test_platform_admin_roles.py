@@ -542,3 +542,14 @@ def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
         OrganizationProfileUpdateIn(name="Valid Name", reason="   ")
     with pytest.raises(ValidationError):
         OrganizationProfileUpdateIn(reason="Approved profile correction")
+
+def test_superadmin_organization_profile_patch_route_is_registered_once():
+    from app.api import platform_admin
+
+    routes = [
+        route for route in platform_admin.router.routes
+        if getattr(route, "path", None) == "/organizations/{organization_id}"
+        and "PATCH" in getattr(route, "methods", set())
+    ]
+    assert len(routes) == 1
+    assert routes[0].endpoint is platform_admin.update_platform_organization
