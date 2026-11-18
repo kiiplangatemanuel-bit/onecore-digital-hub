@@ -441,6 +441,17 @@ class AccountingBankStatementIn(BaseModel):
     lines: list[AccountingBankStatementLineIn] = Field(min_length=0, max_length=5000)
 
 
+class AccountingBankStatementCsvIn(BaseModel):
+    bank_account_id: int = Field(gt=0)
+    branch_id: str | None = Field(default=None, max_length=36)
+    statement_reference: str = Field(min_length=2, max_length=80)
+    start_date: date
+    end_date: date
+    opening_balance: Decimal = Field(ge=Decimal("-9999999999999999"), le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
+    closing_balance: Decimal = Field(ge=Decimal("-9999999999999999"), le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
+    csv_text: str = Field(min_length=10, max_length=5_000_000)
+
+
 class AccountingBankMatchIn(BaseModel):
     statement_line_id: int = Field(gt=0)
     journal_line_id: int = Field(gt=0)
