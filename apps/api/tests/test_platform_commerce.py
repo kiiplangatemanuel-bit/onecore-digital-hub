@@ -880,3 +880,37 @@ def test_platform_subscription_lifecycle_route_is_registered():
     from app.main import app
     path = "/api/v1/admin/platform/subscriptions/{subscription_id}/lifecycle"
     assert "post" in app.openapi()["paths"][path]
+
+
+def test_platform_subscription_reactivation_preserves_trialing_and_pending_payment_states():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="lifecycle-state-root@example.test", password_hash="unused",
+                        platform_role="root_superadmin")
+            org = Organization(name="Lifecycle State Tenant", slug="lifecycle-state-tenant", is_active=True)
+            plan = SubscriptionPlan(code="lifecycle-state-plan", name="Lifecycle State",
+                                    amount=Decimal("100"), currency="KES", is_active=True)
+            db.add_all([root, org, plan]); db.flush()
+            now = datetime.now(timezone.utc)
+            subscriptions = []
+            for status in ("trialing", "pending_payment"):
+                row = OrganizationSubscription(
+                    organization_id=org.id, plan_id=plan.id, amount=Decimal("100"),
+                    currency="KES", billing_interval="monthly", status=status,
+                    starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=10),
+                    auto_renew=False, created_by=root.id,
+                )
+                db.add(row); subscriptions.append((row, status))
+            db.commit()
+            for row, expected in subscriptions:
+                change_platform_subscription_lifecycle(
+                    row.id, PlatformSubscriptionLifecycleIn(action="suspend", reason="Administrative hold"), root, db,
+                )
+                result = change_platform_subscription_lifecycle(
+                    row.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Administrative hold cleared"), root, db,
+                )
+                assert result["status"] == expected
+    finally:
+        engine.dispose()
