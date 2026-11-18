@@ -722,3 +722,56 @@ def test_platform_invitation_cannot_grant_tenant_role_to_root_superadmin():
             )
         assert denied.value.status_code == 409
     engine.dispose()
+
+
+def test_superadmin_can_update_organization_profile_with_reason_and_immutable_slug():
+    from app.api.platform_admin import (
+        PlatformOrganizationProfileUpdateIn,
+        update_platform_organization,
+    )
+
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="root-profile@example.test", password_hash="unused", platform_role="root_superadmin")
+            org = Organization(
+                name="Old Organization", slug="immutable-profile-slug",
+                industry="general", country="KE", currency="KES", timezone="Africa/Nairobi",
+            )
+            db.add_all([root, org])
+            db.commit()
+
+            result = update_platform_organization(
+                org.id,
+                PlatformOrganizationProfileUpdateIn(
+                    name="Updated Organization", industry="education",
+                    country="KE", currency="KES", timezone="Africa/Nairobi",
+                    reason="Correct organization registration details",
+                ),
+                user=root, db=db,
+            )
+
+            db.refresh(org)
+            assert result["name"] == "Updated Organization"
+            assert org.industry == "education"
+            assert org.slug == "immutable-profile-slug"
+            event = db.query(AuditEvent).filter_by(
+                organization_id=org.id, action="platform.organization_profile_updated",
+            ).one()
+            assert event.actor_user_id == root.id
+            assert "Correct organization registration details" in event.detail
+            assert "Old Organization" in event.detail
+            assert "Updated Organization" in event.detail
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_organization_profile_update_rejects_invalid_or_empty_changes():
+    from app.api.platform_admin import PlatformOrganizationProfileUpdateIn
+
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(timezone="Not/A_Real_Zone", reason="Correct timezone")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(reason="No fields supplied")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(name="x", reason="Too short")
