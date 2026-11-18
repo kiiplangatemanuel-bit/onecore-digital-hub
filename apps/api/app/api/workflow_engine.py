@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 from app.core.authorization import branch_scope_ids, can_access_branch, require_permission
 from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Membership, Record, User
-from app.core.security import current_user
+from app.core.security import current_user, set_verified_user_context
 from app.core.tenancy import active_membership
+from app.services.workflow_notifications import queue_workflow_notifications
 
 router = APIRouter(prefix="/api/v1/workflows", tags=["workflow-engine"])
 DEFINITION_TYPE = "workflow.definition"
@@ -186,6 +187,13 @@ def start_workflow(payload: dict[str, Any] = Body(...),
                  branch_id=branch_id, created_by=user.id)
     db.add(row)
     db.flush()
+    queue_workflow_notifications(
+        db,
+        organization_id=membership.organization_id,
+        workflow_row=row,
+        kind="workflow_assignment",
+    )
+    set_verified_user_context(db, user.id)
     _audit(db, user, membership.organization_id, "workflow.instance.started", row.id, title)
     db.commit()
     db.refresh(row)
@@ -264,6 +272,14 @@ def decide_workflow(instance_id: int, payload: dict[str, Any] = Body(...),
             "due_at": (now + timedelta(hours=next_step["sla_hours"])).isoformat(),
         })
     row.data = data
+    if data.get("status") == "pending" and data.get("current_step") != step_index:
+        queue_workflow_notifications(
+            db,
+            organization_id=membership.organization_id,
+            workflow_row=row,
+            kind="workflow_assignment",
+        )
+    set_verified_user_context(db, user.id)
     _audit(db, user, membership.organization_id, f"workflow.{decision}", row.id,
            f"step={step_index}; actor={user.id}")
     db.commit()
