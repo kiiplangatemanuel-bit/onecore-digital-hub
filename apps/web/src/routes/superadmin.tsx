@@ -324,7 +324,7 @@ export function Superadmin() {
       await apiRequest(editingId?`/admin/platform/maintenance-windows/${editingId}`:"/admin/platform/maintenance-windows",{method:editingId?"PATCH":"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope,timezone:maintenance.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
       setMaintenanceEditId(null);
       setMaintenanceScope({});
-
+      setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
       toast.success(me.data?.platform_role==="root_superadmin"||maintenance.mode==="announcement_only"?"Maintenance update published to all OneCore users":"Maintenance window submitted for independent approval");
       await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
