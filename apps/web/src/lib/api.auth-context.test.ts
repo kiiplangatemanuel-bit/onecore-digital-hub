@@ -44,6 +44,18 @@ describe("authentication tenant context", () => {
     expect(window.sessionStorage.getItem("onecore_active_branch_id")).toBeNull();
   });
 
+  it("clears a stale branch even when no organization is currently selected", async () => {
+    window.sessionStorage.setItem("onecore_active_branch_id", "orphaned-branch");
+
+    await api.login({
+      email: "new.user@example.test",
+      password: "correct-password",
+      audience: "customer",
+    });
+
+    expect(window.sessionStorage.getItem("onecore_active_branch_id")).toBeNull();
+  });
+
   it("clears both organization and branch context on logout", () => {
     window.sessionStorage.setItem("onecore_access_token", "account-token");
     window.sessionStorage.setItem("onecore_active_organization_id", "41");
