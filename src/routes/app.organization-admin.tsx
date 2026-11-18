@@ -21,6 +21,11 @@ const MEMBER_ROLE_OPTIONS = [
   "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
   "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
 ] as const;
+const INVITABLE_MEMBER_ROLE_OPTIONS = [
+  "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
+  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+  "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+] as const;
 
 
 export const Route = createFileRoute("/app/organization-admin")({
@@ -103,7 +108,7 @@ function OrganizationAdmin() {
       <section className="rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><Mail className="size-5 text-primary"/> Invite staff by email</h2><p className="mt-1 text-sm text-muted-foreground">Each invitation is single-use, expires after seven days and is restricted to this organization.</p>
         <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();invite.mutate();}}>
           <label className="block text-sm font-medium">Staff email<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="staff@example.com" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-          <label className="block text-sm font-medium">Role<select value={role} onChange={e=>setRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{MEMBER_ROLE_OPTIONS.filter(value=>value!=="org_admin").map(r=><option key={r} value={r}>{r.replaceAll("_"," ")}</option>)}</select></label>
+          <label className="block text-sm font-medium">Role<select value={role} onChange={e=>setRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{INVITABLE_MEMBER_ROLE_OPTIONS.map(r=><option key={r} value={r}>{r.replaceAll("_"," ")}</option>)}</select></label>
           <fieldset className="rounded-lg border p-3"><legend className="px-1 text-sm font-medium">Branch access</legend><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={branchScope==="*"} onChange={e=>setBranchScope(toggleAllMemberBranches(e.target.checked,assignableBranches.map(b=>b.id)))}/> All organization branches</label><div className="mt-2 grid gap-2 sm:grid-cols-2">{assignableBranches.map(b=><label key={b.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={branchScope==="*"||branchScope.split(",").includes(b.id)} disabled={branchScope==="*"} onChange={e=>setBranchScope(toggleMemberBranchScope(branchScope,b.id,e.target.checked))}/>{b.name}</label>)}</div><p className="mt-2 text-xs text-muted-foreground">Select one or more active branches, or choose all branches.</p></fieldset>
           <Button type="submit" disabled={invite.isPending}>{invite.isPending?"Sending invitation…":"Send invitation email"}</Button>
         </form>
