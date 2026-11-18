@@ -214,6 +214,11 @@ def test_branch_scoped_journals_require_and_inherit_branch_and_hide_foreign_bran
 
 
 
+def test_accounting_journal_rejection_requires_nonblank_reason():
+    with pytest.raises(ValidationError):
+        accounting_routes.AccountingJournalRejectIn(reason="   ")
+
+
 def test_accounting_journal_approval_routes_are_registered():
     paths=app.openapi()["paths"]
     assert "/api/v1/accounting/journals/{journal_id}/approve" in paths
