@@ -511,16 +511,17 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
         raise HTTPException(409,"Accepted offer has expired")
     if not payload.email:
         raise HTTPException(422,"A work email is required to link the employee self-service account")
-    allowed=branch_scope_ids(membership)
-    if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
-        raise HTTPException(404,"Branch not found")
-    branch_id=payload.branch_id or candidate.branch_id
+    if payload.branch_id is not None and payload.branch_id != accepted_offer.branch_id:
+        raise HTTPException(422,"Employee branch must match the accepted offer")
+    branch_id=accepted_offer.branch_id
     branch_or_404(db,membership,branch_id)
+    offer_employment_type={"permanent":"permanent","fixed_term":"contract",
+        "probationary":"contract","temporary":"contract","casual":"casual"}[accepted_offer.employment_type]
     employee=HREmployee(organization_id=membership.organization_id,branch_id=branch_id,
       employee_number=payload.employee_number,first_name=payload.first_name,last_name=payload.last_name,
-      email=payload.email,phone=payload.phone,department=payload.department,job_title=payload.job_title,
-      employment_type=payload.employment_type,hire_date=datetime.combine(payload.hire_date,datetime.min.time(),tzinfo=timezone.utc),
-      base_salary=payload.base_salary,currency=payload.currency,
+      email=payload.email,phone=payload.phone,department=accepted_offer.department,job_title=accepted_offer.position,
+      employment_type=offer_employment_type,hire_date=datetime.combine(payload.hire_date,datetime.min.time(),tzinfo=timezone.utc),
+      base_salary=accepted_offer.salary,currency=accepted_offer.currency,
       recurring_allowances={k:str(v) for k,v in payload.recurring_allowances.items()},
       recurring_benefits={k:str(v) for k,v in payload.recurring_benefits.items()},
       pension_contribution=payload.pension_contribution,scheduled_minutes_per_day=payload.scheduled_minutes_per_day,
