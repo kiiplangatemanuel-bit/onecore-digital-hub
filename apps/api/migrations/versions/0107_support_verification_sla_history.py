@@ -25,6 +25,8 @@ def upgrade() -> None:
         "support_ticket_verifications",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("ticket_id", sa.Integer(), sa.ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("ticket_number", sa.String(32), nullable=False),
+        sa.Column("guest_token_hash", sa.String(64), nullable=False),
         sa.Column("email", sa.String(320), nullable=False),
         sa.Column("token_hash", sa.String(64), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
@@ -36,6 +38,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_support_ticket_verifications_ticket_id", "support_ticket_verifications", ["ticket_id"])
     op.create_index("ix_support_ticket_verifications_email", "support_ticket_verifications", ["email"])
+    op.create_index("ix_support_ticket_verifications_ticket_number", "support_ticket_verifications", ["ticket_number"])
     op.create_index("ix_support_ticket_verifications_token_hash", "support_ticket_verifications", ["token_hash"], unique=True)
     op.create_index("ix_support_ticket_verifications_expires_at", "support_ticket_verifications", ["expires_at"])
     op.create_table(
@@ -59,11 +62,8 @@ def upgrade() -> None:
             CREATE POLICY support_verification_select ON support_ticket_verifications
             FOR SELECT USING (
                 token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), '')
-                OR EXISTS (
-                    SELECT 1 FROM support_tickets t WHERE t.id = support_ticket_verifications.ticket_id
-                    AND t.ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
-                    AND lower(t.contact_email) = lower(NULLIF(current_setting('app.support_ticket_email', true), ''))
-                )
+                OR (ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
+                    AND lower(email) = lower(NULLIF(current_setting('app.support_ticket_email', true), '')))
                 OR EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
                            AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin'))
             )
@@ -71,8 +71,7 @@ def upgrade() -> None:
         op.execute("""
             CREATE POLICY support_verification_insert ON support_ticket_verifications
             FOR INSERT WITH CHECK (
-                EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = support_ticket_verifications.ticket_id
-                        AND t.guest_token_hash = NULLIF(current_setting('app.support_guest_token_hash', true), ''))
+                guest_token_hash = NULLIF(current_setting('app.support_guest_token_hash', true), '')
                 OR EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
                            AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin'))
             )
@@ -81,9 +80,8 @@ def upgrade() -> None:
             CREATE POLICY support_verification_update ON support_ticket_verifications
             FOR UPDATE USING (
                 token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), '')
-                OR EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = support_ticket_verifications.ticket_id
-                           AND t.ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
-                           AND lower(t.contact_email) = lower(NULLIF(current_setting('app.support_ticket_email', true), '')))
+                OR (ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
+                    AND lower(email) = lower(NULLIF(current_setting('app.support_ticket_email', true), '')))
             ) WITH CHECK (true)
         """)
         op.execute("""
@@ -147,6 +145,7 @@ def downgrade() -> None:
     op.drop_table("support_ticket_events")
     op.drop_index("ix_support_ticket_verifications_expires_at", table_name="support_ticket_verifications")
     op.drop_index("ix_support_ticket_verifications_token_hash", table_name="support_ticket_verifications")
+    op.drop_index("ix_support_ticket_verifications_ticket_number", table_name="support_ticket_verifications")
     op.drop_index("ix_support_ticket_verifications_email", table_name="support_ticket_verifications")
     op.drop_index("ix_support_ticket_verifications_ticket_id", table_name="support_ticket_verifications")
     op.drop_table("support_ticket_verifications")
