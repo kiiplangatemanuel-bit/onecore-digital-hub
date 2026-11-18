@@ -30,6 +30,8 @@ class HREmployee(Base):
     employment_status: Mapped[str] = mapped_column(String(24), default="active")
     hire_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     termination_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    planned_termination_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    planned_termination_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
     base_salary: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     currency: Mapped[str] = mapped_column(String(3), default="KES")
     recurring_allowances: Mapped[dict] = mapped_column(JSON, default=dict)
