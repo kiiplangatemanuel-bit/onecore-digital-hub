@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Mail, ShieldCheck, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -29,7 +28,6 @@ function OrganizationAdministration() {
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("staff");
   const [inviteScope, setInviteScope] = useState("*");
-  const [errorMessage, setErrorMessage] = useState("");
 
   const branches = useQuery({ queryKey: ["organization-admin-branches", organizationId], queryFn: () => apiRequest<Branch[]>("/branches"), enabled: !!token && !!organizationId, retry: false });
   const members = useQuery({ queryKey: ["organization-admin-members", organizationId], queryFn: () => apiRequest<Member[]>("/members"), enabled: !!token && !!organizationId, retry: false });
