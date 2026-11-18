@@ -3665,6 +3665,8 @@ def _parse_accounting_bank_statement_csv(csv_text: str):
             raise HTTPException(422, f"Invalid CSV transaction on row {row_number}")
         if not description:
             raise HTTPException(422, f"CSV description is required on row {row_number}")
+    if not lines:
+        raise HTTPException(422, "CSV must contain at least one transaction row")
     return lines
 
 
