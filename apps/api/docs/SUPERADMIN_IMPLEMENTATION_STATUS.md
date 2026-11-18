@@ -36,6 +36,21 @@ Status is based on repository evidence, not the presence of a module folder.
 - Responsive Superadmin tabs for feature flags, maintenance and incidents.
 - Tests added for role permissions, payload validation, rollout precedence, constraints and RLS policy presence.
 
+
+## PR #294 continued administration increment
+
+- Expanded the protected platform overview with inactive users, total modules, suspended organisations, pending owner invitations, branch totals, expired subscription terms, payment status counts, verified subscription revenue grouped by currency, product/module status counts and recent security-related audit events.
+- Revenue totals are derived only from subscription payment rows with status `verified`; different currencies are never combined. The dashboard labels these as verified subscription revenue, not total company revenue.
+- Added the Superadmin integrations readiness endpoint and tab. It reports provider enablement and missing configuration names for M-Pesa, eTIMS, SHA, bank, email, SMS, WhatsApp and AI. It never returns secret values and deliberately reports `connection_verified=false` because no live probe is performed.
+- Added organisation billing UI backed by existing subscription plans, current subscriptions and payment history. Organisation administrators can request a plan and submit external payment references; submissions remain pending until existing authorised payment review verifies them.
+- Added organisation department directory and creation controls using the existing tenant/branch-scoped department API. Manager assignments are limited to active organisation members with eligible manager/HR roles. Added soft-deactivation restoration endpoint and inactive-department listing restricted to organisation HR administrators.
+- Added organisation integration registry UI using the existing tenant-scoped platform-programme integration resource. It stores only secret-manager references, validates production certification references, and does not claim provider connectivity.
+- Existing organisation branch management, invitations, membership/role assignment and profile configuration are retained.
+- Added route registration and secret non-disclosure tests for integration readiness, and department restoration route coverage.
+
+**Verification status:** IMPLEMENTED — NOT VERIFIED. No tests or builds have executed on a GitHub runner in this increment. No migration or production data write was performed. Organisation integration registry requires the existing platform-programme entitlement; external secret-manager resolution and provider probes are not implemented by this UI.
+
+
 ## Verification boundary
 GitHub Actions runs for this branch are currently terminating before runner allocation: the reported jobs have `runner_id=0`, no runner name and zero steps. Therefore no backend tests, PostgreSQL migration upgrade, frontend lint, build or test suite has actually executed. Do not merge or deploy this increment until both CI workflows run on a real runner and pass.
 
