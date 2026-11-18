@@ -15,6 +15,14 @@ type Resource = { id: string; label: string; endpoint: string | ((org: string) =
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+export function resolveWorkflowActionPath(template: string, targetId: string): string {
+  const ids = targetId.split(",").map(value => value.trim());
+  if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
+  if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
+  if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+}
 const resource = (id: string, label: string, endpoint: string, createPath?: string, payload?: unknown, actions: Action[] = []): Resource =>
   ({ id, label, endpoint, createPath, payload: payload ? json(payload) : "{}", actions });
 const modules: Record<string, ModuleConfig> = {
@@ -603,11 +611,9 @@ function ModulePage() {
   }
   async function runAction(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || ((action.path.includes("{id}") || action.path.includes("{line_id}") || action.path.includes("{interview_id}")) && !targetId.trim())) return;
+    if (!action) return;
     try {
-      const ids = targetId.split(",").map(x=>x.trim());
-      if ((action.path.includes("{line_id}") || action.path.includes("{interview_id}")) && ids.length < 2) { toast.error(action.path.includes("{interview_id}") ? "Enter candidate ID and interview ID separated by a comma" : "Enter statement ID and line ID separated by a comma"); return; }
-      const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? "")).replace("{interview_id}",encodeURIComponent(ids[1] ?? ""));
+      const path = resolveWorkflowActionPath(action.path, targetId);
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
