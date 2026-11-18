@@ -129,6 +129,7 @@ def test_support_admin_and_two_way_reply_notifications_have_scoped_rls_policies(
         "support_attachment_support_admin_update",
         "system_notice_support_user_reply_insert",
         "system_notice_support_staff_reply_insert",
+        "audit_event_support_admin_insert",
     }
     with engine.connect() as connection:
         rows = connection.execute(text("""
