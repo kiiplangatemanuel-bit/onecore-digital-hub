@@ -7,6 +7,17 @@ def test_approved_agent_worker_tick_route_is_registered():
     assert "post" in app.openapi()["paths"][path]
 
 
+def test_dedicated_ai_worker_rejects_non_https_and_host_prefix_bypass():
+    from app.workers.onecore_ai_agent_worker import _valid_api_origin
+
+    assert _valid_api_origin("https://onecore-digital-hub.onrender.com") is True
+    assert _valid_api_origin("http://127.0.0.1:8000") is True
+    assert _valid_api_origin("http://localhost:8000") is True
+    assert _valid_api_origin("http://localhost.attacker.example") is False
+    assert _valid_api_origin("http://api.example.test") is False
+    assert _valid_api_origin("https://user:password@api.example.test") is False
+
+
 def test_ai_agent_worker_stays_disabled_without_server_secret(monkeypatch):
     from app.workers.ai_agent_execution import run_one_ai_agent_job
     monkeypatch.delenv("ONECORE_AI_WORKER_TOKEN", raising=False)
