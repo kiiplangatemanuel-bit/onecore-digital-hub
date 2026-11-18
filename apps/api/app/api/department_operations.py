@@ -293,6 +293,33 @@ def update_department(department_id: int, payload: DepartmentUpdate,
     return _view(row)
 
 
+@router.post("/departments/{department_id}/restore")
+def restore_department(department_id: int, membership=Depends(active_membership),
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Restore a soft-deactivated department inside the caller's authorized tenant/branch scope."""
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Organization HR administrator access required to restore departments")
+    row = _record_query(db, membership, DEPARTMENT).filter_by(id=department_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Department not found")
+    if row.branch_id and not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Department not found")
+    if row.branch_id and not db.query(Branch.id).filter_by(
+        id=row.branch_id, organization_id=membership.organization_id, is_active=True
+    ).first():
+        raise HTTPException(409, "Reactivate the department's branch before restoring this department")
+    data = dict(row.data or {})
+    if data.get("is_active", True):
+        return _view(row)
+    data["is_active"] = True
+    row.data = data
+    _audit(db, user, membership.organization_id, "hr.department.restored", DEPARTMENT, row.id,
+           "Restored by authorized organization HR administrator")
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
 @router.get("/department-tasks")
 def list_department_tasks(status: str | None = None, department_id: int | None = None,
                           assigned_to_me: bool = False, membership=Depends(active_membership),
