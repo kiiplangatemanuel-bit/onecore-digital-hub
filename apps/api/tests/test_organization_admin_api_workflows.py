@@ -318,3 +318,40 @@ def test_organization_admin_branch_lifecycle_is_tenant_scoped_and_audited(admin_
     ).order_by(AuditEvent.id).all()
     assert len(events) == 2
     assert all(event.actor_user_id == api.admin.id for event in events)
+
+
+def test_organization_audit_history_is_tenant_scoped_read_only_and_paginated(admin_api):
+    api = admin_api
+    api.db.add_all([
+        AuditEvent(organization_id=api.org_a.id, actor_user_id=api.admin.id,
+                   action="tenant-a.newest", resource_type="invoice", resource_id="a-2", detail="newest event"),
+        AuditEvent(organization_id=api.org_a.id, actor_user_id=api.admin.id,
+                   action="tenant-a.older", resource_type="member", resource_id="m-1", detail="older event"),
+        AuditEvent(organization_id=api.org_b.id, actor_user_id=api.invited.id,
+                   action="tenant-b.private", resource_type="payroll", resource_id="p-9", detail="must not leak"),
+    ])
+    api.db.commit()
+
+    first = api.client.get("/api/v1/audit-history", params={"limit": 1})
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert len(body["items"]) == 1
+    assert body["items"][0]["action"] == "tenant-a.newest"
+    assert body["items"][0]["actor_email"] == api.admin.email
+    assert body["has_more"] is True
+    assert body["next_before_id"] == body["items"][0]["id"]
+
+    second = api.client.get("/api/v1/audit-history", params={
+        "limit": 10, "before_id": body["next_before_id"],
+    })
+    assert second.status_code == 200, second.text
+    actions = {item["action"] for item in second.json()["items"]}
+    assert "tenant-a.older" in actions
+    assert "tenant-b.private" not in actions
+
+    api.state["membership"] = api.invited_membership
+    denied = api.client.get("/api/v1/audit-history")
+    assert denied.status_code == 403
+
+    # The endpoint is strictly read-only: neither pagination nor retrieval mutates audit rows.
+    assert api.db.query(AuditEvent).filter_by(organization_id=api.org_a.id).count() == 2
