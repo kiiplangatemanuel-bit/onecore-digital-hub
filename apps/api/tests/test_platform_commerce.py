@@ -809,6 +809,10 @@ def test_platform_subscription_lifecycle_schema_and_route():
     from app.main import app
     with pytest.raises(ValueError):
         PlatformSubscriptionLifecycleIn(action="reactivate",reason=" ")
+    with pytest.raises(ValueError):
+        PlatformSubscriptionLifecycleIn(action="cancel",reason="   ")
+    normalized = PlatformSubscriptionLifecycleIn(action="suspend",reason="  Compliance review  ")
+    assert normalized.reason == "Compliance review"
     assert "post" in app.openapi()["paths"]["/api/v1/admin/platform/subscriptions/{subscription_id}/lifecycle"]
 
 
