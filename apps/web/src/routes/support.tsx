@@ -203,6 +203,7 @@ function Support() {
                     </article>
                   ))}
                 </div>
+                {!!guestTicket.attachments?.length&&<div className="mt-4 rounded-lg border p-3"><h4 className="text-sm font-semibold">Attachments</h4>{guestTicket.attachments.map(file=><div key={file.id} className="mt-2 flex items-center justify-between gap-2 text-xs"><span>{file.file_name} · {file.status.replaceAll("_"," ")}</span>{file.status==="available"&&<button className="text-primary underline" onClick={async()=>{try{const result=await api.downloadPublicSupportAttachment(guestTicket.ticket_number,accessToken,file.id);window.open(result.download_url,"_blank","noopener,noreferrer");}catch(error){toast.error(describeApiError(error));}}}>Download</button>}</div>)}</div>}
                 {["resolved", "closed", "rejected"].includes(guestTicket.status) ? (
                   <p className="mt-5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">This ticket is {guestTicket.status}. You may rate the resolution or request reopening within the support window.</p>
                 ) : (
