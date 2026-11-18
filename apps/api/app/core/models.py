@@ -1641,6 +1641,7 @@ class SupportMessage(Base):
     author_name: Mapped[str] = mapped_column(String(180))
     body: Mapped[str] = mapped_column(Text)
     is_staff: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (Index("ix_support_message_ticket_created", "ticket_id", "created_at"),)
 
