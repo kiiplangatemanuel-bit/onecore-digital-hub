@@ -36,6 +36,54 @@ def _identity(db, email, org, role="staff"):
     return user
 
 
+
+def test_member_branch_scope_accepts_only_unique_active_branches_in_same_tenant():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Branch Scope Org", slug="branch-scope-org")
+        other_org = Organization(name="Other Branch Org", slug="other-branch-org")
+        admin = User(email="branch-admin@example.com", full_name="Branch Admin", password_hash="unused")
+        staff = User(email="branch-staff@example.com", full_name="Branch Staff", password_hash="unused")
+        db.add_all([org, other_org, admin, staff])
+        db.flush()
+        admin_membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        staff_membership = Membership(
+            user_id=staff.id, organization_id=org.id, role="staff", branch_scope="*", is_active=True,
+        )
+        active_branch = Branch(
+            id="branch-active", organization_id=org.id, code="ACTIVE", name="Active Branch", is_active=True,
+        )
+        inactive_branch = Branch(
+            id="branch-inactive", organization_id=org.id, code="INACTIVE", name="Inactive Branch", is_active=False,
+        )
+        foreign_branch = Branch(
+            id="branch-foreign", organization_id=other_org.id, code="FOREIGN", name="Foreign Branch", is_active=True,
+        )
+        db.add_all([admin_membership, staff_membership, active_branch, inactive_branch, foreign_branch])
+        db.commit()
+
+        result = update_organization_member(
+            staff_membership.id,
+            OrganizationMemberUpdateIn(role="staff", branch_scope="branch-active", is_active=True),
+            admin_membership, admin, db,
+        )
+        assert result["branch_scope"] == "branch-active"
+
+        for invalid_scope in ("branch-inactive", "branch-foreign", "branch-active,branch-active", ""):
+            with pytest.raises(HTTPException) as denied:
+                update_organization_member(
+                    staff_membership.id,
+                    OrganizationMemberUpdateIn(role="staff", branch_scope=invalid_scope, is_active=True),
+                    admin_membership, admin, db,
+                )
+            assert denied.value.status_code == 422
+            db.rollback()
+            assert db.get(Membership, staff_membership.id).branch_scope == "branch-active"
+    engine.dispose()
+
+
 def test_portal_records_are_tenant_scoped_and_private_records_are_owner_only():
     engine = _db()
     with Session(engine) as db:
