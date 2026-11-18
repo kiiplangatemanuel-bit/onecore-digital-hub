@@ -299,3 +299,21 @@ def test_candidate_is_not_rejected_until_all_panel_interviews_have_outcomes(recr
     )
     assert passed.status_code == 200, passed.text
     assert passed.json()["status"] == "rejected"
+
+
+def test_candidate_interview_rejects_interviewer_outside_candidate_branch(recruitment_api):
+    api = recruitment_api
+    api.candidate.branch_id = "branch-A"
+    api.interviewer_membership.branch_scope = "branch-B"
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "interviewer_user_ids": [api.interviewer.id],
+            "interview_type": "panel",
+        },
+    )
+    assert response.status_code == 422
+    api.db.refresh(api.candidate)
+    assert api.candidate.payload.get("interviews", []) == []
