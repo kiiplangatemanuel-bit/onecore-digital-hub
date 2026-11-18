@@ -486,22 +486,31 @@ def approve_statutory_batch(batch_id:int,membership=Depends(active_membership),u
 
 @router.post("/api/v1/payroll/statutory-batches/{batch_id}/record-payment")
 def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=Depends(active_membership),user=Depends(current_user),db:Session=Depends(get_db)):
-    if (membership.role or "").lower() not in {"org_admin","payroll_payment"}: raise HTTPException(403,"Payroll payment role required")
+    """Record a remittance instruction only; no payment or journal is asserted."""
+    if (membership.role or "").lower() not in {"org_admin","payroll_payment"}:
+        raise HTTPException(403,"Payroll payment role required")
     row=_load_statutory_batch(db,membership,batch_id)
-    row=db.query(PayrollStatutoryBatch).filter_by(id=row.id,organization_id=membership.organization_id).with_for_update().first()
-    if row.status!="approved": raise HTTPException(409,"Only approved statutory batches can be marked remitted")
-    if user.id in {row.created_by,row.submitted_by,row.approved_by}: raise HTTPException(409,"Preparer, submitter or approver cannot record remittance")
+    row=db.query(PayrollStatutoryBatch).filter_by(
+        id=row.id,organization_id=membership.organization_id).with_for_update().first()
+    if row.status!="approved":
+        raise HTTPException(409,"Only approved statutory batches can receive a payment instruction")
+    if user.id in {row.created_by,row.submitted_by,row.approved_by}:
+        raise HTTPException(409,"Preparer, submitter or approver cannot submit the remittance instruction")
     org=db.query(Organization).filter_by(id=membership.organization_id,is_active=True).first()
     if not org or row.currency!=org.currency:
-        raise HTTPException(422,"Statutory settlement must use the organization's base currency; configure an approved FX settlement workflow for foreign-currency payroll")
-    account_ids=[payload.bank_account_id,payload.paye_payable_account_id,payload.nssf_payable_account_id,payload.shif_payable_account_id,payload.housing_levy_payable_account_id,payload.pension_payable_account_id]
+        raise HTTPException(422,"Statutory remittance must use the organization's base currency; use an approved FX settlement workflow for foreign-currency payroll")
+    account_ids=[payload.bank_account_id,payload.paye_payable_account_id,payload.nssf_payable_account_id,
+        payload.shif_payable_account_id,payload.housing_levy_payable_account_id,payload.pension_payable_account_id]
     account_map=_accounts(db,membership.organization_id,account_ids)
     if account_map[payload.bank_account_id].account_type!="asset":
         raise HTTPException(422,"Statutory settlement bank account must be an asset")
     for account_id in account_ids[1:]:
         if account_map[account_id].account_type!="liability":
             raise HTTPException(422,"Statutory control accounts must be liabilities")
-    reference_owner=db.query(PayrollStatutoryBatch).filter(PayrollStatutoryBatch.organization_id==membership.organization_id,PayrollStatutoryBatch.payment_reference==payload.payment_reference,PayrollStatutoryBatch.id!=row.id).first()
+    reference_owner=db.query(PayrollStatutoryBatch).filter(
+        PayrollStatutoryBatch.organization_id==membership.organization_id,
+        PayrollStatutoryBatch.payment_reference==payload.payment_reference,
+        PayrollStatutoryBatch.id!=row.id).first()
     if reference_owner:
         raise HTTPException(409,"Statutory payment reference has already been used in this organization")
     totals=row.totals
@@ -512,22 +521,126 @@ def record_statutory_payment(batch_id:int,payload:StatutoryPaymentIn,membership=
         (payload.housing_levy_payable_account_id,Decimal(totals["HOUSING_LEVY_EMPLOYEE"])+Decimal(totals["HOUSING_LEVY_EMPLOYER"]),"Housing Levy"),
         (payload.pension_payable_account_id,Decimal(totals["PENSION"]),"Pension"),
     ]
-    lines=[]; grand_total=Decimal("0.00")
+    grand_total=money(sum((money(amount) for _,amount,_ in obligations),Decimal("0.00")))
+    if grand_total<=0:
+        raise HTTPException(409,"There are no statutory amounts to remit")
+    if money(payload.paid_amount)!=grand_total:
+        raise HTTPException(409,f"Payment instruction amount {money(payload.paid_amount)} does not match statutory batch total {grand_total}")
+    row.status="payment_pending"
+    row.payment_reference=payload.payment_reference
+    row.payment_amount=grand_total
+    row.payment_date=datetime.combine(payload.payment_date,time.min,tzinfo=timezone.utc)
+    row.payment_bank_account_id=payload.bank_account_id
+    row.payment_mapping_snapshot={
+        "bank_account_id":payload.bank_account_id,
+        "paye_payable_account_id":payload.paye_payable_account_id,
+        "nssf_payable_account_id":payload.nssf_payable_account_id,
+        "shif_payable_account_id":payload.shif_payable_account_id,
+        "housing_levy_payable_account_id":payload.housing_levy_payable_account_id,
+        "pension_payable_account_id":payload.pension_payable_account_id,
+    }
+    row.payment_instruction_by=user.id
+    row.payment_instruction_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"payroll.statutory_batch.payment_instruction_submitted",
+        "payroll_statutory_batch",row.id,
+        f"reference={payload.payment_reference};amount={grand_total} {row.currency};awaiting bank statement evidence")
+    db.commit()
+    return _statutory_payload(row)
+
+
+@router.post("/api/v1/payroll/statutory-batches/{batch_id}/reconcile-payment")
+def reconcile_statutory_payment(batch_id:int,payload:StatutoryPaymentReconcileIn,
+    membership=Depends(active_membership),user=Depends(current_user),db:Session=Depends(get_db)):
+    if (membership.role or "").lower() not in {"org_admin","payroll_payment"}:
+        raise HTTPException(403,"Payroll payment role required")
+    row=_load_statutory_batch(db,membership,batch_id)
+    row=db.query(PayrollStatutoryBatch).filter_by(
+        id=row.id,organization_id=membership.organization_id).with_for_update().first()
+    if row.status!="payment_pending":
+        raise HTTPException(409,"Only submitted statutory payment instructions can be reconciled")
+    if user.id in {row.created_by,row.submitted_by,row.approved_by,row.payment_instruction_by}:
+        raise HTTPException(409,"Payment confirmation requires an independent reviewer")
+    statement_line=db.query(AccountingBankStatementLine).filter_by(
+        id=payload.bank_statement_line_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not statement_line:
+        raise HTTPException(404,"Bank statement line not found")
+    statement=db.query(AccountingBankStatement).filter_by(
+        id=statement_line.statement_id,organization_id=membership.organization_id,status="draft"
+    ).with_for_update().first()
+    if not statement or statement.bank_account_id!=row.payment_bank_account_id:
+        raise HTTPException(409,"Statement line is not from the configured statutory remittance bank account")
+    if statement_line.matched_journal_line_id is not None:
+        raise HTTPException(409,"Bank statement line has already been reconciled")
+    source_run=db.query(PayrollRun).filter(
+        PayrollRun.organization_id==membership.organization_id,
+        PayrollRun.id.in_(row.source_run_ids)).first()
+    if not source_run or statement.branch_id!=source_run.branch_id:
+        raise HTTPException(409,"Bank statement branch must match the statutory batch branch")
+    if not can_access_branch(membership,source_run.branch_id):
+        raise HTTPException(404,"Statutory batch not found")
+    if not (statement.start_date<=statement_line.transaction_date<=statement.end_date):
+        raise HTTPException(409,"Bank statement line date is outside its statement period")
+    if statement_line.reference!=row.payment_reference:
+        raise HTTPException(409,"Bank statement reference does not match the submitted statutory payment instruction")
+    if statement_line.amount!=-money(row.payment_amount):
+        raise HTTPException(409,"Bank statement debit amount does not match the statutory payment instruction")
+    if row.payment_date and statement_line.transaction_date.date()!=row.payment_date.date():
+        raise HTTPException(409,"Bank statement transaction date does not match the instructed payment date")
+    snapshot=row.payment_mapping_snapshot or {}
+    account_ids=[snapshot.get(key) for key in (
+        "bank_account_id","paye_payable_account_id","nssf_payable_account_id",
+        "shif_payable_account_id","housing_levy_payable_account_id","pension_payable_account_id")]
+    if any(not isinstance(value,int) for value in account_ids):
+        raise HTTPException(409,"Stored statutory account mapping is incomplete")
+    account_map=_accounts(db,membership.organization_id,account_ids)
+    if account_map[snapshot["bank_account_id"]].account_type!="asset":
+        raise HTTPException(409,"Configured statutory bank account is no longer active")
+    for account_id in account_ids[1:]:
+        if account_map[account_id].account_type!="liability":
+            raise HTTPException(409,"A configured statutory liability account is no longer active")
+    totals=row.totals
+    obligations=[
+        (snapshot["paye_payable_account_id"],Decimal(totals["PAYE"]),"PAYE"),
+        (snapshot["nssf_payable_account_id"],Decimal(totals["NSSF_EMPLOYEE"])+Decimal(totals["NSSF_EMPLOYER"]),"NSSF"),
+        (snapshot["shif_payable_account_id"],Decimal(totals["SHIF"]),"SHIF"),
+        (snapshot["housing_levy_payable_account_id"],Decimal(totals["HOUSING_LEVY_EMPLOYEE"])+Decimal(totals["HOUSING_LEVY_EMPLOYER"]),"Housing Levy"),
+        (snapshot["pension_payable_account_id"],Decimal(totals["PENSION"]),"Pension"),
+    ]
+    lines=[];grand_total=Decimal("0.00")
     for account_id,amount,label in obligations:
         amount=money(amount)
         if amount>0:
-            lines.append({"account_id":account_id,"description":f"{label} statutory remittance","debit":amount,"credit":0})
+            lines.append({"account_id":account_id,"description":f"{label} statutory remittance",
+                "debit":amount,"credit":0,"branch_id":source_run.branch_id})
             grand_total+=amount
-    if grand_total<=0: raise HTTPException(409,"There are no statutory amounts to remit")
-    if money(payload.paid_amount)!=grand_total:
-        raise HTTPException(409,f"Confirmed payment amount {money(payload.paid_amount)} does not match statutory batch total {grand_total}")
-    lines.append({"account_id":payload.bank_account_id,"description":"Statutory remittance bank settlement","debit":0,"credit":grand_total})
-    source_run=db.query(PayrollRun).filter(PayrollRun.organization_id==membership.organization_id,PayrollRun.id.in_(row.source_run_ids)).first()
-    journal=_accounting_make_journal(db,membership,user,payload.payment_date,payload.payment_reference,"Statutory payroll remittance settlement",lines,source_run.branch_id if source_run else None)
+    grand_total=money(grand_total)
+    if grand_total!=money(row.payment_amount):
+        raise HTTPException(409,"Stored payment instruction no longer agrees with statutory batch totals")
+    lines.append({"account_id":snapshot["bank_account_id"],"description":"Bank-confirmed statutory remittance",
+        "debit":0,"credit":grand_total,"branch_id":source_run.branch_id})
+    journal=_accounting_make_journal(db,membership,user,statement_line.transaction_date.date(),
+        f"STATUTORY-BATCH-{row.id}",
+        f"Bank statement confirmed statutory remittance; external reference {row.payment_reference}",
+        lines,source_run.branch_id)
+    bank_journal_line=db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id,journal_id=journal.id,
+        account_id=snapshot["bank_account_id"]).first()
+    if not bank_journal_line or money(Decimal(bank_journal_line.debit)-Decimal(bank_journal_line.credit))!=statement_line.amount:
+        raise HTTPException(409,"Generated bank journal movement does not agree with the imported statement line")
+    statement_line.matched_journal_line_id=bank_journal_line.id
+    statement_line.matched_by=user.id
+    statement_line.matched_at=datetime.now(timezone.utc)
+    row.bank_statement_line_id=statement_line.id
     row.payment_journal_id=journal.id
-    row.status="remitted";row.paid_by=user.id;row.payment_reference=payload.payment_reference;row.paid_at=datetime.now(timezone.utc)
-    _audit(db,user,membership.organization_id,"payroll.statutory_batch.remitted","payroll_statutory_batch",row.id,f"{payload.payment_reference}; journal {journal.id}; amount {grand_total}")
-    db.commit();return _statutory_payload(row)
+    row.status="remitted"
+    row.paid_by=user.id
+    row.paid_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"payroll.statutory_batch.remitted",
+        "payroll_statutory_batch",row.id,
+        f"reference={row.payment_reference};amount={grand_total};bank_statement_line_id={statement_line.id};journal_id={journal.id};review={payload.review_note.strip()}")
+    db.commit()
+    return _statutory_payload(row)
 
 
 @router.get("/api/v1/payroll/statutory-batches/{batch_id}/return")
