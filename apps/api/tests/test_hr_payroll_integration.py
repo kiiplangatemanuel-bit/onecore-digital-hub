@@ -328,6 +328,10 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert terminated.status_code == 200, terminated.text
             assert terminated.json()["employment_status"] == "terminated"
             assert terminated.json()["termination_date"] == "2026-11-15"
+            immutable_terminated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Archived role",
+            })
+            assert immutable_terminated_profile.status_code == 409
 
             actor["user"], actor["role"] = users[0], "payroll_manager"
             excluded = client.post("/api/v1/payroll/runs", json={
