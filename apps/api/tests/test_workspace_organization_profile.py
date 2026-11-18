@@ -138,5 +138,11 @@ def test_organization_admin_audit_history_is_read_only_and_tenant_scoped():
                 membership=scope, db=db,
             )
             assert len(filtered) == 1 and filtered[0]["resource_id"] == "branch-a"
+            with pytest.raises(HTTPException) as denied:
+                get_organization_audit(
+                    limit=100, offset=0, action=None, resource_type=None,
+                    membership=SimpleNamespace(organization_id=org.id, role="branch_admin"), db=db,
+                )
+            assert denied.value.status_code == 403
     finally:
         engine.dispose()
