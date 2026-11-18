@@ -30,6 +30,7 @@ export function SupportInbox() {
     retry:false,
   });
   const notifications = useQuery({queryKey:["superadmin-support-notifications"],queryFn:()=>apiRequest<{unread_count:number;items:Row[]}>("/support/admin/notifications"),retry:false});
+  const failedEmails = useQuery({queryKey:["superadmin-support-email-failures"],queryFn:()=>apiRequest<Row[]>("/support/admin/email-outbox?status=failed&limit=20"),retry:false});
   const events = useQuery({queryKey:["superadmin-support-events",selected],queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets/${encodeURIComponent(selected)}/events`),enabled:!!selected,retry:false});
   const ticket = useQuery({
     queryKey:["superadmin-support-ticket",selected],
@@ -72,6 +73,10 @@ export function SupportInbox() {
     try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data?.status,assigned_to_user_id:Number(assignee),reason:"Assigned from support inbox"}});toast.success("Ticket assigned");await refresh();}
     catch(error){toast.error(describeApiError(error));}
   }
+  async function retryEmail(id:number){
+    try{await apiRequest(`/support/admin/email-outbox/${id}/retry`,{method:"POST"});toast.success("Email delivery requeued");await qc.invalidateQueries({queryKey:["superadmin-support-email-failures"]});}
+    catch(error){toast.error(describeApiError(error));}
+  }
   async function markNotificationRead(id:number){
     try{await apiRequest(`/support/admin/notifications/${id}/read`,{method:"POST"});await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});}
     catch(error){toast.error(describeApiError(error));}
@@ -96,6 +101,7 @@ export function SupportInbox() {
         <div><h2 className="font-semibold">Support inbox</h2><p className="text-xs text-muted-foreground">{notifications.data?.unread_count??0} unread support notifications</p></div>
         <Button size="sm" variant="outline" onClick={refresh} disabled={queue.isFetching}>Refresh</Button>
       </div>
+      {!!failedEmails.data?.length&&<div className="mt-3 rounded-lg border border-destructive/30 p-3"><h3 className="text-sm font-semibold">Failed support emails · {failedEmails.data.length}</h3><div className="mt-2 space-y-2">{failedEmails.data.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>Ticket #{item.ticket_id} · {item.recipient_email} · {item.attempts} attempts · {item.last_error}</span><Button type="button" size="sm" variant="outline" onClick={()=>retryEmail(Number(item.id))}>Retry</Button></div>)}</div></div>}
       {notifications.data?.items?.length ? <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-muted/30 p-2">{notifications.data.items.slice(0,8).map(item=><div key={item.id} className="flex items-center justify-between gap-2 text-xs"><span className={item.is_read?"text-muted-foreground":"font-semibold"}>{item.title}: {item.message}</span>{!item.is_read&&<button className="shrink-0 underline" onClick={()=>markNotificationRead(item.id)}>Mark read</button>}</div>)}</div>:null}
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Support ticket source">
         {sources.map(item=><button key={item.id} role="tab" aria-selected={source===item.id} onClick={()=>{setSource(item.id);setSelected("");}} className={"rounded-md border px-3 py-2 text-xs "+(source===item.id?"border-primary bg-primary text-primary-foreground":"bg-background")}>{item.label}</button>)}
