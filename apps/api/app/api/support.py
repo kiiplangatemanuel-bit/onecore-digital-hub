@@ -1051,6 +1051,56 @@ def mark_support_notification_read(
     return {"id": row.id, "is_read": True, "read_at": row.read_at.isoformat()}
 
 
+@router.get("/admin/reports/summary")
+def support_reporting_summary(
+    created_from: date | None = None, created_to: date | None = None,
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
+):
+    query = db.query(SupportTicket)
+    if created_from:
+        query = query.filter(SupportTicket.created_at >= datetime.combine(created_from, datetime.min.time(), tzinfo=timezone.utc))
+    if created_to:
+        query = query.filter(SupportTicket.created_at < datetime.combine(created_to + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc))
+    tickets = query.all()
+    now = datetime.now(timezone.utc)
+    status_counts: dict[str, int] = {}
+    category_counts: dict[str, int] = {}
+    priority_counts: dict[str, int] = {}
+    response_minutes = []
+    resolution_minutes = []
+    feedback_scores = []
+    response_breaches = 0
+    resolution_breaches = 0
+    for ticket in tickets:
+        status_counts[ticket.status] = status_counts.get(ticket.status, 0) + 1
+        category_counts[ticket.category] = category_counts.get(ticket.category, 0) + 1
+        priority_counts[ticket.priority] = priority_counts.get(ticket.priority, 0) + 1
+        created = _as_utc(ticket.created_at)
+        first_response = _as_utc(ticket.first_response_at)
+        resolved = _as_utc(ticket.resolved_at or ticket.closed_at)
+        if created and first_response:
+            response_minutes.append((first_response - created).total_seconds() / 60)
+        if created and resolved:
+            resolution_minutes.append((resolved - created).total_seconds() / 60)
+        if ticket.feedback_rating is not None:
+            feedback_scores.append(ticket.feedback_rating)
+        if ticket.first_response_at is None and _as_utc(ticket.response_due_at) and _as_utc(ticket.response_due_at) < now and ticket.status not in {"rejected", "pending_verification", "resolved", "closed"}:
+            response_breaches += 1
+        if _as_utc(ticket.sla_due_at) and _as_utc(ticket.sla_due_at) < now and ticket.status not in {"rejected", "pending_verification", "resolved", "closed"}:
+            resolution_breaches += 1
+    return {
+        "total_tickets": len(tickets), "status_counts": status_counts,
+        "category_counts": category_counts, "priority_counts": priority_counts,
+        "open_tickets": sum(count for status, count in status_counts.items() if status not in {"resolved", "closed", "rejected"}),
+        "first_response_sla_breaches": response_breaches,
+        "resolution_sla_breaches": resolution_breaches,
+        "average_first_response_minutes": round(sum(response_minutes) / len(response_minutes), 2) if response_minutes else None,
+        "average_resolution_minutes": round(sum(resolution_minutes) / len(resolution_minutes), 2) if resolution_minutes else None,
+        "average_feedback_rating": round(sum(feedback_scores) / len(feedback_scores), 2) if feedback_scores else None,
+        "feedback_count": len(feedback_scores), "generated_at": now.isoformat(),
+    }
+
+
 @router.get("/admin/sla/summary")
 def support_sla_summary(user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
