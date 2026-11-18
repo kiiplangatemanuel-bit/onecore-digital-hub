@@ -454,7 +454,7 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
         else:
             raise RuntimeError(f"Destination returned HTTP {response.status_code}")
     except Exception as exc:
-        delivery.last_error = str(exc)[:500]
+        delivery.last_error = type(exc).__name__[:120]
         if delivery.attempts >= MAX_ATTEMPTS:
             delivery.status = "failed"
         else:
