@@ -64,7 +64,13 @@ def _active_developer(db: Session, user: User, organization_id: int):
     return membership
 
 
-def _validate_endpoint(url: str):
+def _resolve_public_endpoint(url: str) -> tuple[str, list[str]]:
+    """Validate an HTTPS webhook and return public IPs for connection pinning.
+
+    Validation and delivery use the same DNS answer. Delivery connects to one
+    of these IPs directly while preserving the original Host header and TLS
+    SNI, preventing DNS rebinding between validation and connection.
+    """
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -80,16 +86,25 @@ def _validate_endpoint(url: str):
     if host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal")):
         raise HTTPException(422, "Private and local webhook destinations are not allowed")
     try:
-        addresses = {item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+        answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError:
         raise HTTPException(422, "Webhook destination hostname could not be resolved")
+    addresses = sorted({item[4][0].split("%", 1)[0] for item in answers})
     if not addresses:
         raise HTTPException(422, "Webhook destination hostname has no addresses")
     for address in addresses:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            raise HTTPException(422, "Webhook destination returned an invalid IP address")
         if not ip.is_global:
             raise HTTPException(422, "Webhook destinations must resolve only to public IP addresses")
-    return host
+    return host, addresses
+
+
+def _validate_endpoint(url: str):
+    return _resolve_public_endpoint(url)[0]
+
 
 
 class WebhookActivate(BaseModel):
@@ -429,7 +444,10 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
         delivery.last_error = "Webhook endpoint is inactive or missing"
         return {"id": delivery.id, "status": delivery.status}
     url = endpoint.endpoint_url
-    _validate_endpoint(url)
+    host, addresses = _resolve_public_endpoint(url)
+    # Connect to the exact public address that passed validation. Keep the
+    # original hostname for HTTP routing and certificate verification.
+    pinned_url = httpx.URL(url).copy_with(host=addresses[0])
     body = json.dumps(delivery.payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     timestamp = str(int(_now().timestamp()))
     secret = _decrypt(endpoint.secret_encrypted)
@@ -438,14 +456,15 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
     delivery.response_status = None
     try:
         with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=False, trust_env=False) as client:
-            response = client.post(url, content=body, headers={
+            response = client.request("POST", pinned_url, content=body, headers={
+                "Host": host,
                 "Content-Type": "application/json",
                 "User-Agent": "OneCore-Webhooks/1.0",
                 "X-OneCore-Event": delivery.event_type,
                 "X-OneCore-Event-Id": delivery.event_id,
                 "X-OneCore-Timestamp": timestamp,
                 "X-OneCore-Signature": "sha256=" + signature,
-            })
+            }, extensions={"sni_hostname": host.encode("ascii")})
         delivery.response_status = response.status_code
         if 200 <= response.status_code < 300:
             delivery.status = "delivered"
