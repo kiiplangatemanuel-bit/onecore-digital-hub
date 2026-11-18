@@ -153,6 +153,7 @@ class HROffer(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acceptance_note: Mapped[str] = mapped_column(Text, default="")
     acceptance_reference: Mapped[str] = mapped_column(String(240), default="")
+    decision_reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (
