@@ -49,7 +49,16 @@ def _scope(db, membership, kind, record_id=None):
     q = db.query(HRWorkforceRecord).filter_by(organization_id=membership.organization_id, record_type=kind)
     allowed = branch_scope_ids(membership)
     if allowed is not None:
+        # Legacy records may have a NULL record branch even though their linked
+        # employee belongs to a branch. Apply both scopes so those rows cannot
+        # leak across branches while genuinely org-wide records remain visible.
+        q = q.outerjoin(HREmployee, HRWorkforceRecord.employee_id == HREmployee.id)
         q = q.filter(or_(HRWorkforceRecord.branch_id.is_(None), HRWorkforceRecord.branch_id.in_(allowed)))
+        q = q.filter(or_(
+            HRWorkforceRecord.employee_id.is_(None),
+            HREmployee.branch_id.is_(None),
+            HREmployee.branch_id.in_(allowed),
+        ))
     if record_id is not None:
         q = q.filter(HRWorkforceRecord.id == record_id)
     return q
