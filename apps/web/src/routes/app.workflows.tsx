@@ -36,6 +36,7 @@ type DepartmentRow = { id: number; name: string; code: string; description?: str
 type DepartmentMember = { user_id: number; full_name: string; email: string; role: string };
 type DepartmentTask = { id: number; department_id: number; title: string; description?: string; assignee_user_id: number; status: string; priority: string; due_at?: string | null; submissions?: Array<{ submission: string; submitted_at: string; evidence_urls?: string[] }>; review_history?: Array<{ decision: string; comment?: string; reviewed_at: string }> };
 type EmployeeDashboard = { employee_user_id: number; summary: { assigned_tasks: number; awaiting_submission: number; awaiting_review: number; approved_tasks: number; overdue_tasks: number; completion_rate: number; on_time_approved_tasks: number; unread_notifications: number }; recent_tasks: DepartmentTask[] };
+type NotificationPreferences = { email: boolean; sms: boolean; whatsapp: boolean; sms_available: boolean; whatsapp_available: boolean };
 
 export const Route = createFileRoute("/app/workflows")({
   head: () => pageHead({ title: "Approval workflows", description: "Manage approval tasks and workflow definitions in your OneCore workspace.", path: "/app/workflows", noindex: true }),
@@ -92,6 +93,12 @@ function WorkflowWorkspace() {
   const notifications = useQuery({
     queryKey: ["workflow-notifications", organizationId],
     queryFn: () => apiRequest<WorkflowRow[]>("/workflows/notifications"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const notificationPreferences = useQuery({
+    queryKey: ["workflow-notification-preferences", organizationId],
+    queryFn: () => apiRequest<NotificationPreferences>("/workflows/notifications/preferences"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -169,6 +176,15 @@ function WorkflowWorkspace() {
   const markNotificationRead = useMutation({
     mutationFn: (id: number) => apiRequest<WorkflowRow>(`/workflows/notifications/${id}/read`, { method: "POST", body: {} }),
     onSuccess: () => refresh(),
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const saveNotificationPreferences = useMutation({
+    mutationFn: (preferences: Pick<NotificationPreferences, "email" | "sms" | "whatsapp">) =>
+      apiRequest<NotificationPreferences>("/workflows/notifications/preferences", { method: "PUT", body: preferences }),
+    onSuccess: () => {
+      toast.success("Notification preferences saved");
+      queryClient.invalidateQueries({ queryKey: ["workflow-notification-preferences", organizationId] });
+    },
     onError: error => toast.error(describeApiError(error)),
   });
   const decide = useMutation({
@@ -307,6 +323,27 @@ function WorkflowWorkspace() {
               {!read && <Button size="sm" variant="outline" disabled={markNotificationRead.isPending} onClick={() => markNotificationRead.mutate(item.id)}>Mark read</Button>}
             </article>;
           })}</div>}
+        </div>
+
+        <div className="rounded-xl border bg-card p-5">
+          <div className="mb-3"><h2 className="font-semibold">Notification delivery preferences</h2><p className="text-sm text-muted-foreground">Choose optional channels for workflow updates. In-app notifications remain available.</p></div>
+          {notificationPreferences.isPending ? <p className="text-sm text-muted-foreground">Loading delivery preferences…</p> :
+           notificationPreferences.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(notificationPreferences.error)}</p> :
+           <div className="grid gap-3 sm:grid-cols-3">
+             {(["email","sms","whatsapp"] as const).map(channel => {
+               const available = channel === "email" || notificationPreferences.data?.[channel + "_available" as "sms_available" | "whatsapp_available"];
+               return <label key={channel} className="flex items-start gap-2 rounded-lg border p-3 text-sm">
+                 <input type="checkbox" className="mt-0.5" checked={notificationPreferences.data?.[channel] ?? false}
+                   disabled={!available || saveNotificationPreferences.isPending}
+                   onChange={event => saveNotificationPreferences.mutate({
+                     email: channel === "email" ? event.target.checked : notificationPreferences.data!.email,
+                     sms: channel === "sms" ? event.target.checked : notificationPreferences.data!.sms,
+                     whatsapp: channel === "whatsapp" ? event.target.checked : notificationPreferences.data!.whatsapp,
+                   })}/>
+                 <span><span className="font-medium capitalize">{channel}</span><span className="block text-xs text-muted-foreground">{available ? "Optional delivery channel" : "Not configured for this organization"}</span></span>
+               </label>;
+             })}
+           </div>}
         </div>
 
         <div className="rounded-xl border bg-card p-5">
