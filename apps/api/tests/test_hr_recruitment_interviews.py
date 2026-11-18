@@ -98,6 +98,10 @@ def test_candidate_interview_schedule_persists_notifies_and_records_outcome(recr
         organization_id=api.org_a.id, action="candidate.interview_outcome_recorded",
     ).all()
     assert len(events) == 1 and events[0].actor_user_id == api.interviewer.id
+    notifications = api.db.query(Record).filter_by(record_type="workflow.notification").order_by(Record.id).all()
+    assert len(notifications) == 2
+    assert notifications[1].data["recipient_user_ids"] == [api.admin.id]
+    assert notifications[1].data["notification_type"] == "hr_candidate_interview_outcome"
 
 
 def test_candidate_interview_rejects_foreign_tenant_interviewer_and_invalid_stage(recruitment_api):
