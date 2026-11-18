@@ -54,6 +54,8 @@ def run():
                     raise RuntimeError("AI worker endpoint rejected its configuration")
                 response.raise_for_status()
                 result = response.json()
+                if not isinstance(result, dict):
+                    raise RuntimeError("AI worker API returned an invalid response")
                 if result.get("processed"):
                     log.info("AI agent job processed: job_id=%s status=%s",
                              result.get("job_id"), result.get("status"))
