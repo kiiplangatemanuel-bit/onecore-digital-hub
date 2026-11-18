@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 from fastapi import HTTPException
 from app.main import app
-from app.core.hr_workforce_models import HRWorkforceRecord
+from app.core.hr_workforce_models import HROffer, HRWorkforceRecord
 from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, OfferCreateIn, OfferAcceptanceIn
 
 
@@ -416,3 +416,12 @@ def test_offer_acceptance_payload_requires_traceable_reference():
     assert accepted.acceptance_reference=="SIGNED-OFFER-2026-001"
     with pytest.raises(ValidationError):
         OfferAcceptanceIn(acceptance_note="ok",acceptance_reference="x")
+
+
+def test_employment_offers_use_typed_tenant_branch_model():
+    assert HROffer.__tablename__ == "hr_job_offers"
+    indexes={index.name for index in HROffer.__table__.indexes}
+    assert "ix_hr_job_offer_org_candidate_status" in indexes
+    assert "ix_hr_job_offer_org_branch_status" in indexes
+    assert HROffer.__table__.c.salary.type.precision == 18
+    assert HROffer.__table__.c.salary.type.scale == 2
