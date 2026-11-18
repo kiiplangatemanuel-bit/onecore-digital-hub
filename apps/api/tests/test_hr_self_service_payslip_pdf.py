@@ -111,3 +111,43 @@ def test_employee_cannot_download_payslip_from_unassigned_historical_branch(monk
     with pytest.raises(HTTPException) as error:
         hr_workforce.download_self_service_payslip_pdf(71, membership, user, db)
     assert error.value.status_code == 404
+
+
+def test_employee_payslip_list_excludes_unapproved_payroll_runs(monkeypatch):
+    from datetime import datetime, timezone
+
+    employee, slip, _run, _organization, membership, user = _fixture()
+    slip.created_at = datetime.now(timezone.utc)
+
+    class ListQuery:
+        def __init__(self):
+            self.join_args = None
+            self.criteria = ()
+        def join(self, *args):
+            self.join_args = args
+            return self
+        def filter(self, *criteria):
+            self.criteria = criteria
+            return self
+        def order_by(self, *_args):
+            return self
+        def limit(self, *_args):
+            return self
+        def all(self):
+            return [slip]
+
+    query = ListQuery()
+    class ListDB:
+        def query(self, model):
+            assert model is PayrollPayslip
+            return query
+
+    monkeypatch.setattr(hr_workforce, "require_permission", lambda *_args: None)
+    monkeypatch.setattr(hr_workforce, "_employee_for_user", lambda *_args: employee)
+    result = hr_workforce.self_service_payslips(membership, user, ListDB())
+
+    assert result[0]["id"] == slip.id
+    assert query.join_args[0] is PayrollRun
+    rendered_criteria = " ".join(str(item) for item in query.criteria)
+    assert "payroll_runs.status IN" in rendered_criteria
+    assert "approved" in rendered_criteria and "paid" in rendered_criteria
