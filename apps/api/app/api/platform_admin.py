@@ -118,6 +118,76 @@ def platform_security_overview(
     }
 
 
+@router.get("/integrations/overview")
+def platform_integrations_overview(
+    user: User = Depends(require_platform_permission("integrations.read")),
+):
+    """Return credential-presence metadata only; never expose secret values or claim connectivity."""
+    providers = [
+        ("mpesa", settings.integration_mpesa_enabled, {
+            "MPESA_CONSUMER_KEY": settings.mpesa_consumer_key,
+            "MPESA_CONSUMER_SECRET": settings.mpesa_consumer_secret,
+            "MPESA_SHORTCODE": settings.mpesa_shortcode,
+            "MPESA_PASSKEY": settings.mpesa_passkey,
+            "MPESA_CALLBACK_URL": settings.mpesa_callback_url,
+        }, {"live_transactions_allowed": bool(settings.mpesa_allow_live_transactions)}),
+        ("etims", settings.integration_etims_enabled, {
+            "ETIMS_BASE_URL": settings.etims_base_url,
+            "ETIMS_CLIENT_ID": settings.etims_client_id,
+            "ETIMS_CLIENT_SECRET": settings.etims_client_secret,
+            "ETIMS_DEVICE_SERIAL": settings.etims_device_serial,
+        }, {}),
+        ("sha", settings.integration_sha_enabled, {
+            "SHA_CLIENT_ID": settings.sha_client_id,
+        }, {}),
+        ("bank", settings.integration_bank_enabled, {
+            "BANK_BASE_URL": settings.bank_base_url,
+            "BANK_CLIENT_ID": settings.bank_client_id,
+            "BANK_CLIENT_SECRET": settings.bank_client_secret,
+        }, {}),
+        ("email", settings.integration_email_enabled, {
+            "RESEND_API_KEY_or_SMTP": settings.resend_api_key or (
+                settings.email_host if settings.email_username and settings.email_password else ""
+            ),
+            "EMAIL_FROM": settings.email_from,
+        }, {}),
+        ("sms", settings.integration_sms_enabled, {
+            "SMS_BASE_URL": settings.sms_base_url,
+            "SMS_API_KEY": settings.sms_api_key,
+            "SMS_SENDER_ID": settings.sms_sender_id,
+        }, {"provider": settings.sms_provider}),
+        ("whatsapp", settings.integration_whatsapp_enabled, {
+            "WHATSAPP_BASE_URL": settings.whatsapp_base_url,
+            "WHATSAPP_TOKEN": settings.whatsapp_token,
+            "WHATSAPP_PHONE_NUMBER_ID": settings.whatsapp_phone_number_id,
+            "WHATSAPP_WEBHOOK_VERIFY_TOKEN": settings.whatsapp_webhook_verify_token,
+            "WHATSAPP_APP_SECRET": settings.whatsapp_app_secret,
+        }, {}),
+        ("ai", settings.integration_ai_enabled, {
+            "AI_API_KEY": settings.ai_api_key,
+        }, {}),
+    ]
+    items = []
+    for code, enabled, required, metadata in providers:
+        missing = [name for name, value in required.items() if not str(value or "").strip()]
+        configured = not missing
+        items.append({
+            "provider": code,
+            "enabled": bool(enabled),
+            "configured": configured,
+            "status": "enabled_but_incomplete" if enabled and not configured else (
+                "configured_enabled" if enabled else "configured_disabled" if configured else "not_configured"
+            ),
+            "missing_configuration": missing,
+            "connection_verified": False,
+            "metadata": metadata,
+        })
+    return {
+        "providers": items,
+        "note": "Configuration presence is not a connection test. No provider is reported connected until an authenticated sandbox or production probe is implemented and passes.",
+    }
+
+
 @router.get("/users/{user_id}/permissions")
 def get_user_platform_permissions(
     user_id: int,
