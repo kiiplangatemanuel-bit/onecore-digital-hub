@@ -502,8 +502,6 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
 
 
 @router.get("/public/tickets/{ticket_number}")
-
-@router.get("/public/tickets/{ticket_number}")
 def read_public_ticket(
     ticket_number: str,
     request: Request,
