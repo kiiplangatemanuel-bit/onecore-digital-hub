@@ -178,6 +178,10 @@ def test_accounting_bank_statement_csv_parser_handles_quoted_fields_and_rejects_
     parsed = _parse_accounting_bank_statement_csv(csv_text)
     assert parsed[0]["description"] == "Customer, retail deposit"
     assert parsed[0]["amount"] == Decimal("1250.00")
+    duplicate_csv = csv_text + '2026-11-05,"Customer, retail deposit",DEP-001,1250.00\\n'
+    with pytest.raises(HTTPException) as duplicate:
+        _parse_accounting_bank_statement_csv(duplicate_csv)
+    assert duplicate.value.status_code == 422
     with pytest.raises(HTTPException) as invalid:
         _parse_accounting_bank_statement_csv("date,description,amount\n2026-11-05,Deposit,100\n")
     assert invalid.value.status_code == 422
