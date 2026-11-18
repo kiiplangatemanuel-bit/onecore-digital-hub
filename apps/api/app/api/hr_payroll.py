@@ -469,6 +469,8 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         raise HTTPException(422, "Provide at least one employee field to update")
     if "branch_id" in changes:
         target_branch = changes["branch_id"]
+        if target_branch is None and row.branch_id is not None:
+            raise HTTPException(422, "An assigned employee cannot be moved to an unscoped branch")
         allowed = branch_scope_ids(membership)
         if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
             raise HTTPException(404, "Branch not found")
