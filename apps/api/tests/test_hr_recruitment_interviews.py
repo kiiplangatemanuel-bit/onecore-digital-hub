@@ -38,7 +38,12 @@ def recruitment_api(monkeypatch):
         status="shortlisted", payload={"candidate_name": "A. Candidate"},
         employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
     )
-    db.add(candidate); db.commit(); db.refresh(candidate)
+    second_candidate = HRWorkforceRecord(
+        organization_id=org_a.id, record_type="candidate", title="Junior Accountant",
+        status="applied", payload={"candidate_name": "B. Candidate"},
+        employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
+    )
+    db.add_all([candidate, second_candidate]); db.commit(); db.refresh(candidate)
     state = {"user": hr_admin, "membership": admin_membership}
 
     def override_db():
@@ -122,3 +127,24 @@ def test_candidate_interview_rejects_foreign_tenant_interviewer_and_invalid_stag
     assert invalid_stage.status_code == 409
     api.db.refresh(api.candidate)
     assert api.candidate.payload.get("interviews", []) == []
+
+
+def test_recruitment_candidate_list_supports_search_status_pagination_and_branch_validation(recruitment_api):
+    api = recruitment_api
+    shortlisted = api.client.get("/api/v1/hr/workforce/candidates", params={
+        "status": "shortlisted", "search": "Senior", "limit": 1,
+    })
+    assert shortlisted.status_code == 200, shortlisted.text
+    assert len(shortlisted.json()) == 1
+    assert shortlisted.json()[0]["title"] == "Senior Finance Officer"
+
+    second_page = api.client.get("/api/v1/hr/workforce/candidates", params={
+        "search": "Accountant", "offset": 0, "limit": 1,
+    })
+    assert second_page.status_code == 200, second_page.text
+    assert second_page.json()[0]["title"] == "Junior Accountant"
+
+    invalid_status = api.client.get("/api/v1/hr/workforce/candidates", params={"status": "hired-ish"})
+    assert invalid_status.status_code == 422
+    foreign_branch = api.client.get("/api/v1/hr/workforce/candidates", params={"branch_id": "not-this-tenant"})
+    assert foreign_branch.status_code == 404
