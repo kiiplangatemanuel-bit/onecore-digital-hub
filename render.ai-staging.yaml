@@ -87,12 +87,6 @@ services:
         - render.ai-staging.yaml
     autoDeployTrigger: checksPass
     envVars:
-      - key: APP_ENV
-        value: staging
-      - key: DEBUG
-        value: "false"
-      - key: SECRET_KEY
-        generateValue: true
       - key: ONECORE_AI_WORKER_TOKEN
         fromService:
           type: web
