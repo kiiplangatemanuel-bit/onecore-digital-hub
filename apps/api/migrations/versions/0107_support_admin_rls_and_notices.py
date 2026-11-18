@@ -17,6 +17,27 @@ def upgrade() -> None:
     # allow-list. Add narrow policies for that exact role; do not broaden
     # organization membership or guest-token access.
     op.execute("""
+        CREATE POLICY audit_event_support_admin_insert
+        ON public.audit_events
+        FOR INSERT TO onecore_api
+        WITH CHECK (
+            actor_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+            AND action LIKE 'support.%'
+            AND resource_type = 'support_ticket'
+            AND EXISTS (
+                SELECT 1 FROM public.users AS actor
+                WHERE actor.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND actor.is_active = true
+                  AND actor.platform_role = 'support_admin'
+            )
+            AND EXISTS (
+                SELECT 1 FROM public.support_tickets AS ticket
+                WHERE ticket.ticket_number = audit_events.resource_id
+                  AND ticket.organization_id IS NOT DISTINCT FROM audit_events.organization_id
+            )
+        )
+    """)
+    op.execute("""
         CREATE POLICY support_ticket_support_admin_read
         ON public.support_tickets
         FOR SELECT TO onecore_api
@@ -146,6 +167,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     for table, policy in (
         ("system_notices", "system_notice_support_staff_reply_insert"),
+        ("audit_events", "audit_event_support_admin_insert"),
         ("system_notices", "system_notice_support_user_reply_insert"),
         ("support_attachments", "support_attachment_support_admin_update"),
         ("support_messages", "support_message_support_admin_insert"),
