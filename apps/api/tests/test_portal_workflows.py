@@ -62,7 +62,9 @@ def test_member_branch_scope_accepts_only_unique_active_branches_in_same_tenant(
         )
         assert result["branch_scope"] == "branch-active"
 
-        for invalid_scope in ("branch-inactive", "branch-foreign", "branch-active,branch-active", ""):
+        for invalid_scope in (
+            "branch-inactive", "branch-foreign", "branch-active,branch-active", "bad branch id!", ""
+        ):
             with pytest.raises(HTTPException) as denied:
                 update_organization_member(
                     staff_membership.id,
@@ -72,6 +74,13 @@ def test_member_branch_scope_accepts_only_unique_active_branches_in_same_tenant(
             assert denied.value.status_code == 422
             db.rollback()
             assert db.get(Membership, staff_membership.id).branch_scope == "branch-active"
+
+        all_branches = update_organization_member(
+            staff_membership.id,
+            OrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True),
+            admin_membership, admin, db,
+        )
+        assert all_branches["branch_scope"] == "*"
     engine.dispose()
 
 
