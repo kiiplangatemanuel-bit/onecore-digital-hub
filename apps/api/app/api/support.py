@@ -469,6 +469,9 @@ def _queue_support_email(db: Session, ticket: SupportTicket, subject: str, body:
 
 def _queue_support_verification_email(ticket: SupportTicket, raw_token: str,
                                       verification: SupportTicketVerification, db: Session) -> bool:
+    if not settings.public_site_url.strip():
+        verification.last_error = "public_site_url_missing"
+        return False
     verify_url = settings.public_site_url.rstrip("/") + "/support/verify#ticket=" + ticket.ticket_number + "&token=" + raw_token
     body = (
         f"Hello {ticket.contact_name},\\n\\n"
