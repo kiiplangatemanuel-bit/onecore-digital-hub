@@ -325,8 +325,8 @@ def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user)
     db.flush()
     set_verified_user_context(db,user.id)
     # Persist the membership, invitation consumption and audit record in the
-    # same transaction. A post-commit audit insert is silently rolled back when
-    # the request-scoped session closes.
+    # same transaction. Committing the invitation first would leave a partial
+    # state change if the subsequent immutable audit insert failed.
     _audit(db,user.id,row.organization_id,"invitation.accepted","organization_invitation",row.id,row.email)
     db.commit()
     return {"organization_id":row.organization_id,"organization_name":org.name,"role":row.role}
