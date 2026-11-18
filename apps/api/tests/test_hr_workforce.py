@@ -130,6 +130,8 @@ def test_legacy_employee_linked_hr_records_do_not_leak_across_branches():
 
 
 def test_employee_self_service_identity_respects_membership_branch_scope():
+    from datetime import datetime, timezone
+    from decimal import Decimal
     from types import SimpleNamespace
     from fastapi import HTTPException
     from sqlalchemy import create_engine
@@ -143,8 +145,8 @@ def test_employee_self_service_identity_respects_membership_branch_scope():
         employee_a = HREmployee(
             organization_id=1, branch_id="branch-a", employee_number="A-001",
             first_name="Branch", last_name="A", email="a@example.test",
-            hire_date=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
-            base_salary=__import__("decimal").Decimal("1000"), created_by=1,
+            hire_date=datetime.now(timezone.utc),
+            base_salary=Decimal("1000"), created_by=1,
         )
         employee_b = HREmployee(
             organization_id=1, branch_id="branch-b", employee_number="B-001",
