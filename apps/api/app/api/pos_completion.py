@@ -9,7 +9,7 @@ from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSSale, POSPayment, POSRefund, POSReturn
+from app.core.models import AuditEvent, Branch, Organization, User, POSShift, POSCashMovement, POSSale, POSPayment, POSRefund, POSReturn
 from app.core.pos_completion_models import POSDevice, POSOfflineConflict, POSCustomer, POSLoyaltyEntry, POSPeripheralCommand, POSCustomerSale, POSLoyaltyRewardPolicy
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
@@ -665,6 +665,67 @@ def list_pos_refunds(
     } for refund, result, sale in rows]
 
 
+class POSCashRefundDisbursementIn(BaseModel):
+    cash_movement_id: int = Field(gt=0)
+    evidence_note: str = Field(min_length=5, max_length=500)
+
+
+@router.post("/refunds/{refund_id}/verify-cash-disbursement")
+def verify_pos_cash_refund_disbursement(
+    refund_id: int, payload: POSCashRefundDisbursementIn,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "manage")
+    if not _has_active_module_entitlement(db, membership.organization_id, "pos"):
+        raise HTTPException(403, "POS is not included in the active organization subscription")
+    row = db.query(POSRefund, POSReturn, POSSale).join(
+        POSReturn, POSRefund.return_id == POSReturn.id
+    ).join(POSSale, POSReturn.sale_id == POSSale.id).filter(
+        POSRefund.id == refund_id,
+        POSRefund.organization_id == membership.organization_id,
+        POSReturn.organization_id == membership.organization_id,
+        POSSale.organization_id == membership.organization_id,
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "POS refund not found")
+    refund, pos_return, sale = row
+    _branch(membership, sale.branch_id)
+    if refund.method != "cash":
+        raise HTTPException(409, "Cash disbursement evidence applies only to cash refunds")
+    movement = db.query(POSCashMovement).filter_by(
+        id=payload.cash_movement_id, organization_id=membership.organization_id,
+        branch_id=sale.branch_id, movement_type="cash_out", status="recorded",
+    ).first()
+    expected_reference = f"POS-REFUND-{refund.id}"
+    if (not movement or movement.reference != expected_reference
+            or Decimal(str(movement.amount)) != Decimal(str(refund.amount))):
+        raise HTTPException(409, "Cash movement must be a recorded cash-out for the exact refund amount and refund reference")
+    if refund.status == "recorded":
+        if refund.provider_reference == f"CASH-MOVEMENT-{movement.id}":
+            return {"id": refund.id, "status": "already_recorded", "cash_movement_id": movement.id}
+        raise HTTPException(409, "Cash refund is already recorded against different evidence")
+    if refund.status != "pending":
+        raise HTTPException(409, "Cash refund is not awaiting disbursement verification")
+    duplicate = db.query(POSRefund).filter(
+        POSRefund.organization_id == membership.organization_id,
+        POSRefund.provider_reference == f"CASH-MOVEMENT-{movement.id}",
+        POSRefund.id != refund.id,
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "Cash movement has already been allocated to another refund")
+    refund.status = "recorded"
+    refund.provider_reference = f"CASH-MOVEMENT-{movement.id}"
+    from app.api.accounting_pos import post_pos_source
+    link = post_pos_source(db, membership.organization_id, pos_return.branch_id, "return", pos_return.id, user.id)
+    _audit(db, user, membership.organization_id, "pos.cash_refund.disbursement_verified",
+           "pos_refund", refund.id,
+           f"cash_movement_id={movement.id};amount={refund.amount};{payload.evidence_note.strip()};accounting_status={link.status}")
+    db.commit()
+    return {"id": refund.id, "status": refund.status, "cash_movement_id": movement.id,
+            "accounting_status": link.status, "accounting_journal_id": link.journal_id}
+
+
 @router.post("/refunds/{refund_id}/verify-settlement")
 def verify_pos_refund_settlement(
     refund_id: int, payload: POSRefundSettlementIn,
@@ -686,8 +747,8 @@ def verify_pos_refund_settlement(
         raise HTTPException(404, "POS refund not found")
     refund, result, sale = row
     _branch(membership, sale.branch_id)
-    if refund.method not in {"card", "bank"}:
-        raise HTTPException(409, "Only card or bank refunds use manual external settlement verification")
+    if refund.method != "bank":
+        raise HTTPException(409, "Only bank refunds use manual settlement verification; card, M-Pesa and cash refunds require their provider or cash-control confirmation workflow")
     reference = payload.provider_reference.strip()
     if refund.status == "recorded":
         if refund.provider_reference == reference:
