@@ -193,6 +193,8 @@ def test_structured_interview_routes_are_registered():
     assert "/api/v1/hr/interviews/{interview_id}/reschedule" in paths
     assert "/api/v1/hr/interviews/{interview_id}/cancel" in paths
     assert "/api/v1/hr/interviews/{interview_id}/attendance" in paths
+    assert "post" in paths["/api/v1/hr/interviews/{interview_id}/reschedule"]
+    assert "post" in paths["/api/v1/hr/interviews/{interview_id}/cancel"]
 
 
 
