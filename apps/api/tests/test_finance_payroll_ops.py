@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+import pytest
+from fastapi import HTTPException
 
 from app.core.database import Base, get_db
 from app.core.models import Organization, User, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine
@@ -281,16 +283,18 @@ def test_statutory_remittance_requires_exact_bank_statement_evidence():
             assert db.query(AccountingJournal).filter_by(organization_id=org.id).count()==1
 
             reviewer_membership=SimpleNamespace(organization_id=org.id,role="payroll_payment",branch_scope="*")
-            with pytest.raises(Exception):
+            with pytest.raises(HTTPException) as wrong_actor:
                 reconcile_statutory_payment(batch.id,
                     StatutoryPaymentReconcileIn(bank_statement_line_id=statement_line.id,
                         review_note="Verified bank export reference and amount"),
                     reviewer_membership,instruction_user,db)
-            with pytest.raises(Exception):
+            assert wrong_actor.value.status_code==409
+            with pytest.raises(HTTPException) as approver_actor:
                 reconcile_statutory_payment(batch.id,
                     StatutoryPaymentReconcileIn(bank_statement_line_id=statement_line.id,
                         review_note="Verified bank export reference and amount"),
                     reviewer_membership,approver,db)
+            assert approver_actor.value.status_code==409
             result=reconcile_statutory_payment(batch.id,
                 StatutoryPaymentReconcileIn(bank_statement_line_id=statement_line.id,
                     review_note="Verified bank export reference and amount"),
