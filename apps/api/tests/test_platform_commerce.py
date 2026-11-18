@@ -908,3 +908,60 @@ def test_platform_subscription_reactivation_rejects_expired_term_and_inactive_pl
             assert inactive.value.status_code==409
     finally:
         engine.dispose()
+
+
+def test_platform_subscription_reactivation_restores_trial_and_pending_payment_states():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="platform-restore-root@example.test", password_hash="unused",
+                        platform_role="root_superadmin")
+            org = Organization(name="Restore Tenant", slug="restore-tenant", is_active=True)
+            plan = SubscriptionPlan(code="restore-plan", name="Restore", amount=Decimal("100"),
+                                    currency="KES", is_active=True)
+            db.add_all([root, org, plan]); db.flush()
+            now = datetime.now(timezone.utc)
+            trial = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("100"),
+                currency="KES", billing_interval="monthly", status="trialing",
+                starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=10),
+                auto_renew=False, created_by=root.id,
+            )
+            pending = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("100"),
+                currency="KES", billing_interval="monthly", status="pending_payment",
+                starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=10),
+                auto_renew=False, created_by=root.id,
+            )
+            db.add_all([trial, pending]); db.commit()
+            for subscription, expected in ((trial, "trialing"), (pending, "pending_payment")):
+                suspended = change_platform_subscription_lifecycle(
+                    subscription.id,
+                    PlatformSubscriptionLifecycleIn(action="suspend", reason="Administrative hold"),
+                    root, db,
+                )
+                assert suspended["status"] == "suspended"
+                restored = change_platform_subscription_lifecycle(
+                    subscription.id,
+                    PlatformSubscriptionLifecycleIn(action="reactivate", reason="Administrative hold cleared"),
+                    root, db,
+                )
+                assert restored["status"] == expected
+
+            legacy = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("100"),
+                currency="KES", billing_interval="monthly", status="suspended",
+                starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=10),
+                auto_renew=False, created_by=root.id,
+            )
+            db.add(legacy); db.commit()
+            with pytest.raises(HTTPException) as missing_audit:
+                change_platform_subscription_lifecycle(
+                    legacy.id,
+                    PlatformSubscriptionLifecycleIn(action="reactivate", reason="Legacy state review"),
+                    root, db,
+                )
+            assert missing_audit.value.status_code == 409
+    finally:
+        engine.dispose()
