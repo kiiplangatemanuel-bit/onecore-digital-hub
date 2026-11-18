@@ -806,7 +806,7 @@ def list_payslips(run_id:int,membership=Depends(active_membership),db:Session=De
     require_hr_read(membership)
     run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership,run.branch_id): raise HTTPException(404,"Payroll run not found")
-    rows=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run_id).order_by(PayrollPayslip.employee_number).all()
+    rows=_payslips_for_authorized_branch_scope(db, membership, run).all()
     return [{"id":x.id,"employee_id":x.employee_id,"employee_number":x.employee_number,
         "employee_name":x.employee_name,"currency":x.currency,"gross_pay":str(x.gross_pay),
         "taxable_pay":str(x.taxable_pay),"paye":str(x.paye),"nssf_employee":str(x.nssf_employee),
