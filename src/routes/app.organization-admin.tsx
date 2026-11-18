@@ -127,11 +127,49 @@ function OrganizationAdmin() {
       {members.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(members.error)}</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Name</th><th className="p-2">Email</th><th className="p-2">Role</th><th className="p-2">Branch access</th><th className="p-2">Status</th><th className="p-2">Actions</th></tr></thead><tbody>{members.data?.map(m=>{const edit=memberEdits[m.id]??{role:m.role,branch_scope:m.branch_scope};const active=m.is_active&&m.user_is_active;return <tr key={m.id} className="border-b"><td className="p-2">{m.full_name||"—"}</td><td className="p-2">{m.email}</td><td className="p-2"><select aria-label={`Role for ${m.email}`} value={edit.role} onChange={e=>setMemberEdits(current=>({...current,[m.id]:{...edit,role:e.target.value}}))} className="h-9 rounded-md border bg-background px-2">{[...new Set([...MEMBER_ROLE_OPTIONS,m.role])].map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></td><td className="p-2"><fieldset className="min-w-44 space-y-1" aria-label={`Branch access for ${m.email}`}><legend className="sr-only">{`Branch access for ${m.email}`}</legend><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={edit.branch_scope==="*"} onChange={e=>setMemberEdits(current=>({...current,[m.id]:{...edit,branch_scope:toggleAllMemberBranches(e.target.checked,assignableBranches.map(branch=>branch.id))}}))}/> All branches</label>{assignableBranches.map(branch=>{const selected=edit.branch_scope==="*"||edit.branch_scope.split(",").includes(branch.id);return <label key={branch.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selected} disabled={edit.branch_scope==="*"} onChange={e=>{const nextScope=toggleMemberBranchScope(edit.branch_scope,branch.id,e.target.checked);if(nextScope!==edit.branch_scope)setMemberEdits(current=>({...current,[m.id]:{...edit,branch_scope:nextScope}}));}}/> {branch.name}</label>;})}</fieldset></td><td className="p-2">{active?"Active":"Inactive"}</td><td className="p-2"><div className="flex flex-wrap gap-2"><Button size="sm" disabled={updateMember.isPending} onClick={()=>updateMember.mutate({id:m.id,role:edit.role,branch_scope:edit.branch_scope,is_active:m.is_active})}>Save</Button><Button size="sm" variant="outline" disabled={updateMember.isPending} onClick={()=>updateMember.mutate({id:m.id,role:edit.role,branch_scope:edit.branch_scope,is_active:!m.is_active})}>{m.is_active?"Deactivate":"Reactivate"}</Button></div></td></tr>;})}</tbody></table></div>}
     </section>
     <OrganizationNotifications members={members.data??[]}/>
+    <OrganizationDepartmentAdmin branches={branches.data??[]} members={members.data??[]}/>
     <OrganizationPermissionControls members={members.data??[]}/>
     <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
   </Section></SiteLayout>;
 }
 
+
+type OrganizationDepartment = {id:number;name:string;code:string;description?:string;branch_id:string|null;manager_user_ids:number[];is_active:boolean;created_at:string};
+function OrganizationDepartmentAdmin({branches,members}:{branches:Branch[];members:Member[]}) {
+  const client=useQueryClient();
+  const departments=useQuery({queryKey:["org-admin-departments"],queryFn:()=>apiRequest<OrganizationDepartment[]>("/workflows/departments?include_inactive=true"),retry:false});
+  const [name,setName]=useState("");
+  const [code,setCode]=useState("");
+  const [description,setDescription]=useState("");
+  const [branchId,setBranchId]=useState("");
+  const [managerIds,setManagerIds]=useState<number[]>([]);
+  const eligibleManagers=members.filter(member=>member.is_active&&member.user_is_active&&["org_admin","branch_admin","manager","hr_admin","hr_manager"].includes(member.role));
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-departments"]});
+  const create=useMutation({
+    mutationFn:()=>apiRequest<OrganizationDepartment>("/workflows/departments",{method:"POST",body:{name:name.trim(),code:code.trim().toUpperCase(),description:description.trim(),branch_id:branchId||null,manager_user_ids:managerIds}}),
+    onSuccess:()=>{toast.success("Department created");setName("");setCode("");setDescription("");setBranchId("");setManagerIds([]);void refresh();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const lifecycle=useMutation({
+    mutationFn:(item:OrganizationDepartment)=>item.is_active
+      ?apiRequest("/workflows/departments/"+item.id,{method:"PATCH",body:{is_active:false}})
+      :apiRequest("/workflows/departments/"+item.id+"/restore",{method:"POST",body:{}}),
+    onSuccess:()=>{toast.success("Department status updated");void refresh();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
+    <div><h2 className="text-lg font-semibold">Departments and department managers</h2><p className="mt-1 text-sm text-muted-foreground">Create departments within this organisation, optionally assign them to a branch, and appoint active organisation managers. The API enforces tenant and branch access.</p></div>
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();create.mutate();}}>
+      <label className="text-sm">Department name<input required minLength={2} maxLength={120} value={name} onChange={event=>setName(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Department code<input required minLength={2} maxLength={30} pattern="[A-Za-z0-9_-]+" value={code} onChange={event=>setCode(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm sm:col-span-2">Description<textarea maxLength={1000} rows={2} value={description} onChange={event=>setDescription(event.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
+      <label className="text-sm">Branch<select value={branchId} onChange={event=>setBranchId(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Organisation-wide</option>{branches.filter(item=>item.is_active!==false).map(item=><option key={item.id} value={item.id}>{item.name} ({item.code})</option>)}</select></label>
+      <div className="sm:col-span-2"><p className="text-sm font-medium">Department managers (required)</p><p className="text-xs text-muted-foreground">Only active members with an eligible manager or HR role are selectable.</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{eligibleManagers.map(member=><label key={member.user_id} className="flex items-center gap-2 rounded-lg border p-2 text-sm"><input type="checkbox" checked={managerIds.includes(member.user_id)} onChange={event=>setManagerIds(current=>event.target.checked?[...new Set([...current,member.user_id])]:current.filter(id=>id!==member.user_id))}/><span>{member.full_name||member.email}<span className="block text-xs text-muted-foreground">{member.role}</span></span></label>)}</div>{eligibleManagers.length===0&&<p className="mt-2 text-sm text-muted-foreground">Invite or assign an eligible manager before creating a department.</p>}</div>
+      <Button type="submit" disabled={create.isPending||name.trim().length<2||code.trim().length<2||managerIds.length===0}>{create.isPending?"Creating…":"Create department"}</Button>
+    </form>
+    <div className="border-t pt-4"><h3 className="font-semibold">Department directory</h3>{departments.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading departments…</p>:departments.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(departments.error)}</p>:!departments.data?.length?<p className="mt-2 text-sm text-muted-foreground">No departments have been configured.</p>:<div className="mt-3 space-y-2">{departments.data.map(item=><article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div className="min-w-0"><p className="font-medium">{item.name} <span className="text-xs text-muted-foreground">· {item.code} · {item.is_active?"Active":"Inactive"}</span></p><p className="text-sm text-muted-foreground">{item.description||"No description"} · {item.branch_id?branches.find(branch=>branch.id===item.branch_id)?.name||"Branch scoped":"Organisation-wide"}</p><p className="text-xs text-muted-foreground">Managers: {(item.manager_user_ids||[]).map(id=>members.find(member=>member.user_id===id)?.full_name||"User "+id).join(", ")||"None"}</p></div><Button size="sm" variant="outline" disabled={lifecycle.isPending} onClick={()=>lifecycle.mutate(item)}>{item.is_active?"Deactivate":"Restore"}</Button></article>)}</div>}</div>
+  </section>;
+}
 
 type OrganizationNoticeHistoryItem = {id:number;title:string;message:string;severity:string;created_at:string;is_read:boolean;organization_id:number|null};
 function OrganizationNotifications({members}:{members:Member[]}) {
