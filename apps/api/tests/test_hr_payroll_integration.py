@@ -248,12 +248,12 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert paid_without_evidence.status_code == 409
             assert "bank statement" in paid_without_evidence.json()["detail"].lower()
 
+            actor["user"], actor["role"] = users[0], "payroll_manager"
             batch = client.post("/api/v1/payroll/payment-batches", json={
                 "payroll_run_ids": [run_id], "idempotency_key": "payroll-batch-2026-11-001"
             })
             assert batch.status_code == 201, batch.text
             batch_id = batch.json()["id"]
-            actor["user"], actor["role"] = users[0], "payroll_manager"
             assert client.post(f"/api/v1/payroll/payment-batches/{batch_id}/submit").status_code == 200
             actor["user"], actor["role"] = users[1], "payroll_approver"
             approved_batch = client.post(f"/api/v1/payroll/payment-batches/{batch_id}/approve")
