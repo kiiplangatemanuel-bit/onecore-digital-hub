@@ -23,6 +23,17 @@ ROLE_PERMISSIONS = {
     "payroll_payment": {"read", "update"},
     "payroll_accounting": {"read"},
     "developer": {"read", "create", "update", "delete", "manage"},
+    # SACCO specialist roles receive only the generic actions needed to reach the
+    # SACCO API; domain-specific actions are enforced by SACCO_ROLE_PERMISSIONS
+    # and LOAN_PERMISSIONS in their respective route modules.
+    "sacco_manager": {"read", "create", "update"},
+    "sacco_officer": {"read", "create"},
+    "sacco_kyc_approver": {"read", "update"},
+    "sacco_treasurer": {"read", "create", "update"},
+    "sacco_auditor": {"read"},
+    "sacco_credit_officer": {"read", "create", "update"},
+    "sacco_credit_approver": {"read", "update"},
+    "sacco_guarantor_verifier": {"read", "update"},
 }
 
 def require_permission(membership, action: str) -> None:
@@ -77,6 +88,15 @@ ROLE_MODULES = {
     "payroll_payment": {"hr", "finance", "reports"},
     "payroll_accounting": {"hr", "finance", "reports"},
     "developer": {"developer", "documents", "workflows"},
+    # SACCO staff do not inherit unrelated tenant modules.
+    "sacco_manager": {"sacco"},
+    "sacco_officer": {"sacco"},
+    "sacco_kyc_approver": {"sacco"},
+    "sacco_treasurer": {"sacco"},
+    "sacco_auditor": {"sacco"},
+    "sacco_credit_officer": {"sacco"},
+    "sacco_credit_approver": {"sacco"},
+    "sacco_guarantor_verifier": {"sacco"},
 }
 
 # Ordered longest/specific prefixes first to avoid ambiguous route classification.
