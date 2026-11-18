@@ -563,8 +563,17 @@ def card_terminal_refund_status(refund_id: int, membership=Depends(active_member
                 )
         except card_terminals.CardTerminalError as exc:
             raise HTTPException(502, str(exc))
-        txn = _apply_provider_refund_result(db, refund, pos_return, txn, result, user.id)
+        try:
+            txn = _apply_provider_refund_result(db, refund, pos_return, txn, result, user.id)
+        except HTTPException as exc:
+            txn["status"] = "quarantined"
+            txn["provider_message"] = str(exc.detail)[:300]
+            row.data = txn
+            db.commit()
+            raise
         row.data = txn
+        _audit(db, user, membership.organization_id, "pos.card_terminal.refund_status_checked",
+               "pos_refund", refund.id, f"provider_status={txn['status']}")
         db.commit()
     return {"id": row.id, **txn, "refund_status": refund.status}
 
