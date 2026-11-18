@@ -15,7 +15,6 @@ from app.core.models import (
     InventoryProduct, InventoryStockMovement, Membership, Organization,
     ProcurementPurchaseOrder, User,
 )
-from app.core.inventory_models import InventoryWarehouse
 from app.core.authorization import branch_scope_ids
 from app.core.security import current_user
 from app.core.tenancy import active_membership
