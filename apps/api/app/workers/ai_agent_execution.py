@@ -5,6 +5,7 @@ checks, action allow-list and audit records. This process never opens a database
 connection; it submits one authenticated tick to the existing API service.
 """
 import os
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -15,8 +16,9 @@ def run_one_ai_agent_job():
         return {"processed": False, "disabled": True}
 
     api_url = os.getenv("ONECORE_AI_WORKER_API_URL", "").strip().rstrip("/")
-    if not api_url.startswith("https://"):
-        raise RuntimeError("ONECORE_AI_WORKER_API_URL must be an HTTPS API origin")
+    parsed = urlsplit(api_url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise RuntimeError("ONECORE_AI_WORKER_API_URL must be a valid HTTPS API origin")
 
     endpoint = api_url + "/api/v1/ai-platform/internal/agent-worker/tick"
     headers = {"x-onecore-ai-worker-token": token}
