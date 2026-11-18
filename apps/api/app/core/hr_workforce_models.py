@@ -1,5 +1,5 @@
 """Tenant-scoped HR lifecycle records for recruiting, contracts and workforce operations."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
@@ -31,7 +31,7 @@ class HRWorkforceRecord(Base):
 
 
 from decimal import Decimal
-from sqlalchemy import Numeric, UniqueConstraint, CheckConstraint
+from sqlalchemy import Date, Numeric, UniqueConstraint, CheckConstraint
 
 
 class HRInterview(Base):
