@@ -14,6 +14,11 @@ export function resolveActiveOrganizationId(currentId: string | null | undefined
   if (currentId && organizations.some((organization) => String(organization.id) === currentId)) return currentId;
   return organizations.length ? String(organizations[0].id) : null;
 }
+
+/** A saved branch is valid only while it remains in the selected membership's scope. */
+export function resolveActiveBranchId(currentId: string | null | undefined, branches: Array<{ id: string }>): string | null {
+  return currentId && branches.some((branch) => String(branch.id) === currentId) ? currentId : null;
+}
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
 export function getApiBaseUrl(): string | null {
