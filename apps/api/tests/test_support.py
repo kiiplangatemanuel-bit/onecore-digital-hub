@@ -15,6 +15,7 @@ def test_support_tables_and_indexes_are_registered():
     assert SupportAttachment.__tablename__ == "support_attachments"
     assert SupportTicketVerification.__tablename__ == "support_ticket_verifications"
     assert SupportTicketEvent.__tablename__ == "support_ticket_events"
+    assert SupportNotification.__tablename__ == "support_notifications"
     assert "ix_support_tickets_ticket_number" in {i.name for i in SupportTicket.__table__.indexes}
     assert "ix_support_message_ticket_created" in {i.name for i in SupportMessage.__table__.indexes}
 
@@ -533,3 +534,23 @@ def test_support_sla_uses_working_hours_weekends_holidays_and_priority(monkeypat
     monkeypatch.setattr(settings,"support_sla_holidays","2026-11-23")
     holiday=_support_sla_deadline(start,120,"normal")
     assert holiday.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,24,9,0,tzinfo=ZoneInfo("Africa/Nairobi"))
+
+
+def test_support_module_and_branch_payload_fields_are_optional_and_validated():
+    payload=SupportTicketCreateIn(subject="Payment issue",category="billing",
+        message="The payment screen fails after confirmation.",contact_name="Tenant Admin",
+        contact_email="tenant@example.test",organization_id=12,branch_id="branch-001",module_key="payments")
+    assert payload.module_key=="payments" and payload.branch_id=="branch-001"
+    with pytest.raises(ValidationError):
+        SupportTicketCreateIn(subject="Payment issue",category="billing",
+            message="The payment screen fails after confirmation.",contact_name="Tenant Admin",
+            contact_email="tenant@example.test",module_key="Payments With Spaces")
+
+
+def test_support_branch_and_module_migration_is_chained():
+    from pathlib import Path
+    migration=Path(__file__).parents[1]/"migrations"/"versions"/"0110_support_module_branch_scope.py"
+    source=migration.read_text()
+    assert 'revision = "0110_support_module_branch_scope"' in source
+    assert 'down_revision = "0109_support_feedback_reopen"' in source
+    assert "onecore_branch_scope_restrictive" in source
