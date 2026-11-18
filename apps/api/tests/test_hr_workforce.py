@@ -231,3 +231,42 @@ def test_interview_evaluation_input_rejects_duplicate_criteria_and_out_of_range_
         InterviewEvaluationIn(**base, scores=[
             {"criterion_code":"technical","criterion_label":"Technical ability","weight":"1","score":"6"},
         ])
+
+
+
+def test_onboarding_task_model_and_activation_routes_are_registered():
+    from app.core.hr_workforce_models import HROnboardingTask
+    assert HROnboardingTask.__tablename__=="hr_onboarding_tasks"
+    indexes={index.name for index in HROnboardingTask.__table__.indexes}
+    assert "ix_hr_onboarding_task_org_employee_status" in indexes
+    paths=app.openapi()["paths"]
+    assert "/api/v1/hr/hr/employees/{employee_id}/onboarding/tasks" in paths
+    assert "/api/v1/hr/hr/employees/{employee_id}/onboarding/tasks/{task_id}/complete" in paths
+    assert "/api/v1/hr/hr/employees/{employee_id}/onboarding/activate" in paths
+
+
+def test_self_service_employee_lookup_denies_pending_onboarding_employee():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.hr_payroll_models import HREmployee
+    from app.api.hr_workforce import _employee_for_user
+    from app.core.models import Organization, User, Membership
+
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Pending Employee",slug="pending-employee",currency="KES")
+            user=User(email="pending.employee@example.test",password_hash="unused")
+            db.add_all([org,user]);db.flush()
+            membership=Membership(user_id=user.id,organization_id=org.id,role="employee",is_active=True,branch_scope="*")
+            employee=HREmployee(organization_id=org.id,employee_number="PENDING-1",
+                first_name="Pending",last_name="Worker",email=user.email,employment_status="pending_onboarding",
+                hire_date=datetime(2026,11,1,tzinfo=timezone.utc),base_salary=Decimal("50000.00"),created_by=user.id)
+            db.add_all([membership,employee]);db.commit()
+            with pytest.raises(HTTPException) as denied:
+                _employee_for_user(db,membership,user)
+            assert denied.value.status_code==404
+    finally:
+        engine.dispose()
