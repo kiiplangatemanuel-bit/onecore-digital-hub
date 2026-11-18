@@ -77,7 +77,7 @@ def test_candidate_interview_schedule_persists_notifies_and_records_outcome(recr
     assert interview["status"] == "scheduled"
     assert interview["interviewer_user_ids"] == [api.interviewer.id]
     assert interview["meeting_url"].startswith("https://")
-    notice = api.db.query(Record).filter_by(record_type="workflow_notification").one()
+    notice = api.db.query(Record).filter_by(record_type="workflow.notification").one()
     assert notice.data["module_key"] == "hr"
     assert notice.data["recipient_user_ids"] == [api.interviewer.id]
     scheduled_event = api.db.query(AuditEvent).filter_by(
