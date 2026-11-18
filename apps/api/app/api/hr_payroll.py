@@ -193,6 +193,10 @@ class RuleSetIn(BaseModel):
     housing_levy_employee_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     housing_levy_employer_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     source_evidence: list[dict] = Field(min_length=3, max_length=20)
+    insurance_relief_rate: Decimal = Field(default=ZERO, ge=0, le=1, decimal_places=6)
+    insurance_relief_monthly_limit: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    mortgage_interest_monthly_limit: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    post_retirement_medical_monthly_limit: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
 
     @model_validator(mode="after")
     def validate_rule_structure(self):
@@ -361,13 +365,32 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     shif = rounded(shif)
     housing_employee = rounded(gross * dec(rules["housing_levy_employee_rate"]))
     housing_employer = rounded(gross * dec(rules["housing_levy_employer_rate"]))
-    # KRA permits employee NSSF, SHIF and employee AHL deductions in arriving
-    # at taxable employment income. NSSF plus registered pension is capped
-    # at the statutory pension deduction limit.
+    # KRA allowable employment-income deductions and tax reliefs are
+    # controlled by the effective-dated approved rule set, never hardcoded.
+    # Employee declarations are separately evidence-backed in tax_profile.
+    tax_profile = employee.tax_profile or {}
     deductible_pension = min(nssf_employee + pension, dec(rules["pension_tax_deductible_limit"]))
-    taxable = max(ZERO, gross - shif - housing_employee - deductible_pension)
-    paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
-    paye = rounded(paye)
+    mortgage_interest = min(
+        dec(tax_profile.get("monthly_mortgage_interest", ZERO)),
+        dec(rules.get("mortgage_interest_monthly_limit", ZERO)),
+    )
+    post_retirement_medical = min(
+        dec(tax_profile.get("monthly_post_retirement_medical_fund", ZERO)),
+        dec(rules.get("post_retirement_medical_monthly_limit", ZERO)),
+    )
+    taxable = max(ZERO, gross - shif - housing_employee - deductible_pension
+                  - mortgage_interest - post_retirement_medical)
+    resident = tax_profile.get("tax_residency", "resident") == "resident"
+    personal_relief = dec(rules["personal_relief"]) if resident else ZERO
+    insurance_relief = ZERO
+    if resident:
+        insurance_relief = min(
+            dec(tax_profile.get("monthly_insurance_premiums", ZERO))
+            * dec(rules.get("insurance_relief_rate", ZERO)),
+            dec(rules.get("insurance_relief_monthly_limit", ZERO)),
+        )
+    paye_before_reliefs = rounded(_progressive_tax(taxable, rules["paye_bands"]))
+    paye = rounded(max(ZERO, paye_before_reliefs - personal_relief - insurance_relief))
     deductions = rounded(paye + nssf_employee + shif + housing_employee + pension + one_off_deductions)
     net = rounded(gross - deductions)
     if net < 0:
@@ -383,6 +406,10 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
             "nssf_employee": str(nssf_employee), "nssf_employer": str(nssf_employer),
             "shif_employee": str(shif), "housing_levy_employee": str(housing_employee),
             "housing_levy_employer": str(housing_employer), "pension_employee": str(pension),
+            "mortgage_interest_deduction": str(mortgage_interest),
+            "post_retirement_medical_deduction": str(post_retirement_medical),
+            "personal_relief": str(personal_relief), "insurance_relief": str(rounded(insurance_relief)),
+            "paye_before_reliefs": str(paye_before_reliefs),
             "total_deductions": str(deductions), "net_pay": str(net),
             "allowances": {k: str(v) for k, v in allowances.items()},
             "benefits": {k: str(v) for k, v in benefits.items()},
@@ -472,6 +499,60 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         raise HTTPException(409, "Employee number already exists in this organization")
     db.refresh(row)
     return employee_out(row)
+
+
+class EmployeeTaxProfileIn(BaseModel):
+    tax_residency: str = Field(default="resident", pattern="^(resident|non_resident)$")
+    monthly_insurance_premiums: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    monthly_mortgage_interest: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    monthly_post_retirement_medical_fund: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    insurance_evidence_reference: str = Field(default="", max_length=500)
+    mortgage_evidence_reference: str = Field(default="", max_length=500)
+    post_retirement_medical_evidence_reference: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def require_evidence_for_claimed_reliefs(self):
+        if self.monthly_insurance_premiums > ZERO and not self.insurance_evidence_reference.strip():
+            raise ValueError("Insurance premium relief requires a supporting evidence reference")
+        if self.monthly_mortgage_interest > ZERO and not self.mortgage_evidence_reference.strip():
+            raise ValueError("Mortgage interest deduction requires a supporting evidence reference")
+        if self.monthly_post_retirement_medical_fund > ZERO and not self.post_retirement_medical_evidence_reference.strip():
+            raise ValueError("Post-retirement medical fund deduction requires a supporting evidence reference")
+        return self
+
+
+@router.get("/hr/employees/{employee_id}/tax-profile")
+def get_employee_tax_profile(employee_id: int, membership=Depends(active_membership),
+                             db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    if (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager", "payroll_approver", "payroll_accounting"}:
+        raise HTTPException(403, "Employee tax profiles require authorized HR or payroll access")
+    row = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Employee not found")
+    return row.tax_profile or {"tax_residency": "resident"}
+
+
+@router.put("/hr/employees/{employee_id}/tax-profile")
+def put_employee_tax_profile(employee_id: int, payload: EmployeeTaxProfileIn,
+                             membership=Depends(active_membership), user: User=Depends(current_user),
+                             db: Session=Depends(get_db)):
+    require_permission(membership, "update")
+    if (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"}:
+        raise HTTPException(403, "Only authorized HR or payroll managers may update employee tax profiles")
+    row = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Employee not found")
+    row.tax_profile = payload.model_dump(mode="json")
+    audit(db, user, membership.organization_id, "hr.employee.tax_profile_updated",
+          "hr_employee", row.id, "Tax residency and evidenced deduction declarations updated")
+    db.commit()
+    db.refresh(row)
+    return {"employee_id": row.id, **(row.tax_profile or {})}
 
 
 class EmploymentChangeIn(BaseModel):
