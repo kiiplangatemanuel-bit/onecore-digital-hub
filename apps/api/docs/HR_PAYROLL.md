@@ -171,3 +171,16 @@ HR users complete each task with a note and optional private evidence reference.
 ### Interview conflict-of-interest control (migration 0101)
 
 Interview panelists can declare a conflict of interest with a reason. An authorized HR officer can also record a declaration on a panelist's behalf. The declaration is tenant/branch scoped and audited; a recused panelist cannot submit an evaluation. Rescheduling revalidates that every assigned interviewer remains an active organisation member with access to the interview branch. Conflict declarations are retained on the panelist record and are not editable through the candidate or evaluation interfaces.
+
+
+## Recruitment offers and applicant acceptance
+
+Recruitment offers are created through the typed candidate-offer endpoint. The offer captures position, department, salary and currency, employment type, benefits, branch/manager assignment and a validity date. Applicant offer lookup matches the authenticated account email to the candidate application email and returns only that applicant's outstanding offers. Acceptance requires the same authenticated email plus a traceable acceptance note/reference; this records an authenticated acceptance event, not a certified electronic signature.
+
+An offer being issued does not create an employee. Generic candidate status transitions cannot set `offer_accepted`. The hiring endpoint requires both the dedicated accepted candidate state and a persisted accepted offer record, and creates the employee in `pending_onboarding`. Employee access remains disabled until required onboarding tasks are completed and independently activated.
+
+API paths:
+- `POST /api/v1/hr/workforce/candidates/{candidate_id}/offers`
+- `GET /api/v1/hr/self-service/offers`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/accept`
+- `POST /api/v1/hr/workforce/candidates/{record_id}/hire`
