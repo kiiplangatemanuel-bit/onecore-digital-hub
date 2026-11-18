@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.models import WorkflowNotificationDelivery
 from app.core.security import set_verified_branch_scope
 from app.services.identity_email import decrypt_workflow_channel_payload
+from app.services.provider_http import ProviderDeliveryError, safe_provider_post as _provider_post
 from app.workers.identity_email_delivery import _assert_worker_role, _worker_engine
 
 logger = logging.getLogger("onecore.workflow_channel_delivery")
@@ -20,12 +21,6 @@ MAX_ATTEMPTS = 8
 BATCH_SIZE = 20
 STALE_SENDING_AFTER = timedelta(minutes=10)
 REQUEST_TIMEOUT_SECONDS = 20
-
-
-class ProviderDeliveryError(RuntimeError):
-    def __init__(self, message: str, *, retryable: bool):
-        super().__init__(message)
-        self.retryable = retryable
 
 
 def _aware(value: datetime) -> datetime:
@@ -48,82 +43,6 @@ def _check_provider_response(response: httpx.Response) -> dict:
             retryable=retryable,
         )
     return _response_payload(response)
-
-
-def _provider_post(url: str, **request_kwargs) -> httpx.Response:
-    """Send a bounded HTTPS request to a DNS-validated public provider IP.
-
-    Pinning the validated address prevents DNS rebinding between validation and
-    connection. The original Host header and TLS SNI preserve certificate and
-    virtual-host verification. Redirects and environment proxies are disabled
-    so bearer credentials and message content cannot be forwarded elsewhere.
-    """
-    try:
-        parsed = urlsplit(url)
-        port = parsed.port
-        raw_host = parsed.hostname
-    except ValueError as exc:
-        raise ProviderDeliveryError("Provider endpoint is invalid", retryable=False) from exc
-    if (
-        parsed.scheme != "https" or not raw_host or port not in (None, 443)
-        or parsed.username or parsed.password or parsed.fragment
-    ):
-        raise ProviderDeliveryError("Provider endpoint must be an HTTPS public origin on port 443", retryable=False)
-    try:
-        try:
-            ipaddress.ip_address(raw_host)
-            host = raw_host.lower()
-        except ValueError:
-            host = raw_host.rstrip(".").encode("idna").decode("ascii").lower()
-    except UnicodeError as exc:
-        raise ProviderDeliveryError("Provider hostname is invalid", retryable=False) from exc
-    try:
-        answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise ProviderDeliveryError("Provider hostname could not be resolved", retryable=True) from exc
-    addresses = sorted({item[4][0].split("%", 1)[0] for item in answers})
-    if not addresses:
-        raise ProviderDeliveryError("Provider hostname has no addresses", retryable=True)
-    for address in addresses:
-        try:
-            parsed_ip = ipaddress.ip_address(address)
-        except ValueError as exc:
-            raise ProviderDeliveryError("Provider hostname returned an invalid IP address", retryable=False) from exc
-        if not parsed_ip.is_global:
-            raise ProviderDeliveryError("Provider hostname must resolve only to public IP addresses", retryable=False)
-
-    target = httpx.URL(url).copy_with(host=addresses[0])
-    headers = dict(request_kwargs.pop("headers", {}) or {})
-    headers["Host"] = host
-    extensions = {}
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        extensions["sni_hostname"] = host.encode("ascii")
-    try:
-        with httpx.Client(
-            timeout=httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=8.0),
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
-            with client.stream(
-                "POST", target, headers=headers, extensions=extensions, **request_kwargs,
-            ) as response:
-                body = bytearray()
-                for chunk in response.iter_bytes():
-                    if len(body) + len(chunk) > 256_000:
-                        raise ProviderDeliveryError("Provider response exceeded the 256 KB limit", retryable=False)
-                    body.extend(chunk)
-                return httpx.Response(
-                    status_code=response.status_code,
-                    headers=response.headers,
-                    content=bytes(body),
-                    request=response.request,
-                )
-    except ProviderDeliveryError:
-        raise
-    except httpx.RequestError:
-        raise
 
 
 def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
