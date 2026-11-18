@@ -423,6 +423,7 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
         SupportTicket.created_by_user_id.is_(None),
     ).first()
     if ticket and ticket.status == "pending_verification":
+        db.execute(text("SELECT set_config('app.support_guest_token_hash', :token_hash, true)"), {"token_hash": ticket.guest_token_hash or ""})
         now = datetime.now(timezone.utc)
         latest = db.query(SupportTicketVerification).filter_by(ticket_id=ticket.id).order_by(
             SupportTicketVerification.created_at.desc()
