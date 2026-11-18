@@ -41,7 +41,19 @@ async def read_bounded_body(request) -> bytes:
 def receipt_is_stale(row, provider_status: str, event_at: datetime) -> bool:
     """Prevent out-of-order callbacks from replacing a newer provider state."""
     previous = row.provider_updated_at
-    if previous is not None and event_at < receipt_time(previous):
+    previous_status = str(row.provider_status or "").lower()
+    status_rank = {
+        "sending": 0, "sent": 1, "accepted": 1, "queued": 1, "submitted": 1,
+        "delivered": 3, "failed": 3, "undelivered": 3, "rejected": 3, "read": 4,
+    }
+    # The worker records its local acceptance timestamp before the provider
+    # callback may arrive. Allow a higher-progress receipt even if the
+    # provider's clock is a little behind that local timestamp.
+    if (
+        previous is not None
+        and event_at < receipt_time(previous)
+        and status_rank.get(provider_status, 0) <= status_rank.get(previous_status, 0)
+    ):
         return True
     if row.status in {"delivered", "failed", "cancelled"} and provider_status in {
         "sent", "sending", "accepted", "queued", "submitted",
