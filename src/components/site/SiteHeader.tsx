@@ -10,7 +10,7 @@ import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
-const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
+const linkBase = "rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 const moduleLabels: Record<string,string> = {
   crm:"CRM & Sales", billing:"Billing & Invoices", finance:"Finance & Accounting", hr:"HR & Payroll",
   inventory:"Inventory", procurement:"Procurement", pos:"Point of Sale", school:"School Management",
@@ -101,8 +101,8 @@ export function SiteHeader() {
   );
 
   return (
-    <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-md">
-      <div className="container-page flex h-16 items-center gap-4">
+    <header className="sticky top-0 z-40 border-b border-border/80 bg-background/90 shadow-[0_8px_30px_-24px_rgba(15,23,42,0.45)] backdrop-blur-xl">
+      <div className="container-page flex h-[4.5rem] items-center gap-4">
         <Logo/>
         {!authenticated && !token && <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
           {primaryNav.map(item=><Link key={item.to} to={item.to} className={linkBase} activeProps={{className:"text-foreground"}} activeOptions={{exact:item.to==="/" }}>{item.label}</Link>)}

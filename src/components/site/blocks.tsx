@@ -6,11 +6,11 @@ import { cn } from "@/lib/utils";
 
 export function PageHero({ eyebrow, title, intro, children }: { eyebrow: string; title: ReactNode; intro?: ReactNode; children?: ReactNode }) {
   return (
-    <section className="surface-ink relative overflow-hidden">
+    <section className="surface-ink relative overflow-hidden border-b border-ink-border">
       <div className="grid-lines pointer-events-none absolute inset-0 opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]" />
-      <div className="container-page relative py-16 md:py-24">
+      <div className="container-page relative py-12 md:py-16 lg:py-20">
         <p className="eyebrow animate-rise text-primary">{eyebrow}</p>
-        <h1 className="animate-rise mt-4 max-w-3xl text-4xl font-semibold leading-[1.08] md:text-6xl">{title}</h1>
+        <h1 className="animate-rise mt-4 max-w-4xl text-4xl font-semibold leading-[1.08] tracking-tight md:text-5xl lg:text-6xl">{title}</h1>
         {intro && <p className="animate-rise mt-5 max-w-2xl text-base text-ink-muted md:text-lg">{intro}</p>}
         {children && <div className="animate-rise mt-8">{children}</div>}
       </div>
@@ -20,7 +20,7 @@ export function PageHero({ eyebrow, title, intro, children }: { eyebrow: string;
 
 export function Section({ eyebrow, title, intro, children, className }: { eyebrow?: string; title?: ReactNode; intro?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn("container-page py-16 md:py-24", className)}>
+    <section className={cn("container-page py-10 md:py-14 lg:py-16", className)}>
       {(eyebrow || title) && (
         <div className="mb-10 max-w-2xl">
           {eyebrow && <p className="eyebrow text-primary">{eyebrow}</p>}
@@ -60,7 +60,7 @@ export function CtaBand({ title, body }: { title: string; body: string }) {
 /** Honest placeholder for content that depends on data not yet published. */
 export function EmptyNotice({ title, body, action }: { title: string; body: ReactNode; action?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed bg-card p-8 text-center md:p-12">
+    <div className="rounded-2xl border border-dashed border-border/80 bg-card p-8 text-center shadow-elevated md:p-12">
       <h3 className="text-lg font-semibold">{title}</h3>
       <div className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">{body}</div>
       {action && <div className="mt-6 flex justify-center">{action}</div>}

@@ -31,19 +31,19 @@ export function WorkspaceSidebar() {
     .sort((a, b) => moduleLabel(a).localeCompare(moduleLabel(b)));
 
   return (
-    <nav aria-label="OneCore workspace navigation" className="rounded-xl border bg-card p-3">
-      <a href="/app" className="block rounded-lg px-3 py-2 text-sm font-semibold hover:bg-muted">Workspace overview</a>
+    <nav aria-label="OneCore workspace navigation" className="rounded-2xl border border-border/80 bg-card/95 p-3 shadow-elevated">
+      <a href="/app" className="block rounded-xl px-3 py-3 text-sm font-semibold transition-colors hover:bg-muted">Workspace overview</a>
       {!organizationId ? <p className="px-3 py-2 text-xs text-muted-foreground">Select an organization to load its assigned modules.</p> :
        access.isPending ? <p className="px-3 py-2 text-xs text-muted-foreground">Loading assigned modules…</p> :
        access.isError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">{describeApiError(access.error)}</p> :
-       <details className="group mt-2 rounded-lg border">
-         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+       <details className="group mt-2 overflow-hidden rounded-xl border border-border/80 bg-background/60">
+         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 py-3 text-sm font-semibold transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
            <span>Assigned modules</span><span className="text-xs font-normal text-muted-foreground">{entitledModules.length} available</span>
          </summary>
          <div className="grid gap-1 border-t p-2">
            {entitledModules.map(slug => (
              <a key={slug} href={slug === "support" ? "/support" : `/app/${slug}`}
-               className="block rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+               className="block rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
                {moduleLabel(slug)}
              </a>
            ))}
