@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.database import Base
-from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User, AuditEvent
+from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, User, AuditEvent
 from app.core.schemas import SupportMessageIn, SupportTicketCreateIn
 from app.api.support import _create_ticket, _guest_ticket, _user_ticket
 
@@ -13,6 +13,8 @@ def test_support_tables_and_indexes_are_registered():
     assert SupportTicket.__tablename__ == "support_tickets"
     assert SupportMessage.__tablename__ == "support_messages"
     assert SupportAttachment.__tablename__ == "support_attachments"
+    assert SupportTicketVerification.__tablename__ == "support_ticket_verifications"
+    assert SupportTicketEvent.__tablename__ == "support_ticket_events"
     assert "ix_support_tickets_ticket_number" in {i.name for i in SupportTicket.__table__.indexes}
     assert "ix_support_message_ticket_created" in {i.name for i in SupportMessage.__table__.indexes}
 
@@ -63,6 +65,10 @@ def test_support_routes_are_registered():
     from app.main import app
     paths = set(app.openapi()["paths"])
     assert "/api/v1/support/public/tickets" in paths
+    assert "/api/v1/support/public/tickets/verify" in paths
+    assert "/api/v1/support/public/tickets/verification/resend" in paths
+    assert "/api/v1/support/admin/sla/summary" in paths
+    assert "/api/v1/support/admin/tickets/{ticket_number}/events" in paths
     assert "/api/v1/support/tickets" in paths
     assert "/api/v1/support/admin/tickets" in paths
     ticket_list = app.openapi()["paths"]["/api/v1/support/admin/tickets"]["get"]
@@ -393,3 +399,26 @@ def test_internal_note_migration_is_chained_after_current_head():
     assert 'revision = "0106_support_internal_notes"' in source
     assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
     assert '"is_internal"' in source
+
+
+def test_support_verification_tokens_are_hashed_and_single_use_fields_are_persistent():
+    from datetime import datetime, timedelta, timezone
+    from app.api.support import _hash_token
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, SupportTicket.__table__,
+        SupportTicketVerification.__table__, SupportTicketEvent.__table__,
+    ])
+    with Session(engine) as db:
+        ticket = SupportTicket(ticket_number="OCS-VERIFY0001", subject="Verify owner",
+            category="general", status="pending_verification", contact_name="Guest",
+            contact_email="guest@example.test")
+        db.add(ticket); db.flush()
+        raw = "secret-verification-token-value-that-is-long-enough"
+        row = SupportTicketVerification(ticket_id=ticket.id, email=ticket.contact_email,
+            token_hash=_hash_token(raw), expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+        db.add(row); db.commit()
+        assert row.token_hash != raw
+        assert row.token_hash == _hash_token(raw)
+        assert row.consumed_at is None and row.attempts == 0
+    engine.dispose()
