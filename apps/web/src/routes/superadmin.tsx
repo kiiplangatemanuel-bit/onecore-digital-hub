@@ -85,6 +85,10 @@ export function Superadmin() {
   const [subscriptionReason,setSubscriptionReason]=useState("");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
+  const [organizationSearch,setOrganizationSearch]=useState("");
+  const [organizationStatusFilter,setOrganizationStatusFilter]=useState("all");
+  const [organizationIndustryFilter,setOrganizationIndustryFilter]=useState("all");
+  const [organizationPage,setOrganizationPage]=useState(0);
   const [organizationMemberEdits,setOrganizationMemberEdits]=useState<Record<string,{role:string;branch_scope:string;is_active:boolean}>>({});
   const [lastInvitation,setLastInvitation]=useState("");
   const [branchForm,setBranchForm]=useState({code:"",name:"",address:"",reason:"Approved branch setup"});
@@ -132,7 +136,20 @@ export function Superadmin() {
   const dashboardActivity = Array.isArray(overview.data?.recent_activity) ? overview.data.recent_activity as Row[] : [];
   const dashboardServices = Array.isArray(overview.data?.system_services) ? overview.data.system_services as Row[] : [];
   const securityOverview=useQuery({queryKey:["superadmin-security-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/security/overview"),enabled:!!token&&tab==="security"&&can("security.read"),retry:false});
-  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
+  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=500"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
+  const filteredOrganizations=useMemo(()=>{
+    const needle=organizationSearch.trim().toLowerCase();
+    return (organizations.data??[]).filter(row=>{
+      const matchesSearch=!needle||[row.name,row.slug,row.industry,row.currency,row.id].some(value=>String(value??"").toLowerCase().includes(needle));
+      const matchesStatus=organizationStatusFilter==="all"||(organizationStatusFilter==="active"?row.is_active===true:row.is_active===false);
+      const matchesIndustry=organizationIndustryFilter==="all"||String(row.industry??"general")===organizationIndustryFilter;
+      return matchesSearch&&matchesStatus&&matchesIndustry;
+    });
+  },[organizations.data,organizationSearch,organizationStatusFilter,organizationIndustryFilter]);
+  const organizationPageSize=25;
+  const organizationPageRows=filteredOrganizations.slice(organizationPage*organizationPageSize,(organizationPage+1)*organizationPageSize);
+  const organizationIndustryOptions=Array.from(new Set((organizations.data??[]).map(row=>String(row.industry??"general")))).sort();
+
   const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
   const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<unknown>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
   const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<unknown>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
@@ -486,7 +503,9 @@ export function Superadmin() {
             <Button type="submit">Create organization</Button>
           </form>}
           {lastInvitation&&<div className="rounded-lg border p-4"><p className="text-sm font-medium">One-time invitation token — copy it now</p><code className="mt-2 block break-all text-xs">{lastInvitation}</code><Button className="mt-2" size="sm" variant="outline" onClick={()=>navigator.clipboard.writeText(lastInvitation)}>Copy invitation token</Button></div>}
-          <DataPanel title="Customer organizations" query={organizations} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.read")?(row)=><div className="flex flex-wrap gap-2">{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}<Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Open organization profile</Button></div>:undefined}/>
+          <section className="rounded-xl border bg-card p-4"><h2 className="font-semibold">Search and filter organisations</h2><div className="mt-3 grid gap-3 sm:grid-cols-3"><input aria-label="Search organisations" placeholder="Name, slug, industry or ID" value={organizationSearch} onChange={event=>{setOrganizationSearch(event.target.value);setOrganizationPage(0);}} className="h-10 rounded-md border bg-background px-3 text-sm"/><select aria-label="Filter organisation status" value={organizationStatusFilter} onChange={event=>{setOrganizationStatusFilter(event.target.value);setOrganizationPage(0);}} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></select><select aria-label="Filter organisation industry" value={organizationIndustryFilter} onChange={event=>{setOrganizationIndustryFilter(event.target.value);setOrganizationPage(0);}} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="all">All industries</option>{organizationIndustryOptions.map(value=><option key={value} value={value}>{value}</option>)}</select></div><p className="mt-2 text-xs text-muted-foreground">{filteredOrganizations.length} matching organisations · page {organizationPage+1} of {Math.max(1,Math.ceil(filteredOrganizations.length/organizationPageSize))}</p></section>
+          <DataPanel title="Customer organisations" query={{...organizations,data:organizationPageRows}} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.read")?(row)=><div className="flex flex-wrap gap-2">{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}<Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Open organization profile</Button></div>:undefined}/>
+          <div className="flex justify-end gap-2"><Button size="sm" variant="outline" disabled={organizationPage===0} onClick={()=>setOrganizationPage(value=>Math.max(0,value-1))}>Previous</Button><Button size="sm" variant="outline" disabled={(organizationPage+1)*organizationPageSize>=filteredOrganizations.length} onClick={()=>setOrganizationPage(value=>value+1)}>Next</Button></div>
           {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
             <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
