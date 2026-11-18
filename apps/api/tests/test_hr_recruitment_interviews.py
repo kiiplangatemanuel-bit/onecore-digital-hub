@@ -225,3 +225,20 @@ def test_candidate_interview_rejects_general_manager_without_hr_interviewer_role
     api.db.refresh(api.candidate)
     assert api.candidate.status == "shortlisted"
     assert api.candidate.payload.get("interviews", []) == []
+
+
+def test_candidate_interview_rejects_inactive_interviewer_account(recruitment_api):
+    api = recruitment_api
+    api.interviewer.is_active = False
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "interviewer_user_ids": [api.interviewer.id],
+            "interview_type": "panel",
+        },
+    )
+    assert response.status_code == 422
+    api.db.refresh(api.candidate)
+    assert api.candidate.payload.get("interviews", []) == []
