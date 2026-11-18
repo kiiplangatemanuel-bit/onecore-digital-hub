@@ -1608,17 +1608,31 @@ def create_platform_maintenance_window(
     db: Session = Depends(get_db),
 ):
     high_impact = payload.mode != "announcement_only"
+    # Root Superadmin is the platform authority and can publish maintenance directly.
+    # Delegated maintenance administrators retain the independent approval gate.
+    direct_publish = user.platform_role == "root_superadmin"
+    status = "scheduled" if (not high_impact or direct_publish) else "pending_approval"
     row = PlatformMaintenanceWindow(
         title=payload.title.strip(), description=payload.description,
-        mode=payload.mode, status="pending_approval" if high_impact else "scheduled",
+        mode=payload.mode, status=status,
         scope=payload.scope, timezone=payload.timezone,
         starts_at=payload.starts_at, ends_at=payload.ends_at,
-        requires_approval=high_impact, created_by_user_id=user.id,
+        requires_approval=high_impact and not direct_publish, created_by_user_id=user.id,
+        approved_by_user_id=user.id if direct_publish else None,
         reason=payload.reason.strip(),
     )
     db.add(row)
-    _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", "pending",
-           f"mode={payload.mode};scope={payload.scope};reason={payload.reason.strip()}")
+    db.flush()
+    if status == "scheduled":
+        services = (payload.scope or {}).get("services", []) if isinstance(payload.scope, dict) else []
+        db.add(SystemNotice(
+            organization_id=None, title=f"Scheduled maintenance: {payload.title.strip()}",
+            message=payload.description or f"OneCore maintenance is scheduled from {payload.starts_at.isoformat()} to {payload.ends_at.isoformat()}.",
+            severity="warning", audience={}, status="published", starts_at=datetime.now(timezone.utc),
+            created_by=user.id, approved_by=user.id,
+        ))
+    _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", row.id,
+           f"mode={payload.mode};scope={payload.scope};status={status};reason={payload.reason.strip()}")
     db.commit()
     db.refresh(row)
     return _maintenance(row)
