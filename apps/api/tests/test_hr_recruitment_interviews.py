@@ -409,6 +409,7 @@ def test_contract_cannot_activate_without_signature_evidence_and_records_signed_
     )
     assert activated.status_code == 200, activated.text
     assert activated.json()["status"] == "active"
+    assert activated.json()["employee_visible"] is True
     event = api.db.query(AuditEvent).filter_by(
         organization_id=api.org_a.id, action="hr.contract.signature_recorded",
     ).one()
