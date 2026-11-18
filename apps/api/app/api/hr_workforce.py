@@ -508,7 +508,7 @@ def schedule_candidate_interview(
         Membership.is_active.is_(True),
         Membership.role.in_(eligible_roles),
         User.is_active.is_(True),
-    ).all()
+    ).order_by(Membership.user_id.asc()).with_for_update().all()
     interviewers = [member for member, _person in interviewer_rows]
     if {item.user_id for item in interviewers} != set(payload.interviewer_user_ids):
         raise HTTPException(422, "Every interviewer must be an active authorized member of this organization")
