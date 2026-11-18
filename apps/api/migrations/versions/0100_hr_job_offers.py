@@ -63,6 +63,7 @@ def upgrade():
         sa.Column("accepted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("acceptance_note", sa.Text(), nullable=False, server_default=""),
         sa.Column("acceptance_reference", sa.String(240), nullable=False, server_default=""),
+        sa.Column("decision_reason", sa.Text(), nullable=False, server_default=""),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.CheckConstraint("salary > 0", name="ck_hr_job_offer_salary_positive"),
