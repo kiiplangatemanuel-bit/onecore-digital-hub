@@ -297,6 +297,21 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert new_employee.status_code == 201, new_employee.text
             employee_id = new_employee.json()["id"]
 
+            linked_email = client.patch(f"/api/v1/hr/employees/{employee.json()['id']}", json={
+                "email": "amina@example.test",
+            })
+            assert linked_email.status_code == 200, linked_email.text
+            duplicate_email = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "email": "AMINA@example.test",
+            })
+            assert duplicate_email.status_code == 409
+            actor["role"] = "hr_manager"
+            restricted_email_change = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "email": "new-employee@example.test",
+            })
+            assert restricted_email_change.status_code == 403
+            actor["role"] = "hr_admin"
+
             # Employee master-data updates are partial, audited and branch-scoped.
             updated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
                 "job_title": "Senior Finance Officer", "department": "Finance",
