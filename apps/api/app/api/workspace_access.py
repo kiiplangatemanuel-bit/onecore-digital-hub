@@ -6,7 +6,7 @@ authorization; business APIs must continue enforcing their own permissions.
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -164,6 +164,32 @@ def _organization_module_activation(db: Session, organization_id: int, entitled:
 def _require_org_admin(membership):
     if (membership.role or "").lower() != "org_admin":
         raise HTTPException(403, "Organization administrator role required")
+
+
+@router.get("/audit")
+def get_organization_audit(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0, le=100000),
+    action: str | None = Query(default=None, max_length=120),
+    resource_type: str | None = Query(default=None, max_length=80),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    _require_org_admin(membership)
+    query = db.query(AuditEvent).filter_by(organization_id=membership.organization_id)
+    if action:
+        query = query.filter(AuditEvent.action == action.strip())
+    if resource_type:
+        query = query.filter(AuditEvent.resource_type == resource_type.strip())
+    rows = query.order_by(AuditEvent.id.desc()).offset(offset).limit(limit).all()
+    return [
+        {
+            "id": row.id, "actor_user_id": row.actor_user_id, "action": row.action,
+            "resource_type": row.resource_type, "resource_id": row.resource_id,
+            "detail": row.detail, "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
 
 
 @router.get("/modules")
