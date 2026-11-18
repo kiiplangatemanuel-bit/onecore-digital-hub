@@ -125,8 +125,6 @@ async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
 }
-const API_READY_RETRY_DELAYS_MS = [0, 3000, 6000, 9000, 12000, 12000] as const;
-
 /**
  * Render free instances may sleep between requests. Probe the public readiness
  * endpoint before sending credentials, so login is not lost to a cold start.
