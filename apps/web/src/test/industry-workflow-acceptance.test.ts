@@ -4,7 +4,7 @@ import { modules } from "@/routes/app.$module";
 describe("industry workspace acceptance configuration", () => {
   const requiredModules = [
     "school", "hospital", "pharmacy", "laboratory", "sacco",
-    "property", "hotel", "restaurant", "industry",
+    "property", "hotel", "restaurant", "services", "industry",
   ];
 
   it("exposes all nine industry workspaces with operational resources", () => {
@@ -33,6 +33,7 @@ describe("industry workspace acceptance configuration", () => {
       property: ["properties", "tenants", "leases", "rent"],
       hotel: ["rooms", "reservations", "folios", "housekeeping"],
       restaurant: ["menu", "orders", "kitchen", "shifts"],
+      services: ["service-catalog", "bookings", "job-cards", "technicians", "quotations", "contracts", "recurring-billing"],
       industry: ["work-orders", "assets", "quality", "field-activity"],
     };
 
