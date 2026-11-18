@@ -7,18 +7,31 @@ import { api, describeApiError } from "@/lib/api";
 
 export const Route = createFileRoute("/support/track")({ component: TrackSupportTicket });
 
-type Ticket = { ticket_number:string; subject:string; status:string; messages?:Array<{id:number;author_name:string;body:string;is_staff:boolean;created_at:string}> };
+type Ticket = { ticket_number:string; subject:string; status:string; attachments?:Array<{id:number;file_name:string;status:string}>; messages?:Array<{id:number;author_name:string;body:string;is_staff:boolean;created_at:string}> };
 
 function TrackSupportTicket() {
   const [reference,setReference]=useState("");
   const [accessKey,setAccessKey]=useState("");
   const [ticket,setTicket]=useState<Ticket|null>(null);
   const [reply,setReply]=useState("");
+  const [attachment,setAttachment]=useState<File|null>(null);
   const [busy,setBusy]=useState(false);
   async function load(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();setBusy(true);
     try { const data=await api.readPublicSupportTicket(reference.trim().toUpperCase(),accessKey.trim()) as Ticket;setTicket(data); }
     catch(error){setTicket(null);toast.error(describeApiError(error));}
+    finally{setBusy(false);}
+  }
+  async function uploadAttachment(){
+    if(!ticket||!attachment)return;setBusy(true);
+    try{
+      const intent=await api.createPublicSupportAttachment(ticket.ticket_number,accessKey.trim(),attachment);
+      const uploaded=await fetch(intent.upload_url,{method:intent.method,headers:intent.required_headers,body:attachment});
+      if(!uploaded.ok)throw new Error("The private file upload failed. Check storage configuration and try again.");
+      await api.completePublicSupportAttachment(ticket.ticket_number,accessKey.trim(),intent.id);
+      const data=await api.readPublicSupportTicket(ticket.ticket_number,accessKey.trim()) as Ticket;
+      setTicket(data);setAttachment(null);toast.success("Attachment uploaded and submitted for security scanning.");
+    }catch(error){toast.error(error instanceof Error?error.message:describeApiError(error));}
     finally{setBusy(false);}
   }
   async function sendReply(event:React.FormEvent<HTMLFormElement>){
@@ -39,7 +52,8 @@ function TrackSupportTicket() {
       {ticket&&<div className="mt-8 space-y-4">
         <div className="rounded-lg bg-muted/40 p-4"><h2 className="font-semibold">{ticket.subject}</h2><p className="mt-1 text-xs text-muted-foreground">{ticket.ticket_number} · {ticket.status.replaceAll("_"," ")}</p></div>
         <div className="space-y-3">{(ticket.messages??[]).map(message=><article key={message.id} className="rounded-lg border p-3"><p className="text-xs font-medium text-muted-foreground">{message.author_name}{message.is_staff?" · OneCore Support":" · You"}</p><p className="mt-2 whitespace-pre-wrap text-sm">{message.body}</p></article>)}</div>
-        {!["resolved","closed","rejected"].includes(ticket.status)&&<form onSubmit={sendReply} className="space-y-2"><label className="block text-sm font-medium">Your reply<textarea required minLength={2} maxLength={10000} rows={4} value={reply} onChange={e=>setReply(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label><Button type="submit" disabled={busy||!reply.trim()}>Send reply</Button></form>}
+        {(ticket.attachments??[]).length>0&&<div className="rounded-lg border p-3"><h3 className="text-sm font-semibold">Attachments</h3>{ticket.attachments?.map(file=><p key={file.id} className="mt-1 text-xs text-muted-foreground">{file.file_name} · {file.status.replaceAll("_"," ")}</p>)}</div>}
+        {!["resolved","closed","rejected"].includes(ticket.status)&&<div className="space-y-3"><div className="flex flex-wrap items-center gap-2"><input type="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.csv" onChange={e=>setAttachment(e.target.files?.[0]??null)} className="min-w-0 flex-1 text-xs"/><Button type="button" variant="outline" disabled={busy||!attachment} onClick={uploadAttachment}>Upload attachment</Button></div><form onSubmit={sendReply} className="space-y-2"><label className="block text-sm font-medium">Your reply<textarea required minLength={2} maxLength={10000} rows={4} value={reply} onChange={e=>setReply(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3"/></label><Button type="submit" disabled={busy||!reply.trim()}>Send reply</Button></form></div>}
       </div>}
     </section>
   </main></SiteLayout>;
