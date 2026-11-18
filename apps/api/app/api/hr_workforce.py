@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User
+from app.core.models import AuditEvent, User, Organization
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord
@@ -193,6 +193,7 @@ def download_self_service_payslip_pdf(
 
     from fastapi import HTTPException
     from fastapi.responses import StreamingResponse
+    from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -211,7 +212,7 @@ def download_self_service_payslip_pdf(
     ).first()
     if not run or run.status not in {"approved", "paid"}:
         raise HTTPException(409, "Payslip is available only after payroll approval")
-    organization = db.query(__import__("app.core.models", fromlist=["Organization"]).Organization).filter_by(
+    organization = db.query(Organization).filter_by(
         id=membership.organization_id,
     ).first()
 
@@ -244,8 +245,8 @@ def download_self_service_payslip_pdf(
         colWidths=[68 * mm, 94 * mm],
     )
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), "#F1F5F9"),
-        ("GRID", (0, 0), (-1, -1), 0.4, "#CBD5E1"),
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F1F5F9")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("LEFTPADDING", (0, 0), (-1, -1), 7),
         ("RIGHTPADDING", (0, 0), (-1, -1), 7),
