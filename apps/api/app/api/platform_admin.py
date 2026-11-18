@@ -523,55 +523,6 @@ def get_platform_organization(
     }
 
 
-class OrganizationProfileUpdateIn(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=200)
-    industry: str | None = Field(default=None, min_length=2, max_length=100)
-    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
-    timezone: str | None = Field(default=None, min_length=1, max_length=80)
-    reason: str = Field(min_length=3, max_length=500)
-
-    @model_validator(mode="after")
-    def validate_changes(self):
-        changes = self.model_dump(exclude={"reason"}, exclude_unset=True)
-        if not changes or any(
-            value is None or (isinstance(value, str) and not value.strip())
-            for value in changes.values()
-        ):
-            raise ValueError("Provide at least one non-blank organization profile field")
-        if not self.reason.strip():
-            raise ValueError("A non-blank administrative reason is required")
-        return self
-
-
-@router.patch("/organizations/{organization_id}")
-def update_platform_organization_profile(
-    organization_id: int,
-    payload: OrganizationProfileUpdateIn,
-    user: User = Depends(require_platform_permission("organizations.manage")),
-    db: Session = Depends(get_db),
-):
-    org = db.get(Organization, organization_id)
-    if not org:
-        raise HTTPException(404, "Organization not found")
-    changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
-    if "timezone" in changes:
-        try:
-            ZoneInfo(changes["timezone"])
-        except ZoneInfoNotFoundError as exc:
-            raise HTTPException(422, "Unknown organization timezone") from exc
-    before = {key: getattr(org, key) for key in changes}
-    for key, value in changes.items():
-        setattr(org, key, value.strip() if isinstance(value, str) else value)
-    _audit(db, user, org.id, "platform.organization_profile_updated", "organization", org.id,
-           f"reason={payload.reason}; changes=" + ",".join(
-               f"{key}:{before[key]}->{getattr(org, key)}" for key in sorted(changes)
-           ))
-    db.commit()
-    db.refresh(org)
-    return _org(org)
-
-
 class OrganizationProvisionIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
