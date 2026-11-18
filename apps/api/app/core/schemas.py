@@ -724,6 +724,8 @@ class SupportTicketCreateIn(BaseModel):
     contact_email: EmailStr
     contact_phone: str = Field(default="", max_length=32)
     organization_id: int | None = Field(default=None, gt=0)
+    branch_id: str | None = Field(default=None, min_length=1, max_length=36)
+    module_key: str | None = Field(default=None, min_length=2, max_length=60, pattern=r"^[a-z0-9][a-z0-9-]+$")
 
 
 class SupportMessageIn(BaseModel):
