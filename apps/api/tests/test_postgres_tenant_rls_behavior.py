@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import delete, insert, text
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
@@ -158,6 +158,29 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(Record.id)
         ).scalar_one()
 
+        industry_resource_types = [
+            "school_student", "hospital_encounter", "pharmacy_dispense",
+            "laboratory_sample", "sacco_loan", "property_lease",
+            "hotel_folio", "restaurant_order", "service_work_order",
+        ]
+        industry_record_ids_a = []
+        industry_record_ids_b = []
+        for resource_type in industry_resource_types:
+            industry_record_ids_a.append(connection.execute(
+                insert(Record).values(
+                    organization_id=org_a_id, module_key="industry",
+                    record_type=resource_type, data={"tenant": "a", "resource": resource_type},
+                    branch_id=None, created_by=user_a_id, created_at=now, updated_at=now,
+                ).returning(Record.id)
+            ).scalar_one())
+            industry_record_ids_b.append(connection.execute(
+                insert(Record).values(
+                    organization_id=org_b_id, module_key="industry",
+                    record_type=resource_type, data={"tenant": "b", "resource": resource_type},
+                    branch_id=None, created_by=user_b_id, created_at=now, updated_at=now,
+                ).returning(Record.id)
+            ).scalar_one())
+
         branch_a1_record_id = connection.execute(
             insert(Record).values(
                 organization_id=org_a_id, module_key="rls-test",
@@ -281,6 +304,11 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"a": record_a_id, "b": record_b_id},
         ).scalars().all())
         assert visible_records == {record_a_id}
+
+        visible_industry_records = set(connection.execute(
+            select(Record.id).where(Record.id.in_(industry_record_ids_a + industry_record_ids_b))
+        ).scalars().all())
+        assert visible_industry_records == set(industry_record_ids_a)
 
         visible_deliveries = set(connection.execute(
             text("SELECT id FROM workflow_notification_deliveries WHERE id IN (:a, :b)"),
@@ -470,7 +498,10 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 delivery_orgwide_id, delivery_a1_id, delivery_a2_id, delivery_b_id,
             ])
         ))
-        connection.execute(delete(Record).where(Record.id.in_([record_a_id, record_b_id, branch_a1_record_id, branch_a2_record_id])))
+        connection.execute(delete(Record).where(Record.id.in_(
+            [record_a_id, record_b_id, branch_a1_record_id, branch_a2_record_id]
+            + industry_record_ids_a + industry_record_ids_b
+        )))
         connection.execute(delete(Membership).where(Membership.id.in_([membership_a_id, membership_b_id])))
         connection.execute(delete(Branch).where(Branch.id.in_([branch_a1_id, branch_a2_id])))
         connection.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
