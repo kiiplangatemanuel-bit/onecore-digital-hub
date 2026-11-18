@@ -1,13 +1,13 @@
 """Create structured interview scheduling and independent evaluation records.
 
-Revision ID: 0101_hr_interviews
-Revises: 0100_restrict_audit_definer_execution
+Revision ID: 0099_hr_interviews
+Revises: 0098_hr_workforce_lifecycle
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0101_hr_interviews"
-down_revision = "0100_restrict_audit_definer_execution"
+revision = "0099_hr_interviews"
+down_revision = "0098_hr_workforce_lifecycle"
 branch_labels = None
 depends_on = None
 

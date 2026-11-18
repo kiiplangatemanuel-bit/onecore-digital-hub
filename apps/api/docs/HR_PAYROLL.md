@@ -159,3 +159,30 @@ The recruitment lifecycle now has dedicated relational records for interview sch
 - API paths: `POST /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `GET /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `POST /api/v1/hr/interviews/{interview_id}/evaluations`, and `GET /api/v1/hr/interviews/{interview_id}/evaluations`.
 
 Migration 0099 is additive and reversible. It has not been applied to production. Run the full migration chain and PostgreSQL RLS tests on a disposable/staging database before release.
+
+
+## Structured onboarding and employee access gate (migration 0100)
+
+Recruitment hiring now creates an employee profile in `pending_onboarding` status, not active status. A relational `hr_onboarding_tasks` checklist is created for contract approval/acceptance, identity and employment documents, bank/payment details, tax/statutory information, department/branch/manager assignment, equipment issuance, system-account provisioning, policy acknowledgement and induction/training. These tasks are tenant- and branch-scoped, individually auditable and protected by PostgreSQL RLS.
+
+HR users complete each task with a note and optional private evidence reference. A different authorized HR administrator must activate the employee after every required task is complete. The self-service identity lookup only resolves active employee profiles, so an applicant cannot use leave, request or payslip self-service before independent activation. Terminated employees remain excluded. Migration 0100 is additive and reversible; do not apply it to production before staging migration and RLS verification.
+
+
+### Interview conflict-of-interest control (migration 0101)
+
+Interview panelists can declare a conflict of interest with a reason. An authorized HR officer can also record a declaration on a panelist's behalf. The declaration is tenant/branch scoped and audited; a recused panelist cannot submit an evaluation. Rescheduling revalidates that every assigned interviewer remains an active organisation member with access to the interview branch. Conflict declarations are retained on the panelist record and are not editable through the candidate or evaluation interfaces.
+
+
+## Recruitment offers and applicant acceptance
+
+Recruitment offers are created through the typed candidate-offer endpoint. The offer captures position, department, salary and currency, employment type, benefits, branch/manager assignment and a validity date. Applicant offer lookup matches the authenticated account email to the candidate application email and returns only that applicant's outstanding offers. Acceptance and decline require the same authenticated email; decline requires a reason. HR can withdraw an outstanding offer with a reason. Declined/withdrawn candidates can be returned to interview for a revised offer. Acceptance requires a traceable acceptance note/reference; this records an authenticated acceptance event, not a certified electronic signature. Offer terms are persisted in the typed, tenant- and branch-scoped `hr_job_offers` table, not a generic JSON workflow record.
+
+An offer being issued does not create an employee. Generic candidate status transitions cannot set `offer_accepted`. The hiring endpoint requires both the dedicated accepted candidate state and a persisted accepted offer record, and creates the employee in `pending_onboarding`. Employee access remains disabled until required onboarding tasks are completed and independently activated.
+
+API paths:
+- `POST /api/v1/hr/workforce/candidates/{candidate_id}/offers`
+- `GET /api/v1/hr/self-service/offers`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/accept`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/decline`
+- `POST /api/v1/hr/workforce/offers/{offer_id}/withdraw`
+- `POST /api/v1/hr/workforce/candidates/{record_id}/hire`
