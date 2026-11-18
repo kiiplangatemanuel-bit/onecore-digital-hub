@@ -35,6 +35,7 @@ function HRWorkforcePage(){
  const [candidateSearch,setCandidateSearch]=useState("");
  const [candidateStatus,setCandidateStatus]=useState("");
  const [checklistDraft,setChecklistDraft]=useState({title:"",assigned_user_id:"",due_date:""});
+ const [contractSignature,setContractSignature]=useState({signed_contract_url:"",signed_at:"",signed_by:""});
 
 
  const activeOrgId=getActiveOrganizationId()??"";
@@ -89,6 +90,19 @@ function HRWorkforcePage(){
   onSuccess:()=>{toast.success("Onboarding checklist updated");qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,"onboarding"]});},
   onError:e=>toast.error(describeApiError(e)),
  });
+ const recordContractSignature=useMutation({
+  mutationFn:(recordId:number)=>{
+   const signedAt=new Date(contractSignature.signed_at);
+   if(!contractSignature.signed_contract_url.trim().startsWith("https://"))throw new Error("Provide a secure HTTPS signed-contract reference.");
+   if(!contractSignature.signed_by.trim()||contractSignature.signed_by.trim().length<2)throw new Error("Enter the signer's full name.");
+   if(!contractSignature.signed_at||Number.isNaN(signedAt.getTime())||signedAt.getTime()>Date.now())throw new Error("Enter a valid past signature date and time.");
+   return apiRequest<any>("/api/v1/hr/workforce/contracts/"+recordId+"/signature",{method:"POST",body:JSON.stringify({
+    signed_contract_url:contractSignature.signed_contract_url.trim(),signed_at:signedAt.toISOString(),signed_by:contractSignature.signed_by.trim(),
+   })});
+  },
+  onSuccess:()=>{toast.success("Signed contract evidence recorded");setContractSignature({signed_contract_url:"",signed_at:"",signed_by:""});qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,"contracts"]});},
+  onError:e=>toast.error(describeApiError(e)),
+ });
  const profile=useQuery({queryKey:["hr-self-service",activeOrgId,activeBranchId],queryFn:()=>apiRequest<any>("/api/v1/hr/self-service/me")});
  const slips=useQuery({queryKey:["hr-self-payslips",activeOrgId,activeBranchId],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/payslips")});
  const downloadSlip=useMutation({mutationFn:async(id:number)=>{const blob=await apiDownload("/api/v1/hr/self-service/payslips/"+id+".pdf");const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="onecore-payslip-"+id+".pdf";document.body.appendChild(link);link.click();link.remove();window.setTimeout(() => URL.revokeObjectURL(url), 1000);},onError:e=>toast.error(describeApiError(e))});
@@ -132,6 +146,14 @@ function HRWorkforcePage(){
       <label className="text-xs">Due date<input type="date" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.due_date} onChange={e=>setChecklistDraft(v=>({...v,due_date:e.target.value}))}/></label>
       <Button className="sm:col-span-2" disabled={checklistDraft.title.trim().length<3||addChecklistItem.isPending} onClick={()=>addChecklistItem.mutate(r.id)}>Add onboarding task</Button>
      </div>}
+    </div>}
+    {kind==="contracts"&&r.status==="pending_signature"&&!r.payload?.signed_contract_url&&<div className="mt-4 grid gap-2 rounded-lg border p-3 sm:grid-cols-2">
+     <h4 className="font-semibold sm:col-span-2">Record externally signed contract evidence</h4>
+     <label className="text-xs sm:col-span-2">Secure signed contract URL<input type="url" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" placeholder="https://..." value={contractSignature.signed_contract_url} onChange={e=>setContractSignature(v=>({...v,signed_contract_url:e.target.value}))}/></label>
+     <label className="text-xs">Signature date and time<input type="datetime-local" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={contractSignature.signed_at} onChange={e=>setContractSignature(v=>({...v,signed_at:e.target.value}))}/></label>
+     <label className="text-xs">Signer full name<input className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={contractSignature.signed_by} onChange={e=>setContractSignature(v=>({...v,signed_by:e.target.value}))}/></label>
+     <Button className="sm:col-span-2" disabled={recordContractSignature.isPending||!contractSignature.signed_contract_url.trim()||!contractSignature.signed_at||contractSignature.signed_by.trim().length<2} onClick={()=>recordContractSignature.mutate(r.id)}>Record signature evidence</Button>
+     <p className="text-xs text-muted-foreground sm:col-span-2">This records externally signed evidence and the authenticated OneCore user who captured it. Contract activation remains a separate approval decision.</p>
     </div>}
     {kind==="candidates"&&Array.isArray(r.payload?.interviews)&&r.payload.interviews.length>0&&<div className="mt-4 space-y-3 rounded-lg border p-3">
      <h4 className="font-semibold">Interview history</h4>
