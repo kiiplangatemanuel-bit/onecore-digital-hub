@@ -51,7 +51,7 @@ export const Route = createFileRoute("/superadmin")({
   errorComponent: SuperadminRouteError,
 });
 
-function SuperadminRouteError({ error, reset }: { error: Error; reset: () => void }) {
+export function SuperadminRouteError({ error, reset }: { error: Error; reset: () => void }) {
   // Keep this fallback independent of SiteLayout/SiteHeader: if a shared shell
   // component caused the original render failure, reusing it here would hide
   // the diagnostic screen behind a second render failure.
