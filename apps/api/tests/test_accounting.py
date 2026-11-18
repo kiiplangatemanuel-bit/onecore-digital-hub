@@ -73,10 +73,15 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
         org_a = Organization(name="Tenant A", slug="tenant-a", currency="KES")
         org_b = Organization(name="Tenant B", slug="tenant-b", currency="KES")
         user = User(email="finance-a@example.test", full_name="Finance A", password_hash="unused")
-        db.add_all([org_a, org_b, user])
+        reviewer = User(email="finance-reviewer@example.test", full_name="Finance Reviewer", password_hash="unused")
+        db.add_all([org_a, org_b, user, reviewer])
         db.flush()
         membership = Membership(
             user_id=user.id, organization_id=org_a.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
+        reviewer_membership = Membership(
+            user_id=reviewer.id, organization_id=org_a.id, role="org_admin",
             is_active=True, branch_scope="*",
         )
         cash = AccountingAccount(
@@ -91,7 +96,7 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
             organization_id=org_b.id, code="1000", name="Other tenant cash", account_type="asset",
             created_by=user.id, is_active=True,
         )
-        db.add_all([membership, cash, revenue, foreign])
+        db.add_all([membership, reviewer_membership, cash, revenue, foreign])
         db.commit()
 
         payload = AccountingJournalIn(
@@ -103,10 +108,24 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
                 {"account_id": revenue.id, "debit": "0.00", "credit": "250.00"},
             ],
         )
-        posted = accounting_routes.post_accounting_journal(payload, membership, user, db)
-        assert posted["status"] == "posted"
+        submitted = accounting_routes.post_accounting_journal(payload, membership, user, db)
+        assert submitted["status"] == "pending_approval"
         assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
         assert db.query(AccountingJournalLine).filter_by(organization_id=org_a.id).count() == 2
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org_a.id, action="accounting.journal.submitted"
+        ).count() == 1
+
+        pending_report = accounting_routes.accounting_trial_balance(membership, db)
+        assert pending_report["balanced"] is True
+        assert Decimal(pending_report["total_debits"]) == Decimal("0.00")
+        assert Decimal(pending_report["total_credits"]) == Decimal("0.00")
+        with pytest.raises(HTTPException) as self_approval:
+            accounting_routes.approve_accounting_journal(submitted["id"],membership,user,db)
+        assert self_approval.value.status_code == 409
+
+        posted = accounting_routes.approve_accounting_journal(submitted["id"],reviewer_membership,reviewer,db)
+        assert posted["status"] == "posted"
         assert db.query(AuditEvent).filter_by(
             organization_id=org_a.id, action="accounting.journal.posted"
         ).count() == 1
@@ -128,6 +147,16 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
             accounting_routes.post_accounting_journal(cross_tenant_payload, membership, user, db)
         assert denied.value.status_code == 404
         assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
+
+        rejected_submission=accounting_routes.post_accounting_journal(payload,membership,user,db)
+        rejected=accounting_routes.reject_accounting_journal(
+            rejected_submission["id"],
+            accounting_routes.AccountingJournalRejectIn(reason="Incorrect account mapping"),
+            reviewer_membership,reviewer,db)
+        assert rejected["status"]=="rejected"
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org_a.id,action="accounting.journal.rejected"
+        ).count()==1
 
     engine.dispose()
 
@@ -182,3 +211,113 @@ def test_branch_scoped_journals_require_and_inherit_branch_and_hide_foreign_bran
         assert len(visible) == 1
         assert visible[0]["id"] == created["id"]
     engine.dispose()
+
+
+
+def test_accounting_journal_rejection_requires_nonblank_reason():
+    with pytest.raises(ValidationError):
+        accounting_routes.AccountingJournalRejectIn(reason="   ")
+
+
+def test_accounting_journal_approval_routes_are_registered():
+    paths=app.openapi()["paths"]
+    assert "/api/v1/accounting/journals/{journal_id}/approve" in paths
+    assert "/api/v1/accounting/journals/{journal_id}/reject" in paths
+
+
+def test_budget_performance_ignores_unposted_draft_journals(monkeypatch):
+    from datetime import datetime, timezone
+    from app.core.models import (
+        AccountingAccount, AccountingBudget, AccountingBudgetLine, AccountingFiscalPeriod,
+        AccountingJournal, AccountingJournalLine, Membership, Organization, User,
+    )
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes,"require_permission",lambda *args,**kwargs:None)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Budget Tenant",slug="budget-tenant",currency="KES")
+            creator=User(email="budget-creator@example.test",password_hash="unused")
+            db.add_all([org,creator]);db.flush()
+            membership=Membership(user_id=creator.id,organization_id=org.id,role="org_admin",
+                is_active=True,branch_scope="*")
+            expense=AccountingAccount(organization_id=org.id,code="6100",name="Payroll expense",
+                account_type="expense",created_by=creator.id,is_active=True)
+            period=AccountingFiscalPeriod(organization_id=org.id,code="FY26",
+                start_date=datetime(2026,1,1,tzinfo=timezone.utc),
+                end_date=datetime(2026,12,31,tzinfo=timezone.utc),status="open",created_by=creator.id)
+            db.add_all([membership,expense,period]);db.flush()
+            budget=AccountingBudget(organization_id=org.id,fiscal_period_id=period.id,name="Payroll",
+                status="approved",created_by=creator.id,approved_by=creator.id,
+                approved_at=datetime(2026,1,1,tzinfo=timezone.utc))
+            db.add(budget);db.flush()
+            db.add(AccountingBudgetLine(organization_id=org.id,budget_id=budget.id,
+                account_id=expense.id,branch_id=None,amount=Decimal("1000.00")))
+            posted=AccountingJournal(organization_id=org.id,journal_number="POSTED-001",
+                status="posted",entry_date=datetime(2026,2,1,tzinfo=timezone.utc),created_by=creator.id)
+            draft=AccountingJournal(organization_id=org.id,journal_number="DRAFT-001",
+                status="draft",entry_date=datetime(2026,2,2,tzinfo=timezone.utc),created_by=creator.id)
+            db.add_all([posted,draft]);db.flush()
+            db.add_all([
+                AccountingJournalLine(organization_id=org.id,journal_id=posted.id,account_id=expense.id,
+                    debit=Decimal("600.00"),credit=Decimal("0.00")),
+                AccountingJournalLine(organization_id=org.id,journal_id=draft.id,account_id=expense.id,
+                    debit=Decimal("400.00"),credit=Decimal("0.00")),
+            ])
+            db.commit()
+            result=accounting_routes.accounting_budget_performance(budget.id,membership,db)
+            assert result["lines"][0]["budget"]=="1000.00"
+            assert result["lines"][0]["actual"]=="600.00"
+            assert result["lines"][0]["variance"]=="400.00"
+    finally:
+        engine.dispose()
+
+
+def test_budget_input_rejects_duplicate_account_branch_lines():
+    from app.core.schemas import AccountingBudgetIn
+    with pytest.raises(ValidationError):
+        AccountingBudgetIn(fiscal_period_id=1,name="FY26 budget",lines=[
+            {"account_id":10,"branch_id":None,"amount":"100.00"},
+            {"account_id":10,"branch_id":None,"amount":"200.00"},
+        ])
+
+
+def test_journal_approval_rejects_branch_deactivated_after_submission(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Branch Approval", slug="branch-approval", currency="KES")
+            maker = User(email="branch-maker@example.test", full_name="Maker", password_hash="unused")
+            reviewer = User(email="branch-reviewer@example.test", full_name="Reviewer", password_hash="unused")
+            db.add_all([org, maker, reviewer]); db.flush()
+            branch = Branch(id="approval-branch", organization_id=org.id, code="AP", name="Approval Branch", is_active=True)
+            maker_membership = Membership(user_id=maker.id, organization_id=org.id, role="org_admin", is_active=True, branch_scope="*")
+            reviewer_membership = Membership(user_id=reviewer.id, organization_id=org.id, role="org_admin", is_active=True, branch_scope="*")
+            cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash", account_type="asset", created_by=maker.id, is_active=True)
+            income = AccountingAccount(organization_id=org.id, code="4000", name="Income", account_type="income", created_by=maker.id, is_active=True)
+            db.add_all([branch, maker_membership, reviewer_membership, cash, income]); db.commit()
+
+            submitted = accounting_routes.post_accounting_journal(
+                AccountingJournalIn(
+                    entry_date=date(2026, 11, 18),
+                    lines=[
+                        {"account_id": cash.id, "branch_id": branch.id, "debit": "75.00", "credit": "0.00"},
+                        {"account_id": income.id, "branch_id": branch.id, "debit": "0.00", "credit": "75.00"},
+                    ],
+                ),
+                maker_membership, maker, db,
+            )
+            assert submitted["status"] == "pending_approval"
+            branch.is_active = False
+            db.commit()
+            with pytest.raises(HTTPException) as inactive_branch:
+                accounting_routes.approve_accounting_journal(
+                    submitted["id"], reviewer_membership, reviewer, db,
+                )
+            assert inactive_branch.value.status_code == 409
+            db.refresh(db.query(AccountingJournal).filter_by(id=submitted["id"]).one())
+            assert db.query(AccountingJournal).filter_by(id=submitted["id"]).one().status == "pending_approval"
+    finally:
+        engine.dispose()
