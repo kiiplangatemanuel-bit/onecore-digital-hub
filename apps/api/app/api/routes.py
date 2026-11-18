@@ -3289,6 +3289,7 @@ def accounting_budget_performance(budget_id:int,membership=Depends(active_member
             AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
             AccountingJournalLine.organization_id==membership.organization_id,
             AccountingJournalLine.account_id==item.account_id,
+            AccountingJournal.status=="posted",
             AccountingJournal.entry_date>=period.start_date,AccountingJournal.entry_date<=period.end_date)
         if item.branch_id is not None:
             q=q.filter(AccountingJournalLine.branch_id==item.branch_id)
