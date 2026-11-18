@@ -95,6 +95,18 @@ describe("MFA login navigation", () => {
     expect(profile).toHaveBeenCalledTimes(2);
   });
 
+  it("lets an administrator retry a failed profile check before opening the console", async () => {
+    const profile = vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError("Administrator profile temporarily unavailable.", 503))
+      .mockResolvedValue({ id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin" });
+
+    await completeMfaLogin(true);
+    await screen.findByText("Administrator profile temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
     let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
