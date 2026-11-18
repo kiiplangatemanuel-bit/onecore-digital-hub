@@ -67,7 +67,7 @@ describe("MFA login navigation", () => {
     expect(api.login).toHaveBeenCalledTimes(1);
   });
 
-  it("prevents native navigation on the MFA form when client handlers are unavailable", async () => {
+  it("keeps MFA verification click-only without a native form", async () => {
     vi.spyOn(api, "login").mockResolvedValue({
       mfa_required: true,
       challenge_token: "test-challenge-token",
