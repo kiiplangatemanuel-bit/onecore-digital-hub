@@ -432,6 +432,11 @@ export function Superadmin() {
                 <DashboardMetric icon={<Boxes className="size-5"/>} label="Published modules" value={overview.data.enabled_modules} sub={String(overview.data.total_products??0)+" products in catalogue"} tone="purple"/>
                 <DashboardMetric icon={<ShieldCheck className="size-5"/>} label="Database & API" value="Operational" sub="Live request and database queries succeeded" tone="orange"/>
               </div>
+              <section aria-label="Support queue metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <DashboardMetric icon={<LifeBuoy className="size-5"/>} label="Open support tickets" value={overview.data.open_support_tickets??"—"} sub="Tickets requiring support workflow" tone="orange"/>
+                <DashboardMetric icon={<Bell className="size-5"/>} label="Unanswered support tickets" value={overview.data.unanswered_support_tickets??"—"} sub="Latest conversation message is from the requester" tone="purple"/>
+                <DashboardMetric icon={<Users className="size-5"/>} label="Unassigned support tickets" value={overview.data.unassigned_support_tickets??"—"} sub="Open tickets without an assigned owner" tone="blue"/>
+              </section>
               <section aria-label="Commercial and security metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <DashboardMetric icon={<XCircle className="size-5"/>} label="Inactive users" value={overview.data.inactive_users??"—"} sub="Accounts currently inactive" tone="orange"/>
                 <DashboardMetric icon={<ShieldAlert className="size-5"/>} label="Suspended organizations" value={overview.data.suspended_organizations??"—"} sub={String(overview.data.pending_owner_invitations??0)+" pending owner invitations"} tone="orange"/>
