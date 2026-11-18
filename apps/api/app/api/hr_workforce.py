@@ -600,16 +600,18 @@ def list_candidate_interviews(candidate_id: int,membership=Depends(active_member
         panel=db.query(HRInterviewPanelist).filter_by(organization_id=membership.organization_id,interview_id=row.id).all()
         result.append({"id":row.id,"stage":row.stage,"starts_at":row.starts_at.isoformat(),"ends_at":row.ends_at.isoformat(),
             "timezone":row.timezone_name,"location":row.location,"meeting_url":row.meeting_url,"status":row.status,
-            "panel":[{"user_id":p.user_id,"invitation_status":p.invitation_status,"attendance_status":p.attendance_status} for p in panel]})
+            "panel":[{"user_id":p.user_id,"invitation_status":p.invitation_status,"attendance_status":p.attendance_status,
+                "conflict_of_interest":p.conflict_of_interest,"conflict_reason":p.conflict_reason} for p in panel]})
     return result
 
 
 @router.post("/interviews/{interview_id}/panelists/{interviewer_user_id}/conflict")
 def declare_interview_conflict(interview_id:int,interviewer_user_id:int,payload:InterviewConflictIn,
     membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require_permission(membership,"read")
-    if interviewer_user_id!=user.id:
-        raise HTTPException(403,"Only the assigned interviewer can declare their own conflict")
+    if interviewer_user_id==user.id:
+        require_permission(membership,"read")
+    else:
+        require_hr_write(membership)
     interview=db.query(HRInterview).filter_by(
         id=interview_id,organization_id=membership.organization_id).with_for_update().first()
     if not interview or not can_access_branch(membership,interview.branch_id):
