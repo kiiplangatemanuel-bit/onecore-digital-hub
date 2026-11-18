@@ -219,13 +219,15 @@ def employee_dashboard(membership=Depends(active_membership), user: User = Depen
 
 
 @router.get("/departments")
-def list_departments(membership=Depends(active_membership), user: User = Depends(current_user),
-                     db: Session = Depends(get_db)):
+def list_departments(include_inactive: bool = False, membership=Depends(active_membership),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = _record_query(db, membership, DEPARTMENT).order_by(Record.id.desc()).limit(500).all()
     role = (membership.role or "").lower()
     if role not in ADMIN_ROLES and role != "hr_manager":
         rows = [row for row in rows if user.id in (row.data or {}).get("manager_user_ids", [])]
-    return [_view(row) for row in rows if (row.data or {}).get("is_active", True)]
+    if include_inactive and role not in ADMIN_ROLES:
+        raise HTTPException(403, "Only organization HR administrators can view inactive departments")
+    return [_view(row) for row in rows if include_inactive or (row.data or {}).get("is_active", True)]
 
 
 @router.post("/departments", status_code=201)
