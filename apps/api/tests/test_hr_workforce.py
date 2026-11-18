@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, OfferCreateIn, OfferAcceptanceIn
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -380,3 +380,37 @@ def test_interviewer_conflict_declaration_recuses_panelist_from_evaluation():
 def test_interview_conflict_route_is_registered():
     path="/api/v1/hr/interviews/{interview_id}/panelists/{interviewer_user_id}/conflict"
     assert "post" in app.openapi()["paths"][path]
+
+
+def test_offer_acceptance_is_required_before_hiring_and_not_a_generic_transition():
+    paths=app.openapi()["paths"]
+    assert "/api/v1/hr/workforce/candidates/{candidate_id}/offers" in paths
+    assert "/api/v1/hr/workforce/offers/{offer_id}/accept" in paths
+    assert "/api/v1/hr/workforce/candidates/{record_id}/hire" in paths
+    # Only the dedicated applicant acceptance route may move a candidate to
+    # offer_accepted; generic HR status transitions cannot forge acceptance.
+    assert "offer_accepted" not in KINDS["candidates"][1]
+    assert "offered" in KINDS["candidates"][1]
+
+
+def test_offer_schema_requires_valid_compensation_and_expiry():
+    from datetime import date, timedelta
+    from pydantic import ValidationError
+    offer=OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000.00"),
+        currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=7))
+    assert offer.salary==Decimal("85000.00")
+    with pytest.raises(ValidationError):
+        OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("0"),
+            currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=7))
+    with pytest.raises(ValidationError):
+        OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
+            currency="KES",employment_type="permanent",valid_until=date.today()-timedelta(days=1))
+
+
+def test_offer_acceptance_payload_requires_traceable_reference():
+    from pydantic import ValidationError
+    accepted=OfferAcceptanceIn(acceptance_note="I accept the employment terms",
+        acceptance_reference="SIGNED-OFFER-2026-001")
+    assert accepted.acceptance_reference=="SIGNED-OFFER-2026-001"
+    with pytest.raises(ValidationError):
+        OfferAcceptanceIn(acceptance_note="ok",acceptance_reference="x")
