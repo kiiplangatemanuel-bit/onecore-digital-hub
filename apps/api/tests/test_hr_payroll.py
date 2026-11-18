@@ -33,6 +33,11 @@ def valid_rules(**overrides):
             {"lower_bound": "1000", "upper_bound": "2000", "employee_rate": "0.06", "employer_rate": "0.06"},
         ],
         "shif_rate": "0.0275",
+        "shif_minimum": "300.00",
+        "insurance_relief_rate": "0.15",
+        "insurance_relief_monthly_limit": "5000.00",
+        "mortgage_interest_monthly_limit": "30000.00",
+        "post_retirement_medical_monthly_limit": "15000.00",
         "housing_levy_employee_rate": "0.015",
         "housing_levy_employer_rate": "0.015",
         "source_evidence": [
