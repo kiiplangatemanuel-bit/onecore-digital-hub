@@ -829,7 +829,13 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     q=db.query(HREmployee).filter(HREmployee.organization_id==membership.organization_id,
         HREmployee.id.in_(payload.employee_ids),
         or_(
-            HREmployee.employment_status.in_(("active", "on_probation", "on_leave")),
+            and_(
+                HREmployee.employment_status.in_(("active", "on_probation", "on_leave")),
+                or_(
+                    HREmployee.planned_termination_date.is_(None),
+                    HREmployee.planned_termination_date >= start,
+                ),
+            ),
             and_(
                 HREmployee.employment_status.in_(("resigned", "retired", "terminated")),
                 HREmployee.termination_date >= start,
