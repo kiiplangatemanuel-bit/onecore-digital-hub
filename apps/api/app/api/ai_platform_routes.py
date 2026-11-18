@@ -13,7 +13,7 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -1117,13 +1117,25 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
     # This context is set only after the worker token has been validated.
     db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
     now = datetime.now(timezone.utc)
-    job = db.query(OneCoreAIAgentJob).filter(
-        OneCoreAIAgentJob.status == "queued",
-        OneCoreAIAgentJob.available_at <= now,
-    ).order_by(OneCoreAIAgentJob.id.asc()).with_for_update(skip_locked=True).first()
+    # Recover abandoned claims after an API process dies mid-transaction.
+    # Agent actions are database-only and commit atomically, so an expired
+    # uncommitted lease can be retried without replaying external side effects.
+    stale_before = now - timedelta(minutes=3)
+    job = db.query(OneCoreAIAgentJob).filter(or_(
+        and_(OneCoreAIAgentJob.status == "queued", OneCoreAIAgentJob.available_at <= now),
+        and_(OneCoreAIAgentJob.status == "running", OneCoreAIAgentJob.locked_at.isnot(None),
+             OneCoreAIAgentJob.locked_at <= stale_before),
+    )).order_by(OneCoreAIAgentJob.id.asc()).with_for_update(skip_locked=True).first()
     if not job:
         return {"processed": False}
     job_id = job.id
+    if job.status == "running" and int(job.attempts or 0) >= 3:
+        job.status = "failed"
+        job.completed_at = now
+        job.last_error = "Execution lease expired after three attempts"
+        db.commit()
+        log.error("AI agent job %s exhausted expired execution leases", job_id)
+        return {"processed": True, "job_id": job_id, "status": "failed"}
     job.status = "running"
     job.locked_at = now
     job.attempts = int(job.attempts or 0) + 1

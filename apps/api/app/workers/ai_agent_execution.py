@@ -1,31 +1,31 @@
-"""Background OneCore AI approved-action worker.
+"""HTTP-only client for the API-owned approved OneCore AI job queue.
 
-Runs one durable, database-locked job per tick. It reuses the same executor as
-the internal authenticated endpoint, so tenant and permission checks remain
-identical for in-process and separately hosted worker execution.
+This process never opens a database session. The API owns queue claims,
+tenant authorization, action execution and audit records.
 """
 import os
-from starlette.requests import Request
-from app.core.database import SessionLocal
-from app.api.ai_platform_routes import run_ai_agent_worker_once
+
+import httpx
+
+from app.workers.onecore_ai_agent_worker import _worker_configuration
 
 
 def run_one_ai_agent_job():
-    token = os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip()
-    if not token:
+    if not os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip():
         return {"processed": False, "disabled": True}
-    request = Request({
-        "type": "http",
-        "method": "POST",
-        "path": "/api/v1/ai-platform/internal/agent-worker/tick",
-        "query_string": b"",
-        "headers": [(b"x-onecore-ai-worker-token", token.encode("utf-8"))],
-        "scheme": "http",
-        "server": ("127.0.0.1", 8000),
-        "client": ("127.0.0.1", 0),
-    })
-    db = SessionLocal()
-    try:
-        return run_ai_agent_worker_once(request, db)
-    finally:
-        db.close()
+
+    endpoint, headers = _worker_configuration()
+    with httpx.Client(
+        timeout=httpx.Timeout(50.0, connect=8.0),
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+        response = client.post(endpoint, headers=headers)
+        if response.status_code == 404:
+            raise RuntimeError("OneCore AI worker endpoint rejected its configuration")
+        response.raise_for_status()
+        result = response.json()
+
+    if not isinstance(result, dict):
+        raise RuntimeError("OneCore AI worker endpoint returned an invalid response")
+    return result

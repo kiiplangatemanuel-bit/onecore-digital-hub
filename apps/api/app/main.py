@@ -112,8 +112,8 @@ async def _identity_email_delivery_loop():
 
 
 async def _ai_agent_execution_loop():
-    """Drain approved OneCore AI jobs; each claim uses PostgreSQL SKIP LOCKED."""
-    if os.getenv("ONECORE_AI_WORKER_MODE", "embedded").strip().lower() == "external":
+    """Run the API-mediated AI poller only when explicitly enabled."""
+    if os.getenv("ONECORE_AI_WORKER_MODE", "external").strip().lower() == "external":
         logger.info("Embedded AI worker disabled; dedicated worker service owns the queue")
         return
     if not os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip():
