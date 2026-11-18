@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import Base, get_db
 from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User
 from app.core.hr_workforce_models import HRWorkforceRecord
+from app.core.hr_payroll_models import HREmployee
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.main import app
@@ -18,7 +19,7 @@ def recruitment_api(monkeypatch):
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        HRWorkforceRecord.__table__, AuditEvent.__table__, Record.__table__,
+        HRWorkforceRecord.__table__, HREmployee.__table__, AuditEvent.__table__, Record.__table__,
     ])
     db = Session(engine)
     hr_admin = User(email="hr-admin@tenant-a.test", full_name="HR Admin", password_hash="x")
