@@ -1,47 +1,26 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck, Bell, X } from "lucide-react";
+import { ChevronDown, LogOut, Menu, ShieldCheck, Bell, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, apiRequest, getAccessToken } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 
 const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
-const moduleLabels: Record<string,string> = {
-  crm:"CRM & Sales", billing:"Billing & Invoices", finance:"Finance & Accounting", hr:"HR & Payroll",
-  inventory:"Inventory", procurement:"Procurement", pos:"Point of Sale", school:"School Management",
-  hospital:"Hospital Operations", pharmacy:"Pharmacy", laboratory:"Laboratory", sacco:"SACCO Operations",
-  property:"Property Management", hotel:"Hotel Operations", restaurant:"Restaurant Operations",
-  industry:"Industry Operations", documents:"Files & Documents", developer:"Developer APIs",
-  reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
-  "customer-admin":"Organization Settings", website:"Website & Digital Presence", permissions:"Permissions", support:"Support",
-};
 type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null };
 const privilegedRoles = new Set(["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"]);
-const superadminSections = [
-  ["overview","Dashboard","dashboard.read"],["access","Access & permissions","dashboard.read"],["security","Security","security.read"],
-  ["organizations","Organizations","organizations.read"],["users","Users","identity.users.read"],["roles","Roles & access","identity.roles.read"],
-  ["support","Support tickets","support.read"],["subscriptions","Subscriptions","subscriptions.read"],["payments","Payments","payments.read"],
-  ["plans","Plans","subscriptions.manage"],["notices","Notices","notices.read"],["products","Products","products.read"],
-  ["modules","Modules","modules.read"],["globalConfig","Global configuration","global_config.read"],["entitlements","Tenant entitlements","tenant_entitlements.read"],
-  ["partners","Partner programme","partners.read"],["featureFlags","Feature flags","feature_flags.read"],["maintenance","Maintenance","maintenance.read"],
-  ["incidents","Incidents","incidents.read"],["audit","Audit log","audit.read"],
-] as const;
-
 export function SiteHeader() {
   const [open,setOpen] = useState(false);
   const [ready,setReady] = useState(false);
   const [token,setToken] = useState<string|null>(null);
-  const [organizationId,setOrganizationId] = useState<string|null>(null);
 
   useEffect(() => {
     const currentToken = getAccessToken();
     setToken(currentToken);
-    setOrganizationId(getActiveOrganizationId());
     setReady(true);
   }, []);
 
@@ -50,7 +29,6 @@ export function SiteHeader() {
     if (token && user.error instanceof ApiError && (user.error.status === 401 || user.error.status === 403)) {
       api.logout();
       setToken(null);
-      setOrganizationId(null);
     }
   },[token,user.error]);
   const organizations = useQuery({queryKey:["organizations"],queryFn:api.organizations,enabled:ready && !!token && user.isSuccess,retry:false,staleTime:30_000});
@@ -59,16 +37,6 @@ export function SiteHeader() {
     try { await apiRequest(`/notices/${id}/dismiss`,{method:"POST"}); await notices.refetch(); }
     catch { /* Keep the notice visible if dismissal was not persisted. */ }
   }
-  useEffect(() => {
-    if (!organizations.data?.length) return;
-    const valid = organizations.data.some(item => String(item.id) === organizationId);
-    if (!organizationId || !valid) {
-      const first = String(organizations.data[0].id);
-      setOrganizationId(first);
-      setActiveOrganizationId(first);
-    }
-  },[organizations.data,organizationId]);
-
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
   const isDesignatedRootIdentity = user.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
@@ -76,31 +44,9 @@ export function SiteHeader() {
   const administrationPath = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
 
-  const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready && !!token && user.isSuccess && isPlatformAdmin,retry:false,staleTime:30_000});
-  const authorizedSuperadminSections = useMemo(()=>{const grants=new Set(platformPermissions.data?.permissions??[]);return superadminSections.filter(([, ,permission])=>grants.has("*")||grants.has(permission));},[platformPermissions.data?.permissions]);
-  const access = useQuery({
-    queryKey:["workspace-access",organizationId],
-    queryFn:api.workspaceAccess,
-    enabled:ready && !!token && user.isSuccess && !!organizationId && !privilegedRoles.has(user.data.platform_role),
-    retry:false,
-    staleTime:30_000,
-  });
-  const modules = useMemo(() => (access.data?.modules ?? []).filter(key => !!moduleLabels[key]),[access.data?.modules]);
-  const isOrganizationAdmin = access.data?.role === "org_admin";
-  const organizationFeatures = [
-    {label:"Organization profile",href:"/app/customer-admin"},
-    {label:"Members & roles",href:"/app/customer-admin"},
-    {label:"Branches",href:"/app/customer-admin"},
-    ...(modules.includes("billing") ? [{label:"Subscription & billing",href:"/app/billing"}] : []),
-    ...(modules.includes("website") ? [{label:"Website & domains",href:"/app/website"}] : []),
-    ...(modules.includes("support") ? [{label:"Support tickets",href:"/support"}] : [{label:"Support tickets",href:"/support"}]),
-    ...(modules.includes("permissions") ? [{label:"Permissions",href:"/app/permissions"}] : [{label:"Permissions",href:"/app/permissions"}]),
-  ];
-
   function signOut() {
     api.logout();
     setToken(null);
-    setOrganizationId(null);
     setOpen(false);
     window.location.assign("/");
   }
@@ -119,21 +65,8 @@ export function SiteHeader() {
 
   const workspaceLinks = (
     <>
-      <a href="/app" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><LayoutDashboard className="size-4"/> Dashboard</a>
-      {isOrganizationAdmin && <details className="rounded-lg border px-3 py-2">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span className="flex items-center gap-2"><Settings className="size-4"/> Organization features</span><span className="text-xs font-normal text-muted-foreground">Admin tools</span></summary>
-        <div className="mt-2 grid gap-1 border-t pt-2">
-          {organizationFeatures.map(item=><a key={item.label} href={item.href} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{item.label}</a>)}
-          {modules.length>0 && <details className="rounded-md px-2 py-1">
-            <summary className="cursor-pointer py-2 text-sm font-medium">Connected modules ({modules.length})</summary>
-            <div className="mt-1 grid gap-1 border-l pl-2">
-              {modules.map(key=><a key={key} href={key==="support"?"/support":key==="customer-admin"?"/app/customer-admin":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{moduleLabels[key]}</a>)}
-            </div>
-          </details>}
-        </div>
-      </details>}
+      <a href="/app" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Dashboard</a>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
-      {modules.length>0 && !isOrganizationAdmin && <details className="rounded-lg border px-3 py-2"><summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold">Your modules <span className="text-xs font-normal text-muted-foreground">{modules.length} available</span></summary><div className="mt-2 grid gap-1 border-t pt-2">{modules.map(key=><a key={key} href={key==="support"?"/support":`/app/${key}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm font-medium hover:bg-muted">{moduleLabels[key]}</a>)}</div></details>}
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
@@ -149,13 +82,7 @@ export function SiteHeader() {
   const adminLinks = (
     <>
       <a href={administrationPath} onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> {isDesignatedRootIdentity || role === "root_superadmin" ? "Superadmin console" : "Administration"}</a>
-      {(isDesignatedRootIdentity || role === "root_superadmin") && <details className="rounded-lg border px-3 py-2">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold"><span className="flex items-center gap-2"><LayoutDashboard className="size-4"/> Superadmin features</span><span className="text-xs font-normal text-muted-foreground">{authorizedSuperadminSections.length} available</span></summary>
-        <div className="mt-2 grid gap-1 border-t pt-2">
-          {platformPermissions.isPending ? <p className="px-2 py-2 text-xs text-muted-foreground">Loading authorized features…</p> : platformPermissions.isError ? <p className="px-2 py-2 text-xs text-destructive">Could not load Superadmin permissions.</p> : authorizedSuperadminSections.map(([id,label])=><a key={id} href={id==="overview"?"/superadmin":`/superadmin?tab=${id}`} onClick={()=>setOpen(false)} className="rounded-md px-2 py-2 text-sm hover:bg-muted">{label}</a>)}
-        </div>
-      </details>}
-      <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><Settings className="size-4"/> Account security & devices</a>
+      <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );
