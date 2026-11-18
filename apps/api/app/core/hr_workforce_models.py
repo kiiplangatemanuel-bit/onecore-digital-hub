@@ -28,3 +28,77 @@ class HRWorkforceRecord(Base):
         Index("ix_hr_workforce_org_type_status", "organization_id", "record_type", "status"),
         Index("ix_hr_workforce_employee_type", "employee_id", "record_type"),
     )
+
+
+from sqlalchemy import Numeric, Text, UniqueConstraint, CheckConstraint
+
+
+class HRInterview(Base):
+    __tablename__ = "hr_interviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    candidate_record_id: Mapped[int] = mapped_column(ForeignKey("hr_workforce_records.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(32))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    timezone_name: Mapped[str] = mapped_column(String(80))
+    location: Mapped[str] = mapped_column(String(240), default="")
+    meeting_url: Mapped[str] = mapped_column(String(1000), default="")
+    status: Mapped[str] = mapped_column(String(24), default="scheduled", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("ends_at > starts_at", name="ck_hr_interview_positive_duration"),
+        Index("ix_hr_interview_candidate_time", "organization_id", "candidate_record_id", "starts_at", "ends_at"),
+        Index("ix_hr_interview_branch_time", "organization_id", "branch_id", "starts_at", "ends_at"),
+    )
+
+
+class HRInterviewPanelist(Base):
+    __tablename__ = "hr_interview_panelists"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    interview_id: Mapped[int] = mapped_column(ForeignKey("hr_interviews.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    invitation_status: Mapped[str] = mapped_column(String(24), default="invited")
+    attendance_status: Mapped[str] = mapped_column(String(24), default="unknown")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("interview_id", "user_id", name="uq_hr_interview_panelist"),)
+
+
+class HRInterviewEvaluation(Base):
+    __tablename__ = "hr_interview_evaluations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    interview_id: Mapped[int] = mapped_column(ForeignKey("hr_interviews.id", ondelete="CASCADE"), index=True)
+    evaluator_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    overall_score: Mapped[Decimal] = mapped_column(Numeric(7, 3))
+    recommendation: Mapped[str] = mapped_column(String(24))
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    strengths: Mapped[str] = mapped_column(Text, default="")
+    weaknesses: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("interview_id", "evaluator_user_id", name="uq_hr_interview_evaluator"),)
+
+
+class HRInterviewEvaluationScore(Base):
+    __tablename__ = "hr_interview_evaluation_scores"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    evaluation_id: Mapped[int] = mapped_column(ForeignKey("hr_interview_evaluations.id", ondelete="CASCADE"), index=True)
+    criterion_code: Mapped[str] = mapped_column(String(64))
+    criterion_label: Mapped[str] = mapped_column(String(120))
+    weight: Mapped[Decimal] = mapped_column(Numeric(7, 3))
+    score: Mapped[Decimal] = mapped_column(Numeric(4, 2))
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    __table_args__ = (
+        UniqueConstraint("evaluation_id", "criterion_code", name="uq_hr_eval_criterion"),
+        CheckConstraint("weight > 0", name="ck_hr_eval_weight_positive"),
+        CheckConstraint("score >= 0 AND score <= 5", name="ck_hr_eval_score_range"),
+    )
