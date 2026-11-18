@@ -1,9 +1,10 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from app.core.database import get_db
@@ -17,6 +18,14 @@ from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInter
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
+
+
+def _validate_interview_timezone(value: str) -> None:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+        raise ValueError("timezone_name must be a valid IANA timezone") from exc
+
 KINDS = {
     "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","offer_declined","offer_withdrawn","hired","rejected","withdrawn"}),
     "contracts": ("contract", {"draft","pending_signature","active","renewal_due","expired","terminated"}),
@@ -44,7 +53,7 @@ class InterviewIn(BaseModel):
     timezone_name: str = Field(min_length=1, max_length=80)
     location: str = Field(default="", max_length=240)
     meeting_url: str = Field(default="", max_length=1000)
-    interviewer_user_ids: list[int] = Field(min_length=1, max_length=20)
+    interviewer_user_ids: list[StrictInt] = Field(min_length=1, max_length=20)
 
     @staticmethod
     def _aware(value):
@@ -61,6 +70,7 @@ class InterviewIn(BaseModel):
         self._aware(self.starts_at); self._aware(self.ends_at)
         if self.ends_at <= self.starts_at:
             raise ValueError("Interview end must be after its start")
+        _validate_interview_timezone(self.timezone_name)
         if len(set(self.interviewer_user_ids)) != len(self.interviewer_user_ids):
             raise ValueError("Interviewer IDs must be unique")
         return self
@@ -80,6 +90,7 @@ class InterviewRescheduleIn(BaseModel):
             raise ValueError("Interview timestamps must include a timezone offset")
         if self.ends_at <= self.starts_at:
             raise ValueError("Interview end must be after its start")
+        _validate_interview_timezone(self.timezone_name)
         return self
 
 
@@ -92,7 +103,7 @@ class InterviewCancelIn(BaseModel):
 
 
 class InterviewAttendanceIn(BaseModel):
-    interviewer_user_id: int = Field(ge=1)
+    interviewer_user_id: StrictInt = Field(ge=1)
     attendance_status: str = Field(pattern="^(attended|no_show|excused)$")
 
 
