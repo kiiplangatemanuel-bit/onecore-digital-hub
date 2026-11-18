@@ -23,6 +23,16 @@ const PLATFORM_ADMIN_ROLES = new Set([
   "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
   "analytics_admin", "recruitment_admin",
 ]);
+
+// Client-side routing is only a presentation guard. The API remains the
+// authority for platform permissions; an email address must never confer role.
+export function isPlatformAdministratorRole(role: string | null | undefined): boolean {
+  return typeof role === "string" && PLATFORM_ADMIN_ROLES.has(role);
+}
+
+export function isRootSuperadminRole(role: string | null | undefined): boolean {
+  return role === "root_superadmin";
+}
 const TAB_PERMISSIONS: Record<Tab, string> = {
   overview: "dashboard.read", access: "dashboard.read", security: "security.read", organizations: "organizations.read",
   users: "identity.users.read", roles: "identity.roles.read", subscriptions: "subscriptions.read",
@@ -76,9 +86,8 @@ export function Superadmin() {
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
-  const isDesignatedRootIdentity=me.data?.email?.trim().toLowerCase()==="emanuelkirui1@gmail.com";
-  const isRootSuperadmin=role==="root_superadmin"||isDesignatedRootIdentity;
-  const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role)||isDesignatedRootIdentity;
+  const isRootSuperadmin=isRootSuperadminRole(role);
+  const isPlatformAdministrator=isPlatformAdministratorRole(role);
   useEffect(()=>{
     if(!me.data||typeof window==="undefined")return;
     const path=window.location.pathname.replace(/\/$/,"")||"/";
