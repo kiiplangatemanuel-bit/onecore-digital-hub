@@ -6,7 +6,7 @@ This gate is for isolated staging/test tenants only. Never run mutating acceptan
 
 - `apps/api/tests/test_postgres_tenant_rls_behavior.py` exercises the restricted PostgreSQL runtime role and now seeds representative `industry` records for school, hospital, pharmacy, laboratory, SACCO, property, hotel, restaurant and services. It verifies tenant A cannot read tenant B's records and cleans up only its own fixtures.
 - `apps/api/tests/test_industry_workflows.py` covers industry lifecycle transitions, branch relationships, linked hotel/property/restaurant workflows, service scheduling and recurring billing.
-- `apps/web/src/test/industry-workflow-acceptance.test.ts` verifies the workspace exposes all nine industry module configurations, their core resources, endpoint paths and lifecycle action paths.
+- `apps/web/src/test/industry-workflow-acceptance.test.ts` verifies the workspace exposes the nine requested industry families plus the general industry workspace, including a dedicated Services Management workspace with catalogue, bookings, job cards, technicians, quotations, contracts, recurring billing and customer support resources.
 
 These tests are implementation coverage, not evidence that the PostgreSQL-only test has run on the current branch or that customer UAT has passed.
 
@@ -59,6 +59,6 @@ Each row requires a seeded fixture, end-to-end browser/API evidence, a balanced 
 
 - PostgreSQL tenant-isolation test: added; execution on the current PR is pending.
 - Frontend industry configuration acceptance test: added; execution on the current PR is pending.
-- Browser acceptance across all nine industries: pending staging credentials and execution.
+- Browser acceptance across all nine industry families: pending staging credentials and execution.
 - Source-to-ledger reconciliation for all nine industries: partial; do not infer completion from the shared ledger reconciliation endpoint alone.
 - Production migration or production data mutation: not authorized by this gate.
