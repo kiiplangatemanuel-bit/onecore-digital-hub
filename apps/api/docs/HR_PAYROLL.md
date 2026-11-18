@@ -144,3 +144,15 @@ The statutory package and payment-instruction workflows are integration-ready re
 ### UAT and deployment gate
 
 Migration 0098 and the new API/UI tests must pass on a disposable PostgreSQL database with the same RLS/runtime-role configuration as production. UAT must include two organisations and multiple branches; recruitment-to-hire; contract signature and renewal; onboarding tasks; shift assignment and attendance/payroll handoff; employee self-service with cross-employee denial; performance/training/disciplinary approvals; statutory package reconciliation to payslips; maker-checker denial; payment instruction role checks; audit immutability; and tenant/branch isolation. No production migration is authorised by this PR.
+
+
+## Kenya statutory reference set for 2026 (validation evidence)
+
+The payroll engine remains configuration-driven: do not install these figures as silent defaults. The following official publications were checked on 18 November 2026 and are suitable references for a separately approved 2026 rule set:
+
+- **PAYE:** KRA's PAYE page publishes monthly bands of KES 24,000 at 10%, next KES 8,333 at 25%, next KES 467,667 at 30%, next KES 300,000 at 32.5%, and income above KES 800,000 at 35%; resident personal relief is KES 2,400/month. It also identifies SHIF and employee Affordable Housing Levy as deductions in arriving at taxable employment income and pension/NSSF deduction limits. Source: https://www.kra.go.ke/individual/filing-paying/types-of-taxes/paye
+- **NSSF Year 4 (2026):** NSSF's 18 February 2026 employer notice sets the lower earnings limit at KES 9,000, upper earnings limit at KES 108,000, and employee/employer contribution at 6% in each tier. Maximum employee contribution is KES 6,480 and maximum employer contribution is KES 6,480 per month. Source: https://www.nssf.or.ke/notice-to-employers-year-4-2026-nssf-contribution-rates and notice image https://www.nssf.or.ke/wp-content/uploads/2026/02/Notice.png
+- **SHIF:** Social Health Insurance (General) Regulations, 2024, regulation 17, sets salaried household contributions at 2.75% of gross salary/wage, minimum KES 300/month, payable by the ninth day of each month. Source: https://health.go.ke/sites/default/files/2024-01/Social%20Health%20Insurance%20%28General%29%20Regulations%2C%202024.pdf
+- **Affordable Housing Levy:** KRA states employee and employer each pay 1.5% of gross monthly salary; remittance is due within nine working days after month end. Source: https://www.kra.go.ke/individual/filing-paying/types-of-taxes/paye
+
+Regression tests cover the 2026 NSSF tier ceiling, SHIF minimum, PAYE progressive bands, personal relief, taxable-pay deductions and employer liabilities. These tests validate arithmetic against the published reference values; they do not replace approval of a tenant's source-backed rule set or certify external filing. The statutory rule set must retain the publication title, URL, effective date, checked date, approver and approval timestamp.
