@@ -720,9 +720,20 @@ class SupportMessageIn(BaseModel):
 
 
 class SupportStatusIn(BaseModel):
-    status: str = Field(pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$")
+    status: str = Field(pattern=r"^(open|assigned|in_progress|waiting_on_customer|waiting_on_internal|escalated|resolved|closed|reopened|rejected)$")
     priority: str | None = Field(default=None, pattern=r"^(low|normal|high|urgent)$")
     assigned_to_user_id: int | None = Field(default=None, gt=0)
+    reason: str = Field(default="", max_length=1000)
+
+
+class PublicSupportVerificationIn(BaseModel):
+    ticket_number: str = Field(min_length=8, max_length=32)
+    token: str = Field(min_length=32, max_length=256)
+
+
+class PublicSupportResendIn(BaseModel):
+    ticket_number: str = Field(min_length=8, max_length=32)
+    email: str = Field(min_length=5, max_length=320)
 
 
 class OrganizationRegistrationIn(BaseModel):
