@@ -596,5 +596,6 @@ def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_
 
 
 def test_superadmin_subscription_cancellation_rejects_blank_reason():
+    from app.api.platform_admin import PlatformSubscriptionCancelIn
     with pytest.raises(ValidationError):
         PlatformSubscriptionCancelIn(reason="   ")
