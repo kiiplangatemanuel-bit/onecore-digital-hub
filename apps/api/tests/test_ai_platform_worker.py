@@ -111,6 +111,19 @@ def test_embedded_ai_worker_is_opt_in_and_external_mode_is_default():
     assert 'os.getenv("ONECORE_AI_WORKER_MODE", "external")' in source
 
 
+def test_ai_agent_worker_recovers_expired_leases_and_caps_crash_retries():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "ai_platform_routes.py").read_text(encoding="utf-8")
+    start = source.index('def run_ai_agent_worker_once')
+    section = source[start: start + 6500]
+    assert 'stale_before = now - timedelta(minutes=3)' in section
+    assert 'OneCoreAIAgentJob.status == "running"' in section
+    assert 'OneCoreAIAgentJob.locked_at <= stale_before' in section
+    assert 'int(job.attempts or 0) >= 3' in section
+    assert 'Execution lease expired after three attempts' in section
+
+
 def test_ai_agent_worker_tick_is_fail_closed_by_default():
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "api" / "ai_platform_routes.py").read_text(encoding="utf-8")
