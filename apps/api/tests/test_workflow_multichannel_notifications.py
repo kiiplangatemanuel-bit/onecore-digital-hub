@@ -303,7 +303,7 @@ def test_workflow_notification_worker_retries_transient_provider_failure(tmp_pat
         assert saved.status == "pending"
         assert saved.attempts == 1
         assert saved.last_error == "ProviderDeliveryError"
-        assert saved.next_attempt_at > now
+        assert worker._aware(saved.next_attempt_at) > now
     engine.dispose()
 
 
