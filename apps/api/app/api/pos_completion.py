@@ -562,6 +562,8 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
         raise HTTPException(409,"Bank statement belongs to a different branch")
     if statement.branch_id is None and branch_scope_ids(membership) is not None:
         raise HTTPException(403,"Branch-scoped users cannot reconcile an unassigned bank statement")
+    if statement.status == "reconciled" and not line.matched_journal_line_id:
+        raise HTTPException(409, "A reconciled statement cannot accept a new POS settlement match")
     if line.reference.strip() != reference or Decimal(str(line.amount)) != Decimal(str(payment.amount)) or Decimal(str(line.amount)) <= 0:
         raise HTTPException(422,"Bank statement reference and positive amount must exactly match the POS bank transfer")
     if payment.status not in {"unsettled", "pending", "recorded"}:
@@ -838,6 +840,8 @@ def verify_pos_refund_settlement(
         raise HTTPException(409, "Bank statement belongs to a different branch")
     if statement.branch_id is None and branch_scope_ids(membership) is not None:
         raise HTTPException(403, "Branch-scoped users cannot reconcile an unassigned bank statement")
+    if statement.status == "reconciled" and not line.matched_journal_line_id:
+        raise HTTPException(409, "A reconciled statement cannot accept a new POS settlement match")
     if line.reference.strip() != reference or Decimal(str(line.amount)) != -Decimal(str(refund.amount)):
         raise HTTPException(422, "Bank statement reference and negative amount must exactly match the POS bank refund")
     if refund.status not in {"pending", "recorded"}:
