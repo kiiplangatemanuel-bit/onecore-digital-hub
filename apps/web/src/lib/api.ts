@@ -162,9 +162,9 @@ export const api = {
   login: async (body: { email: string; password: string; audience?: "customer" | "admin" | "developer"; onStatus?: (message: string) => void }) => {
     const base = getApiBaseUrl();
     if (!base) throw new ApiNotConfiguredError();
-    await waitForApiReady(base, body.onStatus);
     clearAccessToken();
     setActiveOrganizationId(null);
+    await waitForApiReady(base, body.onStatus);
     // Keep both authentication contracts aligned during the backend rollout:
     // the deployed API reads the audience query parameter (workplace/admin),
     // while the newer API reads the OAuth2 scope field (customer/admin).
