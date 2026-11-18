@@ -413,7 +413,7 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
         ).first()
         if not other_admin:
             raise HTTPException(409, "The organization must retain at least one active administrator")
-    scope = _validated_member_branch_scope(db, membership.organization_id, payload.branch_scope)
+    scope = _validated_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope
     target.is_active = payload.is_active
