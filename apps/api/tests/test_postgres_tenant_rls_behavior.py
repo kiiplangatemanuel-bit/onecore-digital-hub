@@ -61,6 +61,23 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             ).returning(User.id)
         ).scalar_one()
 
+        # Cleanup must respect the immutable audit trigger. Use a disposable
+        # Root identity and the same explicit, audited-deletion transaction flag
+        # required by the production trigger; never disable the trigger in tests.
+        root_cleanup_user_id = connection.execute(
+            insert(User).values(
+                email=f"rls-root-cleanup-{suffix}@example.test",
+                full_name="RLS test cleanup root",
+                phone="",
+                password_hash="not-a-real-login-hash",
+                is_active=True,
+                platform_role="root_superadmin",
+                auth_version=0,
+                supabase_auth_user_id=None,
+                created_at=now,
+            ).returning(User.id)
+        ).scalar_one()
+
         org_a_id = connection.execute(
             insert(Organization).values(
                 name=f"RLS tenant A {suffix}",
@@ -452,7 +469,15 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         ).rowcount == 0
 
         connection.execute(text("RESET ROLE"))
-        connection.execute(delete(AuditEvent).where(AuditEvent.id.in_([audit_a_id, audit_b_id, audit_account_id])))
+        connection.execute(
+            text("SELECT set_config('app.user_id', :user_id, true)"),
+            {"user_id": str(root_cleanup_user_id)},
+        )
+        connection.execute(text("SELECT set_config('app.audit_admin_delete', 'on', true)"))
+        connection.execute(delete(AuditEvent).where(
+            AuditEvent.id.in_([audit_a_id, audit_b_id, audit_account_id])
+        ))
+        connection.execute(text("SELECT set_config('app.audit_admin_delete', '', true)"))
         connection.execute(delete(WorkflowNotificationDelivery).where(
             WorkflowNotificationDelivery.id.in_([
                 delivery_orgwide_id, delivery_a1_id, delivery_a2_id, delivery_b_id,
@@ -462,4 +487,4 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         connection.execute(delete(Membership).where(Membership.id.in_([membership_a_id, membership_b_id])))
         connection.execute(delete(Branch).where(Branch.id.in_([branch_a1_id, branch_a2_id])))
         connection.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
-        connection.execute(delete(User).where(User.id.in_([user_a_id, user_b_id])))
+        connection.execute(delete(User).where(User.id.in_([user_a_id, user_b_id, root_cleanup_user_id])))
