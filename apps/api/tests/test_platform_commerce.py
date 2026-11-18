@@ -629,6 +629,8 @@ def test_platform_identity_lifecycle_routes_are_registered():
 
     paths = set(app.openapi()["paths"])
     assert "/api/v1/admin/platform/organizations" in paths
+    assert "/api/v1/admin/platform/organizations/{organization_id}" in paths
+    assert "patch" in paths["/api/v1/admin/platform/organizations/{organization_id}"]
     assert "/api/v1/admin/platform/organizations/{organization_id}/branches" in paths
     assert "/api/v1/admin/platform/organizations/{organization_id}/invitations" in paths
     assert "/api/v1/admin/platform/users/{user_id}/sessions/revoke-all" in paths
