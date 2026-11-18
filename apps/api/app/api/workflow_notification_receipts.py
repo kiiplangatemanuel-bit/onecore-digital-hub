@@ -82,6 +82,46 @@ def _receipt_time(value) -> datetime:
     return datetime.now(timezone.utc)
 
 
+MAX_PROVIDER_RECEIPT_BYTES = 256_000
+
+
+async def _read_bounded_body(request: Request) -> bytes:
+    """Read provider callbacks with a strict cap, including chunked requests."""
+    raw_length = request.headers.get("content-length")
+    if raw_length is not None:
+        try:
+            content_length = int(raw_length)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(400, "Invalid provider receipt content length") from exc
+        if content_length < 0:
+            raise HTTPException(400, "Invalid provider receipt content length")
+        if content_length > MAX_PROVIDER_RECEIPT_BYTES:
+            raise HTTPException(413, "Provider receipt exceeds the 256 KB limit")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_PROVIDER_RECEIPT_BYTES:
+            raise HTTPException(413, "Provider receipt exceeds the 256 KB limit")
+        body.extend(chunk)
+    return bytes(body)
+
+
+def _receipt_is_stale(row, provider_status: str, event_at: datetime) -> bool:
+    """Prevent out-of-order callbacks from replacing a newer provider state."""
+    previous = row.provider_updated_at
+    if previous is not None and event_at < _receipt_time(previous):
+        return True
+    # A late queued/sent/accepted callback must never regress a terminal state.
+    if row.status in {"delivered", "failed", "cancelled"} and provider_status in {
+        "sent", "sending", "accepted", "queued", "submitted",
+    }:
+        return True
+    if row.status == "delivered" and provider_status in {"failed", "undelivered", "rejected"}:
+        return True
+    if row.status == "failed" and provider_status in {"delivered", "read"}:
+        return True
+    return False
+
+
 def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_channel: str):
     token, provider_status, provider_message_id, timestamp = _extract_provider_receipt(
         payload, callback_token
@@ -103,6 +143,9 @@ def _apply_receipt(payload: dict, callback_token: str, db: Session, expected_cha
         raise HTTPException(410, "Workflow notification receipt token has expired")
     if row.provider_message_id and provider_message_id and row.provider_message_id != provider_message_id:
         raise HTTPException(409, "Provider message ID does not match the queued delivery")
+
+    if _receipt_is_stale(row, provider_status, event_at):
+        return {"accepted": True, "delivery_id": row.id, "status": row.status, "ignored": "stale"}
 
     set_verified_organization_context(db, row.organization_id)
     set_verified_branch_scope(db, row.branch_id or "*")
@@ -148,7 +191,7 @@ def verify_whatsapp_webhook(
 async def _receive_provider_receipt(
     request: Request, callback_token: str | None, db: Session, expected_channel: str
 ):
-    raw = await request.body()
+    raw = await _read_bounded_body(request)
     content_type = request.headers.get("content-type", "").lower()
     if "application/x-www-form-urlencoded" in content_type:
         if not callback_token or settings.sms_provider.strip().lower() != "twilio":
