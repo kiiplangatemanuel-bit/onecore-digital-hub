@@ -19,13 +19,12 @@ describe("Superadmin route role gating", () => {
 });
 
 describe("Superadmin organization invitation role options", () => {
-  it("offers the complete API-supported tenant role set without unsupported SACCO-only values", () => {
+  it("matches the dedicated platform invitation API role contract", () => {
     expect(ORGANIZATION_INVITATION_ROLES).toEqual([
       "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
-      "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
-      "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
+      "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+      "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+      "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
     ]);
-    expect(ORGANIZATION_INVITATION_ROLES).not.toContain("sacco_officer");
-    expect(ORGANIZATION_INVITATION_ROLES).not.toContain("sacco_manager");
   });
 });
