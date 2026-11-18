@@ -11,7 +11,7 @@ const sources: {id:Source;label:string}[] = [
   {id:"authenticated",label:"Signed-in users"},
   {id:"public",label:"Public visitors"},
 ];
-const statuses = ["open","assigned","in_progress","waiting_on_customer","waiting_on_internal","escalated","resolved","closed","reopened","rejected"];
+const statuses = ["pending_verification","open","assigned","in_progress","waiting_on_customer","waiting_on_internal","escalated","resolved","closed","reopened","rejected"];
 
 export function SupportInbox() {
   const qc = useQueryClient();
@@ -60,6 +60,11 @@ export function SupportInbox() {
       toast.success("Internal note added");
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
+  }
+  async function changePriority(priority:string){
+    if(!selected||!ticket.data)return;
+    try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data.status,priority,reason:"Priority updated from support inbox"}});toast.success("Ticket priority updated");await refresh();}
+    catch(error){toast.error(describeApiError(error));}
   }
   async function assignTicket(){
     if(!selected||!assignee.trim())return;
@@ -113,8 +118,8 @@ export function SupportInbox() {
         <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-xs text-muted-foreground">{ticket.data.ticket_number}</p><h2 className="mt-1 text-lg font-semibold">{ticket.data.subject}</h2><p className="mt-1 text-xs text-muted-foreground">{ticket.data.contact_name} · {ticket.data.contact_email}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{ticket.data.source}</span></div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Status<select value={ticket.data.status} onChange={e=>changeStatus(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{statuses.map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
-          <div className="text-sm"><span className="block">Category / priority</span><p className="mt-1 rounded-md border px-3 py-2">{ticket.data.category} · {ticket.data.priority}</p><p className="mt-1 text-xs text-muted-foreground">SLA due: {ticket.data.sla_due_at?new Date(ticket.data.sla_due_at).toLocaleString():"Not configured"} {ticket.data.sla_breached?"· BREACHED":""}</p></div>
-          <div className="flex gap-2"><input aria-label="Support agent user ID" inputMode="numeric" placeholder="Agent user ID" value={assignee} onChange={e=>setAssignee(e.target.value)} className="h-10 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/><Button type="button" variant="outline" onClick={assignTicket} disabled={!assignee.trim()}>Assign</Button></div>
+          <div className="text-sm"><span className="block">Category / priority</span><p className="mt-1 text-xs text-muted-foreground">{ticket.data.category}</p><select aria-label="Ticket priority" value={ticket.data.priority} onChange={e=>changePriority(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["low","normal","high","urgent"].map(value=><option key={value} value={value}>{value}</option>)}</select><p className="mt-1 text-xs text-muted-foreground">SLA due: {ticket.data.sla_due_at?new Date(ticket.data.sla_due_at).toLocaleString():"Not configured"} {ticket.data.sla_breached?"· BREACHED":""}</p></div>
+          <div className="flex gap-2"><input aria-label="Support agent user ID" inputMode="numeric" placeholder="Agent user ID" value={assignee || String(ticket.data.assigned_to_user_id ?? "")} onChange={e=>setAssignee(e.target.value)} className="h-10 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/><Button type="button" variant="outline" onClick={assignTicket} disabled={!assignee.trim()}>Assign</Button></div>
         </div>
         <div className="max-h-[430px] space-y-3 overflow-y-auto rounded-lg border p-3">
           {(ticket.data.messages??[]).map((message:Row)=><article key={message.id} className="rounded-md bg-muted/50 p-3"><div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{message.author_name}{message.is_internal?" · INTERNAL NOTE":message.is_staff?" · OneCore Support":""}</span><time>{new Date(message.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap text-sm">{message.body}</p></article>)}
