@@ -441,6 +441,31 @@ def self_service_submit_leave(payload: LeaveIn,membership=Depends(active_members
       "start_date":row.start_date.date().isoformat(),"end_date":row.end_date.date().isoformat(),
       "days":str(row.days),"status":row.status}
 
+@router.get("/workforce/interviewers")
+def list_candidate_interviewers(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    require_hr_read(membership)
+    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager", "manager"}
+    rows = (
+        db.query(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.is_active.is_(True),
+            Membership.role.in_(eligible_roles),
+            User.is_active.is_(True),
+        )
+        .order_by(User.full_name.asc(), User.id.asc())
+        .all()
+    )
+    return [
+        {"user_id": member.user_id, "name": person.full_name, "role": member.role}
+        for member, person in rows
+    ]
+
+
 @router.post("/workforce/candidates/{record_id}/interviews", status_code=201)
 def schedule_candidate_interview(
     record_id: int,
