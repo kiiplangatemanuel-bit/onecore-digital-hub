@@ -1,8 +1,6 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import datetime, timezone
 from decimal import Decimal
-from decimal import Decimal
-from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -494,7 +492,6 @@ def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status not in {"shortlisted","interview"}:
         raise HTTPException(409,"Only shortlisted or interviewing candidates can be scheduled")
-    allowed=branch_scope_ids(membership)
     if not can_access_branch(membership,candidate.branch_id): raise HTTPException(404,"Candidate not found")
     start=payload.starts_at.astimezone(timezone.utc); end=payload.ends_at.astimezone(timezone.utc)
     active={"scheduled","confirmed"}
