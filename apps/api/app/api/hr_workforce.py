@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import uuid4
 from urllib.parse import urlsplit
+from urllib.parse import urlsplit
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -50,9 +51,19 @@ class ContractSignatureIn(BaseModel):
     @field_validator("signed_contract_url")
     @classmethod
     def secure_contract_url(cls, value):
-        if not value.startswith("https://"):
-            raise ValueError("Signed contract evidence must use HTTPS")
-        return value
+        parsed = urlsplit(value.strip())
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Signed contract evidence must be a valid HTTPS URL without embedded credentials")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Signed contract evidence contains an invalid port") from exc
+        return value.strip()
 
     @field_validator("signed_at")
     @classmethod
