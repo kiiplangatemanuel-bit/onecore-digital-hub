@@ -63,6 +63,22 @@ def _audit(db,user,org,action,kind,row,detail=""):
     db.add(AuditEvent(actor_user_id=user.id,organization_id=org,action=action,
                       resource_type="hr_"+kind,resource_id=str(row),detail=detail))
 
+def _assert_employee_branch_scope(employee, allowed):
+    if allowed is not None and employee.branch_id is not None and employee.branch_id not in allowed:
+        raise HTTPException(404, "Employee profile not found")
+
+
+def _validated_hr_branch(db, organization_id, branch_id, allowed):
+    if branch_id is None:
+        return None
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=organization_id, is_active=True
+    ).first()
+    if not branch or (allowed is not None and branch.id not in allowed):
+        raise HTTPException(404, "Branch not found")
+    return branch.id
+
+
 def _employee_for_user(db, membership, user):
     # Self-service identity is deliberately matched by verified account email; never accept employee_id from the client.
     matches = db.query(HREmployee).filter(
@@ -75,9 +91,7 @@ def _employee_for_user(db, membership, user):
     if len(matches) > 1:
         raise HTTPException(409,"More than one employee profile uses this account email; ask an administrator to resolve the link")
     employee = matches[0]
-    allowed = branch_scope_ids(membership)
-    if allowed is not None and employee.branch_id is not None and employee.branch_id not in allowed:
-        raise HTTPException(404, "Employee profile not found")
+    _assert_employee_branch_scope(employee, branch_scope_ids(membership))
     return employee
 
 @router.get("/workforce/{collection}")
@@ -98,20 +112,12 @@ def create_workforce_record(collection: str,payload: RecordIn,membership=Depends
     if payload.employee_id is not None:
         employee=db.query(HREmployee).filter_by(id=payload.employee_id,organization_id=membership.organization_id).first()
         if not employee: raise HTTPException(404,"Employee not found")
-        if allowed is not None and employee.branch_id is not None and employee.branch_id not in allowed:
-            raise HTTPException(404,"Employee not found")
+        _assert_employee_branch_scope(employee, allowed)
         if branch_id and employee.branch_id and branch_id != employee.branch_id:
             raise HTTPException(422,"Employee and workflow branch do not match")
         if employee.branch_id:
             branch_id = employee.branch_id
-    if branch_id is not None:
-        branch = db.query(Branch).filter_by(
-            id=branch_id, organization_id=membership.organization_id, is_active=True
-        ).first()
-        if not branch:
-            raise HTTPException(404,"Branch not found")
-        if allowed is not None and branch.id not in allowed:
-            raise HTTPException(404,"Branch not found")
+    branch_id = _validated_hr_branch(db, membership.organization_id, branch_id, allowed)
     kind=KINDS[collection][0]
     initial={"candidates":"applied","contracts":"draft","onboarding":"not_started","shifts":"draft",
              "reviews":"draft","training":"planned","disciplinary":"open","statutory-filings":"draft",
