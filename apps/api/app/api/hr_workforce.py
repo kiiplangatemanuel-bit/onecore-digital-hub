@@ -460,6 +460,12 @@ def list_candidate_interviewers(
         .order_by(User.full_name.asc(), User.id.asc())
         .all()
     )
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None:
+        rows = [
+            (member, person) for member, person in rows
+            if any(can_access_branch(member, branch_id) for branch_id in allowed_branches)
+        ]
     return [
         {"user_id": member.user_id, "name": person.full_name, "role": member.role}
         for member, person in rows
