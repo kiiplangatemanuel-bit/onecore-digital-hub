@@ -91,6 +91,7 @@ from app.api.sacco_loans import router as sacco_loans_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 from app.workers.identity_email_delivery import run_identity_email_worker
 from app.workers.support_sla_alerts import run_support_sla_alerts
+from app.workers.support_email_outbox import run_support_email_outbox
 from app.workers.ai_agent_execution import run_one_ai_agent_job
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,23 @@ async def _ai_agent_execution_loop():
             logger.exception("OneCore AI agent worker iteration failed")
             await asyncio.sleep(5)
 
+
+
+
+
+async def _support_email_outbox_loop():
+    """Deliver encrypted support email outbox entries with retry/backoff."""
+    await asyncio.sleep(25)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_support_email_outbox)
+            if processed:
+                logger.info("Processed %s support email outbox entries", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Support email outbox iteration failed")
+        await asyncio.sleep(30)
 
 
 async def _support_sla_alert_loop():
@@ -228,6 +246,7 @@ async def lifespan(app: FastAPI):
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
     support_sla_task = asyncio.create_task(_support_sla_alert_loop())
+    support_email_task = asyncio.create_task(_support_email_outbox_loop())
     ai_agent_task = asyncio.create_task(_ai_agent_execution_loop())
     email_task = None
     if settings.integration_email_enabled:
@@ -241,7 +260,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = [task for task in (escalation_task, support_sla_task, email_task, ai_agent_task) if task is not None]
+        tasks = [task for task in (escalation_task, support_sla_task, support_email_task, email_task, ai_agent_task) if task is not None]
         for task in tasks:
             task.cancel()
         for task in tasks:
