@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authorization import can_access_branch, branch_scope_ids
 from app.core.database import get_db
-from app.core.models import AccountingAccount, AccountingJournal, AuditEvent, Organization, Branch
+from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine, AuditEvent, Organization, Branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.hr_payroll_models import PayrollRun, PayrollPayslip, PayrollAccountingLink
@@ -160,6 +160,11 @@ class StatutoryBatchIn(BaseModel):
         if len(self.payroll_run_ids) != len(set(self.payroll_run_ids)):
             raise ValueError("Payroll run IDs must be unique")
         return self
+
+
+class StatutoryPaymentReconcileIn(BaseModel):
+    bank_statement_line_id: int = Field(gt=0)
+    review_note: str = Field(min_length=5, max_length=500)
 
 
 class StatutoryPaymentIn(BaseModel):
@@ -387,7 +392,7 @@ def settle_fx_position(payload: FxSettlementIn, membership=Depends(active_member
 
 
 def _statutory_payload(batch):
-    return {"id":batch.id,"period_start":batch.period_start.date().isoformat(),"period_end":batch.period_end.date().isoformat(),"currency":batch.currency,"status":batch.status,"totals":batch.totals,"source_run_ids":batch.source_run_ids,"payment_reference":batch.payment_reference,"payment_journal_id":batch.payment_journal_id,"created_by":batch.created_by,"submitted_by":batch.submitted_by,"approved_by":batch.approved_by,"paid_by":batch.paid_by}
+    return {"id":batch.id,"period_start":batch.period_start.date().isoformat(),"period_end":batch.period_end.date().isoformat(),"currency":batch.currency,"status":batch.status,"totals":batch.totals,"source_run_ids":batch.source_run_ids,"payment_reference":batch.payment_reference,"payment_amount":str(batch.payment_amount) if batch.payment_amount is not None else None,"payment_date":batch.payment_date.isoformat() if batch.payment_date else None,"payment_bank_account_id":batch.payment_bank_account_id,"payment_instruction_by":batch.payment_instruction_by,"bank_statement_line_id":batch.bank_statement_line_id,"payment_journal_id":batch.payment_journal_id,"created_by":batch.created_by,"submitted_by":batch.submitted_by,"approved_by":batch.approved_by,"paid_by":batch.paid_by}
 
 
 @router.get("/api/v1/payroll/statutory-batches")
