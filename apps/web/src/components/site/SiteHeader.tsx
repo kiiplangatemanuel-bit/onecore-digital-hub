@@ -118,7 +118,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-md">
       <div className="container-page flex h-16 items-center gap-4">
-        <Logo/>{notificationMenu}
+        <Logo/>{authenticated && <div className="min-w-0 max-w-[38vw] sm:max-w-56"><p className="truncate text-xs font-semibold leading-4 text-foreground">{user.data.full_name || user.data.email}</p><p className="truncate text-[10px] leading-4 text-muted-foreground">{user.data.email} · {user.data.platform_role}</p></div>}{notificationMenu}
         {!authenticated && !token && <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
           {primaryNav.map(item=><Link key={item.to} to={item.to} className={linkBase} activeProps={{className:"text-foreground"}} activeOptions={{exact:item.to==="/" }}>{item.label}</Link>)}
           <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>Company <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="start" className="w-72 p-1.5">{companyNav.map(item=><DropdownMenuItem key={item.to} asChild className="cursor-pointer flex-col items-start gap-0.5 px-3 py-2"><Link to={item.to}><span className="text-sm font-medium text-foreground">{item.label}</span><span className="text-xs text-muted-foreground">{item.description}</span></Link></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
