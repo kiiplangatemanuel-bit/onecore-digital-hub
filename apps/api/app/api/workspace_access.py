@@ -43,13 +43,16 @@ def _active_subscription(db: Session, organization_id: int):
         OrganizationSubscription.status.in_(("active", "trialing")),
     ).order_by(OrganizationSubscription.created_at.desc()).all()
     for row in rows:
-        # Treat naive DB datetimes as UTC; an expired term is not an entitlement.
+        # Match the API entitlement guard: a future-dated subscription is not
+        # active yet, and a naive database timestamp is interpreted as UTC.
+        start = row.starts_at
         end = row.ends_at
-        if end is not None:
-            if end.tzinfo is None:
-                end = end.replace(tzinfo=timezone.utc)
-            if end <= now:
-                continue
+        if start is not None and start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        if end is not None and end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
+        if (start is not None and start > now) or (end is not None and end <= now):
+            continue
         plan = db.get(SubscriptionPlan, row.plan_id)
         if plan and plan.is_active:
             return row, plan
