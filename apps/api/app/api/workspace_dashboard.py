@@ -43,6 +43,19 @@ def _workflow_task_query(db, organization_id: int, branch_ids):
     return query.order_by(Record.id.desc()).limit(500)
 
 
+def _notice_matches_branch_scope(audience: dict, branch_ids) -> bool:
+    """Hide branch-targeted notices from memberships outside their branch scope."""
+    if "branch_ids" not in audience:
+        return True
+    targets = audience.get("branch_ids")
+    if not isinstance(targets, list) or not targets:
+        return False
+    if branch_ids is None:  # Membership has an unrestricted branch assignment.
+        return True
+    allowed = {str(branch_id) for branch_id in branch_ids}
+    return bool(allowed.intersection(str(branch_id) for branch_id in targets))
+
+
 def _count(query) -> int:
     return int(query.scalar() or 0)
 
@@ -204,6 +217,8 @@ def workspace_dashboard(
         if audience.get("user_ids") and user.id not in audience["user_ids"]:
             continue
         if audience.get("platform_roles") and user.platform_role not in audience["platform_roles"]:
+            continue
+        if not _notice_matches_branch_scope(audience, branch_ids):
             continue
         alerts.append({
             "key": f"notice-{notice.id}",
