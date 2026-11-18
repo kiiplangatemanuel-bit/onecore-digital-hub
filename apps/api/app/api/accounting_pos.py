@@ -21,6 +21,7 @@ from app.core.authorization import require_permission, branch_scope_ids
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["POS accounting"])
 CENT = Decimal("0.01")
+ZERO = Decimal("0.00")
 
 
 def _money(value):
