@@ -67,7 +67,7 @@ describe("business registration submission", () => {
     fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Example Limited" } });
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
-    fireEvent.click(screen.getByLabelText("Finance"));
+    fireEvent.click(screen.getByRole("checkbox"));
   }
 
   it("does not create a native browser form that can reload before hydration", async () => {
