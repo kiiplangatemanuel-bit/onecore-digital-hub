@@ -1790,32 +1790,34 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
             PayrollPaymentBatch, PayrollPaymentBatch.id == PayrollPaymentBatchItem.batch_id
         ).filter(
             PayrollPaymentBatchItem.organization_id == membership.organization_id,
-            PayrollPaymentBatchItem.status == "paid",
+            PayrollPaymentBatchItem.status == "submitted",
             PayrollPaymentBatchItem.payment_reference == line.reference,
             PayrollPaymentBatchItem.amount == rounded(line.amount),
+            PayrollPaymentBatchItem.currency == line.currency,
             PayrollPaymentBatch.currency == line.currency,
         ).all()
+        db.add(row)
+        db.flush()
         if len(candidates) == 1:
             candidate = candidates[0]
             already_matched = db.query(PayrollBankStatementLine).filter_by(
                 organization_id=membership.organization_id, batch_item_id=candidate.id
             ).first()
-            if not already_matched:
-                row.status = "matched"
-                row.batch_item_id = candidate.id
-                row.matched_by = user.id
-                row.matched_at = datetime.now(timezone.utc)
-                row.match_note = "Automatically matched by exact payment reference, amount and currency"
-            else:
+            if already_matched:
                 row.status = "exception"
-                row.match_note = "Payment item already has a matched bank statement line"
+                row.match_note = "Payment instruction already has a matched bank statement line"
+            else:
+                try:
+                    _confirm_payroll_batch_item_from_statement(db,membership,user,candidate,row)
+                except HTTPException as exc:
+                    row.status = "exception"
+                    row.match_note = str(exc.detail)[:500]
         elif len(candidates) > 1:
             row.status = "exception"
-            row.match_note = "Multiple payroll payment items share this reference and amount"
+            row.match_note = "Multiple submitted payroll instructions share this reference, amount and currency"
         else:
             row.status = "unmatched"
-            row.match_note = "No exact paid payroll item matched this bank line"
-        db.add(row)
+            row.match_note = "No exact submitted payroll instruction matched this bank line"
         created.append(row)
     try:
         db.flush()
@@ -1865,28 +1867,16 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
     item = db.query(PayrollPaymentBatchItem).filter_by(
         id=payload.batch_item_id, organization_id=membership.organization_id
     ).with_for_update().first()
-    if not item or item.status != "paid":
-        raise HTTPException(404, "Paid payroll batch item not found")
-    mapping = db.query(PayrollAccountingMapping).filter_by(
-        organization_id=membership.organization_id
-    ).first()
-    if not mapping or line.bank_account_id != mapping.bank_account_id:
-        raise HTTPException(409, "Statement line does not belong to the configured payroll bank account")
+    if not item or item.status != "submitted":
+        raise HTTPException(404, "Submitted payroll payment instruction not found")
+    if line.reference != item.payment_reference:
+        raise HTTPException(409, "Bank statement reference must exactly match the submitted payment instruction")
     if line.amount != item.amount or line.currency != item.currency:
-        raise HTTPException(409, "Statement amount and currency must exactly match the payroll payment")
-    if db.query(PayrollBankStatementLine).filter(
-        PayrollBankStatementLine.organization_id == membership.organization_id,
-        PayrollBankStatementLine.batch_item_id == item.id,
-        PayrollBankStatementLine.id != line.id
-    ).first():
-        raise HTTPException(409, "Payroll payment item is already reconciled against another statement line")
-    line.status = "matched"
-    line.batch_item_id = item.id
-    line.matched_by = user.id
-    line.matched_at = datetime.now(timezone.utc)
+        raise HTTPException(409, "Statement amount and currency must exactly match the submitted payment instruction")
+    journal=_confirm_payroll_batch_item_from_statement(db,membership,user,item,line)
     line.match_note = "Manually resolved by authorized finance reviewer: " + payload.note
     audit(db, user, membership.organization_id, "payroll.bank_statement.manually_matched",
-          "payroll_bank_statement", line.id, line.match_note)
+          "payroll_bank_statement", line.id, line.match_note+"; settlement_journal_id="+str(journal.id))
     db.commit()
     return {"id": line.id, "status": line.status, "batch_item_id": line.batch_item_id,
             "matched_by": line.matched_by, "matched_at": line.matched_at.isoformat(),
