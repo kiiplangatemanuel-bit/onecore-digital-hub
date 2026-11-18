@@ -585,3 +585,48 @@ def test_employee_creation_supports_draft_and_pending_approval_states():
     assert EMPLOYMENT_TRANSITIONS["draft"] == {"pending_approval"}
     assert EMPLOYMENT_TRANSITIONS["pending_approval"] == {"draft", "active"}
 
+def test_overtime_uses_employee_contractual_workdays_not_a_hardcoded_26_day_month():
+    employee = HREmployee(
+        id=702, organization_id=1, employee_number="EMP-OT-702",
+        first_name="Overtime", last_name="Employee",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("20000.00"),
+        scheduled_minutes_per_day=480,
+        scheduled_workdays_per_month=Decimal("20.00"),
+        overtime_multiplier=Decimal("1.50"),
+    )
+    result = _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30), overtime_minutes=60)
+    assert result["overtime_earnings"] == "187.50"
+    employee.scheduled_workdays_per_month = None
+    with pytest.raises(HTTPException) as error:
+        _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30), overtime_minutes=60)
+    assert error.value.status_code == 409
+
+
+def test_payroll_paye_exempt_components_require_evidence_and_reduce_only_paye_taxable_earnings():
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(non_taxable_for_paye_components=["meal"])
+    profile = EmployeeTaxProfileIn(
+        non_taxable_for_paye_components=["meal"],
+        paye_exemption_evidence_reference="private-file:approved-exemption-1",
+    )
+    assert profile.non_taxable_for_paye_components == ["meal"]
+    employee = HREmployee(
+        id=703, organization_id=1, employee_number="EMP-EXEMPT-703",
+        first_name="Exempt", last_name="Component",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("20000.00"),
+        recurring_allowances={"transport": "1000.00", "meal": "500.00"},
+        recurring_benefits={"housing": "500.00"},
+        pension_contribution=Decimal("1000.00"),
+        tax_profile={
+            "tax_residency": "resident",
+            "non_taxable_for_paye_components": ["meal"],
+            "paye_exemption_evidence_reference": "private-file:approved-exemption-1",
+        },
+    )
+    result = _calculate(employee, valid_rules(), date(2026, 1, 1), date(2026, 1, 31))
+    assert result["gross_pay"] == "22000.00"
+    assert result["non_taxable_earnings"] == "500.00"
+    assert result["taxable_earnings"] == "21500.00"
+
