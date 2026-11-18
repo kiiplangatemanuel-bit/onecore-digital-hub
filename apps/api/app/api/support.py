@@ -877,10 +877,6 @@ def add_internal_support_note(
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.ticket.internal_note_added", ticket)
     db.commit()
-    if ticket.created_by_user_id is None and payload.status != previous_status:
-        _send_support_email(ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
-            "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support/track",
-            "status-" + str(ticket.id) + "-" + str(ticket.updated_at.timestamp()))
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
@@ -967,4 +963,8 @@ def update_support_ticket(
     _audit(db, user.id, ticket.organization_id, "support.ticket.updated", ticket,
            f"status={ticket.status};priority={ticket.priority};assigned_to={ticket.assigned_to_user_id}")
     db.commit()
+    if ticket.created_by_user_id is None and payload.status != previous_status:
+        _send_support_email(ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
+            "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support/track",
+            "status-" + str(ticket.id) + "-" + str(ticket.updated_at.timestamp()))
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
