@@ -21,11 +21,12 @@ export function SupportInbox() {
   const [internalNote,setInternalNote] = useState("");
   const [statusFilter,setStatusFilter] = useState("");
   const [priorityFilter,setPriorityFilter] = useState("");
+  const [categoryFilter,setCategoryFilter] = useState("");
   const [search,setSearch] = useState("");
   const [assignee,setAssignee] = useState("");
   const queue = useQuery({
-    queryKey:["superadmin-support-tickets",source,statusFilter,priorityFilter,search],
-    queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250${statusFilter?`&status=${statusFilter}`:""}${priorityFilter?`&priority=${priorityFilter}`:""}${search.trim()?`&search=${encodeURIComponent(search.trim())}`:""}`),
+    queryKey:["superadmin-support-tickets",source,statusFilter,priorityFilter,categoryFilter,search],
+    queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250${statusFilter?`&status=${statusFilter}`:""}${priorityFilter?`&priority=${priorityFilter}`:""}${categoryFilter?`&category=${categoryFilter}`:""}${search.trim()?`&search=${encodeURIComponent(search.trim())}`:""}`),
     retry:false,
   });
   const notifications = useQuery({queryKey:["superadmin-support-notifications"],queryFn:()=>apiRequest<{unread_count:number;items:Row[]}>("/support/admin/notifications"),retry:false});
@@ -99,7 +100,7 @@ export function SupportInbox() {
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Support ticket source">
         {sources.map(item=><button key={item.id} role="tab" aria-selected={source===item.id} onClick={()=>{setSource(item.id);setSelected("");}} className={"rounded-md border px-3 py-2 text-xs "+(source===item.id?"border-primary bg-primary text-primary-foreground":"bg-background")}>{item.label}</button>)}
       </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-3"><input aria-label="Search tickets" placeholder="Search reference, subject or email" value={search} onChange={e=>setSearch(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"/><select aria-label="Filter by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All statuses</option>{statuses.map(x=><option key={x} value={x}>{x.replaceAll("_"," ")}</option>)}</select><select aria-label="Filter by priority" value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All priorities</option>{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select></div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-4"><input aria-label="Search tickets" placeholder="Search reference, subject or email" value={search} onChange={e=>setSearch(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"/><select aria-label="Filter by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All statuses</option>{statuses.map(x=><option key={x} value={x}>{x.replaceAll("_"," ")}</option>)}</select><select aria-label="Filter by priority" value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All priorities</option>{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select><select aria-label="Filter by category" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All categories</option>{["technical","account","billing","integration","security","general"].map(x=><option key={x} value={x}>{x}</option>)}</select></div>
       {queue.isPending?<p className="py-6 text-sm text-muted-foreground">Loading tickets…</p>:queue.isError?<p role="alert" className="py-6 text-sm text-destructive">{describeApiError(queue.error)}</p>:!queue.data?.length?<p className="py-6 text-sm text-muted-foreground">No tickets in this queue.</p>:
         <div className="mt-3 max-h-[680px] space-y-2 overflow-y-auto">
           {queue.data.map(row=><button key={row.ticket_number} onClick={()=>setSelected(String(row.ticket_number))} className={"w-full rounded-lg border p-3 text-left "+(selected===row.ticket_number?"border-primary bg-primary/5":"hover:bg-muted/50")}>
