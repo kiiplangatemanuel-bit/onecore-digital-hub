@@ -35,7 +35,7 @@ Authenticated support:
 - Resolved and closed tickets cannot receive customer replies.
 
 Platform support administration:
-- `GET /api/v1/support/admin/tickets`, `POST /api/v1/support/admin/tickets/{ticket_number}/messages` and `PATCH /api/v1/support/admin/tickets/{ticket_number}` require the backend's `require_platform_admin` dependency.
+- `GET /api/v1/support/admin/tickets`, `GET /api/v1/support/admin/tickets/{ticket_number}`, `POST /api/v1/support/admin/tickets/{ticket_number}/messages`, `POST /api/v1/support/admin/tickets/{ticket_number}/notes` and `PATCH /api/v1/support/admin/tickets/{ticket_number}` require the corresponding `support.read` or `support.manage` platform permission. Internal notes are persisted with `is_internal=true` and are excluded from all requester-facing ticket responses; staff replies remain customer-visible.
 - Assignment is limited to active platform administrators. Organization administrator status does not grant platform support privileges.
 - Ticket creation, replies and administrative changes create audit events.
 
