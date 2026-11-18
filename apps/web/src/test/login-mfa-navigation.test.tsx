@@ -59,16 +59,15 @@ describe("MFA login navigation", () => {
     renderLogin(false);
     const button = screen.getByRole("button", { name: "Log in" });
     const form = button.closest("form");
-    expect(button).toHaveAttribute("type", "submit");
-    expect(form).toHaveAttribute("method", "post");
-    if (!form) throw new Error("Login form was not rendered");
+    expect(button).toHaveAttribute("type", "button");
+    expect(form).toBeNull();
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
     fireEvent.click(button);
     expect(api.login).toHaveBeenCalledTimes(1);
   });
 
-  it("prevents native navigation on the MFA form when client handlers are unavailable", async () => {
+  it("keeps MFA submission out of native browser form navigation", async () => {
     vi.spyOn(api, "login").mockResolvedValue({
       mfa_required: true,
       challenge_token: "test-challenge-token",
@@ -78,8 +77,19 @@ describe("MFA login navigation", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
-    const form = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
-    expect(form).not.toHaveAttribute("method");
+    const mfaPanel = screen.getByRole("form", { name: "Multi-factor authentication" });
+    expect(mfaPanel.tagName).toBe("DIV");
+    expect(mfaPanel.querySelector("form")).toBeNull();
+  });
+
+  it("submits credentials with Enter without creating a native form request", async () => {
+    renderLogin(false);
+    const emailField = screen.getByLabelText("Work email");
+    fireEvent.change(emailField, { target: { value: "operator@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
+    fireEvent.keyDown(emailField, { key: "Enter" });
+    await waitFor(() => expect(api.login).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("form", { name: "Customer sign in" }).querySelector("form")).toBeNull();
   });
 
   it("clears cached identity before a new account is routed", async () => {
@@ -148,10 +158,9 @@ describe("MFA login navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
     fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
-    const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
-    if (!verifyForm) throw new Error("MFA verification form was not rendered");
-    fireEvent.submit(verifyForm);
-    fireEvent.submit(verifyForm);
+    const codeField = screen.getByLabelText("Authenticator or recovery code");
+    fireEvent.keyDown(codeField, { key: "Enter" });
+    fireEvent.keyDown(codeField, { key: "Enter" });
     expect(completeChallenge).toHaveBeenCalledTimes(1);
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
