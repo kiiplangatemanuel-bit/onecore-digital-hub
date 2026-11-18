@@ -29,9 +29,13 @@ class _Result:
 
 
 class _Connection:
-    def __init__(self, role, tables):
+    def __init__(self, role, tables, audit_insert_policy=True, audit_immutability_trigger=True,
+                 audit_trigger_mode="O"):
         self.role = role
         self.tables = tables
+        self.audit_insert_policy = audit_insert_policy
+        self.audit_immutability_trigger = audit_immutability_trigger
+        self.audit_trigger_mode = audit_trigger_mode
         self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
@@ -40,6 +44,10 @@ class _Connection:
             return _Result()
         if "SELECT current_user" in sql and "FROM pg_roles" not in sql:
             return _Result(scalar="onecore_api")
+        if "audit_event_insert" in sql:
+            return _Result(scalar=self.audit_insert_policy)
+        if "trg_audit_events_immutable" in sql:
+            return _Result(scalar=(self.audit_immutability_trigger and self.audit_trigger_mode in {"O", "A"}))
         if "FROM pg_roles" in sql:
             return _Result(row=self.role)
         if "onecore_branch_scope_restrictive" in sql:
@@ -67,7 +75,7 @@ def _tables():
         "status_alert_deliveries",
         "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_workforce_records",
         "hr_interviews", "hr_interview_panelists", "hr_interview_evaluations",
-        "hr_interview_evaluation_scores", "hr_onboarding_tasks",
+        "hr_interview_evaluation_scores", "hr_onboarding_tasks", "hr_offers",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
         "payroll_accounting_mappings", "payroll_accounting_links",
         "payroll_adjustments", "payroll_payment_batches",
@@ -98,6 +106,33 @@ def test_production_database_boundary_accepts_nobypassrls_role_and_forced_polici
     {"role_name": "postgres", "is_superuser": True, "bypasses_rls": True},
     {"role_name": "unsafe_runtime", "is_superuser": False, "bypasses_rls": True},
 ])
+def test_production_readiness_rejects_missing_audit_insert_policy():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="audit_events INSERT RLS policy"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_insert_policy=False,
+        ))
+
+
+def test_production_readiness_rejects_missing_audit_immutability_trigger():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="immutability trigger"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_immutability_trigger=False,
+        ))
+
+
+def test_production_readiness_rejects_replica_only_audit_immutability_trigger():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="immutability trigger"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_trigger_mode="R",
+        ))
+
+
 def test_production_database_boundary_rejects_privileged_roles(role):
     from app.main import _verify_rls_database_boundary
     with pytest.raises(RuntimeError, match="NOBYPASSRLS"):

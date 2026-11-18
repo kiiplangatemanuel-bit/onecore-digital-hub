@@ -289,7 +289,15 @@ def test_peripheral_acknowledgement_result_is_bounded():
     from pydantic import ValidationError
     from app.api.pos_completion import PeripheralAckIn
 
-    assert PeripheralAckIn(status="completed", result={"paper_cut": True}).status == "completed"
+    assert PeripheralAckIn(status="completed", delivery_attempt=1, result={"paper_cut": True}).status == "completed"
     with pytest.raises(ValidationError):
-        PeripheralAckIn(status="completed", result={"diagnostic": "x" * 9000})
+        PeripheralAckIn(status="completed", delivery_attempt=1, result={"diagnostic": "x" * 9000})
 
+
+def test_peripheral_acknowledgement_requires_current_delivery_attempt():
+    from pydantic import ValidationError
+    from app.api.pos_completion import PeripheralAckIn
+
+    with pytest.raises(ValidationError):
+        PeripheralAckIn(status="completed", result={})
+    assert PeripheralAckIn(status="completed", delivery_attempt=2, result={}).delivery_attempt == 2

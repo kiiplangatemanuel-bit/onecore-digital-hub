@@ -87,6 +87,7 @@ class PeripheralIn(BaseModel):
     payload: dict = Field(default_factory=dict)
 class PeripheralAckIn(BaseModel):
     status: str = Field(pattern=r"^(completed|failed)$")
+    delivery_attempt: int = Field(ge=1, le=5)
     result: dict = Field(default_factory=dict)
 
     @field_validator("result")
@@ -441,8 +442,10 @@ def acknowledge_peripheral(
         raise HTTPException(404, "Peripheral command not found")
     if row.status in {"completed", "failed"}:
         return {"id": row.id, "status": row.status, "idempotent": True}
-    if row.status not in {"queued", "delivered"}:
+    if row.status != "delivered":
         raise HTTPException(409, "Peripheral command is not awaiting acknowledgement")
+    if payload.delivery_attempt != row.delivery_attempts:
+        raise HTTPException(409, "Stale delivery attempt; poll again for the current attempt")
     row.status = payload.status
     row.result = payload.result
     row.acknowledged_at = datetime.now(timezone.utc)

@@ -1,12 +1,15 @@
 """Recruitment, employment lifecycle, workforce, development and statutory workflows."""
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from typing import Literal
+from uuid import uuid4
+from urllib.parse import urlsplit
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, StrictInt, model_validator
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import String, cast, or_
 from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
@@ -25,9 +28,8 @@ def _validate_interview_timezone(value: str) -> None:
         ZoneInfo(value)
     except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
         raise ValueError("timezone_name must be a valid IANA timezone") from exc
-
 KINDS = {
-    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","offer_declined","offer_withdrawn","hired","rejected","withdrawn"}),
+    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","hired","rejected","withdrawn"}),
     "contracts": ("contract", {"draft","pending_signature","active","renewal_due","expired","terminated"}),
     "onboarding": ("onboarding", {"not_started","in_progress","awaiting_documents","ready_for_work","completed","cancelled"}),
     "shifts": ("shift", {"draft","published","assigned","completed","cancelled"}),
@@ -44,8 +46,6 @@ class RecordIn(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     payload: dict[str, Any] = Field(default_factory=dict)
     employee_visible: bool = False
-
-
 class InterviewIn(BaseModel):
     stage: str = Field(pattern="^(first_round|technical|panel|final)$")
     starts_at: datetime
@@ -54,6 +54,27 @@ class InterviewIn(BaseModel):
     location: str = Field(default="", max_length=240)
     meeting_url: str = Field(default="", max_length=1000)
     interviewer_user_ids: list[StrictInt] = Field(min_length=1, max_length=20)
+
+    @field_validator("interviewer_user_ids")
+    @classmethod
+    def positive_interviewer_ids(cls, value):
+        if any(item < 1 for item in value):
+            raise ValueError("Interviewer IDs must be positive user IDs")
+        return value
+
+    @field_validator("meeting_url")
+    @classmethod
+    def secure_meeting_url(cls, value):
+        value = value.strip()
+        if value:
+            parsed = urlsplit(value)
+            if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+                raise ValueError("Meeting links must be valid HTTPS URLs without embedded credentials")
+            try:
+                parsed.port
+            except ValueError as exc:
+                raise ValueError("Meeting link contains an invalid port") from exc
+        return value
 
     @staticmethod
     def _aware(value):
@@ -84,9 +105,23 @@ class InterviewRescheduleIn(BaseModel):
     meeting_url: str = Field(default="", max_length=1000)
     reason: str = Field(min_length=3, max_length=500)
 
+    @field_validator("meeting_url")
+    @classmethod
+    def secure_meeting_url(cls, value):
+        value = value.strip()
+        if value:
+            parsed = urlsplit(value)
+            if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+                raise ValueError("Meeting links must be valid HTTPS URLs without embedded credentials")
+            try:
+                parsed.port
+            except ValueError as exc:
+                raise ValueError("Meeting link contains an invalid port") from exc
+        return value
+
     @model_validator(mode="after")
     def valid_window(self):
-        if self.starts_at.tzinfo is None or self.ends_at.tzinfo is None:
+        if self.starts_at.tzinfo is None or self.starts_at.utcoffset() is None or self.ends_at.tzinfo is None or self.ends_at.utcoffset() is None:
             raise ValueError("Interview timestamps must include a timezone offset")
         if self.ends_at <= self.starts_at:
             raise ValueError("Interview end must be after its start")
@@ -168,15 +203,133 @@ class OnboardingActivateIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+
+class HireFromAcceptedOfferIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    employee_number: str = Field(min_length=1, max_length=80)
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=5, max_length=254)
+    phone: str = Field(default="", max_length=40)
+    hire_date: date
+    branch_id: str | None = Field(default=None, max_length=100)
+    recurring_allowances: dict[str, Decimal] = Field(default_factory=dict)
+    recurring_benefits: dict[str, Decimal] = Field(default_factory=dict)
+    pension_contribution: Decimal = Field(default=Decimal("0"), ge=0, max_digits=10, decimal_places=2)
+    scheduled_minutes_per_day: int = Field(default=480, ge=1, le=1440)
+    overtime_multiplier: Decimal = Field(default=Decimal("1.5"), gt=0, le=Decimal("5"), max_digits=4, decimal_places=2)
+
+    @field_validator("email")
+    @classmethod
+    def valid_work_email(cls, value):
+        value = value.strip()
+        if "@" not in value or value.startswith("@") or value.endswith("@"):
+            raise ValueError("A valid work email is required")
+        return value
+
+
 class TransitionIn(BaseModel):
     status: str = Field(min_length=2, max_length=32)
     reason: str = Field(min_length=3, max_length=500)
+class ContractSignatureIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    signed_contract_url: str = Field(min_length=12, max_length=1000)
+    signed_at: datetime
+    signed_by: str = Field(min_length=2, max_length=160)
+
+    @field_validator("signed_contract_url")
+    @classmethod
+    def secure_contract_url(cls, value):
+        parsed = urlsplit(value.strip())
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Signed contract evidence must be a valid HTTPS URL without embedded credentials")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Signed contract evidence contains an invalid port") from exc
+        return value.strip()
+
+    @field_validator("signed_at")
+    @classmethod
+    def valid_signature_time(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None or value > datetime.now(timezone.utc):
+            raise ValueError("Signature time must include a timezone and cannot be in the future")
+        return value
 class SelfServiceRequest(BaseModel):
     request_type: str = Field(pattern="^(leave|profile_change|document|payslip_query|training|other)$")
     title: str = Field(min_length=2, max_length=180)
     details: str = Field(min_length=3, max_length=2000)
 class FilingPackageIn(BaseModel):
     authority: str = Field(pattern="^(KRA|NSSF|SHA)$")
+
+class OnboardingChecklistItemIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: str = Field(min_length=3, max_length=180)
+    assigned_user_id: int | None = Field(default=None, ge=1)
+    due_date: date | None = None
+
+
+class OnboardingChecklistUpdateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    completed: bool
+    notes: str = Field(default="", max_length=1000)
+
+
+class CandidateInterviewIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    scheduled_at: datetime
+    interviewer_user_ids: list[int] = Field(min_length=1, max_length=10)
+    interview_type: Literal["phone", "video", "onsite", "technical", "panel"] = "panel"
+    location: str = Field(default="", max_length=250)
+    meeting_url: str | None = Field(default=None, max_length=1000)
+    notes: str = Field(default="", max_length=2000)
+
+    @field_validator("interviewer_user_ids")
+    @classmethod
+    def unique_interviewers(cls, value):
+        if len(value) != len(set(value)) or any(item < 1 for item in value):
+            raise ValueError("Interviewers must be unique valid user IDs")
+        return value
+
+    @field_validator("meeting_url")
+    @classmethod
+    def require_secure_meeting_url(cls, value):
+        if value is None or not value.strip():
+            return None
+        parsed = urlsplit(value.strip())
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Meeting links must be valid HTTPS URLs without embedded credentials")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Meeting link contains an invalid port") from exc
+        return value.strip()
+
+    @field_validator("scheduled_at")
+    @classmethod
+    def require_timezone(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Interview time must include a timezone")
+        if value <= datetime.now(timezone.utc):
+            raise ValueError("Interview must be scheduled in the future")
+        return value
+
+
+class CandidateInterviewOutcomeIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    outcome: Literal["passed", "failed", "follow_up"]
+    feedback: str = Field(min_length=3, max_length=2000)
+
 
 def _scope(db, membership, kind, record_id=None):
     q = db.query(HRWorkforceRecord).filter_by(organization_id=membership.organization_id, record_type=kind)
@@ -204,6 +357,25 @@ def _out(r):
 def _audit(db,user,org,action,kind,row,detail=""):
     db.add(AuditEvent(actor_user_id=user.id,organization_id=org,action=action,
                       resource_type="hr_"+kind,resource_id=str(row),detail=detail))
+
+def _default_onboarding_checklist(created_by: int):
+    now = datetime.now(timezone.utc).isoformat()
+    titles = [
+        "Employment contract",
+        "Identity and statutory documents",
+        "Payroll and bank details",
+        "Policy acknowledgement",
+        "Equipment and system access",
+        "Induction and role training",
+    ]
+    return [
+        {
+            "id": str(uuid4()), "title": title, "assigned_user_id": None,
+            "due_date": None, "completed": False, "notes": "",
+            "created_by": created_by, "created_at": now,
+        }
+        for title in titles
+    ]
 
 def _resolve_workforce_branch(employee, requested_branch_id, allowed_branch_ids):
     """Bind employee-linked HR records to the employee's branch and enforce membership scope."""
@@ -241,12 +413,36 @@ def _employee_for_user(db, membership, user):
     return matches[0]
 
 @router.get("/workforce/{collection}")
-def list_workforce_records(collection: str, membership=Depends(active_membership), db: Session=Depends(get_db),
-                           limit: int=Query(100,ge=1,le=500)):
-    if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
-    require_permission(membership,"read"); require_hr_read(membership)
-    kind=KINDS[collection][0]
-    return [_out(r) for r in _scope(db,membership,kind).order_by(HRWorkforceRecord.updated_at.desc()).limit(limit).all()]
+def list_workforce_records(
+    collection: str,
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+    limit: int=Query(100, ge=1, le=500),
+    offset: int=Query(0, ge=0, le=100000),
+    status: str | None=Query(default=None, max_length=32),
+    search: str | None=Query(default=None, max_length=100),
+    branch_id: str | None=Query(default=None, max_length=100),
+):
+    if collection not in KINDS:
+        raise HTTPException(404, "Unknown HR workflow")
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    kind, states = KINDS[collection]
+    allowed_states = states | ({"offered","offer_accepted","offer_declined","offer_withdrawn"} if collection == "candidates" else set())
+    if status is not None and status not in allowed_states:
+        raise HTTPException(422, "Invalid lifecycle status for this workflow")
+    query = _scope(db, membership, kind)
+    if status is not None:
+        query = query.filter(HRWorkforceRecord.status == status)
+    if search and search.strip():
+        query = query.filter(or_(HRWorkforceRecord.title.ilike(f"%{search.strip()}%"), cast(HRWorkforceRecord.payload, String).ilike(f"%{search.strip()}%")))
+    if branch_id is not None:
+        branch_or_404(db, membership, branch_id)
+        query = query.filter(HRWorkforceRecord.branch_id == branch_id)
+    return [
+        _out(row) for row in query.order_by(HRWorkforceRecord.updated_at.desc())
+        .offset(offset).limit(limit).all()
+    ]
 
 @router.post("/workforce/{collection}",status_code=201)
 def create_workforce_record(collection: str,payload: RecordIn,membership=Depends(active_membership),
@@ -283,7 +479,7 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if not row: raise HTTPException(404,"HR record not found")
     # Explicit transition graph prevents arbitrary lifecycle jumps.
     graph={
-      "candidate":{"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"rejected"},"offer_declined":{"interview","rejected","withdrawn"},"offer_withdrawn":{"interview","rejected","withdrawn"},"hired":set(),"rejected":set(),"withdrawn":set()},
+      "candidate":{"draft":{"applied","withdrawn"},"applied":{"screening","withdrawn"},"screening":{"shortlisted","rejected"},"shortlisted":{"interview","rejected"},"interview":{"rejected"},"offered":set(),"offer_accepted":set(),"offer_declined":{"interview","rejected","withdrawn"},"offer_withdrawn":{"interview","rejected","withdrawn"},"hired":set(),"rejected":set(),"withdrawn":set()},
       "contract":{"draft":{"pending_signature"},"pending_signature":{"active","draft"},"active":{"renewal_due","terminated","expired"},"renewal_due":{"pending_signature","expired","terminated"},"expired":set(),"terminated":set()},
       "onboarding":{"not_started":{"in_progress","cancelled"},"in_progress":{"awaiting_documents","ready_for_work","cancelled"},"awaiting_documents":{"in_progress","ready_for_work","cancelled"},"ready_for_work":{"completed"},"completed":set(),"cancelled":set()},
       "shift":{"draft":{"published","cancelled"},"published":{"assigned","cancelled"},"assigned":{"completed","cancelled"},"completed":set(),"cancelled":set()},
@@ -295,6 +491,14 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     }
     if payload.status not in graph[kind].get(row.status,set()):
         raise HTTPException(409,f"Invalid transition from {row.status} to {payload.status}")
+    if kind == "contract" and payload.status == "active":
+        signature = row.payload or {}
+        if not (
+            isinstance(signature.get("signed_contract_url"), str)
+            and signature["signed_contract_url"].startswith("https://")
+            and signature.get("signed_at") and signature.get("signed_by")
+        ):
+            raise HTTPException(409, "A verified HTTPS signed-contract reference and signer details are required before activation")
     role=(membership.role or "").lower()
     sole_admin_exception = False
     if kind in {"statutory_filing","payment_instruction"} and payload.status == "approved":
@@ -309,9 +513,45 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
     if kind == "payment_instruction" and payload.status in {"queued","sent","confirmed","failed","reversed"}:
         if role not in {"org_admin","payroll_payment"}:
             raise HTTPException(403,"Only an authorized payroll payment operator may process payment instructions")
-    row.status=payload.status; row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
+    row.status=payload.status
+    if kind == "contract" and payload.status == "active":
+        # Only the signed, approved contract is released to employee self-service.
+        row.employee_visible = True
+    row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason + ("; sole-member organisation-admin exception" if sole_admin_exception else ""))
     db.commit(); db.refresh(row); return _out(row)
+
+@router.post("/workforce/contracts/{record_id}/signature")
+def record_contract_signature(
+    record_id: int,
+    payload: ContractSignatureIn,
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_hr_write(membership)
+    contract = _scope(db, membership, "contract", record_id).with_for_update().first()
+    if contract is None:
+        raise HTTPException(404, "Contract not found")
+    if contract.status != "pending_signature":
+        raise HTTPException(409, "Only a contract pending signature can receive signature evidence")
+    if (contract.payload or {}).get("signed_contract_url"):
+        raise HTTPException(409, "Signature evidence is already recorded and cannot be overwritten")
+    contract.payload = {
+        **(contract.payload or {}),
+        "signed_contract_url": payload.signed_contract_url,
+        "signed_at": payload.signed_at.astimezone(timezone.utc).isoformat(),
+        "signed_by": payload.signed_by,
+        "signature_recorded_by": user.id,
+    }
+    contract.updated_by = user.id
+    contract.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.contract.signature_recorded", "contract", contract.id,
+           "Signed contract evidence recorded; activation requires a separate lifecycle decision")
+    db.commit()
+    db.refresh(contract)
+    return _out(contract)
+
 
 @router.get("/self-service/me")
 def self_service_profile(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
@@ -452,8 +692,14 @@ def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
     role=(membership.role or "").lower()
     if role not in {"org_admin","accountant","payroll_manager","payroll_approver"}:
         raise HTTPException(403,"Your role cannot prepare statutory filing packages")
-    run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).first()
-    if not run or run.status not in {"approved","paid"}:
+    run_query=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id)
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        run_query=run_query.filter(PayrollRun.branch_id.in_(allowed))
+    run=run_query.first()
+    if not run:
+        raise HTTPException(404,"Payroll run not found")
+    if run.status not in {"approved","paid"}:
         raise HTTPException(409,"Only approved or paid payroll runs can produce statutory filing packages")
     slips=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run.id).order_by(PayrollPayslip.employee_number).all()
     if not slips:
@@ -494,32 +740,331 @@ def self_service_leave(membership=Depends(active_membership),user: User=Depends(
       "end_date":r.end_date.date().isoformat(),"days":str(r.days),"reason":r.reason,
       "status":r.status,"decision_note":r.decision_note} for r in rows]
 
+def _leave_periods_overlap(existing_start, existing_end, requested_start, requested_end):
+    """Inclusive date overlap; adjacent non-overlapping days remain valid."""
+    return existing_start <= requested_end and existing_end >= requested_start
+
+
 @router.post("/self-service/leave",status_code=201)
 def self_service_submit_leave(payload: LeaveIn,membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_permission(membership,"read")
     employee=_employee_for_user(db,membership,user)
+    # Serialize leave submissions for this employee before checking existing requests.
+    locked_employee=db.query(HREmployee).filter_by(
+        id=employee.id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not locked_employee or locked_employee.employment_status != "active":
+        raise HTTPException(409,"An active employee profile is required to request leave")
+    start=datetime.combine(payload.start_date,datetime.min.time(),tzinfo=timezone.utc)
+    end=datetime.combine(payload.end_date,datetime.min.time(),tzinfo=timezone.utc)
+    overlaps=db.query(HRLeaveRequest).filter(
+        HRLeaveRequest.organization_id == membership.organization_id,
+        HRLeaveRequest.employee_id == employee.id,
+        HRLeaveRequest.status.in_(("pending","approved")),
+        HRLeaveRequest.start_date <= end,
+        HRLeaveRequest.end_date >= start,
+    ).first()
+    if overlaps:
+        raise HTTPException(409,"This leave period overlaps an existing pending or approved request")
     row=HRLeaveRequest(organization_id=membership.organization_id,branch_id=employee.branch_id,
       employee_id=employee.id,leave_type=payload.leave_type,
-      start_date=datetime.combine(payload.start_date,datetime.min.time(),tzinfo=timezone.utc),
-      end_date=datetime.combine(payload.end_date,datetime.min.time(),tzinfo=timezone.utc),
+      start_date=start,end_date=end,
       days=payload.days,reason=payload.reason,status="pending",requested_by=user.id)
     db.add(row); db.flush()
-    _audit(db,user,membership.organization_id,"hr.leave.self_service_submitted","hr_leave_request",row.id)
+    _audit(db,user,membership.organization_id,"hr.leave.self_service_submitted","hr_leave_request",row.id,
+      "employee_id="+str(employee.id)+"; period="+payload.start_date.isoformat()+".."+payload.end_date.isoformat())
     db.commit(); db.refresh(row)
     return {"id":row.id,"employee_id":employee.id,"leave_type":row.leave_type,
       "start_date":row.start_date.date().isoformat(),"end_date":row.end_date.date().isoformat(),
       "days":str(row.days),"status":row.status}
 
+@router.get("/workforce/interviewers")
+def list_candidate_interviewers(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    require_hr_read(membership)
+    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager"}
+    rows = (
+        db.query(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.is_active.is_(True),
+            Membership.role.in_(eligible_roles),
+            User.is_active.is_(True),
+        )
+        .order_by(User.full_name.asc(), User.id.asc())
+        .all()
+    )
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None:
+        rows = [
+            (member, person) for member, person in rows
+            if any(can_access_branch(member, branch_id) for branch_id in allowed_branches)
+        ]
+    return [
+        {"id": member.user_id, "user_id": member.user_id, "name": person.full_name, "role": member.role}
+        for member, person in rows
+    ]
+
+
+@router.post("/workforce/onboarding/{record_id}/checklist", status_code=201)
+def add_onboarding_checklist_item(
+    record_id: int,
+    payload: OnboardingChecklistItemIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_hr_write(membership)
+    onboarding = _scope(db, membership, "onboarding", record_id).with_for_update().first()
+    if onboarding is None:
+        raise HTTPException(404, "Onboarding record not found")
+    if onboarding.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Closed onboarding records cannot accept checklist items")
+    data = dict(onboarding.payload or {})
+    checklist = data.get("checklist", [])
+    if not isinstance(checklist, list) or any(not isinstance(entry, dict) for entry in checklist):
+        raise HTTPException(409, "Onboarding checklist data is invalid")
+    if payload.assigned_user_id is not None:
+        assigned = db.query(Membership).join(
+            User, User.id == Membership.user_id,
+        ).filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.user_id == payload.assigned_user_id,
+            Membership.is_active.is_(True),
+            User.is_active.is_(True),
+        ).first()
+        eligible_assignee_roles = {
+            "org_admin", "branch_admin", "manager", "accountant", "hr_admin",
+            "hr_manager", "payroll_manager", "payroll_approver", "payroll_payment",
+        }
+        if assigned is None or (assigned.role or "").lower() not in eligible_assignee_roles:
+            raise HTTPException(422, "Checklist assignee must be an active tenant member with HR read and update access")
+        if not can_access_branch(assigned, onboarding.branch_id):
+            raise HTTPException(422, "Checklist assignee is not assigned to the onboarding branch")
+    item = {
+        "id": str(uuid4()), "title": payload.title, "assigned_user_id": payload.assigned_user_id,
+        "due_date": payload.due_date.isoformat() if payload.due_date else None,
+        "completed": False, "notes": "", "created_by": user.id,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    checklist.append(item)
+    onboarding.payload = {**data, "checklist": checklist}
+    onboarding.updated_by = user.id
+    onboarding.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.onboarding.checklist_item_added",
+           "onboarding", onboarding.id, f"item_id={item['id']};assigned_user_id={payload.assigned_user_id}")
+    if payload.assigned_user_id is not None:
+        from app.api.workflow_engine import _queue_notification
+        _queue_notification(
+            db, organization_id=membership.organization_id, branch_id=onboarding.branch_id,
+            created_by=user.id, notification_type="hr_onboarding_checklist_assigned",
+            title="Onboarding task assigned", message=f"{onboarding.title}: {payload.title}",
+            recipient_user_ids=[payload.assigned_user_id], instance_id=None, module_key="hr",
+        )
+    db.commit()
+    db.refresh(onboarding)
+    return _out(onboarding)
+
+
+@router.patch("/workforce/onboarding/{record_id}/checklist/{item_id}")
+def update_onboarding_checklist_item(
+    record_id: int,
+    item_id: str,
+    payload: OnboardingChecklistUpdateIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "update")
+    require_hr_read(membership)
+    onboarding = _scope(db, membership, "onboarding", record_id).with_for_update().first()
+    if onboarding is None:
+        raise HTTPException(404, "Onboarding record not found")
+    if onboarding.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Closed onboarding records cannot be changed")
+    data = dict(onboarding.payload or {})
+    checklist = data.get("checklist", [])
+    if not isinstance(checklist, list) or any(not isinstance(entry, dict) for entry in checklist):
+        raise HTTPException(409, "Onboarding checklist data is invalid")
+    item = next((entry for entry in checklist if entry.get("id") == item_id), None)
+    if item is None:
+        raise HTTPException(404, "Onboarding checklist item not found")
+    privileged = (membership.role or "").lower() in {"org_admin", "branch_admin", "hr_admin", "hr_manager"}
+    if item.get("assigned_user_id") != user.id and not privileged:
+        raise HTTPException(403, "Only the assigned member or an HR administrator can update this checklist item")
+    item["completed"] = payload.completed
+    item["notes"] = payload.notes
+    item["updated_by"] = user.id
+    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+    onboarding.payload = {**data, "checklist": checklist}
+    onboarding.updated_by = user.id
+    onboarding.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "hr.onboarding.checklist_item_updated",
+           "onboarding", onboarding.id, f"item_id={item_id};completed={payload.completed}")
+    db.commit()
+    db.refresh(onboarding)
+    return _out(onboarding)
+
+
+@router.get("/workforce/assignees")
+def list_workforce_assignees(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return active same-tenant members who can receive branch-scoped HR tasks."""
+    require_hr_read(membership)
+    rows = (
+        db.query(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.is_active.is_(True),
+            User.is_active.is_(True),
+        )
+        .order_by(User.full_name.asc(), User.id.asc())
+        .all()
+    )
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None:
+        rows = [
+            (member, person) for member, person in rows
+            if any(can_access_branch(member, branch_id) for branch_id in allowed_branches)
+        ]
+    return [
+        {"user_id": member.user_id, "name": person.full_name, "role": member.role,
+         "branch_scope": member.branch_scope}
+        for member, person in rows
+    ]
+
+
+@router.post("/workforce/candidates/{candidate_id}/interviews", status_code=201)
+def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    candidate=_scope(db,membership,"candidate",candidate_id).with_for_update().first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    if candidate.status not in {"shortlisted","interview"}:
+        raise HTTPException(409,"Only shortlisted or interviewing candidates can be scheduled")
+    if not can_access_branch(membership,candidate.branch_id): raise HTTPException(404,"Candidate not found")
+    start=payload.starts_at.astimezone(timezone.utc); end=payload.ends_at.astimezone(timezone.utc)
+    active={"scheduled","confirmed"}
+    candidate_conflict=db.query(HRInterview).filter(
+        HRInterview.organization_id==membership.organization_id,
+        HRInterview.candidate_record_id==candidate.id, HRInterview.status.in_(active),
+        HRInterview.starts_at < end, HRInterview.ends_at > start).first()
+    if candidate_conflict: raise HTTPException(409,"Candidate already has an interview during this time")
+    # Lock interviewer identities in deterministic order so overlapping bookings
+    # across different candidates cannot race each other.
+    locked_users=db.query(User).filter(User.id.in_(sorted(payload.interviewer_user_ids))).order_by(User.id).with_for_update().all()
+    if len(locked_users) != len(payload.interviewer_user_ids) or any(not interviewer.is_active for interviewer in locked_users):
+        raise HTTPException(422,"Every interviewer must be an active user")
+    for interviewer_id in payload.interviewer_user_ids:
+        member=db.query(Membership).filter_by(organization_id=membership.organization_id,user_id=interviewer_id,is_active=True).first()
+        if not member: raise HTTPException(422,"Every interviewer must be an active member of this organization")
+        if (member.role or "").lower() not in {"org_admin","branch_admin","hr_admin","hr_manager"}:
+            raise HTTPException(422,"Every interviewer must have an authorized HR or organization role")
+        conflict=(db.query(HRInterviewPanelist).join(HRInterview,HRInterview.id==HRInterviewPanelist.interview_id)
+            .filter(HRInterviewPanelist.organization_id==membership.organization_id,
+                HRInterviewPanelist.user_id==interviewer_id,HRInterview.status.in_(active),
+                HRInterview.starts_at < end,HRInterview.ends_at > start).first())
+        if conflict: raise HTTPException(409,"An interviewer already has an interview during this time")
+        interviewer_scope=branch_scope_ids(member)
+        if interviewer_scope is not None and (candidate.branch_id is None or candidate.branch_id not in interviewer_scope):
+            raise HTTPException(422,"Interviewer is not assigned to the candidate's branch")
+    interview=HRInterview(organization_id=membership.organization_id,branch_id=candidate.branch_id,
+        candidate_record_id=candidate.id,stage=payload.stage,starts_at=start,ends_at=end,
+        timezone_name=payload.timezone_name,location=payload.location.strip(),meeting_url=payload.meeting_url.strip(),
+        status="scheduled",created_by=user.id,updated_by=user.id)
+    db.add(interview); db.flush()
+    for interviewer_id in payload.interviewer_user_ids:
+        db.add(HRInterviewPanelist(organization_id=membership.organization_id,branch_id=candidate.branch_id,
+            interview_id=interview.id,user_id=interviewer_id))
+    if candidate.status=="shortlisted": candidate.status="interview"; candidate.updated_by=user.id
+    _audit(db,user,membership.organization_id,"hr.interview.scheduled","hr_interview",interview.id,
+        f"candidate_id={candidate.id};stage={payload.stage};panel={payload.interviewer_user_ids}")
+    from app.api.workflow_engine import _queue_notification
+    _queue_notification(db,organization_id=membership.organization_id,branch_id=candidate.branch_id,
+        created_by=user.id,notification_type="hr_candidate_interview_scheduled",
+        title="Candidate interview scheduled",
+        message=f"{candidate.title}: interview scheduled for {start.isoformat()} to {end.isoformat()}",
+        recipient_user_ids=payload.interviewer_user_ids,instance_id=None,module_key="hr")
+    db.commit(); db.refresh(interview)
+    return {"id":interview.id,"candidate_id":candidate.id,"stage":interview.stage,"starts_at":interview.starts_at.isoformat(),
+        "ends_at":interview.ends_at.isoformat(),"timezone":interview.timezone_name,"status":interview.status,
+        "interviewer_user_ids":payload.interviewer_user_ids}
+
+
+@router.post("/workforce/candidates/{record_id}/interviews/{interview_id}/outcome")
+def record_candidate_interview_outcome(
+    record_id: int,
+    interview_id: str,
+    payload: CandidateInterviewOutcomeIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_hr_write(membership)
+    candidate = _scope(db, membership, "candidate", record_id).with_for_update().first()
+    if candidate is None:
+        raise HTTPException(404, "Candidate not found")
+    if candidate.status != "interview":
+        raise HTTPException(409, "Candidate stage changed; interview outcome cannot be recorded")
+    stored_interviews = (candidate.payload or {}).get("interviews", [])
+    if not isinstance(stored_interviews, list):
+        raise HTTPException(409, "Candidate interview history is invalid; ask an administrator to review the record")
+    interviews = list(stored_interviews)
+    interview = next((item for item in interviews if item.get("id") == interview_id), None)
+    if interview is None:
+        raise HTTPException(404, "Candidate interview not found")
+    if interview.get("status") != "scheduled":
+        raise HTTPException(409, "Only scheduled interviews can receive an outcome")
+    if user.id not in interview.get("interviewer_user_ids", []) and (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager"}:
+        raise HTTPException(403, "Only an assigned interviewer or HR administrator can record the outcome")
+    interview["status"] = "completed"
+    interview["outcome"] = payload.outcome
+    interview["feedback"] = payload.feedback.strip()
+    interview["completed_at"] = datetime.now(timezone.utc).isoformat()
+    candidate.payload = {**(candidate.payload or {}), "interviews": interviews}
+    # A panel may contain multiple scheduled interviews. Do not reject a
+    # candidate while another scheduled interview is still outstanding.
+    all_interviews_completed = bool(interviews) and all(
+        item.get("status") == "completed" for item in interviews
+    )
+    if all_interviews_completed and any(
+        item.get("outcome") == "failed" for item in interviews
+    ):
+        candidate.status = "rejected"
+    candidate.updated_by = user.id
+    candidate.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, membership.organization_id, "candidate.interview_outcome_recorded", "candidate", candidate.id,
+           f"interview_id={interview_id};outcome={payload.outcome};feedback_length={len(payload.feedback.strip())}")
+    from app.api.workflow_engine import _queue_notification
+    _queue_notification(
+        db, organization_id=membership.organization_id, branch_id=candidate.branch_id,
+        created_by=user.id, notification_type="hr_candidate_interview_outcome",
+        title="Candidate interview outcome recorded",
+        message=f"{candidate.title}: interview outcome is {payload.outcome}",
+        recipient_user_ids=[candidate.created_by], instance_id=None, module_key="hr",
+    )
+    db.commit()
+    db.refresh(candidate)
+    return _out(candidate)
+
+
 @router.post("/workforce/candidates/{record_id}/hire",status_code=201)
-def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_membership),
+def hire_candidate(record_id: int,payload: HireFromAcceptedOfferIn,membership=Depends(active_membership),
                    user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_hr_write(membership)
     candidate=_scope(db,membership,"candidate",record_id).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status != "offer_accepted":
         raise HTTPException(409,"Candidate must accept a valid offer before employee creation")
-    accepted_offer=db.query(HROffer).filter_by(organization_id=membership.organization_id,
-        candidate_record_id=candidate.id,status="accepted").first()
+    accepted_offer=db.query(HROffer).filter_by(
+        organization_id=membership.organization_id,candidate_record_id=candidate.id,status="accepted"
+    ).with_for_update().first()
     if not accepted_offer:
         raise HTTPException(409,"An accepted offer record is required before hiring")
     if accepted_offer.valid_until < date.today():
@@ -529,6 +1074,15 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     if payload.branch_id is not None and payload.branch_id != accepted_offer.branch_id:
         raise HTTPException(422,"Employee branch must match the accepted offer")
     branch_id=accepted_offer.branch_id
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        if branch_id is None:
+            if len(allowed)==1:
+                branch_id=allowed[0]
+            else:
+                raise HTTPException(422,"The accepted offer must specify an authorized branch before hiring")
+        elif branch_id not in allowed:
+            raise HTTPException(404,"Branch not found")
     branch_or_404(db,membership,branch_id)
     offer_employment_type={"permanent":"permanent","fixed_term":"contract",
         "probationary":"contract","temporary":"contract","casual":"casual"}[accepted_offer.employment_type]
@@ -551,10 +1105,21 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
         onboarding=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=branch_id,
           employee_id=employee.id,record_type="onboarding",
           title="Onboarding - "+payload.first_name+" "+payload.last_name,status="not_started",
-          payload={"checklist":["Employment contract","Identity and statutory documents","Payroll and bank details",
-            "Policy acknowledgement","Equipment and system access","Induction and role training"]},
+          payload={"checklist":_default_onboarding_checklist(user.id)},
           employee_visible=True,created_by=user.id,updated_by=user.id)
         db.add(onboarding); db.flush()
+        contract=HRWorkforceRecord(
+          organization_id=membership.organization_id,branch_id=branch_id,employee_id=employee.id,
+          record_type="contract",title="Employment contract - "+payload.first_name+" "+payload.last_name,
+          status="draft",payload={
+            "employee_number":payload.employee_number,"employment_type":accepted_offer.employment_type,
+            "job_title":accepted_offer.position,"department":accepted_offer.department,
+            "start_date":payload.hire_date.isoformat(),"agreed_salary":str(accepted_offer.salary),
+            "currency":accepted_offer.currency,"signed_contract_url":"","source_candidate_id":candidate.id,
+            "source_offer_id":accepted_offer.id,
+          },employee_visible=False,created_by=user.id,updated_by=user.id,
+        )
+        db.add(contract); db.flush()
         onboarding_tasks=[
           ("employment_contract","Approve and accept employment contract"),
           ("identity_employment_documents","Verify identity and employment documents"),
@@ -571,9 +1136,12 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
                 employee_id=employee.id,task_code=task_code,title=title,required=True,
                 assigned_to_user_id=user.id,status="pending",created_by=user.id))
         _audit(db,user,membership.organization_id,"candidate.hired","candidate",candidate.id,
-          "Created employee profile "+str(employee.id)+" and onboarding record "+str(onboarding.id))
+          "Created employee profile "+str(employee.id)+", onboarding record "+str(onboarding.id)+
+          ", draft contract "+str(contract.id)+" and required onboarding tasks from accepted offer "+str(accepted_offer.id))
         _audit(db,user,membership.organization_id,"hr.employee.created_from_recruitment","hr_employee",employee.id,
           "Hired from applicant record "+str(candidate.id))
+        _audit(db,user,membership.organization_id,"hr.contract.created_from_recruitment","contract",contract.id,
+          "Draft contract uses accepted offer terms and requires review and signature before activation")
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -583,7 +1151,8 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
         raise
     db.refresh(employee)
     return {"candidate_id":candidate.id,"employee_id":employee.id,"employee_number":employee.employee_number,
-      "employment_status":employee.employment_status,"onboarding_status":"pending","message":"Employee profile created; self-service access remains disabled until required onboarding tasks are completed and independently activated"}
+      "employment_status":employee.employment_status,"onboarding_status":"pending",
+      "message":"Employee profile created from the accepted offer; self-service access remains disabled until required onboarding tasks are completed and independently activated"}
 
 
 @router.post("/workforce/candidates/{candidate_id}/offers", status_code=201)
@@ -706,55 +1275,6 @@ def withdraw_candidate_offer(offer_id:int,payload:OfferDecisionIn,
     return {"offer_id":offer.id,"candidate_record_id":candidate.id,"status":"withdrawn"}
 
 
-@router.post("/workforce/candidates/{candidate_id}/interviews", status_code=201)
-def schedule_candidate_interview(candidate_id: int, payload: InterviewIn,
-    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
-    require_hr_write(membership)
-    candidate=_scope(db,membership,"candidate",candidate_id).with_for_update().first()
-    if not candidate: raise HTTPException(404,"Candidate not found")
-    if candidate.status not in {"shortlisted","interview"}:
-        raise HTTPException(409,"Only shortlisted or interviewing candidates can be scheduled")
-    if not can_access_branch(membership,candidate.branch_id): raise HTTPException(404,"Candidate not found")
-    start=payload.starts_at.astimezone(timezone.utc); end=payload.ends_at.astimezone(timezone.utc)
-    active={"scheduled","confirmed"}
-    candidate_conflict=db.query(HRInterview).filter(
-        HRInterview.organization_id==membership.organization_id,
-        HRInterview.candidate_record_id==candidate.id, HRInterview.status.in_(active),
-        HRInterview.starts_at < end, HRInterview.ends_at > start).first()
-    if candidate_conflict: raise HTTPException(409,"Candidate already has an interview during this time")
-    # Lock interviewer identities in deterministic order so overlapping bookings
-    # across different candidates cannot race each other.
-    locked_users=db.query(User).filter(User.id.in_(sorted(payload.interviewer_user_ids))).order_by(User.id).with_for_update().all()
-    if len(locked_users) != len(payload.interviewer_user_ids) or any(not interviewer.is_active for interviewer in locked_users):
-        raise HTTPException(422,"Every interviewer must be an active user")
-    for interviewer_id in payload.interviewer_user_ids:
-        member=db.query(Membership).filter_by(organization_id=membership.organization_id,user_id=interviewer_id,is_active=True).first()
-        if not member: raise HTTPException(422,"Every interviewer must be an active member of this organization")
-        conflict=(db.query(HRInterviewPanelist).join(HRInterview,HRInterview.id==HRInterviewPanelist.interview_id)
-            .filter(HRInterviewPanelist.organization_id==membership.organization_id,
-                HRInterviewPanelist.user_id==interviewer_id,HRInterview.status.in_(active),
-                HRInterview.starts_at < end,HRInterview.ends_at > start).first())
-        if conflict: raise HTTPException(409,"An interviewer already has an interview during this time")
-        interviewer_scope=branch_scope_ids(member)
-        if interviewer_scope is not None and (candidate.branch_id is None or candidate.branch_id not in interviewer_scope):
-            raise HTTPException(422,"Interviewer is not assigned to the candidate's branch")
-    interview=HRInterview(organization_id=membership.organization_id,branch_id=candidate.branch_id,
-        candidate_record_id=candidate.id,stage=payload.stage,starts_at=start,ends_at=end,
-        timezone_name=payload.timezone_name,location=payload.location.strip(),meeting_url=payload.meeting_url.strip(),
-        status="scheduled",created_by=user.id,updated_by=user.id)
-    db.add(interview); db.flush()
-    for interviewer_id in payload.interviewer_user_ids:
-        db.add(HRInterviewPanelist(organization_id=membership.organization_id,branch_id=candidate.branch_id,
-            interview_id=interview.id,user_id=interviewer_id))
-    if candidate.status=="shortlisted": candidate.status="interview"; candidate.updated_by=user.id
-    _audit(db,user,membership.organization_id,"hr.interview.scheduled","hr_interview",interview.id,
-        f"candidate_id={candidate.id};stage={payload.stage};panel={payload.interviewer_user_ids}")
-    db.commit(); db.refresh(interview)
-    return {"id":interview.id,"candidate_id":candidate.id,"stage":interview.stage,"starts_at":interview.starts_at.isoformat(),
-        "ends_at":interview.ends_at.isoformat(),"timezone":interview.timezone_name,"status":interview.status,
-        "interviewer_user_ids":payload.interviewer_user_ids}
-
-
 @router.get("/workforce/candidates/{candidate_id}/interviews")
 def list_candidate_interviews(candidate_id: int,membership=Depends(active_membership),db: Session=Depends(get_db)):
     require_hr_read(membership); require_permission(membership,"read")
@@ -783,7 +1303,7 @@ def declare_interview_conflict(interview_id:int,interviewer_user_id:int,payload:
     if not interview or not can_access_branch(membership,interview.branch_id):
         raise HTTPException(404,"Interview not found")
     panelist=db.query(HRInterviewPanelist).filter_by(
-        organization_id=membership.organization_id,interview_id=interview.id,user_id=user.id
+        organization_id=membership.organization_id,interview_id=interview.id,user_id=interviewer_user_id
     ).with_for_update().first()
     if not panelist:
         raise HTTPException(404,"Interview panelist not found")
@@ -793,9 +1313,9 @@ def declare_interview_conflict(interview_id:int,interviewer_user_id:int,payload:
     panelist.conflict_reason=payload.reason.strip()
     _audit(db,user,membership.organization_id,"hr.interview.conflict_declared",
         "hr_interview_panelist",panelist.id,
-        f"interview_id={interview.id};interviewer_user_id={user.id};reason={payload.reason.strip()}")
+        f"interview_id={interview.id};interviewer_user_id={interviewer_user_id};declared_by={user.id};reason={payload.reason.strip()}")
     db.commit()
-    return {"interview_id":interview.id,"interviewer_user_id":user.id,
+    return {"interview_id":interview.id,"interviewer_user_id":interviewer_user_id,
         "conflict_of_interest":True,"status":"recused"}
 
 
@@ -886,6 +1406,8 @@ def reschedule_candidate_interview(interview_id: int,payload: InterviewReschedul
         ).first()
         if not active_member:
             raise HTTPException(409,"An assigned interviewer is no longer an active organization member")
+        if (active_member.role or "").lower() not in {"org_admin","branch_admin","hr_admin","hr_manager"}:
+            raise HTTPException(409,"An assigned interviewer no longer has an authorized HR role")
         interviewer_scope=branch_scope_ids(active_member)
         if interviewer_scope is not None and (interview.branch_id is None or interview.branch_id not in interviewer_scope):
             raise HTTPException(409,"An assigned interviewer no longer has access to this interview branch")

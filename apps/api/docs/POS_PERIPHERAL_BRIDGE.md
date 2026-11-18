@@ -25,7 +25,7 @@ After five deliveries without acknowledgement, the API marks the command failed 
 
 `POST /api/v1/pos/devices/{device_id}/peripherals/commands/{command_id}/ack`
 
-Send the device's terminal result (`completed` or `failed`) and a bounded result object. Repeated acknowledgement of an already terminal command is idempotent. Keep provider secrets and device credentials out of logs and peripheral payloads.
+Send the device's terminal result (`completed` or `failed`), the exact `delivery_attempt` value returned by the poll, and a bounded result object. Acknowledgements from an earlier attempt are rejected after the command has been reclaimed. Repeated acknowledgement of an already terminal command is idempotent. Keep provider secrets and device credentials out of logs and peripheral payloads.
 
 ## Security boundaries
 

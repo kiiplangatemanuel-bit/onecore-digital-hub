@@ -25,12 +25,20 @@ def test_role_module_grants_are_narrower_than_subscription_entitlements():
 def test_workspace_access_route_is_registered():
     from app.main import app
 
-    assert "/api/v1/workspace/access" in app.openapi()["paths"]
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workspace/access" in paths
+    assert "/api/v1/workspace/audit" in paths
+    assert "get" in paths["/api/v1/workspace/audit"]
+    assert "delete" not in paths["/api/v1/workspace/audit"]
 
 
 def test_operational_api_paths_resolve_to_entitlement_modules():
-    from app.core.authorization import module_for_request_path
+    from app.core.authorization import module_for_request_path, request_module_action
 
+    assert request_module_action("/api/v1/workspace/organization", "GET") == ("customer-admin", "read")
+    assert request_module_action("/api/v1/workspace/organization", "PUT") == ("customer-admin", "update")
+    assert request_module_action("/api/v1/workspace/modules", "PUT") == ("customer-admin", "update")
+    assert request_module_action("/api/v1/workspace/audit", "GET") == ("customer-admin", "read")
     assert module_for_request_path("/api/v1/accounting/journals") == "finance"
     assert module_for_request_path("/api/v1/accounting/invoices") == "billing"
     assert module_for_request_path("/api/v1/subscriptions/current") == "billing"
@@ -41,6 +49,10 @@ def test_operational_api_paths_resolve_to_entitlement_modules():
     assert module_for_request_path("/api/v1/integrations/mpesa/stk") == "billing"
     assert module_for_request_path("/api/v1/integrations/mpesa/settlements/import") == "finance"
     assert module_for_request_path("/api/v1/branches") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/organization") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/modules") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/audit") == "customer-admin"
+    assert module_for_request_path("/api/v1/workspace/access") is None
     assert module_for_request_path("/api/v1/records/finance") == "finance"
     assert module_for_request_path("/api/v1/finance/journals") == "finance"
     assert module_for_request_path("/api/v1/pharmacy/dispense") == "pharmacy"
@@ -141,6 +153,7 @@ def test_business_api_routes_are_bound_to_effective_entitlement_dependency():
         "/api/v1/files", "/api/v1/reports", "/api/v1/operations/audit",
         "/api/v1/integrations", "/api/v1/subscriptions",
         "/api/v1/branches", "/api/v1/members", "/api/v1/invitations",
+        "/api/v1/workspace/organization", "/api/v1/workspace/modules", "/api/v1/workspace/audit",
         "/api/v1/domains", "/api/v1/branding", "/api/v1/platform/programme",
         "/api/v1/records/",
     )
@@ -219,3 +232,49 @@ def test_organization_module_activation_supports_multiple_entitlements_without_t
 def test_onecore_ai_and_platform_administration_are_not_tenant_module_entitlements():
     assert "ai" not in ALL_TENANT_MODULES
     assert "platform-admin" not in ALL_TENANT_MODULES
+
+
+def test_sacco_specialist_roles_receive_only_sacco_module_and_least_privilege_actions():
+    from app.core.authorization import ROLE_MODULES, ROLE_PERMISSIONS
+
+    expected = {
+        "sacco_manager": {"read", "create", "update"},
+        "sacco_officer": {"read", "create"},
+        "sacco_kyc_approver": {"read", "update"},
+        "sacco_treasurer": {"read", "create", "update"},
+        "sacco_auditor": {"read"},
+        "sacco_credit_officer": {"read", "create", "update"},
+        "sacco_credit_approver": {"read", "update"},
+        "sacco_guarantor_verifier": {"read", "update"},
+    }
+    for role, actions in expected.items():
+        assert ROLE_PERMISSIONS[role] == actions
+        assert ROLE_MODULES[role] == {"sacco"}
+
+
+def test_sacco_specialist_roles_are_supported_by_both_invitation_contracts():
+    from app.api.platform_routes import InvitationIn
+    from app.api.platform_admin import PlatformInvitationIn
+
+    roles = (
+        "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer",
+        "sacco_auditor", "sacco_credit_officer", "sacco_credit_approver",
+        "sacco_guarantor_verifier",
+    )
+    for index, role in enumerate(roles):
+        email = f"sacco-role-{index}@example.test"
+        assert InvitationIn(email=email, role=role).role == role
+        assert PlatformInvitationIn(email=email, role=role, reason="Approved SACCO access").role == role
+
+
+def test_organization_administration_module_is_not_granted_to_branch_admins():
+    from app.core.authorization import ROLE_MODULES
+    from app.api.workspace_access import _role_administration_modules
+
+    assert "customer-admin" in ROLE_MODULES["org_admin"]
+    assert "customer-admin" not in ROLE_MODULES["branch_admin"]
+    assert _role_administration_modules("org_admin") == {"customer-admin", "permissions"}
+    assert _role_administration_modules("branch_admin") == set()
+    assert _role_administration_modules("manager") == set()
+    assert "platform-admin" not in ROLE_MODULES["org_admin"]
+    assert "platform-admin" not in ROLE_MODULES["branch_admin"]
