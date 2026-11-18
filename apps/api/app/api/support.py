@@ -6,7 +6,8 @@ import socket
 import struct
 import httpx
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -23,6 +24,46 @@ from app.core.security import current_user, require_platform_admin, require_plat
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
+
+
+
+def _support_sla_deadline(start_at: datetime, target_minutes: int, priority: str = "normal") -> datetime:
+    multiplier = {"urgent": 0.5, "high": 0.75, "normal": 1.0, "low": 1.5}.get(priority, 1.0)
+    remaining = max(1, int(target_minutes * multiplier))
+    if not settings.support_sla_use_business_hours:
+        return start_at + timedelta(minutes=remaining)
+    try:
+        zone = ZoneInfo(settings.support_sla_timezone)
+    except Exception:
+        zone = ZoneInfo("UTC")
+    holidays = set()
+    for value in settings.support_sla_holidays.split(","):
+        try:
+            holidays.add(date.fromisoformat(value.strip()))
+        except ValueError:
+            continue
+    local = start_at.astimezone(zone)
+    start_hour = settings.support_sla_business_start_hour
+    end_hour = settings.support_sla_business_end_hour
+    if end_hour <= start_hour:
+        end_hour = start_hour + 1
+    while remaining > 0:
+        if local.weekday() >= 5 or local.date() in holidays:
+            local = (local + timedelta(days=1)).replace(hour=start_hour, minute=0, second=0, microsecond=0)
+            continue
+        opening = local.replace(hour=start_hour, minute=0, second=0, microsecond=0)
+        closing = local.replace(hour=end_hour, minute=0, second=0, microsecond=0)
+        if local < opening:
+            local = opening
+        if local >= closing:
+            local = (local + timedelta(days=1)).replace(hour=start_hour, minute=0, second=0, microsecond=0)
+            continue
+        available = int((closing - local).total_seconds() // 60)
+        if remaining <= available:
+            return (local + timedelta(minutes=remaining)).astimezone(timezone.utc)
+        remaining -= available
+        local = (local + timedelta(days=1)).replace(hour=start_hour, minute=0, second=0, microsecond=0)
+    return local.astimezone(timezone.utc)
 
 
 def _hash_token(value: str) -> str:
@@ -164,6 +205,7 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         ).first()
         if not membership or not organization:
             raise HTTPException(403, "You do not have access to this organization")
+    created_at = datetime.now(timezone.utc)
     ticket = SupportTicket(
         ticket_number=_ticket_number(), subject=payload.subject.strip(),
         category=payload.category, contact_name=payload.contact_name.strip(),
@@ -171,8 +213,8 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         organization_id=organization.id if organization else None,
         created_by_user_id=user.id if user else None,
         guest_token_hash=guest_token_hash,
-        response_due_at=datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes),
-        sla_due_at=datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes),
+        response_due_at=_support_sla_deadline(created_at, settings.support_sla_first_response_minutes, "normal"),
+        sla_due_at=_support_sla_deadline(created_at, settings.support_sla_resolution_minutes, "normal"),
     )
     db.add(ticket)
     db.flush()
@@ -451,8 +493,6 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
     _set_guest_context(db, provisional_access)
     ticket.status = "pending_verification"
     now = datetime.now(timezone.utc)
-    ticket.response_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes)
-    ticket.sla_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
     verification, _raw_token = _issue_support_verification(ticket, db)
     return {"ticket_number": ticket.ticket_number, "status": ticket.status,
             "verification_required": True,
@@ -472,8 +512,8 @@ def _reopen_support_ticket(ticket: SupportTicket, reason: str, actor_user_id: in
     ticket.resolved_at = None
     ticket.closed_at = None
     ticket.resolution_confirmed_at = None
-    ticket.response_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes)
-    ticket.sla_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
+    ticket.response_due_at = _support_sla_deadline(now, settings.support_sla_first_response_minutes, ticket.priority)
+    ticket.sla_due_at = _support_sla_deadline(now, settings.support_sla_resolution_minutes, ticket.priority)
     ticket.updated_at = now
     db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=actor_user_id,
         event_type="status", previous_value=previous, new_value="reopened", reason=reason.strip()))
@@ -556,8 +596,8 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
     access_token = secrets.token_urlsafe(36)
     ticket.guest_token_hash = _hash_token(access_token)
     ticket.status = "open"
-    ticket.response_due_at = ticket.response_due_at or now + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes)
-    ticket.sla_due_at = ticket.sla_due_at or now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
+    ticket.response_due_at = ticket.response_due_at or _support_sla_deadline(now, settings.support_sla_first_response_minutes, ticket.priority)
+    ticket.sla_due_at = ticket.sla_due_at or _support_sla_deadline(now, settings.support_sla_resolution_minutes, ticket.priority)
     ticket.updated_at = now
     db.add(SupportTicketEvent(ticket_id=ticket.id, event_type="verified", previous_value="pending_verification",
                               new_value="open", reason="Requester email ownership verified"))
@@ -1060,6 +1100,10 @@ def update_support_ticket(
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="priority",
                                   previous_value=ticket.priority, new_value=payload.priority, reason=payload.reason.strip()))
         ticket.priority = payload.priority
+        if ticket.first_response_at is None:
+            ticket.response_due_at = _support_sla_deadline(now, settings.support_sla_first_response_minutes, ticket.priority)
+        if ticket.status not in {"resolved", "closed", "rejected"}:
+            ticket.sla_due_at = _support_sla_deadline(now, settings.support_sla_resolution_minutes, ticket.priority)
     if payload.assigned_to_user_id is not None and payload.assigned_to_user_id != ticket.assigned_to_user_id:
         assignee = db.get(User, payload.assigned_to_user_id)
         if not assignee or not assignee.is_active or assignee.platform_role not in {"root_superadmin", "platform_admin"}:
