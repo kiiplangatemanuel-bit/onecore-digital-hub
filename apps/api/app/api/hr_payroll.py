@@ -120,6 +120,7 @@ class EmployeeIn(BaseModel):
     department: str = Field(default="", max_length=120)
     job_title: str = Field(default="", max_length=120)
     employment_type: str = Field(default="permanent", pattern="^(permanent|contract|casual|intern)$")
+    employment_status: str = Field(default="active", pattern="^(draft|pending_approval|active|on_probation|on_leave|suspended)$")
     hire_date: date
     base_salary: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
     currency: str = Field(default="KES", pattern="^[A-Z]{3}$")
@@ -434,7 +435,8 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
     row = HREmployee(organization_id=membership.organization_id, branch_id=payload.branch_id,
         employee_number=payload.employee_number, first_name=payload.first_name, last_name=payload.last_name,
         email=payload.email, phone=payload.phone, department=payload.department, job_title=payload.job_title,
-        employment_type=payload.employment_type, hire_date=datetime.combine(payload.hire_date, time.min, tzinfo=timezone.utc),
+        employment_type=payload.employment_type, employment_status=payload.employment_status,
+        hire_date=datetime.combine(payload.hire_date, time.min, tzinfo=timezone.utc),
         base_salary=payload.base_salary, currency=payload.currency,
         recurring_allowances={k: str(v) for k,v in payload.recurring_allowances.items()},
         recurring_benefits={k: str(v) for k,v in payload.recurring_benefits.items()},
@@ -462,8 +464,8 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
     ).with_for_update().first()
     if row is None or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Employee not found")
-    if row.employment_status == "terminated":
-        raise HTTPException(409, "Terminated employee records cannot be changed")
+    if row.employment_status in FINAL_EMPLOYMENT_STATUSES:
+        raise HTTPException(409, "Finalized employee records cannot be changed; preserve history and use a controlled correction workflow")
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(422, "Provide at least one employee field to update")
@@ -556,7 +558,7 @@ def put_employee_tax_profile(employee_id: int, payload: EmployeeTaxProfileIn,
 
 
 class EmploymentChangeIn(BaseModel):
-    status: str = Field(pattern="^(active|on_probation|on_leave|suspended|resigned|terminated|retired|archived)$")
+    status: str = Field(pattern="^(draft|pending_approval|active|on_probation|on_leave|suspended|resigned|terminated|retired|archived)$")
     termination_date: date | None = None
     reason: str = Field(min_length=3, max_length=500)
 
@@ -572,6 +574,8 @@ class EmploymentChangeIn(BaseModel):
 
 FINAL_EMPLOYMENT_STATUSES = {"resigned", "terminated", "retired", "archived"}
 EMPLOYMENT_TRANSITIONS = {
+    "draft": {"pending_approval"},
+    "pending_approval": {"draft", "active"},
     "active": {"on_probation", "on_leave", "suspended", "resigned", "terminated", "retired"},
     "on_probation": {"active", "on_leave", "suspended", "resigned", "terminated"},
     "on_leave": {"active", "suspended", "resigned", "terminated"},
@@ -599,6 +603,8 @@ def change_employment_status(employee_id: int, payload: EmploymentChangeIn,
         raise HTTPException(409, "Employee already has the requested employment status")
     if payload.status not in EMPLOYMENT_TRANSITIONS.get(current, set()):
         raise HTTPException(409, f"Employment status transition from {current} to {payload.status} is not permitted")
+    if current == "pending_approval" and payload.status == "active" and row.created_by == user.id:
+        raise HTTPException(403, "The employee record creator cannot approve their own activation")
     if payload.termination_date and payload.termination_date < row.hire_date.date():
         raise HTTPException(422, "Final employment date cannot precede hire date")
     if payload.status in FINAL_EMPLOYMENT_STATUSES and payload.status != "archived":
