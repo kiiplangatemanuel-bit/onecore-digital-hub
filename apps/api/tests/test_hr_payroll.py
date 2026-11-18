@@ -381,3 +381,67 @@ def test_payment_batch_payloads_reject_duplicates_and_invalid_amounts():
         PayrollStatementImportIn(lines=[
             {"transaction_date": "2026-11-08", "reference": "BANK-001", "amount": "-1"}
         ])
+
+
+
+def test_kenya_2026_statutory_configuration_matches_official_rate_publications():
+    # Reference values are test inputs only; production payroll still requires an
+    # independently reviewed, effective-dated RuleSetIn record.
+    employee = HREmployee(
+        id=2601, organization_id=26, employee_number="KE-2026-001",
+        first_name="Kenya", last_name="Payroll",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("150000.00"), pension_contribution=Decimal("0.00"),
+    )
+    rules = {
+        "paye_bands": [
+            {"lower_bound":"0","upper_bound":"24000","rate":"0.10"},
+            {"lower_bound":"24000","upper_bound":"32333","rate":"0.25"},
+            {"lower_bound":"32333","upper_bound":"500000","rate":"0.30"},
+            {"lower_bound":"500000","upper_bound":"800000","rate":"0.325"},
+            {"lower_bound":"800000","upper_bound":None,"rate":"0.35"},
+        ],
+        "personal_relief":"2400.00",
+        "pension_tax_deductible_limit":"30000.00",
+        "nssf_tiers":[
+            {"lower_bound":"0","upper_bound":"9000","employee_rate":"0.06","employer_rate":"0.06"},
+            {"lower_bound":"9000","upper_bound":"108000","employee_rate":"0.06","employer_rate":"0.06"},
+        ],
+        "shif_rate":"0.0275",
+        "shif_minimum":"300.00",
+        "housing_levy_employee_rate":"0.015",
+        "housing_levy_employer_rate":"0.015",
+    }
+    result = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
+    assert result["gross_pay"] == "150000.00"
+    assert result["nssf_employee"] == "6480.00"
+    assert result["nssf_employer"] == "6480.00"
+    assert result["shif_employee"] == "4125.00"
+    assert result["housing_levy_employee"] == "2250.00"
+    assert result["housing_levy_employer"] == "2250.00"
+    assert result["taxable_pay"] == "137145.00"
+    assert result["paye"] == "33526.85"
+    assert result["net_pay"] == "103618.15"
+
+
+def test_kenya_2026_nssf_tier_cap_and_shif_minimum_boundaries():
+    rules = {
+        "paye_bands":[{"lower_bound":"0","upper_bound":None,"rate":"0"}],
+        "personal_relief":"0","pension_tax_deductible_limit":"0",
+        "nssf_tiers":[
+            {"lower_bound":"0","upper_bound":"9000","employee_rate":"0.06","employer_rate":"0.06"},
+            {"lower_bound":"9000","upper_bound":"108000","employee_rate":"0.06","employer_rate":"0.06"},
+        ],
+        "shif_rate":"0.0275","shif_minimum":"300.00",
+        "housing_levy_employee_rate":"0.015","housing_levy_employer_rate":"0.015",
+    }
+    employee = HREmployee(id=2602,organization_id=26,employee_number="KE-2026-002",
+        first_name="Low",last_name="Wage",hire_date=datetime(2026,1,1,tzinfo=timezone.utc),
+        base_salary=Decimal("5000.00"))
+    low = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
+    assert low["nssf_employee"] == "300.00"
+    assert low["shif_employee"] == "300.00"
+    employee.base_salary=Decimal("200000.00")
+    high = _calculate(employee,rules,date(2026,11,1),date(2026,11,30))
+    assert high["nssf_employee"] == "6480.00"
+    assert high["nssf_employer"] == "6480.00"
