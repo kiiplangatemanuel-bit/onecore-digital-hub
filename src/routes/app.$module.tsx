@@ -172,7 +172,7 @@ const modules: Record<string, ModuleConfig> = {
     ]),
     resource("refunds","POS Refunds & Reconciliation","/pos/refunds","",{},[
       {label:"Verify cash refund disbursement",path:"/pos/refunds/{id}/verify-cash-disbursement",body:json({cash_movement_id:1,evidence_note:"Verified against recorded till cash-out movement"})},
-      {label:"Execute physical card-terminal refund",path:"/pos/refunds/{id}/terminal/execute",body:json({idempotency_key:"replace-with-unique-refund-key"})},
+      {label:"Execute physical card-terminal refund",path:"/pos/refunds/{id}/terminal/execute",body:json({idempotency_key:"replace-with-unique-refund-key",original_payment_id:1})},
       {label:"Check card-terminal refund status",method:"GET",path:"/pos/refunds/{id}/terminal/status"},
       {label:"Verify bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
     ]),
