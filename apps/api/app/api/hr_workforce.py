@@ -1711,8 +1711,9 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
         raise HTTPException(409, "Final payroll run must be approved before offboarding can complete")
     linked_users = []
     deactivated_memberships = 0
-    if employee.email.strip():
-        linked_users = db.query(User).filter(func.lower(User.email) == employee.email.strip().lower()).all()
+    employee_email = (employee.email or "").strip()
+    if employee_email:
+        linked_users = db.query(User).filter(func.lower(User.email) == employee_email.lower()).all()
         if len(linked_users) > 1:
             raise HTTPException(409, "Multiple login accounts match this employee email; resolve the identity link before offboarding")
     for linked_user in linked_users:
