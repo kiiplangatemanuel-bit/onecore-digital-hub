@@ -40,7 +40,7 @@
 ### Current open implementation PRs
 
 - PR #290 — corrects a stale OneCore AI worker route test; draft, mergeable, CI execution blocked by runner availability.
-- PR #291 — isolates public OneCore AI requests from private session context and reconciles the root frontend source with the deployed mirror; draft, mergeable, Vercel preview previously reported ready, automated test execution still blocked.
+- PR #291 — isolates public OneCore AI requests from private session context and reconciles the root frontend source with the deployed mirror; draft and mergeable, but its latest Vercel preview attempts were blocked by the Free-plan daily deployment quota. Automated test execution remains blocked.
 - PR #292 — updates this architecture guide and operational baseline; draft, mergeable, documentation-only.
 
 ## 3. Execution sequence
