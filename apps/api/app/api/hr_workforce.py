@@ -737,6 +737,8 @@ def schedule_candidate_interview(
                 continue
             if existing_time.tzinfo is not None and existing_time.astimezone(timezone.utc) == scheduled_at_utc:
                 raise HTTPException(409, "An assigned interviewer already has an interview at this time")
+    if candidate.payload is not None and not isinstance(candidate.payload, dict):
+        raise HTTPException(409, "Candidate profile data is invalid; ask an administrator to review the record")
     stored_interviews = (candidate.payload or {}).get("interviews", [])
     if not isinstance(stored_interviews, list):
         raise HTTPException(409, "Candidate interview history is invalid; ask an administrator to review the record")
