@@ -1,3 +1,7 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+import pytest
+from fastapi import HTTPException
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
 from app.api.hr_workforce import KINDS, RecordIn, TransitionIn
@@ -268,5 +272,56 @@ def test_self_service_employee_lookup_denies_pending_onboarding_employee():
             with pytest.raises(HTTPException) as denied:
                 _employee_for_user(db,membership,user)
             assert denied.value.status_code==404
+    finally:
+        engine.dispose()
+
+
+
+def test_onboarding_activation_requires_completed_tasks_and_independent_approver():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.models import Organization, User, Membership
+    from app.core.hr_payroll_models import HREmployee
+    from app.core.hr_workforce_models import HROnboardingTask
+    from app.api.hr_workforce import activate_employee_after_onboarding, OnboardingActivateIn
+
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Onboarding Tenant",slug="onboarding-tenant",currency="KES")
+            maker=User(email="onboarding-maker@example.test",password_hash="unused")
+            checker=User(email="onboarding-checker@example.test",password_hash="unused")
+            db.add_all([org,maker,checker]);db.flush()
+            maker_membership=Membership(user_id=maker.id,organization_id=org.id,role="org_admin",is_active=True,branch_scope="*")
+            checker_membership=Membership(user_id=checker.id,organization_id=org.id,role="org_admin",is_active=True,branch_scope="*")
+            employee=HREmployee(organization_id=org.id,employee_number="ONB-001",
+                first_name="New",last_name="Employee",email="new.employee@example.test",
+                employment_status="pending_onboarding",hire_date=datetime(2026,11,1,tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"),created_by=maker.id)
+            db.add_all([maker_membership,checker_membership,employee]);db.flush()
+            completed=HROnboardingTask(organization_id=org.id,employee_id=employee.id,
+                task_code="identity",title="Verify identity",required=True,status="completed",
+                completed_by=maker.id,completed_at=datetime.now(timezone.utc),created_by=maker.id)
+            pending=HROnboardingTask(organization_id=org.id,employee_id=employee.id,
+                task_code="contract",title="Approve contract",required=True,status="pending",created_by=maker.id)
+            db.add_all([completed,pending]);db.commit()
+
+            with pytest.raises(HTTPException) as incomplete:
+                activate_employee_after_onboarding(employee.id,
+                    OnboardingActivateIn(reason="Attempt before all tasks are done"),checker_membership,checker,db)
+            assert incomplete.value.status_code==409
+            with pytest.raises(HTTPException) as self_activation:
+                activate_employee_after_onboarding(employee.id,
+                    OnboardingActivateIn(reason="Maker attempts own activation"),maker_membership,maker,db)
+            assert self_activation.value.status_code==403
+            pending.status="completed";pending.completed_by=maker.id;pending.completed_at=datetime.now(timezone.utc)
+            db.commit()
+            result=activate_employee_after_onboarding(employee.id,
+                OnboardingActivateIn(reason="All onboarding checks independently verified"),checker_membership,checker,db)
+            assert result["employment_status"]=="active"
+            assert result["access_enabled"] is True
+            assert db.query(HREmployee).filter_by(id=employee.id).one().employment_status=="active"
     finally:
         engine.dispose()
