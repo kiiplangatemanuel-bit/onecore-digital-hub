@@ -382,8 +382,8 @@ class AccountingBudgetIn(BaseModel):
 
     @model_validator(mode="after")
     def unique_account_branch_lines(self):
-        keys=[(line.account_id,line.branch_id) for line in self.lines]
-        if len(keys)!=len(set(keys)):
+        keys = [(line.account_id, line.branch_id) for line in self.lines]
+        if len(keys) != len(set(keys)):
             raise ValueError("A budget can contain only one line per account and branch")
         return self
 

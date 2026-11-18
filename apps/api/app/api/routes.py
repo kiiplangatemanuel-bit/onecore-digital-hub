@@ -551,7 +551,6 @@ def post_accounting_journal(payload: AccountingJournalIn,
     return {"id": journal.id, "journal_number": journal.journal_number,
             "status": journal.status, "entry_date": payload.entry_date.isoformat()}
 
-
 @router.get("/accounting/journals")
 def list_accounting_journals(membership=Depends(active_membership), db: Session = Depends(get_db),
                              limit: int = Query(default=100, ge=1, le=500)):
@@ -578,9 +577,6 @@ def list_accounting_journals(membership=Depends(active_membership), db: Session 
     return [{"id": j.id, "journal_number": j.journal_number, "reference": j.reference,
              "memo": j.memo, "entry_date": j.entry_date.date().isoformat(),
              "status": j.status} for j in rows]
-
-
-
 
 @router.post("/accounting/journals/{journal_id}/approve")
 def approve_accounting_journal(journal_id: int,membership=Depends(active_membership),
@@ -672,7 +668,6 @@ def reject_accounting_journal(journal_id: int,payload: AccountingJournalRejectIn
     db.commit();db.refresh(journal)
     return {"id":journal.id,"status":journal.status}
 
-
 @router.get("/accounting/trial-balance")
 def accounting_trial_balance(membership=Depends(active_membership), db: Session = Depends(get_db)):
     require_permission(membership, "read")
@@ -704,7 +699,6 @@ def accounting_trial_balance(membership=Depends(active_membership), db: Session 
     total_credits = sum((Decimal(str(r.credit)) for r in rows), Decimal("0"))
     return {"accounts": accounts, "total_debits": str(total_debits),
             "total_credits": str(total_credits), "balanced": total_debits == total_credits}
-
 
 # CRM: tenant-scoped contacts, qualified pipeline and auditable activities.
 def _crm_branch_check(db, membership, branch_id):
@@ -3376,7 +3370,6 @@ def approve_accounting_budget(budget_id:int,membership=Depends(active_membership
     db.commit();audit(db,user.id,membership.organization_id,"accounting.budget.approved","accounting_budget",row.id)
     return {"id":row.id,"status":row.status}
 
-
 @router.get("/accounting/budgets/{budget_id}/performance")
 def accounting_budget_performance(budget_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
@@ -3411,7 +3404,6 @@ def accounting_budget_performance(budget_id:int,membership=Depends(active_member
             "branch_id":item.branch_id,"budget":str(item.amount),"actual":str(actual),
             "variance":str(Decimal(item.amount)-actual)})
     return {"budget_id":budget.id,"period":period.code,"status":budget.status,"lines":output}
-
 
 @router.post("/accounting/fixed-assets",status_code=201)
 def create_accounting_fixed_asset(payload:AccountingFixedAssetIn,membership=Depends(active_membership),

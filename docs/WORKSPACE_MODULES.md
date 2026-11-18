@@ -14,7 +14,7 @@ All workspace modules use the authenticated API client and the selected `X-Organ
 - `/app/documents`: folders, private uploads, classification, downloads, shares, revoke, version history and version uploads.
 - `/app/reports`: live audit, financial statements, invoice aging, cash flow, inventory valuation, POS operations, campaign ROI, forecast and supplier performance.
 - `/app/developer`: organization API key issuance, usage and revocation.
-- `/app/customer-admin`: members/roles/branch scopes, invitations, branches and custom domains.
+- `/app/customer-admin`: organization profile and regional settings, subscription-entitled module activation (without a two-module cap), members/roles/branch scopes, invitations, branches and read-only tenant-scoped audit history. Module selection is validated again by the API against active subscription entitlements.
 - `/app/support`: organization support tickets.
 - `/app/school`: admissions, student and guardian records, classes, attendance, assessments, fees and timetables.
 - `/app/hospital`: patient registration, appointments/triage, clinical encounters, clinical orders, admissions, wards/beds, billing and discharge.

@@ -67,6 +67,16 @@ def test_period_budget_fixed_asset_models_and_routes_are_registered():
     assert AccountingFiscalPeriodIn(code="FY2026", start_date="2026-01-01", end_date="2026-12-31").code == "FY2026"
     assert AccountingBudgetIn(fiscal_period_id=1, name="FY budget",
         lines=[{"account_id":1,"amount":"1200.00"}]).name == "FY budget"
+    multi_line_budget = AccountingBudgetIn(
+        fiscal_period_id=1, name="Multi-line operating budget",
+        lines=[
+            {"account_id": 1, "branch_id": None, "amount": "1200.00"},
+            {"account_id": 2, "branch_id": "branch-a", "amount": "2400.00"},
+            {"account_id": 3, "branch_id": "branch-b", "amount": "3600.00"},
+            {"account_id": 4, "branch_id": None, "amount": "4800.00"},
+        ],
+    )
+    assert len(multi_line_budget.lines) == 4
     assert AccountingDepreciationIn(period_date="2026-11-08", idempotency_key="depreciation-1").period_date.day == 8
     with pytest.raises(ValidationError):
         AccountingFixedAssetIn(asset_code="FA-01",name="Laptop",acquisition_date="2026-01-01",
