@@ -264,3 +264,32 @@ def test_member_override_cannot_target_another_organizations_membership(admin_ap
     assert api.db.query(MembershipPermissionOverride).filter_by(
         organization_id=api.org_a.id, membership_id=api.other_tenant_membership.id,
     ).count() == 0
+
+
+def test_member_update_rejects_inactive_duplicate_and_malformed_branch_scopes(admin_api):
+    api = admin_api
+    inactive = Branch(
+        id="tenant-a-inactive-branch", organization_id=api.org_a.id,
+        code="A2", name="Inactive Branch", is_active=False,
+    )
+    api.db.add(inactive)
+    api.db.commit()
+
+    inactive_scope = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+        "role": "manager", "branch_scope": inactive.id, "is_active": True,
+    })
+    assert inactive_scope.status_code == 422
+
+    duplicate_scope = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+        "role": "manager", "branch_scope": f"{api.branch_a.id},{api.branch_a.id}", "is_active": True,
+    })
+    assert duplicate_scope.status_code == 422
+
+    malformed_scope = api.client.patch(f"/api/v1/members/{api.invited_membership.id}", json={
+        "role": "manager", "branch_scope": "tenant-a-branch,../foreign", "is_active": True,
+    })
+    assert malformed_scope.status_code == 422
+
+    api.db.refresh(api.invited_membership)
+    assert api.invited_membership.role == "staff"
+    assert api.invited_membership.branch_scope == "*"
