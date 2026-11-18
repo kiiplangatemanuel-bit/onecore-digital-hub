@@ -538,6 +538,14 @@ def issue_batches(payload:BatchIssueIn,membership=Depends(active_membership),use
 @router.post("/batches/{batch_id}/quarantine")
 def quarantine_batch(batch_id:int,reason:str=Query(min_length=3,max_length=300),membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    candidate=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).first()
+    if not candidate: raise HTTPException(404,"Batch not found")
+    product=db.query(InventoryProduct).filter_by(
+        id=candidate.product_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not product: raise HTTPException(404,"Batch not found")
+    # Keep the global inventory lock order product -> batch, matching stock issue
+    # and reservation operations and avoiding a batch/product lock inversion.
     row=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Batch not found")
     if row.status!="available": raise HTTPException(409,"Only available batches can be quarantined")
@@ -554,6 +562,12 @@ def quarantine_batch(batch_id:int,reason:str=Query(min_length=3,max_length=300),
 @router.patch("/batches/{batch_id}/status")
 def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    candidate=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).first()
+    if not candidate: raise HTTPException(404,"Batch not found")
+    product=db.query(InventoryProduct).filter_by(
+        id=candidate.product_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not product: raise HTTPException(404,"Batch not found")
     row=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Batch not found")
     if row.status not in ("available","quarantined"): raise HTTPException(409,"Only available or quarantined batches can be dispositioned")
@@ -612,8 +626,14 @@ def approve_stocktake(stocktake_id:int,membership=Depends(active_membership),use
     if row.status!="pending_approval":raise HTTPException(409,"Stocktake is not awaiting approval")
     if row.created_by==user.id:raise HTTPException(403,"Maker cannot approve own stocktake")
     wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
-    lines=db.query(InventoryStocktakeLine).filter_by(organization_id=membership.organization_id,stocktake_id=row.id).all()
+    lines=db.query(InventoryStocktakeLine).filter_by(
+        organization_id=membership.organization_id,stocktake_id=row.id
+    ).order_by(InventoryStocktakeLine.product_id).all()
     for line in lines:
+        product=db.query(InventoryProduct).filter_by(
+            id=line.product_id,organization_id=membership.organization_id
+        ).with_for_update().first()
+        if not product: raise HTTPException(404,"Stocktake product not found")
         current_quantity=warehouse_qty(db,membership.organization_id,wh,line.product_id)
         if current_quantity != dec(line.expected_quantity):
             raise HTTPException(409,f"Stock changed after count for product {line.product_id}; recount before approval")
