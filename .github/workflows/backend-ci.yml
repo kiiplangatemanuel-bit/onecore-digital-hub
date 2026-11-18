@@ -51,6 +51,7 @@ jobs:
       MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
       - name: Verify piped command failures are propagated
+        working-directory: ${{ github.workspace }}
         run: |
           set -o pipefail
           set +e
