@@ -294,7 +294,7 @@ except ValidationError as exc:
             message = str(item.get("msg", ""))
             mentioned = {
                 name for name in known_fields
-                if re.search(rf"\\b{re.escape(name)}\\b", message, re.IGNORECASE)
+                if re.search(rf"\b{re.escape(name)}\b", message, re.IGNORECASE)
             }
             fields.update(mentioned or {"configuration"})
     field_summary = ", ".join(sorted(fields)) if fields else "configuration"
