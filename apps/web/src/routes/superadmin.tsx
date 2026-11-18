@@ -673,12 +673,12 @@ function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>vo
   }),[profile.id,profile.name,profile.industry,profile.country,profile.currency,profile.timezone]);
   async function submit(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
-    setSaving(true);
     const payload={name:form.name.trim(),industry:form.industry.trim(),country:form.country.trim().toUpperCase(),currency:form.currency.trim().toUpperCase(),timezone:form.timezone.trim(),reason:form.reason.trim()};
     if(!payload.name||payload.name.length<2||!payload.industry||payload.industry.length<2||! /^[A-Z]{2}$/.test(payload.country)||! /^[A-Z]{3}$/.test(payload.currency)||!payload.timezone||payload.reason.length<3){
       toast.error("Enter a valid organization name, industry, ISO country and currency codes, timezone and audit reason.");
       return;
     }
+    setSaving(true);
     try{
       await apiRequest(`/admin/platform/organizations/${Number(profile.id)}`,{method:"PATCH",body:payload});
       toast.success("Organization profile updated and audited");
