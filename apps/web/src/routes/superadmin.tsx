@@ -446,7 +446,7 @@ export function Superadmin() {
             <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
 
             {can("organizations.manage")&&organizationProfile.data&&<OrganizationProfileEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
-            {can("organizations.manage")&&organizationProfile.data&&<OrganizationModuleActivationEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
+            {can("organizations.manage")&&organizationProfile.data&&<OrganizationModuleActivationEditor profile={organizationProfile.data} can={can} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
             {can("tenant_entitlements.read")&&<section className="space-y-3 border-t pt-4"><h3 className="font-semibold">Products & modules for this organization</h3><p className="text-sm text-muted-foreground">Review the organization's effective plan and enable or disable individual licensed products and modules. Backend entitlements remain enforced on business APIs.</p><CatalogControls tab="entitlements" can={can} initialOrgId={selectedOrgId}/></section>}
             {can("organizations.manage")&&<form onSubmit={createPlatformBranch} className="grid gap-2 sm:grid-cols-4"><input required placeholder="Branch code" value={branchForm.code} onChange={e=>setBranchForm({...branchForm,code:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input required placeholder="Branch name" value={branchForm.name} onChange={e=>setBranchForm({...branchForm,name:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input placeholder="Address" value={branchForm.address} onChange={e=>setBranchForm({...branchForm,address:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Add branch</Button></form>}
             {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationBranches.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationBranches.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{rowsFrom(organizationBranches.data).map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code??"—")} · {String(row.name??"Unnamed branch")} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}{rowsFrom(organizationBranches.data).length===0&&<p className="text-sm text-muted-foreground">No branches have been created for this organization.</p>}</div>}
@@ -697,7 +697,7 @@ function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>vo
   </form>;
 }
 
-function OrganizationModuleActivationEditor({profile,onSaved}:{profile:Row;onSaved:()=>void}) {
+function OrganizationModuleActivationEditor({profile,can,onSaved}:{profile:Row;can:(permission:string)=>boolean;onSaved:()=>void}) {
   const moduleRows=rowsFrom(profile.modules);
   const entitled=moduleRows.filter(item=>item.entitled===true);
   const [enabledModules,setEnabledModules]=useState<string[]>(()=>entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
@@ -706,6 +706,21 @@ function OrganizationModuleActivationEditor({profile,onSaved}:{profile:Row;onSav
   useEffect(()=>{
     setEnabledModules(entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
   },[profile.id,JSON.stringify(moduleRows)]);
+  async function publicationAction(item:Row,action:"publish-request"|"unpublish"){
+    const moduleId=Number(item.module_id);
+    if(!Number.isInteger(moduleId)||moduleId<=0){toast.error("Module catalogue ID is missing; refresh the organization profile.");return;}
+    if(action==="publish-request"&&reason.trim().length<3){toast.error("Enter a reason before requesting publication.");return;}
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/modules/${moduleId}/${action}`,{
+        method:"POST",
+        ...(action==="publish-request"?{body:{reason:reason.trim()}}:{}),
+      });
+      toast.success(action==="publish-request"?"Module publication request submitted for independent approval":"Module unpublished from the platform catalogue");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
   async function submit(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
     if(reason.trim().length<3){toast.error("Enter a reason for the module access change.");return;}
@@ -728,7 +743,15 @@ function OrganizationModuleActivationEditor({profile,onSaved}:{profile:Row;onSav
         const checked=eligible&&enabledModules.includes(key);
         return <label key={key} className={"flex items-center gap-3 rounded-lg border p-3 text-sm "+(!eligible?"opacity-60":"")}>
           <input type="checkbox" checked={checked} disabled={!eligible||saving} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,key])].sort():current.filter(value=>value!==key))} className="size-4"/>
-          <span className="min-w-0 flex-1"><span className="block font-medium">{String(item.name??key)}</span><span className="block text-xs text-muted-foreground">{key} · {eligible?(checked?"Enabled":"Disabled"):"Not entitled / unavailable"}</span></span>
+          <span className="min-w-0 flex-1"><span className="block font-medium">{String(item.name??key)}</span><span className="block text-xs text-muted-foreground">{key} · {eligible?(checked?"Enabled":"Disabled"):"Not entitled / unavailable"} · Catalogue: {String(item.catalog_status??"unknown")}</span>
+            {can("modules.publish")&&<span className="mt-2 flex flex-wrap gap-2">
+              {item.catalog_status==="active"
+                ? <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"unpublish");}}>Unpublish</Button>
+                : item.publication_status==="pending"
+                  ? <span className="text-xs text-amber-700">Publication awaiting independent approval</span>
+                  : <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"publish-request");}}>Request publish</Button>}
+            </span>}
+          </span>
         </label>;
       })}
       {!moduleRows.length&&<p className="text-sm text-muted-foreground">No platform modules are configured in the catalog yet.</p>}
