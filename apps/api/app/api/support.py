@@ -983,6 +983,43 @@ def mark_my_support_notification_read(
     return {"id": row.id, "is_read": True, "read_at": row.read_at.isoformat()}
 
 
+@router.get("/admin/email-outbox")
+def list_support_email_outbox(
+    status: str | None = Query(default=None, pattern=r"^(queued|sent|failed)$"),
+    limit: int = Query(default=100, ge=1, le=200),
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
+):
+    query = db.query(SupportEmailOutbox)
+    if status:
+        query = query.filter_by(status=status)
+    rows = query.order_by(SupportEmailOutbox.created_at.desc(), SupportEmailOutbox.id.desc()).limit(limit).all()
+    return [{"id": row.id, "ticket_id": row.ticket_id, "recipient_email": row.recipient_email,
+             "status": row.status, "attempts": row.attempts, "last_error": row.last_error,
+             "provider_message_id": row.provider_message_id, "created_at": row.created_at.isoformat(),
+             "sent_at": row.sent_at.isoformat() if row.sent_at else None} for row in rows]
+
+
+@router.post("/admin/email-outbox/{delivery_id}/retry")
+def retry_support_email_delivery(
+    delivery_id: int, user: User = Depends(require_platform_permission("support.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(SupportEmailOutbox).filter_by(id=delivery_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Support email delivery not found")
+    if row.status != "failed":
+        raise HTTPException(409, "Only permanently failed support email deliveries can be retried manually")
+    row.status = "queued"
+    row.attempts = 0
+    row.next_attempt_at = datetime.now(timezone.utc)
+    row.last_error = ""
+    db.add(SupportTicketEvent(ticket_id=row.ticket_id, actor_user_id=user.id,
+        event_type="email_delivery", previous_value="failed", new_value="retry_queued",
+        reason="Manually requeued by an authorised support administrator"))
+    db.commit()
+    return {"id": row.id, "status": row.status, "attempts": row.attempts}
+
+
 @router.get("/admin/notifications")
 def list_support_notifications(
     unread_only: bool = False, limit: int = Query(default=50, ge=1, le=100),
