@@ -3580,7 +3580,8 @@ def accounting_financial_statements(start_date:date|None=None,end_date:date|None
         elif account.account_type=="equity": equity+=credit-debit
         elif account.account_type=="revenue": cumulative_profit+=credit-debit
         elif account.account_type=="expense": cumulative_profit-=debit-credit
-        if start<=journal.entry_date<=end and account.account_type in ("revenue","expense"):
+        journal_at = journal.entry_date.replace(tzinfo=timezone.utc) if journal.entry_date.tzinfo is None else journal.entry_date.astimezone(timezone.utc)
+        if start<=journal_at<=end and account.account_type in ("revenue","expense"):
             period_value=credit-debit if account.account_type=="revenue" else debit-credit
             if account.account_type=="revenue":revenues+=period_value
             else:expenses+=period_value
