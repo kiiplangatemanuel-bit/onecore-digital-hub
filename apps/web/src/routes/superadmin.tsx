@@ -674,8 +674,13 @@ function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>vo
   async function submit(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
     setSaving(true);
+    const payload={name:form.name.trim(),industry:form.industry.trim(),country:form.country.trim().toUpperCase(),currency:form.currency.trim().toUpperCase(),timezone:form.timezone.trim(),reason:form.reason.trim()};
+    if(!payload.name||payload.name.length<2||!payload.industry||payload.industry.length<2||! /^[A-Z]{2}$/.test(payload.country)||! /^[A-Z]{3}$/.test(payload.currency)||!payload.timezone||payload.reason.length<3){
+      toast.error("Enter a valid organization name, industry, ISO country and currency codes, timezone and audit reason.");
+      return;
+    }
     try{
-      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}`,{method:"PATCH",body:form});
+      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}`,{method:"PATCH",body:payload});
       toast.success("Organization profile updated and audited");
       onSaved();
     }catch(error){toast.error(describeApiError(error));}
@@ -684,10 +689,10 @@ function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>vo
   return <form onSubmit={submit} className="space-y-3 rounded-lg border bg-card p-4">
     <div><h3 className="font-semibold">Edit organization profile</h3><p className="text-xs text-muted-foreground">Changes are persisted through the platform API. The organization URL slug and subscription are not changed here.</p></div>
     <div className="grid gap-3 sm:grid-cols-2">
-      {(["name","industry","country","currency","timezone"] as const).map(key=><label key={key} className="text-xs font-medium capitalize">{key.replaceAll("_"," ")}<input required value={form[key]} onChange={event=>setForm(current=>({...current,[key]:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>)}
+      {(["name","industry","country","currency","timezone"] as const).map(key=><label key={key} className="text-xs font-medium capitalize">{key.replaceAll("_"," ")}<input required minLength={key==="name"||key==="industry"?2:undefined} maxLength={key==="country"?2:key==="currency"?3:key==="name"?200:key==="industry"?100:80} pattern={key==="country"?"[A-Za-z]{2}":key==="currency"?"[A-Za-z]{3}":undefined} autoComplete="off" value={form[key]} onChange={event=>setForm(current=>({...current,[key]:key==="country"||key==="currency"?event.target.value.toUpperCase():event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>)}
     </div>
     <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={form.reason} onChange={event=>setForm(current=>({...current,reason:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
-    <Button type="submit" disabled={saving}>{saving?"Saving…":"Save organization profile"}</Button>
+    <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={saving}>{saving?"Saving…":"Save organization profile"}</Button><span className="text-xs text-muted-foreground">The URL slug and subscription are read-only here. Changes are audit logged.</span></div>
   </form>;
 }
 
