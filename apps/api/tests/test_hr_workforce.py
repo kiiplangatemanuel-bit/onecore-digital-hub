@@ -92,3 +92,38 @@ def test_branch_scoped_workforce_records_require_an_authorized_branch():
         assert False, "out-of-scope branch should be rejected"
     except HTTPException as exc:
         assert exc.status_code == 404
+
+
+def test_legacy_employee_linked_hr_records_do_not_leak_across_branches():
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.hr_payroll_models import HREmployee
+    from app.api.hr_workforce import _scope
+
+    engine = create_engine("sqlite:///:memory:")
+    HREmployee.__table__.create(engine)
+    HRWorkforceRecord.__table__.create(engine)
+    with Session(engine) as db:
+        employee = HREmployee(
+            organization_id=1, branch_id="branch-b", employee_number="EMP-B",
+            first_name="Branch", last_name="B", hire_date=datetime.now(timezone.utc),
+            base_salary=Decimal("1000"), created_by=1,
+        )
+        db.add(employee)
+        db.flush()
+        db.add_all([
+            HRWorkforceRecord(organization_id=1, branch_id=None, employee_id=employee.id,
+                              record_type="candidate", title="Legacy branch record", status="applied",
+                              created_by=1, updated_by=1),
+            HRWorkforceRecord(organization_id=1, branch_id=None, employee_id=None,
+                              record_type="candidate", title="Organization-wide record", status="applied",
+                              created_by=1, updated_by=1),
+        ])
+        db.commit()
+        membership = SimpleNamespace(organization_id=1, branch_scope="branch-a", _active_branch_id=None)
+        visible = _scope(db, membership, "candidate").all()
+        assert [row.title for row in visible] == ["Organization-wide record"]
+    engine.dispose()
