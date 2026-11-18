@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Layers3 } from "lucide-react";
@@ -15,9 +15,13 @@ export const Route = createFileRoute("/register")({
   component: Register,
 });
 
-function Register() {
+export function Register() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [name, setName] = useState("");
+  const [organization, setOrganization] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [selectedModules, setSelectedModules] = useState<string[]>([]);
   const [billingInterval, setBillingInterval] = useState<"monthly" | "annual">("monthly");
   const catalogue = useQuery({ queryKey: ["registration-options"], queryFn: ({signal}) => api.listRegistrationOptions(signal), staleTime: 60_000 });
@@ -26,14 +30,19 @@ function Register() {
   const total = selectedRows.reduce((sum, m) => sum + Number(billingInterval === "annual" ? m.annual_amount : m.monthly_amount), 0);
   const mutation = useMutation({ mutationFn: api.register });
   const toggle = (key: string) => setSelectedModules(current => current.includes(key) ? current.filter(x => x !== key) : [...current, key]);
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const parsed = registerSchema.safeParse({ name: fd.get("name"), organization: fd.get("organization"), email: fd.get("email"), password: fd.get("password") });
+  const submitRegistration = () => {
+    if (mutation.isPending) return;
+    const parsed = registerSchema.safeParse({ name, organization, email, password });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     if (!selectedModules.length) return setErrors({ modules: "Select at least one module to continue." });
     setErrors({});
     mutation.mutate({ ...parsed.data, module_keys: selectedModules, billing_interval: billingInterval });
+  };
+  const handleFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitRegistration();
+    }
   };
   const money = (value: number) => new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);
   return (
@@ -48,7 +57,7 @@ function Register() {
           <p className="mt-2 text-xs text-muted-foreground">Check your inbox for the secure M-Pesa payment link. Your account stays inactive until payment is confirmed and your email is verified.</p>
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-5">
+        <div role="form" aria-label="Create a business account" aria-busy={mutation.isPending} className="space-y-5">
           {!configured && <ApiPendingNotice feature="Registration" />}
           {mutation.isError && <div role="alert" className="flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="mt-0.5 size-4 shrink-0" />{describeApiError(mutation.error)}</div>}
           <section className="space-y-3 rounded-xl border p-4">
@@ -86,14 +95,14 @@ function Register() {
           </section>
           <section className="space-y-3">
             <h2 className="font-semibold">3. Business account details</h2>
-            <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
-            <Field id="organization" label="Organisation" autoComplete="organization" error={errors["organization"]} />
-            <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
-            <Field id="password" label="Password" type="password" autoComplete="new-password" error={errors["password"]} />
+            <Field id="name" label="Full name" autoComplete="name" value={name} onChange={(event) => { setName(event.target.value); setErrors((current) => ({ ...current, name: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["name"]} />
+            <Field id="organization" label="Organisation" autoComplete="organization" value={organization} onChange={(event) => { setOrganization(event.target.value); setErrors((current) => ({ ...current, organization: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["organization"]} />
+            <Field id="email" label="Work email" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setErrors((current) => ({ ...current, email: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["email"]} />
+            <Field id="password" label="Password" type="password" autoComplete="new-password" value={password} onChange={(event) => { setPassword(event.target.value); setErrors((current) => ({ ...current, password: undefined })); }} onKeyDown={handleFieldKeyDown} error={errors["password"]} />
             <p className="text-xs text-muted-foreground">Use at least 12 characters, including letters and numbers. We will email a verification link and a separate secure payment link.</p>
           </section>
-          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending || catalogue.isPending || !selectedModules.length}>{mutation.isPending ? "Submitting request…" : "Submit business account request"}</Button>
-        </form>
+          <Button type="button" variant="hero" size="lg" className="w-full" onClick={submitRegistration} disabled={!configured || mutation.isPending || catalogue.isPending || !selectedModules.length}>{mutation.isPending ? "Submitting request…" : "Submit business account request"}</Button>
+        </div>
       )}
     </AuthShell>
   );

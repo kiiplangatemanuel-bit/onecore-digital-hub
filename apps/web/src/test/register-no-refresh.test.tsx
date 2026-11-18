@@ -1,0 +1,104 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
+import { Register } from "@/routes/register";
+
+vi.mock("@tanstack/react-router", () => ({
+  createFileRoute: () => (options: unknown) => options,
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
+    <a href={to} className={className}>{children}</a>,
+}));
+
+vi.mock("@/components/site/AuthShell", () => ({
+  AuthShell: ({ children, title }: { children: ReactNode; title: string }) =>
+    <main><h1>{title}</h1>{children}</main>,
+}));
+
+function renderRegistration() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <Register />
+    </QueryClientProvider>,
+  );
+}
+
+const catalogue = [{
+  product_key: "business",
+  name: "Business",
+  description: "Business tools",
+  modules: [{
+    module_key: "finance",
+    name: "Finance",
+    description: "Finance tools",
+    product_key: "business",
+    product_name: "Business",
+    currency: "KES",
+    monthly_amount: "1500",
+    annual_amount: "15000",
+    dependencies: [],
+  }],
+}];
+
+describe("business registration submission", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
+    vi.spyOn(api, "listRegistrationOptions").mockResolvedValue(catalogue);
+    vi.spyOn(api, "register").mockResolvedValue({
+      status: "payment_required",
+      message: "Registration request received.",
+      organization: { name: "Example Limited", slug: "example-limited" },
+      amount: "1500.00",
+      currency: "KES",
+      billing_interval: "monthly",
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  async function completeDetails() {
+    await screen.findByLabelText("Full name");
+    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Jane Doe" } });
+    fireEvent.change(screen.getByLabelText("Organisation"), { target: { value: "Example Limited" } });
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "jane@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "strong-password-123" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+  }
+
+  it("does not create a native browser form that can reload before hydration", async () => {
+    renderRegistration();
+    await completeDetails();
+    const registrationPanel = screen.getByRole("form", { name: "Create a business account" });
+    expect(registrationPanel.tagName).toBe("DIV");
+    expect(registrationPanel.querySelector("form")).toBeNull();
+    expect(screen.getByRole("button", { name: "Submit business account request" })).toHaveAttribute("type", "button");
+  });
+
+  it("submits the validated organization details and selected modules without page navigation", async () => {
+    renderRegistration();
+    await completeDetails();
+    fireEvent.click(screen.getByRole("button", { name: "Submit business account request" }));
+    await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
+    expect(api.register).toHaveBeenCalledWith({
+      name: "Jane Doe",
+      organization: "Example Limited",
+      email: "jane@example.test",
+      password: "strong-password-123",
+      module_keys: ["finance"],
+      billing_interval: "monthly",
+    });
+    expect(await screen.findByText("Your business account request has been received")).toBeInTheDocument();
+  });
+
+  it("submits when Enter is pressed in the password field", async () => {
+    renderRegistration();
+    await completeDetails();
+    fireEvent.keyDown(screen.getByLabelText("Password"), { key: "Enter" });
+    await waitFor(() => expect(api.register).toHaveBeenCalledTimes(1));
+  });
+});
