@@ -10,7 +10,7 @@ import { pageHead } from "@/lib/site";
 import { toggleAllMemberBranches, toggleMemberBranchScope } from "@/lib/branch-scope";
 import { toast } from "sonner";
 
-type Branch = { id: string; code: string; name: string; address?: string };
+type Branch = { id: string; code: string; name: string; address?: string; is_active?: boolean };
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
 type Member = { id: number; user_id: number; email: string; full_name: string; role: string; branch_scope: string; is_active: boolean; user_is_active: boolean };
 type MemberEdit = { role: string; branch_scope: string };
@@ -40,7 +40,7 @@ function OrganizationAdmin() {
   const [memberEdits,setMemberEdits] = useState<Record<number,MemberEdit>>({});
   const [profileForm,setProfileForm] = useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi"});
   const [enabledModules,setEnabledModules] = useState<string[]>([]);
-  const branches = useQuery({ queryKey:["org-admin-branches",orgId], queryFn:()=>apiRequest<Branch[]>("/branches"), enabled:!!token && !!orgId, retry:false });
+  const branches = useQuery({ queryKey:["org-admin-branches",orgId], queryFn:()=>apiRequest<Branch[]>("/branches/admin"), enabled:!!token && !!orgId, retry:false });
   const invitations = useQuery({ queryKey:["org-admin-invitations",orgId], queryFn:()=>apiRequest<Invitation[]>("/invitations"), enabled:!!token && !!orgId, retry:false });
   const members = useQuery({ queryKey:["org-admin-members",orgId], queryFn:()=>apiRequest<Member[]>("/members"), enabled:!!token && !!orgId, retry:false });
   const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
@@ -51,6 +51,7 @@ function OrganizationAdmin() {
   const saveProfile=useMutation({mutationFn:()=>apiRequest("/workspace/organization",{method:"PUT",body:profileForm}),onSuccess:()=>{toast.success("Organization profile updated");void client.invalidateQueries({queryKey:["org-admin-profile",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const saveModules=useMutation({mutationFn:()=>apiRequest("/workspace/modules",{method:"PUT",body:{modules:enabledModules}}),onSuccess:()=>{toast.success("Assigned module access updated");void client.invalidateQueries({queryKey:["org-admin-modules",orgId]});void client.invalidateQueries({queryKey:["workspace-access",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const addBranch=useMutation({mutationFn:()=>apiRequest<Branch>("/branches",{method:"POST",body:{code:branchCode.trim().toUpperCase(),name:branchName.trim(),address:branchAddress.trim()}}),onSuccess:()=>{toast.success("Branch created");setBranchCode("");setBranchName("");setBranchAddress("");refresh();},onError:e=>toast.error(describeApiError(e))});
+  const setBranchStatus=useMutation({mutationFn:(input:{id:string;is_active:boolean})=>apiRequest(`/branches/${input.id}/status`,{method:"PATCH",body:{is_active:input.is_active,reason:"Organization administrator branch lifecycle update"}}),onSuccess:()=>{toast.success("Branch status updated");refresh();},onError:e=>toast.error(describeApiError(e))});
   const invite=useMutation({mutationFn:()=>apiRequest<Invitation>("/invitations",{method:"POST",body:{email:email.trim().toLowerCase(),role,branch_scope:branchScope}}),onSuccess:()=>{toast.success("Invitation email queued");setEmail("");refresh();},onError:e=>toast.error(describeApiError(e))});
   const revoke=useMutation({mutationFn:(id:number)=>apiRequest<void>(`/invitations/${id}`,{method:"DELETE"}),onSuccess:()=>{toast.success("Invitation revoked");refresh();},onError:e=>toast.error(describeApiError(e))});
   const updateMember=useMutation({
@@ -91,7 +92,7 @@ function OrganizationAdmin() {
           <label className="block text-sm font-medium">Address (optional)<input value={branchAddress} onChange={e=>setBranchAddress(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <Button type="submit" disabled={addBranch.isPending}>{addBranch.isPending?"Creating…":"Create branch"}</Button>
         </form>
-        <div className="mt-5 space-y-2">{branches.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(branches.error)}</p>:branches.data?.map(b=><div key={b.id} className="rounded-lg border p-3"><p className="font-medium">{b.name}</p><p className="text-xs text-muted-foreground">{b.code} · {b.address||"No address"}</p></div>)}</div>
+        <div className="mt-5 space-y-2">{branches.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(branches.error)}</p>:branches.data?.map(b=><div key={b.id} className="flex items-center justify-between gap-3 rounded-lg border p-3"><div><p className="font-medium">{b.name} <span className="text-xs text-muted-foreground">({b.is_active?"active":"inactive"})</span></p><p className="text-xs text-muted-foreground">{b.code} · {b.address||"No address"}</p></div><Button size="sm" variant="outline" disabled={setBranchStatus.isPending} onClick={()=>setBranchStatus.mutate({id:b.id,is_active:!b.is_active})}>{b.is_active?"Deactivate":"Reactivate"}</Button></div>)}</div>
       </section>
       <section className="rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><Mail className="size-5 text-primary"/> Invite staff by email</h2><p className="mt-1 text-sm text-muted-foreground">Each invitation is single-use, expires after seven days and is restricted to this organization.</p>
         <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();invite.mutate();}}>
