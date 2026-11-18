@@ -51,6 +51,8 @@ def upgrade() -> None:
             FOR INSERT WITH CHECK (
                 EXISTS (SELECT 1 FROM users u WHERE u.id = recipient_user_id AND u.is_active = true
                         AND u.platform_role IN ('root_superadmin','platform_admin'))
+                OR EXISTS (SELECT 1 FROM support_tickets t
+                           WHERE t.id = ticket_id AND t.created_by_user_id = recipient_user_id)
             )
         """)
 
