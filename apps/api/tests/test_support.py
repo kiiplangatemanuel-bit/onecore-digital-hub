@@ -427,8 +427,8 @@ def test_support_verification_tokens_are_hashed_and_single_use_fields_are_persis
             contact_email="guest@example.test")
         db.add(ticket); db.flush()
         raw = "secret-verification-token-value-that-is-long-enough"
-        row = SupportTicketVerification(ticket_id=ticket.id, email=ticket.contact_email,
-            token_hash=_hash_token(raw), expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+        row = SupportTicketVerification(ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash,
+            email=ticket.contact_email, token_hash=_hash_token(raw), expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
         db.add(row); db.commit()
         assert row.token_hash != raw
         assert row.token_hash == _hash_token(raw)
@@ -583,8 +583,8 @@ def test_public_email_verification_grants_ticket_scoped_access_once(monkeypatch)
                 category="general",status="pending_verification",contact_name="Guest",
                 contact_email="guest@example.test",guest_token_hash=support_api._hash_token("discarded-provisional-token"))
             db.add(ticket);db.flush()
-            verification=SupportTicketVerification(ticket_id=ticket.id,email=ticket.contact_email,
-                token_hash=support_api._hash_token(raw),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+            verification=SupportTicketVerification(ticket_id=ticket.id,ticket_number=ticket.ticket_number,guest_token_hash=ticket.guest_token_hash,
+                email=ticket.contact_email,token_hash=support_api._hash_token(raw),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
             db.add(verification);db.commit()
             result=support_api.verify_public_ticket(
                 PublicSupportVerificationIn(ticket_number=ticket.ticket_number,token=raw),request,db)
@@ -624,8 +624,8 @@ def test_public_email_verification_rejects_expired_and_mismatched_tokens(monkeyp
                 category="general",status="pending_verification",contact_name="Guest",
                 contact_email="guest@example.test",guest_token_hash=support_api._hash_token("provisional"))
             db.add(ticket);db.flush()
-            expired=SupportTicketVerification(ticket_id=ticket.id,email=ticket.contact_email,
-                token_hash=support_api._hash_token("expired-token-012345678901234567890123456789"),
+            expired=SupportTicketVerification(ticket_id=ticket.id,ticket_number=ticket.ticket_number,guest_token_hash=ticket.guest_token_hash,
+                email=ticket.contact_email,token_hash=support_api._hash_token("expired-token-012345678901234567890123456789"),
                 expires_at=datetime.now(timezone.utc)-timedelta(minutes=1))
             db.add(expired);db.commit()
             with pytest.raises(HTTPException) as expired_error:
