@@ -413,7 +413,8 @@ def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[Sup
         token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
     )
     db.add(verification)
-    db.flush()
+    db.commit()
+    db.refresh(verification)
     _send_support_verification_email(ticket, raw_token, verification)
     db.commit()
     db.refresh(verification)
@@ -464,7 +465,8 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
                 token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
             )
             db.add(verification)
-            db.flush()
+            db.commit()
+            db.refresh(verification)
             _send_support_verification_email(ticket, raw_token, verification)
             db.commit()
     return {"message": "If the ticket and email match, verification instructions will be sent."}
