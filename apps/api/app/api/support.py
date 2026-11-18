@@ -669,7 +669,7 @@ def reply_public_ticket(
 ):
     enforce_public_write_limit(request, "support-ticket-reply")
     ticket = _guest_ticket(db, ticket_number, x_support_access_token)
-    if ticket.status in {"resolved", "closed"}:
+    if ticket.status in {"resolved", "closed", "rejected"}:
         raise HTTPException(409, "This ticket is closed. Open a new ticket for further assistance.")
     db.add(SupportMessage(ticket_id=ticket.id, author_name=ticket.contact_name,
                           body=payload.body.strip(), is_staff=False))
