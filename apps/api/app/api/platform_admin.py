@@ -422,11 +422,12 @@ def update_platform_organization_modules(
         raise HTTPException(422, "Module keys must be non-empty and unique")
     from app.core.authorization import ALL_TENANT_MODULES
     catalog = {item.module_key: item for item in db.query(PlatformModule).all()}
+    from app.core.tenancy import _has_active_module_entitlement
     entitled = {
         key for key in ALL_TENANT_MODULES
         if key in catalog
         and catalog[key].status in ("active", "beta")
-        and tenant_entitlement_state(db, organization_id, key)["enabled"]
+        and _has_active_module_entitlement(db, organization_id, key)
     }
     requested = set(normalized)
     unsupported = requested - entitled
@@ -521,7 +522,8 @@ def get_platform_organization(
     for item in modules:
         product = product_catalog.get(item.product_id)
         state = effective_map.get(item.module_key) or tenant_entitlement_state(db, org.id, item.module_key)
-        entitled = bool(state["enabled"]) and item.status in ("active", "beta")
+        from app.core.tenancy import _has_active_module_entitlement
+        entitled = _has_active_module_entitlement(db, org.id, item.module_key) and item.status in ("active", "beta")
         enabled = entitled and (item.module_key in configured_modules if isinstance(configured_modules, list) else True)
         module_rows.append({
             "module_key": item.module_key, "name": item.name,
