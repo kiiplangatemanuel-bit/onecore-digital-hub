@@ -20,7 +20,10 @@ type WorkflowNotification = { id:number; title:string; message:string; notificat
 const MEMBER_ROLE_OPTIONS = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
   "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
-  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
+  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+  "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier", "developer",
 ] as const;
 const INVITABLE_MEMBER_ROLE_OPTIONS = [
   "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
