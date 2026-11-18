@@ -171,3 +171,45 @@ A typed payment reference is not proof of payment. POST /api/v1/payroll/runs/{ru
 Payment batches have distinct instruction and confirmation phases. POST /api/v1/payroll/payment-batches/{batch_id}/settlements records submitted payment instructions only and does not mark payroll paid or create a settlement journal. An imported payroll bank statement must exactly match the submitted instruction reference, amount, currency and configured payroll bank account. Only then can the API mark the item/run paid and create the balanced net-payable-to-bank settlement journal using the statement transaction date.
 
 The settlement check revalidates the approved payroll run, posted accrual journal, active bank/payable accounts, batch state, run amount/currency, tenant and branch scope, duplicate statement linkage, open accounting period, and separation of payroll preparer, submitter, approver, accounting poster and payment confirmer. A single-active-administrator exception remains explicitly audited. Partial batches stay partially paid until all items are confirmed. This workflow records evidence; it does not initiate bank or mobile-money transfers.
+
+## Structured recruitment interviews and evaluations (migrations 0101 and 0103)
+
+The recruitment lifecycle now has dedicated relational records for interview scheduling, panel assignment, independent interviewer evaluations and criterion-level scores. This is intentionally separate from the legacy candidate workflow payload.
+
+- Schedule first-round, technical, panel and final interviews against an organisation-owned candidate record.
+- Interview timestamps must include an explicit offset and retain the named time zone. Candidate and interviewer overlapping bookings are rejected. Candidate-row and interviewer-user locks serialize competing booking attempts.
+- Every interviewer must be an active member of the same organisation and have access to the candidate branch.
+- Each assigned interviewer may submit one independent evaluation. Evaluations are immutable after submission and include weighted criterion scores (0–5), evidence, strengths, weaknesses, feedback and recommendation.
+- The overall score is calculated server-side as the weighted average. Duplicate criteria, invalid scores, duplicate panelists and duplicate interviewer submissions are rejected.
+- HR-authorized users can retrieve consolidated panel evaluations. Tenant and branch RLS is enforced on all four new tables; the API table guard requires FORCE RLS.
+- API paths: `POST /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `GET /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `POST /api/v1/hr/interviews/{interview_id}/evaluations`, and `GET /api/v1/hr/interviews/{interview_id}/evaluations`.
+
+Migrations 0101 and 0103 is additive and reversible. It has not been applied to production. Run the full migration chain and PostgreSQL RLS tests on a disposable/staging database before release.
+
+
+## Structured onboarding and employee access gate (migration 0102)
+
+Recruitment hiring now creates an employee profile in `pending_onboarding` status, not active status. A relational `hr_onboarding_tasks` checklist is created for contract approval/acceptance, identity and employment documents, bank/payment details, tax/statutory information, department/branch/manager assignment, equipment issuance, system-account provisioning, policy acknowledgement and induction/training. These tasks are tenant- and branch-scoped, individually auditable and protected by PostgreSQL RLS.
+
+HR users complete each task with a note and optional private evidence reference. A different authorized HR administrator must activate the employee after every required task is complete. The self-service identity lookup only resolves active employee profiles, so an applicant cannot use leave, request or payslip self-service before independent activation. Terminated employees remain excluded. Migration 0102 is additive and reversible; do not apply it to production before staging migration and RLS verification.
+
+
+### Interview conflict-of-interest control (migration 0103)
+
+Interview panelists can declare a conflict of interest with a reason. An authorized HR officer can also record a declaration on a panelist's behalf. The declaration is tenant/branch scoped and audited; a recused panelist cannot submit an evaluation. Rescheduling revalidates that every assigned interviewer remains an active organisation member with access to the interview branch. Conflict declarations are retained on the panelist record and are not editable through the candidate or evaluation interfaces.
+
+
+## Recruitment offers and applicant acceptance (migration 0104)
+
+Recruitment offers are created through the typed candidate-offer endpoint. The offer captures position, department, salary and currency, employment type, benefits, branch/manager assignment and a validity date. Applicant offer lookup matches the authenticated account email to the candidate application email and returns only that applicant's outstanding offers. Acceptance and decline require the same authenticated email; decline requires a reason. HR can withdraw an outstanding offer with a reason. Declined/withdrawn candidates can be returned to interview for a revised offer. Acceptance requires a traceable acceptance note/reference; this records an authenticated acceptance event, not a certified electronic signature. Offer terms are persisted in the typed, tenant- and branch-scoped `hr_job_offers` table, not a generic JSON workflow record.
+
+An offer being issued does not create an employee. Generic candidate status transitions cannot set `offer_accepted`. The hiring endpoint requires both the dedicated accepted candidate state and a persisted accepted offer record, and creates the employee in `pending_onboarding`. Employee access remains disabled until required onboarding tasks are completed and independently activated.
+
+API paths:
+- `POST /api/v1/hr/workforce/candidates/{candidate_id}/offers`
+- `GET /api/v1/hr/self-service/offers`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/accept`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/decline`
+- `POST /api/v1/hr/workforce/offers/{offer_id}/withdraw`
+- `POST /api/v1/hr/workforce/candidates/{record_id}/hire`
+
