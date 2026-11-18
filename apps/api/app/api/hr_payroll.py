@@ -144,6 +144,28 @@ class EmployeeIn(BaseModel):
         return values
 
 
+class EmployeeUpdateIn(BaseModel):
+    """Partial employee identity/contact profile update, not a compensation or contract amendment."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    branch_id: str | None = None
+    employee_number: str | None = Field(default=None, min_length=1, max_length=60)
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=32)
+    department: str | None = Field(default=None, max_length=120)
+    job_title: str | None = Field(default=None, max_length=120)
+    scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
+
+    @model_validator(mode="after")
+    def reject_null_non_nullable_fields(self):
+        nullable_fields = {"branch_id"}
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None and field_name not in nullable_fields:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
 class LeaveIn(BaseModel):
     leave_type: str = Field(pattern="^(annual|sick|maternity|paternity|compassionate|unpaid|other)$")
     start_date: date
@@ -402,6 +424,55 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
     try:
         db.flush()
         audit(db, user, membership.organization_id, "hr.employee.created", "hr_employee", row.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Employee number already exists in this organization")
+    db.refresh(row)
+    return employee_out(row)
+
+
+@router.patch("/hr/employees/{employee_id}")
+def update_employee(employee_id: int, payload: EmployeeUpdateIn,
+                    membership=Depends(active_membership), user: User=Depends(current_user),
+                    db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    row = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if row is None or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Employee not found")
+    if row.employment_status == "terminated":
+        raise HTTPException(409, "Terminated employee records cannot be changed")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Provide at least one employee field to update")
+    if "email" in changes:
+        if (membership.role or "").lower() not in {"org_admin", "hr_admin"}:
+            raise HTTPException(403, "Only an organization or HR administrator can change an employee sign-in email")
+        email = (changes["email"] or "").strip()
+        if email:
+            duplicate_email = db.query(HREmployee).filter(
+                HREmployee.organization_id == membership.organization_id,
+                HREmployee.id != row.id,
+                func.lower(HREmployee.email) == email.lower(),
+            ).first()
+            if duplicate_email:
+                raise HTTPException(409, "Another employee profile already uses this email address")
+        changes["email"] = email
+    if "branch_id" in changes:
+        target_branch = changes["branch_id"]
+        if target_branch is None and row.branch_id is not None:
+            raise HTTPException(422, "An assigned employee cannot be moved to an unscoped branch")
+        allowed = branch_scope_ids(membership)
+        if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
+            raise HTTPException(404, "Branch not found")
+        branch_or_404(db, membership, target_branch)
+    for key, value in changes.items():
+        setattr(row, key, value)
+    try:
+        audit(db, user, membership.organization_id, "hr.employee.profile_updated", "hr_employee",
+              row.id, "changed_fields=" + ",".join(sorted(changes.keys())))
         db.commit()
     except IntegrityError:
         db.rollback()
