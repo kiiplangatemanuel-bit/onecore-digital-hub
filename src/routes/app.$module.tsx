@@ -77,7 +77,8 @@ const modules: Record<string, ModuleConfig> = {
     ]),
     resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[
       {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
-      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"terminated",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"resigned",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Update evidence-backed employee tax profile",method:"PUT",path:"/hr/employees/{id}/tax-profile",body:json({tax_residency:"resident",monthly_insurance_premiums:"0.00",monthly_mortgage_interest:"0.00",monthly_post_retirement_medical_fund:"0.00",insurance_evidence_reference:"",mortgage_evidence_reference:"",post_retirement_medical_evidence_reference:""})},
       {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
       {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
     ]),
@@ -94,7 +95,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
-      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF"})},
+      
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
