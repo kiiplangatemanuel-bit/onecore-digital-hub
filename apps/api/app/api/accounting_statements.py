@@ -91,7 +91,7 @@ def counterparty_statement(
             "description": "Invoice",
             "debit": Decimal("0.00"),
             "credit": Decimal("0.00"),
-            "amount": Decimal(invoice.total) + sum((Decimal(note.total) for note in credits if note.invoice_id == invoice.id), Decimal("0.00")),
+            "amount": Decimal(invoice.total),
             "invoice_id": invoice.id,
             "due_date": invoice.due_date.date().isoformat(),
         })
