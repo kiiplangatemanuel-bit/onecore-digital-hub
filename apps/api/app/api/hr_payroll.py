@@ -119,6 +119,7 @@ class EmployeeIn(BaseModel):
     phone: str = Field(default="", max_length=32)
     department: str = Field(default="", max_length=120)
     job_title: str = Field(default="", max_length=120)
+    manager_employee_id: int | None = Field(default=None, gt=0)
     employment_type: str = Field(default="permanent", pattern="^(permanent|contract|casual|intern)$")
     employment_status: str = Field(default="draft", pattern="^(draft|pending_approval)$")
     hire_date: date
@@ -150,12 +151,13 @@ class EmployeeUpdateIn(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
     department: str | None = Field(default=None, max_length=120)
     job_title: str | None = Field(default=None, max_length=120)
+    manager_employee_id: int | None = Field(default=None, gt=0)
     scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
     scheduled_workdays_per_month: Decimal | None = Field(default=None, ge=1, le=31, max_digits=5, decimal_places=2)
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self):
-        nullable_fields = {"branch_id", "scheduled_workdays_per_month"}
+        nullable_fields = {"branch_id", "scheduled_workdays_per_month", "manager_employee_id"}
         for field_name in self.model_fields_set:
             if getattr(self, field_name) is None and field_name not in nullable_fields:
                 raise ValueError(f"{field_name} cannot be null")
@@ -303,7 +305,7 @@ def payroll_adjustment_out(row):
 def employee_out(x):
     return {"id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None, "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None, "planned_termination_status": x.planned_termination_status, "branch_id": x.branch_id, "employee_number": x.employee_number,
             "first_name": x.first_name, "last_name": x.last_name, "email": x.email,
-            "phone": x.phone, "department": x.department, "job_title": x.job_title,
+            "phone": x.phone, "department": x.department, "job_title": x.job_title, "manager_employee_id": x.manager_employee_id,
             "employment_type": x.employment_type, "employment_status": x.employment_status,
             "hire_date": x.hire_date.date().isoformat(), "base_salary": str(x.base_salary),
             "currency": x.currency, "recurring_allowances": x.recurring_allowances,
@@ -460,13 +462,41 @@ def list_employees(membership=Depends(active_membership), db: Session=Depends(ge
 
 
 @router.post("/hr/employees", status_code=201)
+def _validate_employee_manager(db, organization_id: int, branch_id: str | None,
+                                manager_employee_id: int | None, employee_id: int | None = None):
+    if manager_employee_id is None:
+        return
+    if employee_id is not None and manager_employee_id == employee_id:
+        raise HTTPException(422, "An employee cannot be their own reporting manager")
+    manager = db.query(HREmployee).filter_by(
+        id=manager_employee_id, organization_id=organization_id,
+    ).first()
+    if not manager or manager.employment_status not in {"active", "on_probation"}:
+        raise HTTPException(422, "Reporting manager must be an active employee in the same organization")
+    if manager.branch_id not in {None, branch_id}:
+        raise HTTPException(422, "Reporting manager must belong to the same branch or an organization-wide branch")
+    seen = {employee_id} if employee_id is not None else set()
+    cursor = manager
+    while cursor:
+        if cursor.id in seen:
+            raise HTTPException(409, "Reporting manager assignment would create an organizational cycle")
+        seen.add(cursor.id)
+        if not cursor.manager_employee_id:
+            break
+        cursor = db.query(HREmployee).filter_by(
+            id=cursor.manager_employee_id, organization_id=organization_id,
+        ).first()
+
+
 def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
                     user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
     branch_or_404(db, membership, payload.branch_id)
+    _validate_employee_manager(db, membership.organization_id, payload.branch_id, payload.manager_employee_id)
     row = HREmployee(organization_id=membership.organization_id, branch_id=payload.branch_id,
         employee_number=payload.employee_number, first_name=payload.first_name, last_name=payload.last_name,
         email=payload.email, phone=payload.phone, department=payload.department, job_title=payload.job_title,
+        manager_employee_id=payload.manager_employee_id,
         employment_type=payload.employment_type, employment_status=payload.employment_status,
         hire_date=datetime.combine(payload.hire_date, time.min, tzinfo=timezone.utc),
         base_salary=payload.base_salary, currency=payload.currency,
@@ -523,6 +553,11 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
             raise HTTPException(404, "Branch not found")
         branch_or_404(db, membership, target_branch)
+    if "manager_employee_id" in changes or "branch_id" in changes:
+        _validate_employee_manager(
+            db, membership.organization_id, changes.get("branch_id", row.branch_id),
+            changes.get("manager_employee_id", row.manager_employee_id), row.id,
+        )
     for key, value in changes.items():
         setattr(row, key, value)
     try:
