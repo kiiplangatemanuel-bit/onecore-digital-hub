@@ -81,6 +81,27 @@ def test_ai_worker_rejects_non_https_api_origins(monkeypatch):
     assert run_one_ai_agent_job() == {"processed": False}
 
 
+def test_ai_worker_endpoint_rejects_missing_or_incorrect_shared_token(monkeypatch):
+    from types import SimpleNamespace
+    from app.api.ai_platform_routes import _worker_token_valid
+
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "expected-worker-token")
+    assert _worker_token_valid(SimpleNamespace(headers={"x-onecore-ai-worker-token": "expected-worker-token"})) is True
+    assert _worker_token_valid(SimpleNamespace(headers={"x-onecore-ai-worker-token": "wrong-token"})) is False
+    assert _worker_token_valid(SimpleNamespace(headers={})) is False
+
+
+def test_ai_worker_endpoint_fails_closed_when_execution_flag_is_off(monkeypatch):
+    from app.api.ai_platform_routes import _agent_execution_enabled
+
+    for value in (None, "", "false", "0", "no", "off"):
+        if value is None:
+            monkeypatch.delenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("ONECORE_AI_AGENT_EXECUTION_ENABLED", value)
+        assert _agent_execution_enabled() is False
+
+
 def test_superadmin_ai_overview_uses_the_restricted_worker_scope_after_root_guard():
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "api" / "ai_platform_routes.py").read_text(encoding="utf-8")
