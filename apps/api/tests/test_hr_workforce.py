@@ -46,3 +46,49 @@ def test_workforce_input_rejects_empty_titles_and_transition_reasons():
         assert False, "short reason should be rejected"
     except ValueError:
         pass
+
+
+def test_employee_linked_workforce_records_inherit_employee_branch():
+    from types import SimpleNamespace
+    from app.api.hr_workforce import _resolve_workforce_branch
+
+    employee = SimpleNamespace(branch_id="branch-a")
+    assert _resolve_workforce_branch(employee, None, ["branch-a", "branch-b"]) == "branch-a"
+    assert _resolve_workforce_branch(employee, "branch-a", ["branch-a"]) == "branch-a"
+
+
+def test_employee_linked_workforce_records_cannot_cross_branch_scope():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.hr_workforce import _resolve_workforce_branch
+
+    employee = SimpleNamespace(branch_id="branch-b")
+    try:
+        _resolve_workforce_branch(employee, None, ["branch-a"])
+        assert False, "cross-branch employee access should be rejected"
+    except HTTPException as exc:
+        assert exc.status_code == 404
+
+
+def test_employee_linked_workforce_records_cannot_be_reassigned_to_another_branch():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.hr_workforce import _resolve_workforce_branch
+
+    employee = SimpleNamespace(branch_id="branch-a")
+    try:
+        _resolve_workforce_branch(employee, "branch-b", ["branch-a", "branch-b"])
+        assert False, "employee record must stay with the employee's branch"
+    except HTTPException as exc:
+        assert exc.status_code == 422
+
+
+def test_branch_scoped_workforce_records_require_an_authorized_branch():
+    from fastapi import HTTPException
+    from app.api.hr_workforce import _resolve_workforce_branch
+
+    try:
+        _resolve_workforce_branch(None, "branch-b", ["branch-a"])
+        assert False, "out-of-scope branch should be rejected"
+    except HTTPException as exc:
+        assert exc.status_code == 404
