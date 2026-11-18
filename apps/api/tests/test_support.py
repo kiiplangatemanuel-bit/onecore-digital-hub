@@ -557,6 +557,7 @@ def test_support_branch_and_module_migration_is_chained():
 
 
 def test_public_email_verification_grants_ticket_scoped_access_once(monkeypatch):
+    from fastapi import HTTPException
     from datetime import datetime, timedelta, timezone
     from starlette.requests import Request
     from app.api import support as support_api
@@ -600,6 +601,7 @@ def test_public_email_verification_grants_ticket_scoped_access_once(monkeypatch)
 
 
 def test_public_email_verification_rejects_expired_and_mismatched_tokens(monkeypatch):
+    from fastapi import HTTPException
     from datetime import datetime, timedelta, timezone
     from starlette.requests import Request
     from app.api import support as support_api
