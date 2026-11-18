@@ -683,6 +683,37 @@ def update_onboarding_checklist_item(
     return _out(onboarding)
 
 
+@router.get("/workforce/assignees")
+def list_workforce_assignees(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return active same-tenant members who can receive branch-scoped HR tasks."""
+    require_hr_read(membership)
+    rows = (
+        db.query(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.is_active.is_(True),
+            User.is_active.is_(True),
+        )
+        .order_by(User.full_name.asc(), User.id.asc())
+        .all()
+    )
+    allowed_branches = branch_scope_ids(membership)
+    if allowed_branches is not None:
+        rows = [
+            (member, person) for member, person in rows
+            if any(can_access_branch(member, branch_id) for branch_id in allowed_branches)
+        ]
+    return [
+        {"user_id": member.user_id, "name": person.full_name, "role": member.role,
+         "branch_scope": member.branch_scope}
+        for member, person in rows
+    ]
+
+
 @router.post("/workforce/candidates/{record_id}/interviews", status_code=201)
 def schedule_candidate_interview(
     record_id: int,
