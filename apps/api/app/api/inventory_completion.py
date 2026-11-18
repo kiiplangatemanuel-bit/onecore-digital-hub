@@ -1,6 +1,6 @@
 """Inventory completion APIs: warehouse logistics, reservations, batches, stocktakes, pricing and controls."""
 from datetime import datetime, timedelta, timezone, date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from uuid import uuid4
 from pydantic import BaseModel, Field, field_validator, model_validator
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,6 +19,7 @@ from app.core.authorization import require_permission, branch_scope_ids, can_acc
 router = APIRouter(prefix="/api/v1/inventory", tags=["Inventory completion"])
 Q3 = Decimal("0.001")
 MONEY = Decimal("0.01")
+MAX_STOCK_QUANTITY = Decimal("999999999999999.999")
 
 
 def dec(value):
@@ -26,8 +27,14 @@ def dec(value):
 
 
 def validate_inventory_quantity_precision(value: Decimal):
-    if not value.is_finite() or value.quantize(Q3) != value:
-        raise ValueError("Inventory quantities must be finite and use at most three decimal places")
+    if not value.is_finite() or value > MAX_STOCK_QUANTITY:
+        raise ValueError("Inventory quantity exceeds the supported finite range")
+    try:
+        rounded = value.quantize(Q3)
+    except InvalidOperation as exc:
+        raise ValueError("Inventory quantity exceeds the supported precision") from exc
+    if rounded != value:
+        raise ValueError("Inventory quantities must use at most three decimal places")
     return value
 
 
@@ -124,7 +131,7 @@ class ReservationIn(BaseModel):
     product_id: int = Field(gt=0)
     source_type: str = Field(pattern=r"^(sales_order|pos_order)$")
     source_reference: str = Field(min_length=1, max_length=100)
-    quantity: Decimal = Field(gt=0)
+    quantity: Decimal = Field(gt=0, le=MAX_STOCK_QUANTITY)
     expires_at: datetime
     idempotency_key: str = Field(min_length=8, max_length=100)
 
@@ -140,7 +147,7 @@ class BatchReceiptIn(BaseModel):
     lot_number: str = Field(default="", max_length=100)
     serial_number: str = Field(default="", max_length=100)
     expiry_date: date | None = None
-    quantity: Decimal = Field(gt=0)
+    quantity: Decimal = Field(gt=0, le=MAX_STOCK_QUANTITY)
     unit_cost: Decimal = Field(ge=0)
     idempotency_key: str = Field(min_length=8, max_length=100)
 
@@ -159,7 +166,7 @@ class BatchReceiptIn(BaseModel):
 class BatchIssueIn(BaseModel):
     warehouse_id: int = Field(gt=0)
     product_id: int = Field(gt=0)
-    quantity: Decimal = Field(gt=0)
+    quantity: Decimal = Field(gt=0, le=MAX_STOCK_QUANTITY)
     method: str = Field(default="FEFO", pattern=r"^(FEFO|FIFO)$")
     idempotency_key: str = Field(min_length=8, max_length=100)
 
@@ -171,7 +178,7 @@ class BatchIssueIn(BaseModel):
 
 class StocktakeLineIn(BaseModel):
     product_id: int = Field(gt=0)
-    counted_quantity: Decimal = Field(ge=0)
+    counted_quantity: Decimal = Field(ge=0, le=MAX_STOCK_QUANTITY)
 
     @field_validator("counted_quantity")
     @classmethod
@@ -192,8 +199,8 @@ class ReplenishmentDraftIn(BaseModel):
 class ReorderRuleIn(BaseModel):
     warehouse_id: int = Field(gt=0)
     product_id: int = Field(gt=0)
-    minimum_quantity: Decimal = Field(ge=0)
-    maximum_quantity: Decimal = Field(gt=0)
+    minimum_quantity: Decimal = Field(ge=0, le=MAX_STOCK_QUANTITY)
+    maximum_quantity: Decimal = Field(gt=0, le=MAX_STOCK_QUANTITY)
     lead_time_days: int = Field(default=7, ge=0, le=365)
 
     @field_validator("minimum_quantity", "maximum_quantity")
