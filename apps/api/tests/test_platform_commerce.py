@@ -802,3 +802,11 @@ def test_superadmin_organization_profile_update_rejects_invalid_or_empty_changes
         PlatformOrganizationProfileUpdateIn(name="   ", reason="Valid reason")
     with pytest.raises(ValueError):
         PlatformOrganizationProfileUpdateIn(name="Valid Name", reason="   ")
+
+
+def test_platform_subscription_lifecycle_schema_and_route():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn
+    from app.main import app
+    with pytest.raises(ValueError):
+        PlatformSubscriptionLifecycleIn(action="reactivate",reason=" ")
+    assert "post" in app.openapi()["paths"]["/api/v1/admin/platform/subscriptions/{subscription_id}/lifecycle"]
