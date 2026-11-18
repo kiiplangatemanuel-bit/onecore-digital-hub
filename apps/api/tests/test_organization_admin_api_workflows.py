@@ -375,3 +375,35 @@ def test_staff_invitation_supports_specialist_roles_and_multiple_tenant_branches
     invitation = api.db.query(OrganizationInvitation).filter_by(id=response.json()["id"]).one()
     assert invitation.role == "payroll_approver"
     assert set(invitation.branch_scope.split(",")) == {api.branch_a.id, second.id}
+
+
+def test_organization_admin_notification_inbox_is_recipient_scoped_and_marks_read(admin_api):
+    api = admin_api
+    from app.api.workflow_engine import _queue_notification
+
+    _queue_notification(
+        api.db, organization_id=api.org_a.id, branch_id=api.branch_a.id,
+        created_by=api.admin.id, notification_type="workflow_assignment",
+        title="Approval assigned", message="Review the purchase request",
+        recipient_user_ids=[api.admin.id], module_key="procurement",
+    )
+    _queue_notification(
+        api.db, organization_id=api.org_b.id, branch_id=api.branch_b.id,
+        created_by=api.invited.id, notification_type="workflow_assignment",
+        title="Private tenant notification", message="Must not be exposed",
+        recipient_user_ids=[api.admin.id], module_key="payroll",
+    )
+    api.db.commit()
+
+    inbox = api.client.get("/api/v1/workflows/notifications")
+    assert inbox.status_code == 200, inbox.text
+    items = inbox.json()
+    assert len(items) == 1
+    assert items[0]["title"] == "Approval assigned"
+    assert items[0]["is_read"] is False
+
+    marked = api.client.post(f"/api/v1/workflows/notifications/{items[0]['id']}/read")
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["is_read"] is True
+    again = api.client.get("/api/v1/workflows/notifications")
+    assert again.json()[0]["is_read"] is True
