@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiRequest, setActiveOrganizationId } from "@/lib/api";
-import { GuidedPayloadForm } from "@/routes/app.$module";
+import { GuidedPayloadForm, resolveWorkflowActionPath } from "@/routes/app.$module";
 
 function Harness({ initial }: { initial: string }) {
   const [value, setValue] = useState(initial);
@@ -62,5 +62,21 @@ describe("OneCore API path routing", () => {
       "https://api.onecore.test/api/v1/payroll/runs",
       expect.anything(),
     );
+  });
+});
+
+describe("multi-record workflow action paths", () => {
+  it("resolves candidate and interview IDs without confusing the two placeholders", () => {
+    expect(resolveWorkflowActionPath(
+      "/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",
+      "42,interview-abc",
+    )).toBe("/hr/workforce/candidates/42/interviews/interview-abc/outcome");
+  });
+
+  it("rejects missing IDs before sending a workflow request", () => {
+    expect(() => resolveWorkflowActionPath(
+      "/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",
+      "42",
+    )).toThrow("Enter candidate ID and interview ID separated by a comma");
   });
 });

@@ -544,6 +544,64 @@ def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
         OrganizationProfileUpdateIn(reason="Approved profile correction")
 
 
+@pytest.mark.parametrize("initial_status", ["active", "trialing"])
+def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_deleting_subscription(initial_status):
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import PlatformSubscriptionCancelIn, cancel_platform_subscription
+    from app.core.database import Base
+    from app.core.models import AuditEvent, Organization, User
+    from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, AuditEvent.__table__,
+        SubscriptionPlan.__table__, OrganizationSubscription.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            root = User(email="billing-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            org = Organization(name="Billing Tenant", slug="billing-tenant", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            plan = SubscriptionPlan(code="billing-test", name="Billing Test", amount=Decimal("100"), currency="KES", interval="monthly", entitlements={"finance": True}, is_active=True)
+            db.add_all([root, org, plan]); db.commit(); db.refresh(root); db.refresh(org); db.refresh(plan)
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status=initial_status,
+                amount=Decimal("100"), currency="KES", billing_interval="monthly",
+                auto_renew=True, created_by=root.id,
+            )
+            db.add(subscription); db.commit(); db.refresh(subscription)
+            result = cancel_platform_subscription(
+                subscription.id,
+                PlatformSubscriptionCancelIn(reason="Customer contract termination approved"),
+                user=root, db=db,
+            )
+            db.refresh(subscription)
+            event = db.query(AuditEvent).filter_by(
+                action="platform.subscription_canceled", resource_id=str(subscription.id),
+            ).one()
+            assert result["status"] == "canceled"
+            assert subscription.status == "canceled" and subscription.auto_renew is False
+            assert db.get(OrganizationSubscription, subscription.id) is not None
+            assert event.organization_id == org.id and event.actor_user_id == root.id
+            assert "Customer contract termination approved" in event.detail
+            with pytest.raises(HTTPException) as repeated:
+                cancel_platform_subscription(
+                    subscription.id,
+                    PlatformSubscriptionCancelIn(reason="Repeat cancellation"),
+                    user=root, db=db,
+                )
+            assert repeated.value.status_code == 409
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_subscription_cancellation_rejects_blank_reason():
+    from app.api.platform_admin import PlatformSubscriptionCancelIn
+    with pytest.raises(ValidationError):
+        PlatformSubscriptionCancelIn(reason="   ")
+
+
 def test_superadmin_organization_member_update_is_tenant_scoped_validated_and_audited():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
@@ -621,19 +679,6 @@ def test_superadmin_organization_member_update_rejects_blank_reason():
         PlatformOrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True, reason="   ")
 
 
-def test_superadmin_organization_profile_patch_route_is_registered_once():
-    from app.main import app
-
-    paths = app.openapi()["paths"]
-    assert "/api/v1/admin/platform/organizations/{organization_id}/members" in paths
-    assert paths["/api/v1/admin/platform/organizations/{organization_id}"]["patch"]["operationId"] == "update_platform_organization"
-    assert sum(
-        1 for route in app.routes
-        if getattr(route, "path", None) == "/api/v1/admin/platform/organizations/{organization_id}"
-        and "PATCH" in (getattr(route, "methods", set()) or set())
-    ) == 1
-
-
 def test_superadmin_organization_member_directory_is_tenant_scoped_searchable_and_paginated():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
@@ -676,8 +721,6 @@ def test_superadmin_organization_member_directory_is_tenant_scoped_searchable_an
         engine.dispose()
 
 
-
-
 def test_superadmin_org_admin_role_requires_organization_wide_branch_scope():
     from app.api.platform_admin import PlatformInvitationIn, PlatformOrganizationMemberUpdateIn
 
@@ -695,3 +738,23 @@ def test_superadmin_org_admin_role_requires_organization_wide_branch_scope():
         email="new-admin@example.test", role="org_admin", branch_scope="*",
         reason="Approved administrator invitation",
     ).branch_scope == "*"
+
+
+def test_superadmin_organization_member_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "get" in paths["/api/v1/admin/platform/organizations/{organization_id}/members"]
+    assert "patch" in paths["/api/v1/admin/platform/organizations/{organization_id}/members/{membership_id}"]
+
+
+def test_superadmin_organization_profile_patch_route_is_registered_once():
+    from app.api import platform_admin
+
+    routes = [
+        route for route in platform_admin.router.routes
+        if getattr(route, "path", None) == "/organizations/{organization_id}"
+        and "PATCH" in getattr(route, "methods", set())
+    ]
+    assert len(routes) == 1
+    assert routes[0].endpoint is platform_admin.update_platform_organization
