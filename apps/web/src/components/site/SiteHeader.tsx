@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { ApiError, api, apiRequest, getAccessToken } from "@/lib/api";
+import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -17,10 +17,12 @@ export function SiteHeader() {
   const [open,setOpen] = useState(false);
   const [ready,setReady] = useState(false);
   const [token,setToken] = useState<string|null>(null);
+  const [organizationId,setOrganizationId] = useState<string|null>(null);
 
   useEffect(() => {
     const currentToken = getAccessToken();
     setToken(currentToken);
+    setOrganizationId(getActiveOrganizationId());
     setReady(true);
   }, []);
 
@@ -29,6 +31,7 @@ export function SiteHeader() {
     if (token && user.error instanceof ApiError && (user.error.status === 401 || user.error.status === 403)) {
       api.logout();
       setToken(null);
+      setOrganizationId(null);
     }
   },[token,user.error]);
   const organizations = useQuery({queryKey:["organizations"],queryFn:api.organizations,enabled:ready && !!token && user.isSuccess,retry:false,staleTime:30_000});
@@ -37,6 +40,16 @@ export function SiteHeader() {
     try { await apiRequest(`/notices/${id}/dismiss`,{method:"POST"}); await notices.refetch(); }
     catch { /* Keep the notice visible if dismissal was not persisted. */ }
   }
+  useEffect(() => {
+    if (!organizations.data?.length) return;
+    const valid = organizations.data.some(item => String(item.id) === organizationId);
+    if (!organizationId || !valid) {
+      const first = String(organizations.data[0].id);
+      setOrganizationId(first);
+      setActiveOrganizationId(first);
+    }
+  },[organizations.data,organizationId]);
+
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
@@ -46,6 +59,7 @@ export function SiteHeader() {
   function signOut() {
     api.logout();
     setToken(null);
+    setOrganizationId(null);
     setOpen(false);
     window.location.assign("/");
   }
