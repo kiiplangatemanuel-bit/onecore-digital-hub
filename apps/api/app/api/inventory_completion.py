@@ -37,6 +37,17 @@ def get_warehouse(db, org, warehouse_id, membership=None):
     return row
 
 
+def require_price_list_branch_scope(membership, branch_id):
+    """Branch-scoped staff may manage only price lists assigned to their branch."""
+    allowed = branch_scope_ids(membership)
+    if branch_id is None:
+        if allowed is not None:
+            raise HTTPException(403, "Organization-wide price lists require organization-wide branch access")
+        return
+    if not can_access_branch(membership, branch_id):
+        raise HTTPException(404, "Price list not found")
+
+
 def stock_balance(db, org, product_id, warehouse):
     warehouse_count = db.query(InventoryWarehouse).filter_by(
         organization_id=org, branch_id=warehouse.branch_id, is_active=True).count()
@@ -632,9 +643,10 @@ def demand_forecast(days:int=Query(default=30,ge=7,le=365),membership=Depends(ac
 def create_price_list(payload:PriceListIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
     if payload.starts_at and payload.ends_at and payload.ends_at<=payload.starts_at:raise HTTPException(422,"Price list end must follow start")
+    require_price_list_branch_scope(membership, payload.branch_id)
     if payload.branch_id:
         branch=db.query(Branch).filter_by(id=payload.branch_id,organization_id=membership.organization_id,is_active=True).first()
-        if not branch or not can_access_branch(membership,branch.id):raise HTTPException(404,"Branch not found")
+        if not branch:raise HTTPException(404,"Branch not found")
     row=InventoryPriceList(organization_id=membership.organization_id,**payload.model_dump())
     db.add(row);db.flush();audit(db,user,membership.organization_id,"inventory.price_list.created","inventory_price_list",row.id);db.commit()
     return {"id":row.id,"name":row.name,"currency":row.currency,"branch_id":row.branch_id}
@@ -645,6 +657,10 @@ def set_price(price_list_id:int,payload:PriceIn,membership=Depends(active_member
     require_permission(membership,"manage")
     pl=db.query(InventoryPriceList).filter_by(id=price_list_id,organization_id=membership.organization_id,is_active=True).first()
     if not pl:raise HTTPException(404,"Price list not found")
+    require_price_list_branch_scope(membership, pl.branch_id)
+    if pl.branch_id is not None and not db.query(Branch).filter_by(
+        id=pl.branch_id, organization_id=membership.organization_id, is_active=True
+    ).first():raise HTTPException(404,"Price list not found")
     if not db.query(InventoryProduct).filter_by(id=payload.product_id,organization_id=membership.organization_id).first():raise HTTPException(404,"Product not found")
     row=db.query(InventoryPrice).filter_by(organization_id=membership.organization_id,price_list_id=pl.id,product_id=payload.product_id).first()
     if not row:row=InventoryPrice(organization_id=membership.organization_id,price_list_id=pl.id,product_id=payload.product_id);db.add(row)
