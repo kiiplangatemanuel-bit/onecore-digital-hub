@@ -416,6 +416,25 @@ def test_product_level_plan_entitlement_grants_all_catalogued_child_modules():
     engine.dispose()
 
 
+def test_organization_provision_rejects_malformed_timezone_as_validation_error():
+    import pytest
+    from fastapi import HTTPException
+    from unittest.mock import MagicMock
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+
+    payload = OrganizationProvisionIn(
+        name="Malformed timezone tenant", slug="malformed-timezone-tenant",
+        owner_email="owner@example.test", timezone="\\x00", reason="Testing invalid timezone",
+    )
+    db = MagicMock()
+    with pytest.raises(HTTPException) as error:
+        provision_platform_organization(payload, user=MagicMock(id=1), db=db)
+    assert error.value.status_code == 422
+    assert error.value.detail == "Unknown organization timezone"
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
 def test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch():
     from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
     from app.core.models import Branch
