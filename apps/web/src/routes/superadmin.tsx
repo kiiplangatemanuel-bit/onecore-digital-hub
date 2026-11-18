@@ -18,6 +18,7 @@ export const ORGANIZATION_INVITATION_ROLES = [
   "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
   "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
   "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
 ] as const;
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
