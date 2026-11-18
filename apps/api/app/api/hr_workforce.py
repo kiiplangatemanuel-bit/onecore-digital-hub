@@ -597,7 +597,7 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
         valid_until=payload.valid_until,benefits=payload.benefits,
         reporting_manager_employee_id=payload.reporting_manager_employee_id,
         status="pending_acceptance",issued_by=user.id)
-    db.add(row); candidate.status="offered";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
+    db.add(row);db.flush();candidate.status="offered";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,"hr.candidate.offer_issued","hr_job_offer",row.id,
         "candidate_id="+str(candidate.id)+";valid_until="+payload.valid_until.isoformat())
     db.commit();db.refresh(row)
