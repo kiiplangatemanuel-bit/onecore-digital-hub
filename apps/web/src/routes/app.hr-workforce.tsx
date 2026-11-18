@@ -30,11 +30,47 @@ function HRWorkforcePage(){
  const [leaveType,setLeaveType]=useState("annual"),[leaveStart,setLeaveStart]=useState(""),[leaveEnd,setLeaveEnd]=useState(""),[leaveDays,setLeaveDays]=useState("1"),[leaveReason,setLeaveReason]=useState("");
  const [payrollRunId,setPayrollRunId]=useState(""),[authority,setAuthority]=useState("KRA");
  const [hireForm,setHireForm]=useState({employee_number:"",first_name:"",last_name:"",email:"",phone:"",department:"",job_title:"",employment_type:"permanent",hire_date:"",base_salary:"",currency:"KES",branch_id:""});
+ const [interviewForm,setInterviewForm]=useState({scheduled_at:"",interviewer_user_ids:"",interview_type:"panel",location:"",meeting_url:"",notes:""});
+ const [interviewOutcome,setInterviewOutcome]=useState<Record<string,{outcome:string;feedback:string}>>({});
+ const [candidateSearch,setCandidateSearch]=useState("");
+ const [candidateStatus,setCandidateStatus]=useState("");
+
 
  const qc=useQueryClient(), selected=workflows.find(w=>w.id===kind)!;
- const records=useQuery({queryKey:["hr-workforce",kind],queryFn:()=>apiRequest<any[]>("/api/v1/hr/workforce/"+kind)});
+ const records=useQuery({
+  queryKey:["hr-workforce",kind,kind==="candidates"?candidateSearch:"",kind==="candidates"?candidateStatus:""],
+  queryFn:()=>{
+   const params=new URLSearchParams();
+   if(kind==="candidates"&&candidateSearch.trim())params.set("search",candidateSearch.trim());
+   if(kind==="candidates"&&candidateStatus)params.set("status",candidateStatus);
+   const suffix=params.toString();
+   return apiRequest<any[]>("/api/v1/hr/workforce/"+kind+(suffix?"?"+suffix:""));
+  },
+ });
  const create=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/workforce/"+kind,{method:"POST",body:JSON.stringify({title,employee_id:employeeId?Number(employeeId):null,branch_id:branchId||null,payload:values,employee_visible:false})}),onSuccess:()=>{toast.success("HR record created");setTitle("");setEmployeeId("");setBranchId("");setValues({});qc.invalidateQueries({queryKey:["hr-workforce",kind]});},onError:e=>toast.error(describeApiError(e))});
  const transition=useMutation({mutationFn:(v:{id:number,status:string})=>apiRequest("/api/v1/hr/workforce/"+kind+"/"+v.id+"/transition",{method:"POST",body:JSON.stringify({status:v.status,reason:"Status updated in HR workspace"})}),onSuccess:()=>qc.invalidateQueries({queryKey:["hr-workforce",kind]}),onError:e=>toast.error(describeApiError(e))});
+ const scheduleInterview=useMutation({
+  mutationFn:(v:{id:number})=>{
+   const ids=interviewForm.interviewer_user_ids.split(",").map(value=>Number(value.trim())).filter(Number.isInteger);
+   if(!interviewForm.scheduled_at||!ids.length||ids.some(id=>id<1))throw new Error("Enter a future interview date/time and valid interviewer user IDs.");
+   const scheduledAt=new Date(interviewForm.scheduled_at);
+   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<=Date.now())throw new Error("Interview date and time must be in the future.");
+   return apiRequest("/api/v1/hr/workforce/candidates/"+v.id+"/interviews",{method:"POST",body:JSON.stringify({
+    scheduled_at:scheduledAt.toISOString(),interviewer_user_ids:[...new Set(ids)],interview_type:interviewForm.interview_type,
+    location:interviewForm.location,meeting_url:interviewForm.meeting_url||null,notes:interviewForm.notes,
+   })});
+  },
+  onSuccess:()=>{toast.success("Interview scheduled and interviewers notified");setInterviewForm(v=>({...v,scheduled_at:"",notes:""}));qc.invalidateQueries({queryKey:["hr-workforce","candidates"]});},
+  onError:e=>toast.error(describeApiError(e)),
+ });
+ const recordInterviewOutcome=useMutation({
+  mutationFn:(v:{id:number;interviewId:string})=>{
+   const form=interviewOutcome[v.interviewId]||{outcome:"passed",feedback:""};
+   return apiRequest("/api/v1/hr/workforce/candidates/"+v.id+"/interviews/"+encodeURIComponent(v.interviewId)+"/outcome",{method:"POST",body:JSON.stringify(form)});
+  },
+  onSuccess:()=>{toast.success("Interview outcome saved");qc.invalidateQueries({queryKey:["hr-workforce","candidates"]});},
+  onError:e=>toast.error(describeApiError(e)),
+ });
  const profile=useQuery({queryKey:["hr-self-service"],queryFn:()=>apiRequest<any>("/api/v1/hr/self-service/me")});
  const slips=useQuery({queryKey:["hr-self-payslips"],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/payslips")});
  const downloadSlip=useMutation({mutationFn:async(id:number)=>{const blob=await apiDownload("/api/v1/hr/self-service/payslips/"+id+".pdf");const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="onecore-payslip-"+id+".pdf";document.body.appendChild(link);link.click();link.remove();window.setTimeout(() => URL.revokeObjectURL(url), 1000);},onError:e=>toast.error(describeApiError(e))});
@@ -61,7 +97,38 @@ function HRWorkforcePage(){
   </div>
   <Section title={selected.label} intro="Live tenant-scoped records and controlled lifecycle transitions.">
    {kind==="statutory-filings"&&<div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border p-3"><label className="text-sm">Approved payroll run ID<input className="mt-1 block rounded-md border bg-background p-2" value={payrollRunId} onChange={e=>setPayrollRunId(e.target.value)}/></label><label className="text-sm">Authority<select className="mt-1 block rounded-md border bg-background p-2" value={authority} onChange={e=>setAuthority(e.target.value)}><option>KRA</option><option>NSSF</option><option>SHA</option></select></label><Button disabled={!payrollRunId||packageReturn.isPending} onClick={()=>packageReturn.mutate()}>Generate return from payroll</Button></div>}
+   {kind==="candidates"&&<div className="grid gap-2 rounded-lg border bg-muted/20 p-3 sm:grid-cols-[1fr_220px]">
+    <label className="text-sm">Search applicants<input className="mt-1 w-full rounded-md border bg-background p-2" value={candidateSearch} onChange={e=>setCandidateSearch(e.target.value)} placeholder="Search position or candidate title"/></label>
+    <label className="text-sm">Lifecycle status<select className="mt-1 w-full rounded-md border bg-background p-2" value={candidateStatus} onChange={e=>setCandidateStatus(e.target.value)}><option value="">All statuses</option>{statuses.candidates.map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
+   </div>}
    {records.isLoading?<p>Loading…</p>:records.isError?<p>{describeApiError(records.error)}</p>:records.data?.length?<div className="space-y-3">{records.data.map((r:any)=><article key={r.id} className="rounded-lg border p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{r.title}</h3><p className="text-xs text-muted-foreground">#{r.id} · {r.status} · Employee {r.employee_id||"unassigned"}</p></div><select className="rounded-md border bg-background p-2 text-sm" defaultValue="" onChange={e=>{if(e.target.value)transition.mutate({id:r.id,status:e.target.value});e.target.value="";}}><option value="">Change status…</option>{(statuses[kind]||[]).map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></div><div className="mt-3 grid gap-2 sm:grid-cols-2">{Object.entries(r.payload||{}).map(([k,v])=><p key={k} className="break-words text-sm"><span className="text-muted-foreground">{k}: </span>{String(v)}</p>)}</div>
+    {kind==="candidates"&&Array.isArray(r.payload?.interviews)&&r.payload.interviews.length>0&&<div className="mt-4 space-y-3 rounded-lg border p-3">
+     <h4 className="font-semibold">Interview history</h4>
+     {r.payload.interviews.map((interview:any)=><div key={interview.id} className="rounded-md bg-muted/30 p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2"><strong>{interview.interview_type?.replaceAll("_"," ")} · {interview.status}</strong><span>{new Date(interview.scheduled_at).toLocaleString()}</span></div>
+      {interview.location&&<p className="mt-1">Location: {interview.location}</p>}
+      {interview.meeting_url&&<p className="mt-1"><a className="text-primary underline" href={interview.meeting_url} target="_blank" rel="noreferrer">Open meeting link</a></p>}
+      <p className="mt-1">Interviewer user IDs: {(interview.interviewer_user_ids||[]).join(", ")}</p>
+      {interview.outcome&&<p className="mt-1">Outcome: {interview.outcome} · {interview.feedback}</p>}
+      {interview.status==="scheduled"&&<div className="mt-3 grid gap-2 sm:grid-cols-[180px_1fr_auto]">
+       <select className="rounded-md border bg-background p-2" value={(interviewOutcome[interview.id]||{outcome:"passed"}).outcome} onChange={e=>setInterviewOutcome(v=>({...v,[interview.id]:{...(v[interview.id]||{feedback:""}),outcome:e.target.value}}))}><option value="passed">Passed</option><option value="failed">Failed</option><option value="follow_up">Follow-up</option></select>
+       <input className="rounded-md border bg-background p-2" placeholder="Interview feedback (required)" value={(interviewOutcome[interview.id]||{feedback:""}).feedback} onChange={e=>setInterviewOutcome(v=>({...v,[interview.id]:{...(v[interview.id]||{outcome:"passed"}),feedback:e.target.value}}))}/>
+       <Button disabled={(interviewOutcome[interview.id]?.feedback||"").trim().length<3||recordInterviewOutcome.isPending} onClick={()=>recordInterviewOutcome.mutate({id:r.id,interviewId:interview.id})}>Save outcome</Button>
+      </div>}
+     </div>)}
+    </div>}
+    {kind==="candidates"&&(r.status==="shortlisted"||r.status==="interview")&&<div className="mt-4 rounded-lg border p-3">
+     <h4 className="mb-2 font-semibold">Schedule interview</h4>
+     <div className="grid gap-2 sm:grid-cols-2">
+      <label className="text-xs">Date and time<input type="datetime-local" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={interviewForm.scheduled_at} onChange={e=>setInterviewForm(v=>({...v,scheduled_at:e.target.value}))}/></label>
+      <label className="text-xs">Interviewer user IDs (comma-separated)<input className="mt-1 w-full rounded-md border bg-background p-2 text-sm" placeholder="e.g. 14, 27" value={interviewForm.interviewer_user_ids} onChange={e=>setInterviewForm(v=>({...v,interviewer_user_ids:e.target.value}))}/></label>
+      <label className="text-xs">Interview type<select className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={interviewForm.interview_type} onChange={e=>setInterviewForm(v=>({...v,interview_type:e.target.value}))}><option value="phone">Phone</option><option value="video">Video</option><option value="onsite">On-site</option><option value="technical">Technical</option><option value="panel">Panel</option></select></label>
+      <label className="text-xs">Location<input className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={interviewForm.location} onChange={e=>setInterviewForm(v=>({...v,location:e.target.value}))}/></label>
+      <label className="text-xs sm:col-span-2">Meeting URL (HTTPS)<input type="url" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" placeholder="https://" value={interviewForm.meeting_url} onChange={e=>setInterviewForm(v=>({...v,meeting_url:e.target.value}))}/></label>
+      <label className="text-xs sm:col-span-2">Interview notes<textarea rows={2} className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={interviewForm.notes} onChange={e=>setInterviewForm(v=>({...v,notes:e.target.value}))}/></label>
+     </div>
+     <Button className="mt-3" disabled={!interviewForm.scheduled_at||!interviewForm.interviewer_user_ids.trim()||scheduleInterview.isPending} onClick={()=>scheduleInterview.mutate({id:r.id})}>Schedule interview</Button>
+    </div>}
     {kind==="candidates"&&r.status==="offered"&&<div className="mt-4 rounded-lg border p-3"><h4 className="mb-2 font-semibold">Hire applicant and create employee profile</h4><div className="grid gap-2 sm:grid-cols-2">{(["employee_number","first_name","last_name","email","phone","department","job_title","hire_date","base_salary","branch_id"] as const).map(k=><label key={k} className="text-xs capitalize">{k.replaceAll("_"," ")}<input type={k==="hire_date"?"date":"text"} className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={hireForm[k]} onChange={e=>setHireForm(v=>({...v,[k]:e.target.value}))}/></label>)}</div><Button className="mt-3" disabled={!hireForm.employee_number||!hireForm.first_name||!hireForm.last_name||!hireForm.email||!hireForm.hire_date||!hireForm.base_salary||hire.isPending} onClick={()=>hire.mutate(r.id)}>Hire and start onboarding</Button></div>}
    </article>)}</div>:<p className="text-sm text-muted-foreground">No records yet.</p>}
   </Section>
