@@ -96,7 +96,10 @@ class TransferLineIn(BaseModel):
     product_id: int = Field(gt=0)
     quantity: Decimal = Field(gt=0, le=Decimal("999999999999"))
 
-    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+    @field_validator("quantity")
+    @classmethod
+    def quantity_precision(cls, value):
+        return validate_inventory_quantity_precision(value)
 
 
 class TransferIn(BaseModel):
@@ -125,7 +128,10 @@ class ReservationIn(BaseModel):
     expires_at: datetime
     idempotency_key: str = Field(min_length=8, max_length=100)
 
-    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+    @field_validator("quantity")
+    @classmethod
+    def quantity_precision(cls, value):
+        return validate_inventory_quantity_precision(value)
 
 
 class BatchReceiptIn(BaseModel):
@@ -138,7 +144,10 @@ class BatchReceiptIn(BaseModel):
     unit_cost: Decimal = Field(ge=0)
     idempotency_key: str = Field(min_length=8, max_length=100)
 
-    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+    @field_validator("quantity")
+    @classmethod
+    def quantity_precision(cls, value):
+        return validate_inventory_quantity_precision(value)
 
     @model_validator(mode="after")
     def validate_serial_quantity(self):
@@ -154,14 +163,20 @@ class BatchIssueIn(BaseModel):
     method: str = Field(default="FEFO", pattern=r"^(FEFO|FIFO)$")
     idempotency_key: str = Field(min_length=8, max_length=100)
 
-    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+    @field_validator("quantity")
+    @classmethod
+    def quantity_precision(cls, value):
+        return validate_inventory_quantity_precision(value)
 
 
 class StocktakeLineIn(BaseModel):
     product_id: int = Field(gt=0)
     counted_quantity: Decimal = Field(ge=0)
 
-    _quantity_precision = field_validator("counted_quantity")(validate_inventory_quantity_precision)
+    @field_validator("counted_quantity")
+    @classmethod
+    def quantity_precision(cls, value):
+        return validate_inventory_quantity_precision(value)
 
 
 class StocktakeIn(BaseModel):
@@ -181,8 +196,10 @@ class ReorderRuleIn(BaseModel):
     maximum_quantity: Decimal = Field(gt=0)
     lead_time_days: int = Field(default=7, ge=0, le=365)
 
-    _minimum_precision = field_validator("minimum_quantity")(validate_inventory_quantity_precision)
-    _maximum_precision = field_validator("maximum_quantity")(validate_inventory_quantity_precision)
+    @field_validator("minimum_quantity", "maximum_quantity")
+    @classmethod
+    def quantity_precision(cls, value):
+        return validate_inventory_quantity_precision(value)
 
     @model_validator(mode="after")
     def validate_range(self):
