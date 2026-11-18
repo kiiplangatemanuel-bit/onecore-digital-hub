@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Bot, MessageCircle, Minimize2, Send, Sparkles, X } from "lucide-react";
-import { apiRequest, publicApiRequest, describeApiError, getAccessToken, getActiveBranchId, getActiveOrganizationId } from "@/lib/api";
+import {
+  apiRequest,
+  publicApiRequest,
+  describeApiError,
+  getAccessToken,
+  getActiveBranchId,
+  getActiveOrganizationId,
+} from "@/lib/api";
 
 type AiStatus = { configured: boolean; notice?: string | null; primary_model?: string | null };
 type ChatResult = { session_id?: number; answer: string };
@@ -31,30 +38,32 @@ export function OneCoreAIFloatingAssistant() {
 
   const status = useQuery({
     queryKey: ["onecore-ai-floating-status", publicMode ? "public" : organizationId],
-    queryFn: () => publicMode
-      ? publicApiRequest<AiStatus>("/ai/public/status")
-      : apiRequest<AiStatus>("/ai/status"),
+    queryFn: () =>
+      publicMode
+        ? publicApiRequest<AiStatus>("/ai/public/status")
+        : apiRequest<AiStatus>("/ai/status"),
     enabled: visible,
     retry: false,
     staleTime: 60_000,
   });
 
   const send = useMutation({
-    mutationFn: () => publicMode
-      ? publicApiRequest<ChatResult>("/ai/public/chat", {
-          method: "POST",
-          body: { prompt: prompt.trim(), language: "en" },
-        })
-      : apiRequest<ChatResult>("/ai/chat", {
-          method: "POST",
-          body: {
-            prompt: prompt.trim(),
-            session_id: sessionId,
-            language: "en",
-            task: "chat",
-            branch_id: getActiveBranchId(),
-          },
-        }),
+    mutationFn: () =>
+      publicMode
+        ? publicApiRequest<ChatResult>("/ai/public/chat", {
+            method: "POST",
+            body: { prompt: prompt.trim(), language: "en" },
+          })
+        : apiRequest<ChatResult>("/ai/chat", {
+            method: "POST",
+            body: {
+              prompt: prompt.trim(),
+              session_id: sessionId,
+              language: "en",
+              task: "chat",
+              branch_id: getActiveBranchId(),
+            },
+          }),
     onSuccess: (result) => {
       setMessages((current) => [
         ...current,
