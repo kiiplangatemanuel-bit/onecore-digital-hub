@@ -471,6 +471,9 @@ def _reopen_support_ticket(ticket: SupportTicket, reason: str, actor_user_id: in
     ticket.status = "reopened"
     ticket.resolved_at = None
     ticket.closed_at = None
+    ticket.resolution_confirmed_at = None
+    ticket.response_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes)
+    ticket.sla_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
     ticket.updated_at = now
     db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=actor_user_id,
         event_type="status", previous_value=previous, new_value="reopened", reason=reason.strip()))
