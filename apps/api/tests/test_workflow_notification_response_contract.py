@@ -11,7 +11,7 @@ from app.workers.workflow_notification_delivery import (
 def test_non_success_provider_responses_are_not_marked_accepted(status):
     response = httpx.Response(status, request=httpx.Request("POST", "https://provider.example/messages"))
     with pytest.raises(ProviderDeliveryError) as error:
-        _check_provider_response(response)
+        check_provider_response(response)
     assert error.value.retryable is False
 
 
