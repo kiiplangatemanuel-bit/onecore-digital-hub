@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SystemNotice, User,
+    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
 from app.core.security import current_user, require_platform_admin, require_platform_permission
@@ -145,21 +145,6 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False,
     ))
     _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
-    # Put every new ticket into the privileged notification stream so the
-    # Superadmin/support team is alerted in addition to seeing it in the inbox.
-    platform_recipient = user or db.query(User).filter(
-        User.is_active.is_(True), User.platform_role == "root_superadmin"
-    ).order_by(User.id.asc()).first()
-    if platform_recipient:
-        db.add(SystemNotice(
-            organization_id=None,
-            title=f"New support ticket: {ticket.ticket_number}",
-            message=f"{ticket.subject} · {ticket.contact_name} · {ticket.contact_email}",
-            severity="info",
-            audience={"platform_roles": ["root_superadmin", "platform_admin", "support_admin"]},
-            status="published", starts_at=datetime.now(timezone.utc),
-            created_by=platform_recipient.id, approved_by=platform_recipient.id,
-        ))
     db.commit()
     # The guest transaction-local context is cleared by COMMIT. Reapply the
     # already-hashed credential before refreshing the new row under PostgreSQL RLS.
@@ -608,15 +593,6 @@ def reply_as_support(
         ticket.status = "in_progress"
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
-    if ticket.created_by_user_id is not None:
-        db.add(SystemNotice(
-            organization_id=ticket.organization_id,
-            title=f"Support replied: {ticket.ticket_number}",
-            message=f"Our support team replied to your ticket “{ticket.subject}”. Open Support Centre to view the response.",
-            severity="info", audience={"user_ids": [ticket.created_by_user_id]},
-            status="published", starts_at=datetime.now(timezone.utc),
-            created_by=user.id, approved_by=user.id,
-        ))
     db.commit()
     return _ticket_out(ticket, db, include_messages=True)
 
