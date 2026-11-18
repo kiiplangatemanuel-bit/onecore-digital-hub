@@ -75,6 +75,11 @@ def test_ai_worker_rejects_non_https_api_origins(monkeypatch):
     with pytest.raises(RuntimeError, match="HTTPS API origin"):
         run_one_ai_agent_job()
 
+    from app.workers.ai_agent_execution import run_one_ai_agent_job
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "http://localhost:8000")
+    monkeypatch.setattr("httpx.Client.post", lambda *_args, **_kwargs: type("Response", (), {"status_code": 200, "raise_for_status": lambda self: None, "json": lambda self: {"processed": False}})())
+    assert run_one_ai_agent_job() == {"processed": False}
+
 
 def test_superadmin_ai_overview_uses_the_restricted_worker_scope_after_root_guard():
     from pathlib import Path
