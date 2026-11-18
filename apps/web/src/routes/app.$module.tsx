@@ -184,13 +184,13 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Verify cash refund disbursement",path:"/pos/refunds/{id}/verify-cash-disbursement",body:json({cash_movement_id:1,evidence_note:"Verified against recorded till cash-out movement"})},
       {label:"Execute provider-confirmed card-terminal refund",path:"/pos/refunds/{id}/terminal/execute",body:json({idempotency_key:"replace-with-unique-refund-key"})},
       {label:"Check card-terminal refund status",method:"GET",path:"/pos/refunds/{id}/terminal/status"},
-      {label:"Verify bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-BANK-REFERENCE",evidence_note:"Matched against bank statement"})}
+      {label:"Verify bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-BANK-REFERENCE",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
     ]),
     resource("payments","POS Payments & Card Terminal Authorization","/pos/payments",undefined,undefined,[
       {label:"Authorize card payment on configured terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({terminal_config_id:1,idempotency_key:"replace-with-unique-key"})},
       {label:"Check terminal payment status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
       {label:"Cancel pending terminal authorization",path:"/pos/payments/{id}/terminal/cancel",body:json({reason:"Customer cancelled before authorization completed"})},
-      {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",evidence_note:"Matched against provider settlement statement"})}
+      {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
     ]),
     resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:null,name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
       {label:"Update terminal configuration",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true})}
