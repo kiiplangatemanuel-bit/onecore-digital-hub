@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, ChartNoAxesCombined, CheckSquare, Blocks, Users, GitBranch, Settings, LifeBuoy, LayoutDashboard } from "lucide-react";
 import { getAccessToken, getActiveOrganizationId, api } from "@/lib/api";
