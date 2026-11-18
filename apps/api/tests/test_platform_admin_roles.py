@@ -531,3 +531,14 @@ def test_superadmin_organization_profile_rejects_unknown_timezone():
             assert db.query(AuditEvent).filter_by(action="platform.organization_profile_updated").count() == 0
     finally:
         engine.dispose()
+
+
+def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
+    from pydantic import ValidationError
+    from app.api.platform_admin import OrganizationProfileUpdateIn
+    with pytest.raises(ValidationError):
+        OrganizationProfileUpdateIn(name="   ", reason="Approved profile correction")
+    with pytest.raises(ValidationError):
+        OrganizationProfileUpdateIn(name="Valid Name", reason="   ")
+    with pytest.raises(ValidationError):
+        OrganizationProfileUpdateIn(reason="Approved profile correction")
