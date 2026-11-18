@@ -53,7 +53,8 @@ def test_workflow_sms_adapter_uses_authenticated_contract(monkeypatch):
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_provider_post", fake_post)
     message_id, status = _send_sms({
         "to": "+254712345678",
         "body": "Approval is waiting.",
@@ -88,7 +89,8 @@ def test_workflow_whatsapp_adapter_uses_meta_cloud_api_receipt_token(monkeypatch
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_provider_post", fake_post)
     message_id, status = _send_whatsapp({
         "to": "+254712345678",
         "body": "Approval is waiting.",
@@ -456,7 +458,8 @@ def test_twilio_sms_adapter_uses_basic_auth_and_status_callback(monkeypatch):
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_provider_post", fake_post)
     result = _send_sms({
         "to": "+254712345678", "body": "Approval is waiting.",
         "callback_token": "token",
