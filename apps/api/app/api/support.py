@@ -95,6 +95,7 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "contact_name": ticket.contact_name, "contact_email": ticket.contact_email,
         "organization_id": ticket.organization_id,
         "created_by_user_id": ticket.created_by_user_id,
+        "assigned_to_user_id": ticket.assigned_to_user_id,
         "source": "public" if ticket.created_by_user_id is None else ("organization" if ticket.organization_id is not None else "authenticated"),
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
         "response_due_at": ticket.response_due_at.isoformat() if ticket.response_due_at else None,
