@@ -50,7 +50,7 @@ def _fixture(status="approved"):
         housing_levy_employer=Decimal("1500.00"),
     )
     run = SimpleNamespace(
-        id=19, organization_id=5, status=status,
+        id=19, organization_id=5, branch_id="branch-a", status=status,
         period_start=date(2026, 10, 1), period_end=date(2026, 10, 31),
     )
     organization = SimpleNamespace(id=5, name="Example Organisation")
@@ -100,3 +100,14 @@ def test_employee_cannot_download_unapproved_payslip(monkeypatch):
     with pytest.raises(HTTPException) as error:
         hr_workforce.download_self_service_payslip_pdf(71, membership, user, db)
     assert error.value.status_code == 409
+
+
+def test_employee_cannot_download_payslip_from_unassigned_historical_branch(monkeypatch):
+    employee, slip, run, organization, membership, user = _fixture()
+    db = _DB(slip, run, organization)
+    monkeypatch.setattr(hr_workforce, "require_permission", lambda *_args: None)
+    monkeypatch.setattr(hr_workforce, "_employee_for_user", lambda *_args: employee)
+    monkeypatch.setattr(hr_workforce, "can_access_branch", lambda _membership, branch_id: branch_id == "branch-b")
+    with pytest.raises(HTTPException) as error:
+        hr_workforce.download_self_service_payslip_pdf(71, membership, user, db)
+    assert error.value.status_code == 404
