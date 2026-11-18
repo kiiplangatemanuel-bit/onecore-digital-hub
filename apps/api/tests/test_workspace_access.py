@@ -190,3 +190,32 @@ def test_dashboard_workflow_query_applies_branch_scope_before_limit():
     query = _workflow_task_query(db, 42, ["branch-a"])
     assert isinstance(query, Query)
     assert calls == ["filter_by", "filter", "order_by", ("limit", 500)]
+
+
+def test_organization_module_activation_supports_multiple_entitlements_without_two_module_cap():
+    from types import SimpleNamespace
+    from app.api.workspace_access import ModuleActivationIn, _organization_module_activation
+
+    selected = ["finance", "hr", "inventory", "procurement", "school"]
+    payload = ModuleActivationIn(modules=selected)
+    assert payload.modules == selected
+
+    class Query:
+        def filter_by(self, **kwargs):
+            return self
+
+        def first(self):
+            return SimpleNamespace(data={"enabled_modules": selected + ["ai", "platform-admin"]})
+
+    class DB:
+        def query(self, model):
+            return Query()
+
+    enabled = _organization_module_activation(DB(), 42, set(selected))
+    assert enabled == set(selected)
+    assert len(enabled) == 5
+
+
+def test_onecore_ai_and_platform_administration_are_not_tenant_module_entitlements():
+    assert "ai" not in ALL_TENANT_MODULES
+    assert "platform-admin" not in ALL_TENANT_MODULES
