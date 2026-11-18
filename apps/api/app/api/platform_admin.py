@@ -1699,7 +1699,9 @@ def update_platform_maintenance_window(
     row.requires_approval = False
     row.approved_by_user_id = user.id
     now = datetime.now(timezone.utc)
-    row.status = "active" if payload.starts_at <= now < payload.ends_at else "scheduled"
+    if payload.ends_at <= now:
+        raise HTTPException(422, "Maintenance end time must be in the future")
+    row.status = "active" if payload.starts_at <= now else "scheduled"
     _audit(db, user, None, "platform.maintenance_window_updated", "maintenance_window", row.id,
            f"{before};new_status={row.status};reason={payload.reason.strip()}")
     db.commit()
