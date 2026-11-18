@@ -314,16 +314,17 @@ def test_pos_operational_read_endpoints_require_read_permission_before_database_
     from app.api import pos_completion
 
     unauthorized = SimpleNamespace(role="guest", branch_scope="*", _active_branch_id=None)
-    for endpoint in (
-        pos_completion.list_devices,
-        pos_completion.list_conflicts,
-        pos_completion.sync_monitor,
-        pos_completion.search_customers,
-        pos_completion.customer_history,
-        pos_completion.operations_report,
-    ):
+    endpoints = (
+        (pos_completion.list_devices, {}),
+        (pos_completion.list_conflicts, {}),
+        (pos_completion.sync_monitor, {}),
+        (pos_completion.search_customers, {}),
+        (pos_completion.customer_history, {"customer_id": 1}),
+        (pos_completion.operations_report, {}),
+    )
+    for endpoint, params in endpoints:
         with pytest.raises(HTTPException) as error:
-            endpoint(membership=unauthorized, db=object())
+            endpoint(**params, membership=unauthorized, db=object())
         assert error.value.status_code == 403
 
 def test_card_terminal_refund_adapter_uses_provider_configured_signed_contract(monkeypatch):
