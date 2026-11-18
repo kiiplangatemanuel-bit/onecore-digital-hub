@@ -9,7 +9,7 @@ import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrgan
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Action = { label: string; method?: string; path: string; body?: string; reasonPrompt?: string };
+type Action = { label: string; method?: string; path: string; body?: string };
 type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
@@ -62,7 +62,7 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
-    resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[{label:"Approve journal",method:"POST",path:"/accounting/journals/{id}/approve"},{label:"Reject journal",method:"POST",path:"/accounting/journals/{id}/reject",body:json({}),reasonPrompt:"Enter the reason for rejecting this journal (at least 3 characters)"}]),
+    resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]}),
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
@@ -85,15 +85,15 @@ const modules: Record<string, ModuleConfig> = {
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
-      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF"})},
+      {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
-      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record confirmed settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
+      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Submit payment instructions (not proof of payment)",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
     ]),
     resource("payroll-bank-statements","Payroll Bank Statements & Reconciliation","/payroll/bank-statements","/payroll/bank-statements/import",{lines:[{transaction_date:"2026-11-30",reference:"BANK-REF-001",amount:"50000",currency:"KES"}]},[
-      {label:"Resolve reconciliation exception (enter statement line ID)",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Exact reference, amount and currency match"})}
+      {label:"Resolve statement exception against submitted instruction",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Verified bank statement reference, amount and currency against submitted instruction"})}
     ]),
     resource("payroll-accounting-mapping","Payroll Accounting Mapping","/payroll/accounting-mapping",undefined,undefined,[
       {label:"Save payroll ledger mappings",method:"PUT",path:"/payroll/accounting-mapping",body:json({salary_expense_account_id:1,employer_contribution_expense_account_id:2,net_payable_account_id:3,paye_payable_account_id:4,nssf_payable_account_id:5,shif_payable_account_id:6,housing_levy_payable_account_id:7,pension_payable_account_id:8,bank_account_id:9,other_deductions_payable_account_id:null})}
@@ -646,13 +646,7 @@ function ModulePage() {
       const ids = targetId.split(",").map(x=>x.trim());
       if (action.path.includes("{line_id}") && ids.length < 2) { toast.error("Enter statement ID and line ID separated by a comma"); return; }
       const path = action.path.replace("{id}",encodeURIComponent(ids[0] ?? "")).replace("{line_id}",encodeURIComponent(ids[1] ?? ""));
-      let body = action.body === undefined ? undefined : JSON.parse(actionPayload);
-      if (action.reasonPrompt) {
-        const reason = window.prompt(action.reasonPrompt);
-        if (reason === null) return;
-        if (reason.trim().length < 3) { toast.error("A reason of at least 3 characters is required"); return; }
-        body = { ...(body && typeof body === "object" ? body as Record<string,unknown> : {}), reason: reason.trim() };
-      }
+      const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
@@ -720,7 +714,8 @@ function ModulePage() {
           <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>
         {module==="customer-admin" && current?.id==="member-overrides" && <MembershipOverrideEditor org={org} role={access.data?.role ?? ""}/>}
-        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}\n        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">

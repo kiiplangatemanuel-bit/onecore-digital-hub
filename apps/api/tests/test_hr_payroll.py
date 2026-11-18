@@ -7,8 +7,10 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
+    _require_posted_payroll_accrual,
     LeaveIn, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
+from app.core.models import AccountingJournal, Organization, User
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.main import app
 
@@ -381,3 +383,26 @@ def test_payment_batch_payloads_reject_duplicates_and_invalid_amounts():
         PayrollStatementImportIn(lines=[
             {"transaction_date": "2026-11-08", "reference": "BANK-001", "amount": "-1"}
         ])
+
+
+def test_payroll_bank_settlement_requires_posted_accrual_journal():
+    engine=create_engine("sqlite://")
+    from app.core.database import Base
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Payroll Gate",slug="payroll-gate",currency="KES")
+            actor=User(email="payroll-gate@example.test",password_hash="unused")
+            db.add_all([org,actor]);db.flush()
+            journal=AccountingJournal(organization_id=org.id,journal_number="PAYROLL-PENDING",
+                status="pending_approval",entry_date=datetime(2026,11,30,tzinfo=timezone.utc),
+                created_by=actor.id)
+            db.add(journal);db.flush()
+            link=SimpleNamespace(journal_id=journal.id)
+            with pytest.raises(HTTPException) as pending:
+                _require_posted_payroll_accrual(db,org.id,link)
+            assert pending.value.status_code==409
+            journal.status="posted";db.flush()
+            assert _require_posted_payroll_accrual(db,org.id,link).id==journal.id
+    finally:
+        engine.dispose()
