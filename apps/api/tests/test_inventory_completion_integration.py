@@ -89,7 +89,7 @@ def test_inventory_transfer_moves_stock_once_and_enforces_both_branch_scopes():
             source_balance = client.get(f"/api/v1/inventory/warehouses/{source_id}/stock")
             assert source_balance.status_code == 200, source_balance.text
             source_row = next(item for item in source_balance.json() if item["product_id"] == product_id)
-            assert Decimal(str(source_row["quantity"])) == Decimal("7.000")
+            assert Decimal(str(source_row["on_hand"])) == Decimal("7.000")
 
             duplicate_dispatch = client.post(
                 f"/api/v1/inventory/transfers/{transfer_id}/dispatch", json={},
@@ -103,7 +103,7 @@ def test_inventory_transfer_moves_stock_once_and_enforces_both_branch_scopes():
             destination_balance = client.get(f"/api/v1/inventory/warehouses/{destination_id}/stock")
             assert destination_balance.status_code == 200, destination_balance.text
             destination_row = next(item for item in destination_balance.json() if item["product_id"] == product_id)
-            assert Decimal(str(destination_row["quantity"])) == Decimal("5.000")
+            assert Decimal(str(destination_row["on_hand"])) == Decimal("5.000")
 
             duplicate_receive = client.post(f"/api/v1/inventory/transfers/{transfer_id}/receive")
             assert duplicate_receive.status_code == 409
