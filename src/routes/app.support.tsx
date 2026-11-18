@@ -234,6 +234,14 @@ function SupportWorkspace() {
                   />
                 </label>
                 <label className="block text-sm">
+                  Affected module
+                  <select value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
+                </label>
+                {!!organizationId && <label className="block text-sm">
+                  Affected branch (optional)
+                  <select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(b=><option key={b.id} value={b.id}>{b.code} · {b.name}</option>)}</select>
+                </label>}
+                <label className="block text-sm">
                   Category
                   <select
                     value={category}
