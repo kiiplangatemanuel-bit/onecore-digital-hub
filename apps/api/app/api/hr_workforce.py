@@ -66,6 +66,28 @@ class InterviewIn(BaseModel):
         return self
 
 
+class InterviewRescheduleIn(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    timezone_name: str = Field(min_length=1, max_length=80)
+    location: str = Field(default="", max_length=240)
+    meeting_url: str = Field(default="", max_length=1000)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def valid_window(self):
+        if self.starts_at.tzinfo is None or self.ends_at.tzinfo is None:
+            raise ValueError("Interview timestamps must include a timezone offset")
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Interview end must be after its start")
+        return self
+
+
+class InterviewAttendanceIn(BaseModel):
+    interviewer_user_id: int = Field(ge=1)
+    attendance_status: str = Field(pattern="^(attended|no_show|excused)$")
+
+
 class InterviewEvaluationScoreIn(BaseModel):
     criterion_code: str = Field(min_length=1, max_length=64, pattern="^[a-z0-9_-]+$")
     criterion_label: str = Field(min_length=2, max_length=120)
@@ -598,3 +620,88 @@ def list_interview_evaluations(interview_id: int,membership=Depends(active_membe
             "scores":[{"criterion_code":x.criterion_code,"criterion_label":x.criterion_label,
                 "weight":str(x.weight),"score":str(x.score),"evidence":x.evidence} for x in scores]})
     return result
+
+
+@router.post("/interviews/{interview_id}/reschedule")
+def reschedule_candidate_interview(interview_id: int,payload: InterviewRescheduleIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    interview=db.query(HRInterview).filter_by(
+        id=interview_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not interview or not can_access_branch(membership,interview.branch_id):
+        raise HTTPException(404,"Interview not found")
+    if interview.status not in {"scheduled","confirmed"}:
+        raise HTTPException(409,"Only scheduled interviews can be rescheduled")
+    candidate=_scope(db,membership,"candidate",interview.candidate_record_id).with_for_update().first()
+    if not candidate: raise HTTPException(404,"Candidate not found")
+    start=payload.starts_at.astimezone(timezone.utc); end=payload.ends_at.astimezone(timezone.utc)
+    conflict=db.query(HRInterview).filter(
+        HRInterview.organization_id==membership.organization_id,
+        HRInterview.candidate_record_id==candidate.id,HRInterview.id!=interview.id,
+        HRInterview.status.in_(("scheduled","confirmed")),
+        HRInterview.starts_at<end,HRInterview.ends_at>start).first()
+    if conflict: raise HTTPException(409,"Candidate already has another interview during this time")
+    panel=db.query(HRInterviewPanelist).filter_by(
+        organization_id=membership.organization_id,interview_id=interview.id
+    ).order_by(HRInterviewPanelist.user_id.asc()).all()
+    user_ids=[item.user_id for item in panel]
+    locked=db.query(User).filter(User.id.in_(user_ids)).order_by(User.id).with_for_update().all() if user_ids else []
+    if len(locked)!=len(user_ids) or any(not item.is_active for item in locked):
+        raise HTTPException(409,"An assigned interviewer is no longer active")
+    for panelist in panel:
+        overlap=(db.query(HRInterviewPanelist).join(HRInterview,HRInterview.id==HRInterviewPanelist.interview_id)
+            .filter(HRInterviewPanelist.organization_id==membership.organization_id,
+                HRInterviewPanelist.user_id==panelist.user_id,HRInterview.id!=interview.id,
+                HRInterview.status.in_(("scheduled","confirmed")),
+                HRInterview.starts_at<end,HRInterview.ends_at>start).first())
+        if overlap: raise HTTPException(409,"An interviewer already has another interview during this time")
+    previous=f"{interview.starts_at.isoformat()}..{interview.ends_at.isoformat()}"
+    interview.starts_at=start; interview.ends_at=end; interview.timezone_name=payload.timezone_name
+    interview.location=payload.location.strip(); interview.meeting_url=payload.meeting_url.strip()
+    interview.updated_by=user.id; interview.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.interview.rescheduled","hr_interview",interview.id,
+        f"previous={previous};new={start.isoformat()}..{end.isoformat()};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(interview)
+    return {"id":interview.id,"starts_at":interview.starts_at.isoformat(),"ends_at":interview.ends_at.isoformat(),
+        "timezone":interview.timezone_name,"status":interview.status}
+
+
+@router.post("/interviews/{interview_id}/cancel")
+def cancel_candidate_interview(interview_id: int,payload: TransitionIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    interview=db.query(HRInterview).filter_by(
+        id=interview_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not interview or not can_access_branch(membership,interview.branch_id):
+        raise HTTPException(404,"Interview not found")
+    if interview.status not in {"scheduled","confirmed"}:
+        raise HTTPException(409,"Only scheduled interviews can be cancelled")
+    interview.status="cancelled"; interview.updated_by=user.id
+    interview.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.interview.cancelled","hr_interview",interview.id,payload.reason.strip())
+    db.commit(); db.refresh(interview)
+    return {"id":interview.id,"status":interview.status}
+
+
+@router.post("/interviews/{interview_id}/attendance")
+def record_interview_attendance(interview_id: int,payload: InterviewAttendanceIn,
+    membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
+    require_hr_write(membership)
+    interview=db.query(HRInterview).filter_by(
+        id=interview_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not interview or not can_access_branch(membership,interview.branch_id):
+        raise HTTPException(404,"Interview not found")
+    panelist=db.query(HRInterviewPanelist).filter_by(
+        organization_id=membership.organization_id,interview_id=interview.id,
+        user_id=payload.interviewer_user_id
+    ).with_for_update().first()
+    if not panelist: raise HTTPException(404,"Interview panelist not found")
+    panelist.attendance_status=payload.attendance_status
+    _audit(db,user,membership.organization_id,"hr.interview.attendance_recorded","hr_interview",interview.id,
+        f"interviewer_user_id={panelist.user_id};attendance={payload.attendance_status}")
+    db.commit()
+    return {"interview_id":interview.id,"interviewer_user_id":panelist.user_id,
+        "attendance_status":panelist.attendance_status}
