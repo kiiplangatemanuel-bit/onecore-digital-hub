@@ -467,7 +467,7 @@ def list_candidate_interviewers(
             if any(can_access_branch(member, branch_id) for branch_id in allowed_branches)
         ]
     return [
-        {"user_id": member.user_id, "name": person.full_name, "role": member.role}
+        {"id": member.user_id, "user_id": member.user_id, "name": person.full_name, "role": member.role}
         for member, person in rows
     ]
 
