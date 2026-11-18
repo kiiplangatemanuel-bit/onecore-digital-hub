@@ -1,19 +1,18 @@
 # OneCore AI execution worker
 
-OneCore AI agent actions execute only after an administrator approves an agent run. The worker rechecks the actor, active organization membership, organization status, AI entitlement, current permissions and each action's read-after-write result. The database queue uses row locking with `SKIP LOCKED`, so multiple worker replicas do not claim the same queued job.
+OneCore AI agent actions execute only after an administrator approves an agent run. The API rechecks the approving actor, active organisation membership, organisation status, AI entitlement, current permissions and each action's read-after-write result. The API owns the database queue and uses row locking with `SKIP LOCKED`; the external worker is only an authenticated HTTP poller and has no database connection.
 
 ## Recommended Render deployment
 
-Deploy a separate **Background Worker** from the same repository and release commit as the API.
+Deploy the API-mediated HTTP polling process as a **Background Worker** from the same repository and release commit as the API.
 
-- Root directory: `apps/api`
-- Build command: `pip install -r requirements.txt`
-- Start command: `python -m app.workers.ai_agent_worker`
-- Required environment: the same database connection and application settings required by the API, plus `ONECORE_AI_WORKER_TOKEN`.
-- Optional environment: `ONECORE_AI_WORKER_IDLE_SECONDS=2`, `ONECORE_AI_WORKER_ERROR_SECONDS=5`, `LOG_LEVEL=INFO`.
-- Set `ONECORE_AI_WORKER_MODE=external` on the API service so it does not also run the embedded queue consumer. The internal authenticated tick endpoint remains available for controlled diagnostics/operations.
+- Start command: `python -m app.workers.onecore_ai_agent_worker`.
+- Required environment: `ONECORE_AI_WORKER_TOKEN` (linked from the API service) and `ONECORE_AI_WORKER_API_URL` (the existing API's HTTPS origin).
+- Optional environment: `LOG_LEVEL=INFO`.
+- Do **not** configure `DATABASE_URL`, `ALEMBIC_DATABASE_URL`, database usernames/passwords, Supabase credentials, AI provider keys, or user-token signing secrets on this worker.
+- Set `ONECORE_AI_WORKER_MODE=external` on the API service so it does not also run the embedded queue consumer. Keep `ONECORE_AI_AGENT_EXECUTION_ENABLED=false` until staging acceptance and explicit production rollout approval.
 
-Use a high-entropy worker token, store it only in the Render secret environment, and never expose it to browser clients. The dedicated process refuses to start without the token, handles SIGTERM/SIGINT, logs completed job IDs/action counts, and retries transient failures. Scale replicas only after observing queue latency and database capacity; PostgreSQL row locks protect claims.
+The worker only POSTs to `/api/v1/ai-platform/internal/agent-worker/tick` over authenticated HTTPS. The API owns queue claims, database transactions, tenant and branch context, authorization, provider credentials, action execution and audit records. The worker has no database connection. Store the high-entropy shared token only in Render's secret environment, never expose it to browsers, and rotate it after suspected disclosure. The worker handles SIGTERM/SIGINT, logs job identifiers/status without payloads, and retries transient HTTP failures with bounded backoff.
 
 ## Internal tick endpoint
 
@@ -21,11 +20,16 @@ Use a high-entropy worker token, store it only in the Render secret environment,
 
 ## Acceptance checks
 
-1. Configure the worker and API to use the same staging database and release SHA.
-2. Verify the worker process is healthy and remains running after a graceful restart.
-3. Create an agent run with an action, approve it as an organization administrator, and observe the durable job move queued → running → completed.
-4. Confirm the resulting record exists in the same organization and that the execution result contains `verified: true`.
-5. Repeat with revoked membership, disabled organization, missing entitlement and insufficient permission; each must fail closed without performing the action.
-6. Confirm two worker replicas do not execute the same job and that a transient worker restart does not duplicate a completed action.
+1. Deploy the API and HTTP polling worker from the same reviewed commit to an isolated staging environment.
+2. Inspect the worker environment and confirm it contains only the API URL, shared worker token and non-secret process settings—no database or AI provider credentials.
+3. Verify the worker polls the authenticated API endpoint successfully; an invalid or missing token must receive 404.
+4. Create an agent run, approve it through the organisation workflow, and observe the API-owned job move queued → running → completed.
+5. Confirm the API records the verified result and tenant-scoped audit event. Repeat with revoked membership, disabled organisation, missing entitlement and insufficient permission; each must fail closed without performing the action.
+6. Test worker restart/retry behavior and confirm duplicate ticks cannot execute a completed job twice.
 
 A running process and passing automated tests do not replace staging evidence for each supported action type.
+
+
+## Failure handling
+
+Approved job execution retries only transient provider/network failures. The API re-queues a job for at most three total attempts, with 30-second then 60-second delays. Authorization, revoked membership, validation and stale-approval failures are terminal. Each retry and final failure is recorded in the organisation audit trail. The worker process separately backs off when its authenticated API tick request fails.

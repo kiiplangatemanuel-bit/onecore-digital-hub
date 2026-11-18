@@ -205,8 +205,6 @@ services:
         value: production
       - key: DEBUG
         value: "false"
-      - key: SECRET_KEY
-        generateValue: true
       - key: ONECORE_AI_WORKER_TOKEN
         fromService:
           type: web
