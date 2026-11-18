@@ -1653,12 +1653,6 @@ def approve_platform_maintenance_window(
         raise HTTPException(403, "A different authorized administrator must approve this maintenance action")
     row.status = "scheduled"
     row.approved_by_user_id = user.id
-    db.add(SystemNotice(
-        organization_id=None, title=f"Scheduled maintenance: {row.title}",
-        message=row.description or f"OneCore maintenance is scheduled from {row.starts_at.isoformat()} to {row.ends_at.isoformat()}.",
-        severity="warning", audience={}, status="published", starts_at=datetime.now(timezone.utc),
-        created_by=user.id, approved_by=user.id,
-    ))
     _audit(db, user, None, "platform.maintenance_window_approved", "maintenance_window", row.id,
            f"creator={row.created_by_user_id};mode={row.mode};reason={reason.strip()}")
     db.commit()
@@ -1679,12 +1673,6 @@ def cancel_platform_maintenance_window(
     if row.status in {"completed", "cancelled"}:
         raise HTTPException(409, "Maintenance window is already closed")
     row.status = "cancelled"
-    db.add(SystemNotice(
-        organization_id=None, title=f"Maintenance update: {row.title} cancelled",
-        message=f"The previously announced OneCore maintenance window has been cancelled. {reason.strip()}",
-        severity="info", audience={}, status="published", starts_at=datetime.now(timezone.utc),
-        created_by=user.id, approved_by=user.id,
-    ))
     _audit(db, user, None, "platform.maintenance_window_cancelled", "maintenance_window", row.id, reason.strip())
     db.commit()
     db.refresh(row)
