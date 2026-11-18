@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import String, cast, or_
 from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
@@ -170,7 +170,7 @@ def list_workforce_records(
     if status is not None:
         query = query.filter(HRWorkforceRecord.status == status)
     if search and search.strip():
-        query = query.filter(HRWorkforceRecord.title.ilike(f"%{search.strip()}%"))
+        query = query.filter(or_(HRWorkforceRecord.title.ilike(f"%{search.strip()}%"), cast(HRWorkforceRecord.payload, String).ilike(f"%{search.strip()}%")))
     if branch_id is not None:
         branch_or_404(db, membership, branch_id)
         query = query.filter(HRWorkforceRecord.branch_id == branch_id)
@@ -486,13 +486,17 @@ def schedule_candidate_interview(
         raise HTTPException(404, "Candidate not found")
     if candidate.status not in {"shortlisted", "interview"}:
         raise HTTPException(409, "Only shortlisted or interviewing candidates can be scheduled")
-    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager", "manager"}
-    interviewers = db.query(Membership).filter(
+    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager"}
+    interviewer_rows = db.query(Membership, User).join(
+        User, User.id == Membership.user_id,
+    ).filter(
         Membership.organization_id == membership.organization_id,
         Membership.user_id.in_(payload.interviewer_user_ids),
         Membership.is_active.is_(True),
         Membership.role.in_(eligible_roles),
+        User.is_active.is_(True),
     ).all()
+    interviewers = [member for member, _person in interviewer_rows]
     if {item.user_id for item in interviewers} != set(payload.interviewer_user_ids):
         raise HTTPException(422, "Every interviewer must be an active authorized member of this organization")
     for interviewer in interviewers:
