@@ -25,7 +25,8 @@ def _valid_api_origin(api_url: str) -> bool:
     try:
         parsed = urlsplit(api_url)
         has_host = bool(parsed.hostname) and parsed.username is None and parsed.password is None
-        return has_host and (
+        is_origin = parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+        return has_host and is_origin and (
             parsed.scheme == "https"
             or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"})
         )
