@@ -64,7 +64,7 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         if step_key in step_keys:
             raise HTTPException(422, f"Duplicate workflow step key: {step_key}")
         step_keys.add(step_key)
-        if not isinstance(users, list) or any(not isinstance(uid, int) or uid <= 0 for uid in users):
+        if not isinstance(users, list) or any(type(uid) is not int or uid <= 0 for uid in users):
             raise HTTPException(422, f"Step {index + 1} has invalid assignee_user_ids")
         if not users and not role:
             raise HTTPException(422, f"Step {index + 1} requires a user or role assignee")
