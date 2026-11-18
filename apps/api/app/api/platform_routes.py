@@ -350,10 +350,15 @@ class OrganizationMemberUpdateIn(BaseModel):
     is_active: bool = True
 
 
+def _require_org_admin_permission(membership, action: str) -> None:
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organization administrator can manage organization members")
+    require_permission(membership, action)
+
+
 @router.get("/members")
 def list_organization_members(membership=Depends(active_membership), db: Session = Depends(get_db)):
-    if membership.role != "org_admin":
-        raise HTTPException(403, "Only an organization administrator can list all members")
+    _require_org_admin_permission(membership, "read")
     rows = db.query(Membership, User).join(User, User.id == Membership.user_id).filter(
         Membership.organization_id == membership.organization_id
     ).order_by(User.full_name, User.email).all()
@@ -366,8 +371,7 @@ def list_organization_members(membership=Depends(active_membership), db: Session
 def update_organization_member(membership_id: int, payload: OrganizationMemberUpdateIn,
                                membership=Depends(active_membership), user: User=Depends(current_user),
                                db: Session=Depends(get_db)):
-    if membership.role != "org_admin":
-        raise HTTPException(403, "Only an organization administrator can change member access")
+    _require_org_admin_permission(membership, "manage")
     if payload.role not in ROLE_PERMISSIONS and payload.role != "developer":
         raise HTTPException(422, "Unsupported organization role")
     target = db.query(Membership).filter_by(
