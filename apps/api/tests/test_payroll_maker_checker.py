@@ -26,3 +26,41 @@ def test_different_authorized_payroll_approver_can_approve():
     # This helper enforces separation of duties; endpoint role checks still
     # decide whether the different user is authorized to approve.
     assert_approval_actor(membership, 44, 41, 42, "payroll run")
+
+
+class _CountQuery:
+    def __init__(self, count):
+        self.count = count
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def scalar(self):
+        return self.count
+
+
+class _CountDb:
+    def __init__(self, active_members):
+        self.active_members = active_members
+
+    def query(self, *args, **kwargs):
+        return _CountQuery(self.active_members)
+
+
+def test_sole_active_org_admin_can_self_approve_as_last_resort():
+    membership = type("Membership", (), {"role": "org_admin", "organization_id": 7})()
+    assert_approval_actor(membership, 41, 41, 42, "payroll run", db=_CountDb(1))
+
+
+def test_multi_member_org_admin_cannot_self_approve():
+    membership = type("Membership", (), {"role": "org_admin", "organization_id": 7})()
+    with pytest.raises(HTTPException) as error:
+        assert_approval_actor(membership, 41, 41, 42, "payroll run", db=_CountDb(2))
+    assert error.value.status_code == 409
+
+
+def test_payroll_approver_cannot_self_approve_even_in_single_member_tenant():
+    membership = type("Membership", (), {"role": "payroll_approver", "organization_id": 7})()
+    with pytest.raises(HTTPException) as error:
+        assert_approval_actor(membership, 41, 41, 42, "payroll run", db=_CountDb(1))
+    assert error.value.status_code == 409

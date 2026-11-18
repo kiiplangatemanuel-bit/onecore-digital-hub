@@ -1,8 +1,9 @@
-"""HR and payroll APIs with tenant isolation, branch checks and organization-admin approvals.
+"""HR and payroll APIs with tenant isolation, branch checks and maker-checker approvals.
 
 Statutory rates are never bundled as defaults. A rule set must cite current official
-KRA, NSSF and SHA source evidence. Organization administrators may approve workflows
-within their own organization, including items they prepared or submitted.
+KRA, NSSF and SHA source evidence. Multi-member organizations require a different
+authorized approver; only a verified sole active organization administrator may
+self-approve when no second member exists.
 """
 from calendar import monthrange
 import uuid
