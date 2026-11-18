@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
@@ -328,6 +328,15 @@ class PlatformOrganizationProfileUpdateIn(BaseModel):
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
     reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("name", "industry", "country", "currency", "timezone", "reason", mode="before")
+    @classmethod
+    def normalize_profile_values(cls, value):
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("Organization profile values must be strings")
+        return value.strip()
 
     @model_validator(mode="after")
     def validate_profile(self):
