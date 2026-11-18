@@ -115,19 +115,11 @@ def test_webhook_delivery_signs_exact_body_and_marks_success(monkeypatch):
     class Response:
         status_code = 204
 
-    class Client:
-        def __init__(self, **kwargs):
-            assert kwargs["follow_redirects"] is False
-            assert kwargs["trust_env"] is False
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
-        def post(self, url, content, headers):
-            sent.update(url=url, content=content, headers=headers)
-            return Response()
+    def safe_post(url, content, headers):
+        sent.update(url=url, content=content, headers=headers)
+        return Response()
 
-    monkeypatch.setattr(webhooks.httpx, "Client", Client)
+    monkeypatch.setattr(webhooks, "safe_provider_post", safe_post)
     with Session(engine) as db:
         org = Organization(name="Tenant", slug="tenant")
         db.add(org)
@@ -164,17 +156,7 @@ def test_webhook_delivery_retries_with_bounded_backoff(monkeypatch):
     class Response:
         status_code = 503
 
-    class Client:
-        def __init__(self, **kwargs):
-            pass
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
-        def post(self, *args, **kwargs):
-            return Response()
-
-    monkeypatch.setattr(webhooks.httpx, "Client", Client)
+    monkeypatch.setattr(webhooks, "safe_provider_post", lambda *args, **kwargs: Response())
     with Session(engine) as db:
         org = Organization(name="Tenant", slug="tenant")
         db.add(org)
