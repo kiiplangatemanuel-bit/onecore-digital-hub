@@ -100,7 +100,9 @@ function OrganizationAdministration() {
             </label>
             <fieldset className="space-y-2"><legend className="text-sm font-medium">Branch access</legend>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.branch_scope === "*"} onChange={e => setMemberAllBranches(member, e.target.checked)} /> All active branches</label>
-              <div className="grid gap-1 sm:grid-cols-2">{activeBranches.map(branch => <label key={branch.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.branch_scope === "*" || edit.branch_scope.split(",").includes(branch.id)} disabled={edit.branch_scope === "*"} onChange={e => setMemberBranch(member, branch.id, e.target.checked)} /> {branch.name}</label>)}</div>
+              <div className="grid gap-1 sm:grid-cols-2">{activeBranches.map(branch => <label key={branch.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.branch_scope === "*" || edit.branch_scope.split(",").includes(branch.id)} disabled={edit.branch_scope === "*"} onChange={e => setMemberBranch(member, branch.id, e.target.checked)} /> {branch.name}</label>)}
+                {edit.branch_scope !== "*" && edit.branch_scope.split(",").filter(id => id && !activeBranches.some(branch => branch.id === id)).map(id => <label key={id} className="flex items-center gap-2 text-xs text-destructive"><input type="checkbox" checked onChange={() => setMemberBranch(member, id, false)} /> {id} (inactive branch — remove)</label>)}
+              </div>
               {activeBranches.length === 0 && <p className="text-xs text-muted-foreground">No active branches are configured; organization-wide scope is retained.</p>}
             </fieldset>
           </div>
