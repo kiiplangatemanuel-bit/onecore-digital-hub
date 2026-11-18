@@ -80,6 +80,7 @@ function SupportWorkspace() {
 
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("technical");
+  const [priority,setPriority] = useState("normal");
   const [moduleKey,setModuleKey] = useState("general");
   const [branchId,setBranchId] = useState("");
   const [message, setMessage] = useState("");
@@ -106,6 +107,7 @@ function SupportWorkspace() {
         body: {
           subject: subject.trim(),
           category,
+          priority,
           module_key: moduleKey,
           branch_id: branchId || null,
           message: message.trim(),
@@ -233,6 +235,7 @@ function SupportWorkspace() {
                     className="mt-1 h-11 w-full rounded-lg border bg-background px-3"
                   />
                 </label>
+                <label className="block text-sm">Priority (subject to your role permissions)<select value={priority} onChange={e=>setPriority(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3">{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select></label>
                 <label className="block text-sm">
                   Affected module
                   <select value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="mt-1 h-11 w-full rounded-lg border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
