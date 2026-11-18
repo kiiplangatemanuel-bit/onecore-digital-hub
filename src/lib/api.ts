@@ -56,11 +56,19 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 /** Public AI and other guest endpoints must not inherit browser identity or tenant context. */
-export async function publicApiRequest<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function publicApiRequest<T>(
+  path: string,
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
   const headers: Record<string, string> = { Accept: "application/json" };
-  const request: RequestInit = { method: init.method ?? "GET", headers, signal: init.signal, cache: "no-store" };
+  const request: RequestInit = {
+    method: init.method ?? "GET",
+    headers,
+    signal: init.signal,
+    cache: "no-store",
+  };
   if (init.body !== undefined) {
     headers["Content-Type"] = "application/json";
     request.body = JSON.stringify(init.body);
