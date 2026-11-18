@@ -82,6 +82,8 @@ def upgrade() -> None:
                 token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), '')
                 OR (ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
                     AND lower(email) = lower(NULLIF(current_setting('app.support_ticket_email', true), '')))
+                OR EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                           AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin'))
             ) WITH CHECK (true)
         """)
         op.execute("""
