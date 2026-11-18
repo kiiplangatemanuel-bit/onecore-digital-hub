@@ -27,6 +27,9 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - `GET/POST /api/v1/hr/employees`
 - `POST /api/v1/hr/employees/{employee_id}/employment-status`
 - `GET/PUT /api/v1/hr/employees/{employee_id}/tax-profile`
+- `POST /api/v1/hr/employees/{employee_id}/offboarding`
+- `POST /api/v1/hr/offboarding/{record_id}/decision`
+- `POST /api/v1/hr/offboarding/{record_id}/complete`
 - `POST /api/v1/hr/employees/{employee_id}/leave`
 - `GET /api/v1/hr/leave-requests`
 - `POST /api/v1/hr/leave-requests/{request_id}/decision`
@@ -51,7 +54,9 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 ## Calculation and release limitations
 This slice is not yet a production compliance certification. The calculation supports monthly salary/allowances/benefits, evidence-referenced PAYE-exempt components, configured pension, PAYE reliefs/deductions, NSSF, SHIF and Housing Levy. Approved overtime requires employee-specific contractual workdays and multiplier configuration. Statutory rule values and source evidence still require independent HR/finance verification for each effective period. Shift differentials, statutory authority filing/remittance integrations, provider-side payroll transfers, payroll payment reversals and multi-period payroll frequencies remain release dependencies. The accrual journal, pre-payment accrual reversal and externally confirmed net-pay settlement journal are implemented; direct money movement is not.
 
-Before production use, OneCore must run the full migration chain through `0107_hr_employee_workdays` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
+Approved offboarding stores a planned final working date before final payroll is calculated, so payroll prorates the final period without prematurely deactivating the employee. Completion requires a payroll run covering the final date, a paid/settled payment-batch item for positive net pay, leave-balance sign-off, asset-return evidence where applicable and final-document reference. Only then is the employee moved to resigned/terminated/retired and the matching organization membership deactivated; the shared user identity and other organization memberships are preserved.
+
+Before production use, OneCore must run the full migration chain through `0108_hr_planned_termination` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
 
 
 ## Integration reconciliation (legacy HR PR #69)
