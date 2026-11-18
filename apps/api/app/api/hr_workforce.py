@@ -501,8 +501,14 @@ def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
     role=(membership.role or "").lower()
     if role not in {"org_admin","accountant","payroll_manager","payroll_approver"}:
         raise HTTPException(403,"Your role cannot prepare statutory filing packages")
-    run=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id).first()
-    if not run or run.status not in {"approved","paid"}:
+    run_query=db.query(PayrollRun).filter_by(id=run_id,organization_id=membership.organization_id)
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        run_query=run_query.filter(PayrollRun.branch_id.in_(allowed))
+    run=run_query.first()
+    if not run:
+        raise HTTPException(404,"Payroll run not found")
+    if run.status not in {"approved","paid"}:
         raise HTTPException(409,"Only approved or paid payroll runs can produce statutory filing packages")
     slips=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,payroll_run_id=run.id).order_by(PayrollPayslip.employee_number).all()
     if not slips:
