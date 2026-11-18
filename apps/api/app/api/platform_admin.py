@@ -1075,6 +1075,48 @@ def _plan(row):
             "entitlements": row.entitlements or {}, "is_active": row.is_active}
 
 
+class PlatformSubscriptionCancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("A non-blank cancellation reason is required")
+        return value.strip()
+
+
+@router.post("/subscriptions/{subscription_id}/cancel")
+def cancel_platform_subscription(
+    subscription_id: int,
+    payload: PlatformSubscriptionCancelIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Cancel a tenant subscription without deleting its billing or payment history."""
+    row = db.query(OrganizationSubscription).filter_by(
+        id=subscription_id
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Subscription not found")
+    if row.status not in {"pending_payment", "active", "past_due"}:
+        raise HTTPException(409, "Only pending, active or past-due subscriptions can be canceled")
+    previous_status = row.status
+    row.status = "canceled"
+    row.auto_renew = False
+    _audit(
+        db, user, row.organization_id, "platform.subscription_canceled",
+        "subscription", row.id,
+        f"previous_status={previous_status};auto_renew=false;reason={payload.reason}",
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "organization_id": row.organization_id,
+        "status": row.status, "auto_renew": row.auto_renew,
+    }
+
+
 @router.get("/subscription-plans")
 def admin_list_plans(user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     return [_plan(x) for x in db.query(SubscriptionPlan).order_by(SubscriptionPlan.created_at.desc()).all()]
