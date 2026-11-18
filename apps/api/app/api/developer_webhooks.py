@@ -17,6 +17,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services.provider_http import safe_provider_post
 from app.core.database import SessionLocal, create_worker_engine, get_db
 from app.core.models import (
     AuditEvent, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
@@ -437,15 +438,14 @@ def _deliver_one(db: Session, delivery: DeveloperWebhookDelivery) -> dict:
     delivery.attempts += 1
     delivery.response_status = None
     try:
-        with httpx.Client(timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=False, trust_env=False) as client:
-            response = client.post(url, content=body, headers={
-                "Content-Type": "application/json",
-                "User-Agent": "OneCore-Webhooks/1.0",
-                "X-OneCore-Event": delivery.event_type,
-                "X-OneCore-Event-Id": delivery.event_id,
-                "X-OneCore-Timestamp": timestamp,
-                "X-OneCore-Signature": "sha256=" + signature,
-            })
+        response = safe_provider_post(url, content=body, headers={
+            "Content-Type": "application/json",
+            "User-Agent": "OneCore-Webhooks/1.0",
+            "X-OneCore-Event": delivery.event_type,
+            "X-OneCore-Event-Id": delivery.event_id,
+            "X-OneCore-Timestamp": timestamp,
+            "X-OneCore-Signature": "sha256=" + signature,
+        })
         delivery.response_status = response.status_code
         if 200 <= response.status_code < 300:
             delivery.status = "delivered"
