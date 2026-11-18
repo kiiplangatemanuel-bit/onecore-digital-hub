@@ -111,15 +111,15 @@ const modules: Record<string, ModuleConfig> = {
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
-      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF"})},
+      {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
-      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record confirmed settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
+      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Submit payment instructions (not proof of payment)",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
     ]),
     resource("payroll-bank-statements","Payroll Bank Statements & Reconciliation","/payroll/bank-statements","/payroll/bank-statements/import",{lines:[{transaction_date:"2026-11-30",reference:"BANK-REF-001",amount:"50000",currency:"KES"}]},[
-      {label:"Resolve reconciliation exception (enter statement line ID)",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Exact reference, amount and currency match"})}
+      {label:"Resolve statement exception against submitted instruction",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Verified bank statement reference, amount and currency against submitted instruction"})}
     ]),
     resource("payroll-accounting-mapping","Payroll Accounting Mapping","/payroll/accounting-mapping",undefined,undefined,[
       {label:"Save payroll ledger mappings",method:"PUT",path:"/payroll/accounting-mapping",body:json({salary_expense_account_id:1,employer_contribution_expense_account_id:2,net_payable_account_id:3,paye_payable_account_id:4,nssf_payable_account_id:5,shif_payable_account_id:6,housing_levy_payable_account_id:7,pension_payable_account_id:8,bank_account_id:9,other_deductions_payable_account_id:null})}
