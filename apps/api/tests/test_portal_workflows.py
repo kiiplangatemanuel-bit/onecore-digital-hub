@@ -130,6 +130,43 @@ def test_custom_domain_create_and_remove_commit_with_audit_records():
     engine.dispose()
 
 
+
+def test_custom_domain_mutation_rolls_back_when_audit_write_fails(monkeypatch):
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Atomic Domain Org", slug="atomic-domain-org")
+        admin = User(email="atomic-admin@example.com", full_name="Atomic Admin", password_hash="unused")
+        db.add_all([org, admin])
+        db.flush()
+        membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        db.add(membership)
+        db.commit()
+
+        def fail_audit(*_args, **_kwargs):
+            raise RuntimeError("simulated audit storage failure")
+
+        monkeypatch.setattr("app.api.platform_routes._audit", fail_audit)
+        with pytest.raises(RuntimeError, match="simulated audit storage failure"):
+            request_domain(DomainIn(hostname="create.example.com"), membership, admin, db)
+        db.rollback()
+        assert db.query(CustomDomain).filter_by(
+            organization_id=org.id, hostname="create.example.com",
+        ).first() is None
+
+        existing = CustomDomain(
+            organization_id=org.id, hostname="delete.example.com", verification_token="test-token",
+        )
+        db.add(existing)
+        db.commit()
+        with pytest.raises(RuntimeError, match="simulated audit storage failure"):
+            remove_domain(existing.id, membership, admin, db)
+        db.rollback()
+        assert db.query(CustomDomain).filter_by(id=existing.id).first() is not None
+    engine.dispose()
+
+
 def test_portal_records_are_tenant_scoped_and_private_records_are_owner_only():
     engine = _db()
     with Session(engine) as db:
