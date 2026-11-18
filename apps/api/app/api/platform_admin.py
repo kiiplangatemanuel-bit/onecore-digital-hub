@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -401,6 +401,62 @@ def update_platform_organization(
     return _org(org)
 
 
+class PlatformOrganizationModulesIn(BaseModel):
+    modules: list[str] = Field(default_factory=list, max_length=100)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.put("/organizations/{organization_id}/modules")
+def update_platform_organization_modules(
+    organization_id: int,
+    payload: PlatformOrganizationModulesIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Set the runtime module allow-list for one tenant without changing its subscription."""
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).with_for_update().first()
+    if org is None:
+        raise HTTPException(404, "Active organization not found")
+    normalized = [value.strip().lower() for value in payload.modules]
+    if any(not value for value in normalized) or len(normalized) != len(set(normalized)):
+        raise HTTPException(422, "Module keys must be non-empty and unique")
+    from app.core.authorization import ALL_TENANT_MODULES
+    catalog = {item.module_key: item for item in db.query(PlatformModule).all()}
+    entitled = {
+        key for key in ALL_TENANT_MODULES
+        if key in catalog
+        and catalog[key].status in ("active", "beta")
+        and tenant_entitlement_state(db, organization_id, key)["enabled"]
+    }
+    requested = set(normalized)
+    unsupported = requested - entitled
+    if unsupported:
+        raise HTTPException(403, f"Modules are not entitled or not published: {', '.join(sorted(unsupported))}")
+    row = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_type="module_activation", branch_id=None,
+    ).with_for_update().first()
+    previous = sorted((row.data or {}).get("enabled_modules", [])) if row else sorted(entitled)
+    now = datetime.now(timezone.utc).isoformat()
+    if row is None:
+        row = Record(
+            organization_id=organization_id, module_key="customer-admin",
+            record_type="module_activation", branch_id=None, created_by=user.id,
+            data={"enabled_modules": sorted(requested), "updated_by_user_id": user.id, "updated_at": now},
+        )
+        db.add(row)
+    else:
+        row.data = {"enabled_modules": sorted(requested), "updated_by_user_id": user.id, "updated_at": now}
+    _audit(
+        db, user, organization_id, "platform.organization_modules_updated", "module_activation",
+        organization_id,
+        f"previous={previous};enabled={sorted(requested)};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    return {"organization_id": organization_id, "enabled_modules": sorted(requested),
+            "entitled_modules": sorted(entitled), "updated": True}
+
+
 @router.get("/organizations/{organization_id}")
 def get_platform_organization(
     organization_id: int,
@@ -456,16 +512,24 @@ def get_platform_organization(
          "source": state["source"]}
         for key, state in effective_map.items()
     ]
+    activation_record = db.query(Record).filter_by(
+        organization_id=org.id, module_key="customer-admin",
+        record_type="module_activation", branch_id=None,
+    ).first()
+    configured_modules = (activation_record.data or {}).get("enabled_modules") if activation_record else None
     module_rows = []
     for item in modules:
         product = product_catalog.get(item.product_id)
         state = effective_map.get(item.module_key) or tenant_entitlement_state(db, org.id, item.module_key)
+        entitled = bool(state["enabled"]) and item.status in ("active", "beta")
+        enabled = entitled and (item.module_key in configured_modules if isinstance(configured_modules, list) else True)
         module_rows.append({
             "module_key": item.module_key, "name": item.name,
             "product_key": product.product_key if product else None,
             "product_name": product.name if product else None,
             "catalog_status": item.status,
-            "enabled": bool(state["enabled"]) and item.status in ("active", "beta"),
+            "entitled": entitled,
+            "enabled": enabled,
             "source": state["source"],
         })
     return {
