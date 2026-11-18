@@ -1023,6 +1023,60 @@ def delete_audit_event(event_id: int, payload: AuditEventDeleteIn,
     return {"deleted": True, "event_id": event_id, "audit_recorded": True}
 
 
+class PlatformSubscriptionLifecycleIn(BaseModel):
+    action: Literal["suspend", "reactivate", "cancel"]
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/subscriptions/{subscription_id}/lifecycle")
+def change_platform_subscription_lifecycle(
+    subscription_id: int,
+    payload: PlatformSubscriptionLifecycleIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(OrganizationSubscription).filter_by(
+        id=subscription_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Subscription not found")
+    previous = row.status
+    now = datetime.now(timezone.utc)
+    if payload.action == "suspend":
+        if previous not in {"pending_payment", "active", "trialing", "past_due"}:
+            raise HTTPException(409, "Subscription cannot be suspended from its current state")
+        row.status = "suspended"
+    elif payload.action == "reactivate":
+        if previous != "suspended":
+            raise HTTPException(409, "Only suspended subscriptions can be reactivated")
+        organization = db.query(Organization).filter_by(id=row.organization_id, is_active=True).first()
+        plan = db.get(SubscriptionPlan, row.plan_id)
+        starts, ends = row.starts_at, row.ends_at
+        if starts and starts.tzinfo is None:
+            starts = starts.replace(tzinfo=timezone.utc)
+        if ends and ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        if not organization:
+            raise HTTPException(409, "An inactive or missing organization cannot be reactivated")
+        if not plan or not plan.is_active:
+            raise HTTPException(409, "An inactive or missing plan cannot be reactivated")
+        if (starts and starts > now) or (ends and ends <= now):
+            raise HTTPException(409, "The subscription term has expired or has not started; record a verified renewal first")
+        row.status = "active"
+    else:
+        if previous not in {"pending_payment", "active", "trialing", "past_due", "suspended", "payment_rejected"}:
+            raise HTTPException(409, "Subscription cannot be cancelled from its current state")
+        row.status = "canceled"
+        row.auto_renew = False
+    _audit(db, user, row.organization_id, f"platform.subscription_{payload.action}",
+        "subscription", row.id,
+        f"previous_status={previous};new_status={row.status};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "organization_id": row.organization_id,
+        "status": row.status, "previous_status": previous, "auto_renew": row.auto_renew}
+
+
 @router.get("/subscriptions")
 def list_platform_subscriptions(status: str = Query(default="all"),
                                 user: User = Depends(require_platform_permission("subscriptions.read")), db: Session = Depends(get_db)):
