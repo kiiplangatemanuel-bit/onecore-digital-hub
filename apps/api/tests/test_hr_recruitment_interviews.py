@@ -148,6 +148,11 @@ def test_recruitment_candidate_list_supports_search_status_pagination_and_branch
     assert len(shortlisted.json()) == 1
     assert shortlisted.json()[0]["title"] == "Senior Finance Officer"
 
+    candidate_name_search = api.client.get("/api/v1/hr/workforce/candidates", params={"search": "A. Candidate"})
+    assert candidate_name_search.status_code == 200, candidate_name_search.text
+    assert len(candidate_name_search.json()) == 1
+    assert candidate_name_search.json()[0]["title"] == "Senior Finance Officer"
+
     second_page = api.client.get("/api/v1/hr/workforce/candidates", params={
         "search": "Accountant", "offset": 0, "limit": 1,
     })
@@ -204,3 +209,19 @@ def test_candidate_interviewer_directory_respects_branch_scope(recruitment_api):
     response = api.client.get("/api/v1/hr/workforce/interviewers")
     assert response.status_code == 200, response.text
     assert {row["user_id"] for row in response.json()} == {api.admin.id}
+
+
+def test_candidate_interview_rejects_general_manager_without_hr_interviewer_role(recruitment_api):
+    api = recruitment_api
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "interviewer_user_ids": [api.general_manager.id],
+            "interview_type": "panel",
+        },
+    )
+    assert response.status_code == 422
+    api.db.refresh(api.candidate)
+    assert api.candidate.status == "shortlisted"
+    assert api.candidate.payload.get("interviews", []) == []
