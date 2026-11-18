@@ -182,7 +182,7 @@ def _load_original_terminal_transaction(db, membership, sale, payment_id=None):
                     and data.get("provider_transaction_id") == payment.provider_reference):
                 matches.append((payment, record, data))
     if len(matches) != 1:
-        raise HTTPException(409, "A single provider-confirmed original card-terminal payment is required before a terminal refund")
+        raise HTTPException(409, "A single provider-confirmed original card-terminal payment is required; specify original_payment_id when the sale used multiple card tenders")
     return matches[0]
 
 
