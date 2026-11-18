@@ -80,4 +80,4 @@ def test_empty_scope_fails_closed_for_organization_wide_run():
     run = SimpleNamespace(id=99, branch_id=None)
     _payslips_for_authorized_branch_scope(db, membership, run)
     sql = _compiled(db.query_result.filters)
-    assert "false" in sql.lower()
+    assert "1!=1" in sql.replace(" ", "").lower()
