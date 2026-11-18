@@ -148,6 +148,5 @@ def test_employee_payslip_list_excludes_unapproved_payroll_runs(monkeypatch):
 
     assert result[0]["id"] == slip.id
     assert query.join_args[0] is PayrollRun
-    rendered_criteria = " ".join(str(item) for item in query.criteria)
-    assert "payroll_runs.status IN" in rendered_criteria
-    assert "approved" in rendered_criteria and "paid" in rendered_criteria
+    status_filter = next(item for item in query.criteria if getattr(getattr(item, "left", None), "name", None) == "status")
+    assert set(status_filter.right.value) == {"approved", "paid"}
