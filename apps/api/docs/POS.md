@@ -277,7 +277,7 @@ The POS completion API adds organization/branch-scoped device registration and a
 
 ## Settlement verification and operational limitations
 
-`POST /api/v1/pos/payments/{id}/verify-settlement` records a supervisor's manual settlement evidence and provider reference for an unsettled tender. This is an auditable manual verification step, not automated bank statement matching or gateway polling. M-Pesa settlement must continue through the Daraja callback verification flow; never mark an M-Pesa payment paid using the manual endpoint. Cash/card refund execution and card/acquirer integrations require the appropriate provider or physical cash controls; a recorded refund is not proof that cash was disbursed.
+`POST /api/v1/pos/payments/{id}/verify-settlement` records supervisor evidence for bank-transfer tenders only; it is not automated bank statement matching or gateway polling. M-Pesa payments and refunds must complete through Daraja callback verification. Physical card refunds require the original approved terminal transaction and provider refund response (`POST /api/v1/pos/refunds/{id}/terminal/execute`, then poll `/terminal/status`). Cash refunds remain pending until an exact, authorized `cash_out` movement with reference `POS-REFUND-{refund_id}` is linked through `/refunds/{id}/verify-cash-disbursement`. Cash refund movements are counted once in shift reconciliation. Card and cash refunds are not posted to the ledger until the respective provider or cash-control evidence is confirmed.
 
 ## Offline security and acceptance boundaries
 
