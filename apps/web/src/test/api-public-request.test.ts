@@ -26,6 +26,7 @@ describe("public API request isolation", () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     const headers = new Headers(init.headers);
     expect(url).toBe("https://api.onecore.test/api/v1/ai/public/status");
+    expect(init.credentials).toBe("omit");
     expect(headers.has("authorization")).toBe(false);
     expect(headers.has("x-organization-id")).toBe(false);
     expect(headers.has("x-branch-id")).toBe(false);
