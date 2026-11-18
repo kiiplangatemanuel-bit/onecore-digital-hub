@@ -304,3 +304,22 @@ def test_peripheral_acknowledgement_requires_current_delivery_attempt():
     with pytest.raises(ValidationError):
         PeripheralAckIn(status="completed", result={})
     assert PeripheralAckIn(status="completed", delivery_attempt=2, result={}).delivery_attempt == 2
+
+def test_pos_operational_read_endpoints_require_read_permission_before_database_access():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api import pos_completion
+
+    unauthorized = SimpleNamespace(role="guest", branch_scope="*", _active_branch_id=None)
+    for endpoint in (
+        pos_completion.list_devices,
+        pos_completion.list_conflicts,
+        pos_completion.sync_monitor,
+        pos_completion.search_customers,
+        pos_completion.customer_history,
+        pos_completion.operations_report,
+    ):
+        with pytest.raises(HTTPException) as error:
+            endpoint(membership=unauthorized, db=object())
+        assert error.value.status_code == 403
+
