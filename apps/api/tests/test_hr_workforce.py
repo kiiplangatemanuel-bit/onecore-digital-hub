@@ -2,7 +2,7 @@ import pytest
 
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -19,6 +19,7 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/{collection}/{record_id}/transition",
       "/api/v1/hr/workforce/candidates/{record_id}/hire",
       "/api/v1/hr/workforce/interviewers",
+      "/api/v1/hr/workforce/contracts/{record_id}/signature",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome",
       "/api/v1/hr/self-service/me",
@@ -196,3 +197,19 @@ def test_candidate_interview_input_requires_timezone_future_date_unique_intervie
         CandidateInterviewIn(**{**valid, "scheduled_at": "2035-01-01T10:00:00"})
     with pytest.raises(ValidationError):
         CandidateInterviewOutcomeIn(outcome="unknown", feedback="Candidate feedback")
+
+
+def test_contract_signature_input_requires_https_and_timezone_aware_past_time():
+    from datetime import datetime, timezone, timedelta
+    from pydantic import ValidationError
+
+    valid = {
+        "signed_contract_url": "https://files.example.test/contracts/signed.pdf",
+        "signed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        "signed_by": "Amina Candidate",
+    }
+    assert ContractSignatureIn(**valid).signed_by == "Amina Candidate"
+    with pytest.raises(ValidationError):
+        ContractSignatureIn(**{**valid, "signed_contract_url": "http://files.example.test/signed.pdf"})
+    with pytest.raises(ValidationError):
+        ContractSignatureIn(**{**valid, "signed_at": "2026-11-17T10:00:00"})
