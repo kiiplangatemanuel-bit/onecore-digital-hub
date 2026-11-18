@@ -184,3 +184,13 @@ def test_candidate_interview_outcome_rejects_stale_stage_after_offer(recruitment
     api.db.refresh(api.candidate)
     assert api.candidate.status == "offered"
     assert api.candidate.payload["interviews"][0]["status"] == "scheduled"
+
+
+def test_candidate_interviewer_directory_is_tenant_scoped_and_uses_user_ids(recruitment_api):
+    api = recruitment_api
+    response = api.client.get("/api/v1/hr/workforce/interviewers")
+    assert response.status_code == 200, response.text
+    returned_ids = {row["user_id"] for row in response.json()}
+    assert returned_ids == {api.admin.id, api.interviewer.id}
+    assert all(row["id"] == row["user_id"] for row in response.json())
+    assert api.foreign.id not in returned_ids
