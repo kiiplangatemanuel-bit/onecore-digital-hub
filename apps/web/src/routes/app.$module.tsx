@@ -455,6 +455,60 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
 }
 
 
+
+type BankStatementRow = {
+  id: number;
+  statement_reference: string;
+  status: string;
+  lines: Array<{id:number;line_number:number;transaction_date:string;description:string;reference:string;amount:string;matched_journal_line_id:number|null}>;
+};
+type BankMatchCandidate = {
+  id:number; journal_id:number; journal_number:string; entry_date:string;
+  description:string; reference:string|null; debit:string; credit:string; amount:string;
+};
+function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Promise<void>}) {
+  const [statementId,setStatementId]=useState("");
+  const [statementLineId,setStatementLineId]=useState("");
+  const [journalLineId,setJournalLineId]=useState("");
+  const validId=/^[1-9]\d*$/.test(statementId);
+  const statement=useQuery({
+    queryKey:["finance-bank-match-statement",org,statementId],
+    queryFn:()=>apiRequest<BankStatementRow>("/accounting/bank-statements/"+encodeURIComponent(statementId)),
+    enabled:!!org&&validId,retry:false,
+  });
+  const candidates=useQuery({
+    queryKey:["finance-bank-match-candidates",org,statementId],
+    queryFn:()=>apiRequest<BankMatchCandidate[]>("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/candidates"),
+    enabled:!!org&&validId&&statement.isSuccess&&statement.data?.status==="draft",retry:false,
+  });
+  const unmatched=statement.data?.lines.filter(line=>!line.matched_journal_line_id)??[];
+  const selectedLine=unmatched.find(line=>String(line.id)===statementLineId);
+  const match=useMutation({
+    mutationFn:()=>apiRequest("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/match",{
+      method:"POST",body:{statement_line_id:Number(statementLineId),journal_line_id:Number(journalLineId)},
+    }),
+    onSuccess:async()=>{toast.success("Bank statement line matched to its posted ledger entry");setStatementLineId("");setJournalLineId("");await statement.refetch();await candidates.refetch();await onComplete();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  return <div className="rounded-xl border bg-card p-5 space-y-4">
+    <div><h3 className="font-semibold">Guided bank reconciliation</h3><p className="mt-1 text-xs text-muted-foreground">Choose a bank statement, select an unmatched statement line and match it to a posted journal line from the same organization, bank account, period and branch. The API verifies exact amount equality before saving.</p></div>
+    <label className="block text-sm">Bank statement ID<input inputMode="numeric" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId} onChange={event=>{setStatementId(event.target.value.trim());setStatementLineId("");setJournalLineId("");}} placeholder="Enter a statement ID returned by the Bank Statements list"/></label>
+    {statement.isPending&&validId&&<p className="text-sm text-muted-foreground">Loading statement…</p>}
+    {statement.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statement.error)}</p>}
+    {statement.data&&<div className="space-y-3">
+      <div className="rounded-lg bg-muted/30 p-3 text-sm"><strong>{statement.data.statement_reference}</strong><span className="ml-2 text-muted-foreground">· {statement.data.status}</span><p className="mt-1 text-xs text-muted-foreground">{unmatched.length} unmatched of {statement.data.lines.length} statement lines</p></div>
+      {statement.data.status!=="draft"?<p className="text-sm text-muted-foreground">This statement is not in draft status; matching is disabled.</p>:<>
+        <label className="block text-sm">Unmatched statement line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementLineId} onChange={event=>{setStatementLineId(event.target.value);setJournalLineId("");}}><option value="">Select a statement line</option>{unmatched.map(line=><option key={line.id} value={line.id}>Line {line.line_number} · {line.transaction_date} · {line.description} · {line.amount} · {line.reference}</option>)}</select></label>
+        {selectedLine&&<div className="rounded-lg border p-3 text-sm"><strong>Selected statement movement: {selectedLine.amount}</strong><p className="mt-1 text-muted-foreground">{selectedLine.description} · {selectedLine.transaction_date} · {selectedLine.reference}</p></div>}
+        {candidates.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(candidates.error)}</p>}
+        {statementLineId&&<label className="block text-sm">Posted journal line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={journalLineId} onChange={event=>setJournalLineId(event.target.value)} disabled={candidates.isPending||candidates.isError}><option value="">{candidates.isPending?"Loading eligible posted journal lines…":"Select a matching ledger line"}</option>{candidates.data?.map(item=><option key={item.id} value={item.id}>{item.journal_number} · {item.entry_date} · {item.description} · movement {item.amount} · ref {item.reference||"—"}</option>)}</select></label>}
+        {candidates.isSuccess&&candidates.data.length===0&&<p className="text-sm text-muted-foreground">No eligible unmatched posted journal lines were found for this statement.</p>}
+        <Button disabled={!statementLineId||!journalLineId||match.isPending||!selectedLine} onClick={()=>match.mutate()}>{match.isPending?"Matching…":"Match selected lines"}</Button>
+      </>}
+    </div>}
+  </div>;
+}
+
 type OrganizationModuleSettings = {
   enabled_modules: string[];
   entitled_modules: string[];
@@ -735,7 +789,7 @@ function ModulePage() {
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
               <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
             </div>}
-            {actions.length>0 && <div className="rounded-xl border bg-card p-5">
+            {module === "finance" && current?.id === "bank-statements" && <BankStatementMatchPanel org={org} onComplete={refresh}/>}\n            {actions.length>0 && !(module === "finance" && current?.id === "bank-statements") && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
