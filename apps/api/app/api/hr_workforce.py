@@ -609,13 +609,20 @@ def add_onboarding_checklist_item(
     if not isinstance(checklist, list) or any(not isinstance(entry, dict) for entry in checklist):
         raise HTTPException(409, "Onboarding checklist data is invalid")
     if payload.assigned_user_id is not None:
-        assigned = db.query(Membership).filter_by(
-            organization_id=membership.organization_id,
-            user_id=payload.assigned_user_id,
-            is_active=True,
+        assigned = db.query(Membership).join(
+            User, User.id == Membership.user_id,
+        ).filter(
+            Membership.organization_id == membership.organization_id,
+            Membership.user_id == payload.assigned_user_id,
+            Membership.is_active.is_(True),
+            User.is_active.is_(True),
         ).first()
-        if assigned is None:
-            raise HTTPException(422, "Checklist assignee must be an active member of this organization")
+        eligible_assignee_roles = {
+            "org_admin", "branch_admin", "manager", "accountant", "hr_admin",
+            "hr_manager", "payroll_manager", "payroll_approver", "payroll_payment",
+        }
+        if assigned is None or (assigned.role or "").lower() not in eligible_assignee_roles:
+            raise HTTPException(422, "Checklist assignee must be an active tenant member with HR read and update access")
         if not can_access_branch(assigned, onboarding.branch_id):
             raise HTTPException(422, "Checklist assignee is not assigned to the onboarding branch")
     item = {
