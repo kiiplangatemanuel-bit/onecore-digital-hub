@@ -33,6 +33,33 @@ def test_workflow_channel_payload_is_encrypted_and_round_trips(monkeypatch):
     assert decrypt_workflow_channel_payload(encrypted) == payload
 
 
+
+def test_provider_http_client_disables_redirects_and_environment_proxies(monkeypatch):
+    from app.workers import workflow_notification_delivery as worker
+    captured = {}
+
+    class Response:
+        status_code = 200
+
+    class Client:
+        def __init__(self, **kwargs):
+            captured["client_options"] = kwargs
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["request_options"] = kwargs
+            return Response()
+
+    monkeypatch.setattr(worker.httpx, "Client", Client)
+    worker._post_provider("https://provider.example.test/send", json={"message": "test"})
+    assert captured["client_options"]["trust_env"] is False
+    assert captured["client_options"]["follow_redirects"] is False
+    assert captured["url"] == "https://provider.example.test/send"
+
+
 def test_workflow_sms_adapter_uses_authenticated_contract(monkeypatch):
     from app.workers.workflow_notification_delivery import _send_sms
 
@@ -53,7 +80,8 @@ def test_workflow_sms_adapter_uses_authenticated_contract(monkeypatch):
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+    import app.workers.workflow_notification_delivery as worker
+    monkeypatch.setattr(worker, "_post_provider", fake_post)
     message_id, status = _send_sms({
         "to": "+254712345678",
         "body": "Approval is waiting.",
