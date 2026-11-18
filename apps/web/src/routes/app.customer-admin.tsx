@@ -75,6 +75,26 @@ function OrganizationAdministration() {
   const branches = useQuery({ queryKey: ["organization-admin-branches", organizationId], queryFn: () => apiRequest<Branch[]>("/branches"), enabled: !!token && !!organizationId, retry: false });
   const members = useQuery({ queryKey: ["organization-admin-members", organizationId], queryFn: () => apiRequest<Member[]>("/members"), enabled: !!token && !!organizationId, retry: false });
   const invitations = useQuery({ queryKey: ["organization-admin-invitations", organizationId], queryFn: () => apiRequest<Invitation[]>("/invitations"), enabled: !!token && !!organizationId, retry: false });
+  const saveProfile = useMutation({
+    mutationFn: () => apiRequest<OrganizationProfile>("/workspace/organization", { method: "PUT", body: profileDraft }),
+    onSuccess: async () => {
+      toast.success("Organization profile updated");
+      await client.invalidateQueries({ queryKey: ["organization-admin-profile", organizationId] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+  const saveModules = useMutation({
+    mutationFn: () => apiRequest<{ enabled_modules: string[] }>("/workspace/modules", {
+      method: "PUT", body: { modules: selectedModules },
+    }),
+    onSuccess: async () => {
+      toast.success("Assigned modules updated");
+      await client.invalidateQueries({ queryKey: ["organization-admin-modules", organizationId] });
+      await client.invalidateQueries({ queryKey: ["workspace-access", organizationId] });
+    },
+    onError: error => toast.error(describeApiError(error)),
+  });
+
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["organization-admin-members", organizationId] }),
