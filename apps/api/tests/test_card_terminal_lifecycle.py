@@ -1,7 +1,6 @@
 import hashlib
 import hmac
 import json
-from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
