@@ -67,6 +67,7 @@ function SupportWorkspace() {
     enabled: !!token,
     retry: false,
   });
+  const notifications = useQuery({queryKey:["my-support-notifications"],queryFn:api.mySupportNotifications,enabled:!!token&&session.isSuccess,retry:false});
   const tickets = useQuery({
     queryKey: ["my-support-tickets", organizationId],
     queryFn: api.mySupportTickets,
@@ -79,6 +80,9 @@ function SupportWorkspace() {
   const [message, setMessage] = useState("");
   const [selectedTicket, setSelectedTicket] = useState("");
   const [reply, setReply] = useState("");
+  const [feedbackRating,setFeedbackRating] = useState(5);
+  const [feedbackComment,setFeedbackComment] = useState("");
+  const [reopenReason,setReopenReason] = useState("");
 
   const detail = useQuery({
     queryKey: ["my-support-ticket", organizationId, selectedTicket],
@@ -140,6 +144,21 @@ function SupportWorkspace() {
     onError: (error) => toast.error(describeApiError(error)),
   });
 
+  async function markNotificationRead(id:number){
+    try{await api.markMySupportNotificationRead(id);await queryClient.invalidateQueries({queryKey:["my-support-notifications"]});}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function submitFeedback(){
+    if(!currentTicket)return;
+    try{const updated=await api.submitMySupportFeedback(currentTicket.ticket_number,feedbackRating,feedbackComment) as SupportTicket;queryClient.setQueryData(["my-support-ticket",organizationId,selectedTicket],updated);toast.success("Thank you for your feedback.");}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function reopenTicket(){
+    if(!currentTicket||reopenReason.trim().length<5)return;
+    try{const updated=await api.reopenMySupportTicket(currentTicket.ticket_number,reopenReason.trim()) as SupportTicket;queryClient.setQueryData(["my-support-ticket",organizationId,selectedTicket],updated);setReopenReason("");toast.success("Ticket reopened.");}
+    catch(error){toast.error(describeApiError(error));}
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault();
     if (subject.trim().length < 4 || message.trim().length < 20) {
@@ -188,6 +207,7 @@ function SupportWorkspace() {
         ) : (
           <div className="grid gap-6 xl:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
             <div className="space-y-6">
+              {!!notifications.data?.unread_count && <section className="rounded-xl border bg-card p-4"><h2 className="font-semibold">Support notifications · {notifications.data.unread_count} unread</h2><div className="mt-2 space-y-2">{notifications.data.items.filter(item=>!item.is_read).slice(0,5).map(item=><div key={String(item.id)} className="flex items-start justify-between gap-2 text-sm"><span>{String(item.title)} — {String(item.message)}</span><button className="shrink-0 text-xs text-primary underline" onClick={()=>markNotificationRead(Number(item.id))}>Mark read</button></div>)}</div></section> }
               <form onSubmit={submit} className="space-y-4 rounded-xl border bg-card p-5">
                 <div>
                   <h2 className="font-semibold">Create a support ticket</h2>
@@ -389,9 +409,7 @@ function SupportWorkspace() {
                   )}
 
                   {isClosed ? (
-                    <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                      This ticket is {currentTicket.status}. Create a new request if you need further assistance.
-                    </p>
+                    <div className="space-y-3 rounded-lg border p-4"><p className="text-sm text-muted-foreground">This ticket is {currentTicket.status}. You can rate the resolution or request reopening within the configured support window.</p><div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(Number(e.target.value))} className="h-10 rounded-md border bg-background px-2 text-sm">{[5,4,3,2,1].map(x=><option key={x} value={x}>{x} / 5</option>)}</select><input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Optional feedback" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"/><Button type="button" variant="outline" onClick={submitFeedback}>Submit feedback</Button></div><label className="block text-sm">Reopening reason<textarea value={reopenReason} onChange={e=>setReopenReason(e.target.value)} rows={2} className="mt-1 w-full rounded-md border bg-background p-3"/></label><Button type="button" variant="outline" onClick={reopenTicket} disabled={reopenReason.trim().length<5}>Request reopening</Button></div>
                   ) : (
                     <form onSubmit={submitReply} className="space-y-3 border-t pt-4">
                       <label className="block text-sm font-medium">
