@@ -1057,7 +1057,12 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
     if existing:
         if existing.reversal_journal_id:
             raise HTTPException(409,"The payroll journal was reversed and cannot be posted again")
-        return {"payroll_run_id":run.id,"journal_id":existing.journal_id,"status":"already_posted"}
+        journal=db.query(AccountingJournal).filter_by(
+            id=existing.journal_id,organization_id=membership.organization_id).first()
+        if not journal:
+            raise HTTPException(409,"Linked payroll accounting journal is unavailable")
+        return {"payroll_run_id":run.id,"journal_id":existing.journal_id,
+            "status":"pending_approval" if journal.status=="pending_approval" else journal.status}
     mapping=db.query(PayrollAccountingMapping).filter_by(organization_id=membership.organization_id).first()
     if not mapping:
         raise HTTPException(409,"Configure payroll accounting mappings before posting payroll")
@@ -1093,8 +1098,8 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
     journal=AccountingJournal(organization_id=membership.organization_id,branch_id=run.branch_id,
         journal_number="JRN-"+uuid.uuid4().hex[:16].upper(),reference=f"PAYROLL-RUN-{run.id}",
         memo=f"Payroll accrual for {run.period_start.date().isoformat()} to {run.period_end.date().isoformat()}",
-        status="posted",entry_date=datetime.combine(run.period_end.date(),time.min,tzinfo=timezone.utc),
-        created_by=user.id,posted_by=user.id,posted_at=datetime.now(timezone.utc))
+        status="pending_approval",entry_date=datetime.combine(run.period_end.date(),time.min,tzinfo=timezone.utc),
+        created_by=user.id,posted_by=None,posted_at=None)
     db.add(journal); db.flush()
     for line in lines:
         db.add(AccountingJournalLine(organization_id=membership.organization_id,journal_id=journal.id,
@@ -1108,7 +1113,7 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
             "other_deductions_payable_account_id")},
         created_by=user.id)
     db.add(link)
-    audit(db,user,membership.organization_id,"payroll.run.posted_to_accounting","payroll_run",run.id,
+    audit(db,user,membership.organization_id,"payroll.run.accounting_journal_submitted","payroll_run",run.id,
           f"Accounting journal {journal.journal_number}" + ("; sole active organisation administrator exception" if can_use_single_admin_override(db, membership, user.id, run.created_by) else ""))
     try:
         db.commit()
@@ -1116,7 +1121,7 @@ def post_payroll_to_accounting(run_id:int,membership=Depends(active_membership),
         db.rollback()
         raise HTTPException(409,"Payroll accounting journal was posted concurrently")
     return {"payroll_run_id":run.id,"journal_id":journal.id,"journal_number":journal.journal_number,
-            "status":"posted","debits":str(run.gross_total+employer_contributions),
+            "status":"pending_approval","debits":str(run.gross_total+employer_contributions),
             "credits":str(run.gross_total+employer_contributions)}
 
 
