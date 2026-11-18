@@ -31,6 +31,10 @@ export function setActiveBranchId(value: string | null) {
 }
 export function setActiveOrganizationId(value: string | null) {
   if (typeof window === "undefined") return;
+  const previous = window.sessionStorage.getItem("onecore_active_organization_id");
+  // A branch ID is meaningful only inside its parent organization. Never carry
+  // a previous tenant's branch into a new organization or a different login.
+  if (value === null || previous !== value) setActiveBranchId(null);
   if (value) window.sessionStorage.setItem("onecore_active_organization_id", value);
   else window.sessionStorage.removeItem("onecore_active_organization_id");
 }
