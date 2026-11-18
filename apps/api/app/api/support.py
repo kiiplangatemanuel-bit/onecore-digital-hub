@@ -40,7 +40,7 @@ def _message_out(message: SupportMessage) -> dict:
     }
 
 
-def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = False) -> dict:
+def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = False, include_internal_messages: bool = False) -> dict:
     result = {
         "ticket_number": ticket.ticket_number, "subject": ticket.subject,
         "category": ticket.category, "status": ticket.status, "priority": ticket.priority,
@@ -60,7 +60,10 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "created_at": item.created_at.isoformat(),
     } for item in attachments]
     if include_messages:
-        messages = db.query(SupportMessage).filter_by(ticket_id=ticket.id).order_by(
+        message_query = db.query(SupportMessage).filter_by(ticket_id=ticket.id)
+        if not include_internal_messages:
+            message_query = message_query.filter(SupportMessage.is_internal.is_(False))
+        messages = message_query.order_by(
             SupportMessage.created_at.asc(), SupportMessage.id.asc()
         ).all()
         result["messages"] = [_message_out(item) for item in messages]
@@ -355,7 +358,7 @@ def read_public_ticket(
     db: Session = Depends(get_db),
 ):
     ticket = _guest_ticket(db, ticket_number, x_support_access_token)
-    return _ticket_out(ticket, db, include_messages=True)
+    return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
 @router.post("/public/tickets/{ticket_number}/messages", status_code=201)
@@ -576,7 +579,30 @@ def read_support_ticket_admin(
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
         raise HTTPException(404, "Support ticket not found")
-    return _ticket_out(ticket, db, include_messages=True)
+    return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
+
+
+class SupportInternalNoteIn(BaseModel):
+    body: str = Field(min_length=2, max_length=10000)
+
+
+@router.post("/admin/tickets/{ticket_number}/notes", status_code=201)
+def add_internal_support_note(
+    ticket_number: str, payload: SupportInternalNoteIn,
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
+):
+    ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
+    if not ticket:
+        raise HTTPException(404, "Support ticket not found")
+    db.add(SupportMessage(
+        ticket_id=ticket.id, author_user_id=user.id,
+        author_name=user.full_name or user.email, body=payload.body.strip(),
+        is_staff=True, is_internal=True,
+    ))
+    ticket.updated_at = datetime.now(timezone.utc)
+    _audit(db, user.id, ticket.organization_id, "support.ticket.internal_note_added", ticket)
+    db.commit()
+    return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
 @router.post("/admin/tickets/{ticket_number}/messages", status_code=201)
@@ -594,7 +620,7 @@ def reply_as_support(
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
     db.commit()
-    return _ticket_out(ticket, db, include_messages=True)
+    return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
 @router.patch("/admin/tickets/{ticket_number}")
