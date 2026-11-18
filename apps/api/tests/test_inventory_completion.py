@@ -55,6 +55,15 @@ def test_transfer_contract_rejects_empty_and_duplicate_product_lines():
     payload = TransferIn(source_warehouse_id=1, destination_warehouse_id=2,
         lines=[{"product_id": 10, "quantity": "2.500"}])
     assert payload.lines[0].quantity == Decimal("2.500")
+    with pytest.raises(ValidationError):
+        TransferIn(source_warehouse_id=1, destination_warehouse_id=2, lines=[
+            {"product_id": 10, "quantity": "1.000"},
+            {"product_id": 10, "quantity": "2.000"},
+        ])
+    with pytest.raises(ValidationError):
+        TransferIn(source_warehouse_id=1, destination_warehouse_id=2, lines=[
+            {"product_id": 10, "quantity": "0.0001"},
+        ])
 
 
 def test_reservation_requires_timezone_aware_expiry_and_idempotency_key():
@@ -62,6 +71,11 @@ def test_reservation_requires_timezone_aware_expiry_and_idempotency_key():
         source_reference="POS-1", quantity="1", expires_at=datetime.now(timezone.utc)+timedelta(hours=1),
         idempotency_key="reserve-0001")
     assert valid.source_type == "pos_order"
+    with pytest.raises(ValidationError):
+        ReservationIn(warehouse_id=1, product_id=1, source_type="pos_order",
+            source_reference="POS-2", quantity="0.0001",
+            expires_at=datetime.now(timezone.utc)+timedelta(hours=1),
+            idempotency_key="reserve-0002")
     with pytest.raises(ValidationError):
         ReservationIn(warehouse_id=1, product_id=1, source_type="other",
             source_reference="POS-1", quantity="1", expires_at=datetime.now(timezone.utc)+timedelta(hours=1),
@@ -89,3 +103,19 @@ def test_stocktake_reorder_and_retail_price_contracts():
     assert price.unit_price == Decimal("15.50")
     with pytest.raises(ValidationError):
         PriceIn(product_id=1, unit_price="-1", promotion_percent="101")
+
+
+def test_inventory_quantities_reject_silent_precision_loss():
+    with pytest.raises(ValidationError):
+        BatchReceiptIn(warehouse_id=1, product_id=1, quantity="1.0001",
+            unit_cost="10", idempotency_key="batch-precision-1")
+    with pytest.raises(ValidationError):
+        BatchIssueIn(warehouse_id=1, product_id=1, quantity="0.0001",
+            idempotency_key="issue-precision-1")
+    with pytest.raises(ValidationError):
+        StocktakeIn(warehouse_id=1, lines=[
+            {"product_id": 1, "counted_quantity": "2.0001"},
+        ])
+    with pytest.raises(ValidationError):
+        ReorderRuleIn(warehouse_id=1, product_id=1,
+            minimum_quantity="1.0001", maximum_quantity="5.000")
