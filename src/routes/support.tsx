@@ -41,6 +41,7 @@ function Support() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
+  const [submittedEmail, setSubmittedEmail] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -52,6 +53,7 @@ function Support() {
     const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
+    setSubmittedEmail(parsed.data.email);
     mutation.mutate(parsed.data);
   };
 
@@ -80,10 +82,11 @@ function Support() {
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
               <CheckCircle2 className="size-10 text-success" />
               <p className="mt-4 text-lg font-semibold">Request received</p>
-              <p className="mt-1 text-sm text-muted-foreground">Save these details. Your private access key lets you retrieve the conversation and reply without signing in.</p>
+              <p className="mt-1 text-sm text-muted-foreground">We have recorded your request. Verify your email address using the secure link sent to your inbox before accessing or replying to the ticket.</p>
               {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
                 <div><p className="text-xs font-semibold text-muted-foreground">Ticket reference</p><p className="mt-1 font-mono text-sm">{mutation.data.ticket_number}</p></div>
-                {mutation.data.access_token && <div><p className="text-xs font-semibold text-muted-foreground">Private access key (shown once)</p><p className="mt-1 break-all rounded-md bg-background p-3 font-mono text-xs">{mutation.data.access_token}</p><p className="mt-2 text-xs text-muted-foreground">Keep this key private. Anyone who has it can read and reply to your ticket.</p></div>}
+                <p className="text-xs text-muted-foreground">Check your email for the verification link. If it does not arrive, check spam or request another link.</p>
+                <Button type="button" variant="outline" size="sm" onClick={async () => { try { await api.resendSupportVerification(mutation.data.ticket_number, submittedEmail); toast.success("If the ticket and email match, verification instructions will be sent."); } catch (error) { toast.error(describeApiError(error)); } }}>Resend verification email</Button>
               </div>}
               <Button variant="outline" className="mt-6" onClick={() => mutation.reset()}>Send another</Button>
             </div>
