@@ -20,3 +20,5 @@ def test_unrestricted_membership_can_receive_any_branch_targeted_notice():
 def test_malformed_or_empty_branch_audience_fails_closed():
     assert _notice_matches_branch_scope({"branch_ids": []}, ["branch-a"]) is False
     assert _notice_matches_branch_scope({"branch_ids": "branch-a"}, ["branch-a"]) is False
+    assert _notice_matches_branch_scope(["branch-a"], ["branch-a"]) is False
+    assert _notice_matches_branch_scope(None, ["branch-a"]) is False
