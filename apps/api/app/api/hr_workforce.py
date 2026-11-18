@@ -847,6 +847,11 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
         raise HTTPException(404,"Branch not found")
     branch_id=payload.branch_id or candidate.branch_id
+    if allowed is not None and branch_id is None:
+        if len(allowed) == 1:
+            branch_id = allowed[0]
+        else:
+            raise HTTPException(422, "Select an authorized branch before hiring this candidate")
     branch_or_404(db,membership,branch_id)
     employee=HREmployee(organization_id=membership.organization_id,branch_id=branch_id,
       employee_number=payload.employee_number,first_name=payload.first_name,last_name=payload.last_name,
