@@ -98,10 +98,9 @@ services:
           type: web
           name: onecore-ai-staging-api
           envVarKey: ONECORE_AI_WORKER_TOKEN
-      - key: ONECORE_AI_WORKER_API_HOSTPORT
-        fromService:
-          type: web
-          name: onecore-ai-staging-api
-          property: hostport
+      # Set this to the actual HTTPS URL of the staging API service.
+      # Do not use an internal host:port HTTP connection for worker credentials.
+      - key: ONECORE_AI_WORKER_API_URL
+        sync: false
       - key: LOG_LEVEL
         value: INFO
