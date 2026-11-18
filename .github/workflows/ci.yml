@@ -24,6 +24,7 @@ jobs:
     steps:
       - name: Verify piped command failures are propagated
         run: |
+          set -o pipefail
           set +e
           false | tee /tmp/onecore-pipefail-probe.log
           status=$?
