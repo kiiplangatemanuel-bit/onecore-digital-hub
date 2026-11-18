@@ -127,3 +127,38 @@ def test_legacy_employee_linked_hr_records_do_not_leak_across_branches():
         visible = _scope(db, membership, "candidate").all()
         assert [row.title for row in visible] == ["Organization-wide record"]
     engine.dispose()
+
+
+def test_employee_self_service_identity_respects_membership_branch_scope():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.hr_payroll_models import HREmployee
+    from app.api.hr_workforce import _employee_for_user
+
+    engine = create_engine("sqlite:///:memory:")
+    HREmployee.__table__.create(engine)
+    with Session(engine) as db:
+        employee_a = HREmployee(
+            organization_id=1, branch_id="branch-a", employee_number="A-001",
+            first_name="Branch", last_name="A", email="a@example.test",
+            hire_date=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+            base_salary=__import__("decimal").Decimal("1000"), created_by=1,
+        )
+        employee_b = HREmployee(
+            organization_id=1, branch_id="branch-b", employee_number="B-001",
+            first_name="Branch", last_name="B", email="b@example.test",
+            hire_date=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+            base_salary=__import__("decimal").Decimal("1000"), created_by=1,
+        )
+        db.add_all([employee_a, employee_b])
+        db.commit()
+        membership = SimpleNamespace(organization_id=1, branch_scope="branch-a", _active_branch_id=None)
+        assert _employee_for_user(db, membership, SimpleNamespace(email="a@example.test")).id == employee_a.id
+        try:
+            _employee_for_user(db, membership, SimpleNamespace(email="b@example.test"))
+            assert False, "self-service must not resolve an employee outside the member's branch"
+        except HTTPException as exc:
+            assert exc.status_code == 404
+    engine.dispose()
