@@ -41,7 +41,7 @@ class PlatformModule(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (
-        CheckConstraint("status IN ('draft','active','beta','deprecated','disabled')", name="ck_platform_module_status"),
+        CheckConstraint("status IN ('draft','development','active','beta','deprecated','disabled')", name="ck_platform_module_status"),
         Index("ix_platform_module_product_status", "product_id", "status"),
     )
 

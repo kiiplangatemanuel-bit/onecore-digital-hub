@@ -155,13 +155,15 @@ def test_real_product_api_prefixes_resolve_to_entitlement_modules():
         "/api/v1/industry/records": "industry",
         "/api/v1/hr/employees": "hr",
         "/api/v1/workflows/tasks": "workflows",
-        "/api/v1/ai/sessions": "ai",
+        "/api/v1/ai/sessions": None,
         "/api/v1/developer/v1/organization": "developer",
         "/api/v1/files": "documents",
         "/api/v1/reports/summary": "reports",
     }
     for path, expected in paths.items():
         assert module_for_request_path(path) == expected, path
+    from app.core.authorization import ALL_TENANT_MODULES
+    assert "ai" not in ALL_TENANT_MODULES
 
 
 

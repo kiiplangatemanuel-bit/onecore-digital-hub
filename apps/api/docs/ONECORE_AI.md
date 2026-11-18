@@ -1,4 +1,4 @@
-# OneCore AI API
+# Shared OneCore AI integration API
 
 All routes require a bearer token and an active organization context through X-Organization-ID (unless the request host resolves a tenant). Records are persisted in the configured application database and isolated by organization and owning user.
 

@@ -26,9 +26,10 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [errors, setErrors] = useState<FieldErrors>({});
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
+  const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
   const challengeSubmitted = useRef(false);
-  const login = useMutation({ mutationFn: api.login, onSuccess: () => { queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
+  const login = useMutation({ mutationFn: api.login, onSuccess: () => { setLoginStatus(""); queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
     mutationFn: ({ token, value }: { token: string; value: string }) => api.completeMfaChallenge(token, value),
     onSuccess: () => {
@@ -53,9 +54,10 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setAccessMessage("");
+    setLoginStatus("Connecting to OneCore…");
     challengeSubmitted.current = false;
     challenge.reset();
-    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer"});
+    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer", onStatus: setLoginStatus});
   };
   const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -69,14 +71,12 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
   const profile = useQuery({ queryKey: ["login-account-profile"], queryFn: api.me, enabled: signedIn, retry: false });
   const role = profile.data?.platform_role ?? "";
-  // Route the explicitly designated root identity to the root console even if
-  // a stale role value is returned during a backend rollout. This is navigation
-  // only; all privileged API operations remain server-authorized by platform role.
-  const isDesignatedRootIdentity = profile.data?.email?.trim().toLowerCase() === "emanuelkirui1@gmail.com";
+  // Only the authenticated platform role controls administrator routing.
+  // Email identity is not an authorization attribute.
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
-  const privileged = isDesignatedRootIdentity || privilegedRoles.includes(role);
+  const privileged = privilegedRoles.includes(role);
   const canOpenAdmin = privileged;
-  const adminDestination = isDesignatedRootIdentity || role === "root_superadmin" ? "/superadmin" : "/admin";
+  const adminDestination = role === "root_superadmin" ? "/superadmin" : "/admin";
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;
@@ -136,18 +136,25 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       ) : signedIn ? (
         <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
           Signed in successfully. Your secure session is ready.
-          {(adminMode || developerMode) ? profile.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking your account and permissions…</p>
+          {profile.isPending ? (
+            <p className="mt-3 text-muted-foreground">Checking your account and organization access…</p>
           ) : profile.isError ? (
-            <p className="mt-3 text-destructive">{describeApiError(profile.error)}</p>
-          ) : adminMode && canOpenAdmin ? (
-            <a href={adminDestination} className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
-          ) : developerMode && developerAccess.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking developer access…</p>
-          ) : developerMode && developerAllowed ? (
-            <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
-          ) : (
-            <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
+            <div className="mt-3 space-y-2">
+              <p className="text-destructive">{describeApiError(profile.error)}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => void profile.refetch()} disabled={profile.isFetching}>
+                {profile.isFetching ? "Retrying account check…" : "Retry account check"}
+              </Button>
+            </div>
+          ) : (adminMode || developerMode) ? (
+            adminMode && canOpenAdmin ? (
+              <a href={adminDestination} className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
+            ) : developerMode && developerAccess.isPending ? (
+              <p className="mt-3 text-muted-foreground">Checking developer access…</p>
+            ) : developerMode && developerAllowed ? (
+              <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
+            ) : (
+              <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
+            )
           ) : (
             <p className="mt-3 text-muted-foreground">Opening your workspace…</p>
           )}
@@ -157,7 +164,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
-          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? "Signing in…" : "Log in"}</Button>
+          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a></p>}
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}

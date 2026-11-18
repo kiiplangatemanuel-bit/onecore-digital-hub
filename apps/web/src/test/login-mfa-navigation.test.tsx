@@ -83,6 +83,30 @@ describe("MFA login navigation", () => {
     expect(window.sessionStorage.getItem("onecore_access_token")).toBe("verified-access-token");
   });
 
+  it("lets a customer retry a failed account profile check after MFA", async () => {
+    const profile = vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError("Profile temporarily unavailable.", 503))
+      .mockResolvedValue({ id: 7, email: "customer@example.test", full_name: "Customer", platform_role: "customer" });
+
+    await completeMfaLogin(false);
+    await screen.findByText("Profile temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/app" }));
+    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets an administrator retry a failed profile check before opening the console", async () => {
+    const profile = vi.spyOn(api, "me")
+      .mockRejectedValueOnce(new ApiError("Administrator profile temporarily unavailable.", 503))
+      .mockResolvedValue({ id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin" });
+
+    await completeMfaLogin(true);
+    await screen.findByText("Administrator profile temporarily unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
+    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
   it("submits a one-time MFA challenge only once while verification is pending", async () => {
     let resolveChallenge: ((value: { access_token: string; token_type: string }) => void) | undefined;
     const completeChallenge = vi.spyOn(api, "completeMfaChallenge").mockImplementation(
@@ -129,23 +153,6 @@ describe("MFA login navigation", () => {
     });
     await completeMfaLogin(true);
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
-  });
-
-  it("always routes the designated Root Superadmin email to /superadmin during a stale role rollout", async () => {
-    vi.spyOn(api, "completeMfaChallenge").mockResolvedValue({
-      access_token: "verified-root-access-token",
-      token_type: "bearer",
-    });
-    vi.spyOn(api, "me").mockResolvedValue({
-      id: 1,
-      email: "EmanuelKirui1@gmail.com",
-      full_name: "Emanuel Kiiplangat",
-      // The API startup role repair is authoritative; this guards navigation
-      // against a stale profile response while that repair is rolling out.
-      platform_role: "platform_admin",
-    });
-    await completeMfaLogin(true);
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
   });
 
   it("routes platform administrators to the permission-scoped platform workspace", async () => {

@@ -45,6 +45,28 @@ def _enable(db, user):
     return pending, result
 
 
+def test_mfa_audit_rebinds_verified_subject_before_insert(monkeypatch):
+    engine = _engine()
+    calls = []
+    monkeypatch.setattr(mfa, "set_verified_user_context", lambda db, user_id: calls.append((db, user_id)))
+    with Session(engine) as db:
+        user = _user(db)
+        original_add = db.add
+
+        def add_with_verified_context(value):
+            if isinstance(value, AuditEvent):
+                assert calls == [(db, user.id)], "verified user context must be rebound before audit insertion"
+            original_add(value)
+
+        monkeypatch.setattr(db, "add", add_with_verified_context)
+        mfa._audit(db, user, "account.mfa.challenge_failed", "attempt=1")
+        assert calls == [(db, user.id)]
+        event = db.query(AuditEvent).filter_by(actor_user_id=user.id).one()
+        assert event.organization_id is None
+        assert event.action == "account.mfa.challenge_failed"
+    engine.dispose()
+
+
 def test_totp_matches_rfc6238_sha1_six_digit_vector():
     assert _totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082"
 
@@ -495,6 +517,7 @@ def test_mfa_challenge_rejects_unknown_and_already_consumed_tokens(monkeypatch):
         complete_mfa_challenge(MFAChallengeIn(
             challenge_token=challenge["challenge_token"], code=code
         ), db)
+        assert db.info.get("onecore_user_id") == user.id
         with pytest.raises(HTTPException) as consumed:
             complete_mfa_challenge(MFAChallengeIn(
                 challenge_token=challenge["challenge_token"], code=code
@@ -520,4 +543,27 @@ def test_mfa_challenge_is_invalidated_when_factor_is_removed(monkeypatch):
             ), db)
         assert invalid.value.status_code == 401
         assert "no longer valid" in invalid.value.detail.lower()
+    engine.dispose()
+
+
+
+def test_failed_mfa_attempt_is_audited_under_verified_user_context(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        _enable(db, user)
+        fixed_now = mfa._now() + timedelta(seconds=30)
+        monkeypatch.setattr(mfa, "_now", lambda: fixed_now)
+        challenge = issue_mfa_challenge(db, user)
+        monkeypatch.setattr(mfa, "_verify_and_consume_code", lambda *args, **kwargs: None)
+        with pytest.raises(HTTPException) as invalid:
+            complete_mfa_challenge(MFAChallengeIn(
+                challenge_token=challenge["challenge_token"], code="000000"
+            ), db)
+        assert invalid.value.status_code == 401
+        assert db.info.get("onecore_user_id") == user.id
+        assert db.query(AuditEvent).filter_by(
+            actor_user_id=user.id, action="account.mfa.challenge_failed"
+        ).count() == 1
     engine.dispose()

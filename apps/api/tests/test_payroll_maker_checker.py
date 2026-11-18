@@ -23,6 +23,6 @@ def test_payroll_maker_cannot_approve_own_work_for_any_role(role, actor_field):
 def test_different_authorized_payroll_approver_can_approve():
     membership = type("Membership", (), {"role": "payroll_approver"})()
 
-    # The helper enforces separation of duties; endpoint role checks still
-    # decide whether this different user is authorized to approve.
+    # This helper enforces separation of duties; endpoint role checks still
+    # decide whether the different user is authorized to approve.
     assert_approval_actor(membership, 44, 41, 42, "payroll run")

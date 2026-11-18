@@ -416,6 +416,25 @@ def test_product_level_plan_entitlement_grants_all_catalogued_child_modules():
     engine.dispose()
 
 
+def test_organization_provision_rejects_malformed_timezone_as_validation_error():
+    import pytest
+    from fastapi import HTTPException
+    from unittest.mock import MagicMock
+    from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
+
+    payload = OrganizationProvisionIn(
+        name="Malformed timezone tenant", slug="malformed-timezone-tenant",
+        owner_email="owner@example.test", timezone="\\x00", reason="Testing invalid timezone",
+    )
+    db = MagicMock()
+    with pytest.raises(HTTPException) as error:
+        provision_platform_organization(payload, user=MagicMock(id=1), db=db)
+    assert error.value.status_code == 422
+    assert error.value.detail == "Unknown organization timezone"
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
 def test_root_superadmin_can_provision_tenant_with_existing_owner_and_initial_branch():
     from app.api.platform_admin import OrganizationProvisionIn, provision_platform_organization
     from app.core.models import Branch
@@ -629,6 +648,8 @@ def test_platform_identity_lifecycle_routes_are_registered():
 
     paths = set(app.openapi()["paths"])
     assert "/api/v1/admin/platform/organizations" in paths
+    assert "/api/v1/admin/platform/organizations/{organization_id}" in paths
+    assert "patch" in paths["/api/v1/admin/platform/organizations/{organization_id}"]
     assert "/api/v1/admin/platform/organizations/{organization_id}/branches" in paths
     assert "/api/v1/admin/platform/organizations/{organization_id}/invitations" in paths
     assert "/api/v1/admin/platform/users/{user_id}/sessions/revoke-all" in paths
@@ -722,3 +743,189 @@ def test_platform_invitation_cannot_grant_tenant_role_to_root_superadmin():
             )
         assert denied.value.status_code == 409
     engine.dispose()
+
+
+def test_superadmin_can_update_organization_profile_with_reason_and_immutable_slug():
+    from app.api.platform_admin import (
+        PlatformOrganizationProfileUpdateIn,
+        update_platform_organization,
+    )
+
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="root-profile@example.test", password_hash="unused", platform_role="root_superadmin")
+            org = Organization(
+                name="Old Organization", slug="immutable-profile-slug",
+                industry="general", country="KE", currency="KES", timezone="Africa/Nairobi",
+            )
+            db.add_all([root, org])
+            db.commit()
+
+            result = update_platform_organization(
+                org.id,
+                PlatformOrganizationProfileUpdateIn(
+                    name="Updated Organization", industry="education",
+                    country="KE", currency="KES", timezone="Africa/Nairobi",
+                    reason="Correct organization registration details",
+                ),
+                user=root, db=db,
+            )
+
+            db.refresh(org)
+            assert result["name"] == "Updated Organization"
+            assert org.industry == "education"
+            assert org.slug == "immutable-profile-slug"
+            event = db.query(AuditEvent).filter_by(
+                organization_id=org.id, action="platform.organization_profile_updated",
+            ).one()
+            assert event.actor_user_id == root.id
+            assert "Correct organization registration details" in event.detail
+            assert "Old Organization" in event.detail
+            assert "Updated Organization" in event.detail
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_organization_profile_update_rejects_invalid_or_empty_changes():
+    from app.api.platform_admin import PlatformOrganizationProfileUpdateIn
+
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(timezone="Not/A_Real_Zone", reason="Correct timezone")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(reason="No fields supplied")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(name=None, reason="Null is not an update")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(name="x", reason="Too short")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(name="   ", reason="Valid reason")
+    with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(name="Valid Name", reason="   ")
+
+
+
+def test_platform_subscription_lifecycle_transitions_are_audited_and_term_checked():
+    from app.api.platform_admin import (
+        PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle,
+    )
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="lifecycle-root@example.test", password_hash="unused",
+                        platform_role="root_superadmin")
+            org = Organization(name="Lifecycle Tenant", slug="lifecycle-tenant", is_active=True)
+            plan = SubscriptionPlan(code="lifecycle", name="Lifecycle", amount=Decimal("1000"),
+                                    currency="KES", interval="monthly", is_active=True)
+            db.add_all([root, org, plan])
+            db.flush()
+            now = datetime.now(timezone.utc)
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("1000"),
+                currency="KES", billing_interval="monthly", status="active",
+                starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=20),
+                auto_renew=True, created_by=root.id,
+            )
+            db.add(subscription)
+            db.commit()
+            suspended = change_platform_subscription_lifecycle(
+                subscription.id, PlatformSubscriptionLifecycleIn(action="suspend", reason="Compliance review"), root, db)
+            assert suspended["status"] == "suspended"
+            reactivated = change_platform_subscription_lifecycle(
+                subscription.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Review cleared"), root, db)
+            assert reactivated["status"] == "active"
+            cancelled = change_platform_subscription_lifecycle(
+                subscription.id, PlatformSubscriptionLifecycleIn(action="cancel", reason="Contract terminated"), root, db)
+            assert cancelled["status"] == "canceled" and cancelled["auto_renew"] is False
+            events = db.query(AuditEvent).filter(
+                AuditEvent.organization_id == org.id,
+                AuditEvent.action.in_(["platform.subscription_suspend", "platform.subscription_reactivate", "platform.subscription_cancel"]),
+            ).all()
+            assert len(events) == 3
+            assert all("reason=" in event.detail for event in events)
+    finally:
+        engine.dispose()
+
+
+def test_platform_subscription_reactivation_rejects_expired_term_and_bad_transitions():
+    from app.api.platform_admin import (
+        PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle,
+    )
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="expired-root@example.test", password_hash="unused", platform_role="root_superadmin")
+            org = Organization(name="Expired Tenant", slug="expired-tenant", is_active=True)
+            plan = SubscriptionPlan(code="expired-plan", name="Expired", amount=Decimal("1000"), is_active=True)
+            db.add_all([root, org, plan])
+            db.flush()
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("1000"),
+                currency="KES", billing_interval="monthly", status="suspended",
+                starts_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                ends_at=datetime(2020, 2, 1, tzinfo=timezone.utc), created_by=root.id,
+            )
+            db.add(subscription)
+            db.commit()
+            with pytest.raises(HTTPException) as expired:
+                change_platform_subscription_lifecycle(
+                    subscription.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Expired attempt"), root, db)
+            assert expired.value.status_code == 409
+            assert db.get(OrganizationSubscription, subscription.id).status == "suspended"
+    finally:
+        engine.dispose()
+
+
+def test_platform_subscription_lifecycle_route_is_registered():
+    from app.main import app
+    path = "/api/v1/admin/platform/subscriptions/{subscription_id}/lifecycle"
+    assert "post" in app.openapi()["paths"][path]
+
+
+def test_platform_subscription_reactivation_preserves_trialing_and_pending_payment_states():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="lifecycle-state-root@example.test", password_hash="unused",
+                        platform_role="root_superadmin")
+            org = Organization(name="Lifecycle State Tenant", slug="lifecycle-state-tenant", is_active=True)
+            plan = SubscriptionPlan(code="lifecycle-state-plan", name="Lifecycle State",
+                                    amount=Decimal("100"), currency="KES", is_active=True)
+            db.add_all([root, org, plan]); db.flush()
+            now = datetime.now(timezone.utc)
+            subscriptions = []
+            for status in ("trialing", "pending_payment"):
+                row = OrganizationSubscription(
+                    organization_id=org.id, plan_id=plan.id, amount=Decimal("100"),
+                    currency="KES", billing_interval="monthly", status=status,
+                    starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=10),
+                    auto_renew=False, created_by=root.id,
+                )
+                db.add(row); subscriptions.append((row, status))
+            db.commit()
+            for row, expected in subscriptions:
+                change_platform_subscription_lifecycle(
+                    row.id, PlatformSubscriptionLifecycleIn(action="suspend", reason="Administrative hold"), root, db,
+                )
+                result = change_platform_subscription_lifecycle(
+                    row.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Administrative hold cleared"), root, db,
+                )
+                assert result["status"] == expected
+    finally:
+        engine.dispose()
+
+
+def test_platform_subscription_lifecycle_reason_is_normalized_and_nonblank():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn
+
+    with pytest.raises(ValueError):
+        PlatformSubscriptionLifecycleIn(action="suspend", reason="   ")
+    with pytest.raises(ValueError):
+        PlatformSubscriptionLifecycleIn(action="cancel", reason="  x  ")
+
+    payload = PlatformSubscriptionLifecycleIn(
+        action="suspend",
+        reason="  Compliance review  ",
+    )
+    assert payload.reason == "Compliance review"

@@ -34,6 +34,30 @@ def _branch_filter(query, model, branch_ids):
     return query.filter(or_(model.branch_id.is_(None), model.branch_id.in_(branch_ids)))
 
 
+def _workflow_task_query(db, organization_id: int, branch_ids):
+    """Build the workflow query with branch filtering before its row limit."""
+    query = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
+    )
+    query = _branch_filter(query, Record, branch_ids)
+    return query.order_by(Record.id.desc()).limit(500)
+
+
+def _notice_matches_branch_scope(audience: dict, branch_ids) -> bool:
+    """Hide branch-targeted notices from memberships outside their branch scope."""
+    if not isinstance(audience, dict):
+        return False
+    if "branch_ids" not in audience:
+        return True
+    targets = audience.get("branch_ids")
+    if not isinstance(targets, list) or not targets:
+        return False
+    if branch_ids is None:  # Membership has an unrestricted branch assignment.
+        return True
+    allowed = {str(branch_id) for branch_id in branch_ids}
+    return bool(allowed.intersection(str(branch_id) for branch_id in targets))
+
+
 def _count(query) -> int:
     return int(query.scalar() or 0)
 
@@ -132,7 +156,7 @@ def workspace_dashboard(
     # Other industry modules use the shared record envelope where a dedicated
     # aggregate is not yet registered. This is a real persisted-record count,
     # not a fabricated KPI or placeholder.
-    for module in sorted(modules - {"crm", "billing", "finance", "inventory", "pos", "hr", "school", "workflows", "reports", "ai", "developer", "documents", "customer-admin"}):
+    for module in sorted(modules - {"crm", "billing", "finance", "inventory", "pos", "hr", "school", "workflows", "reports", "developer", "documents", "customer-admin"}):
         query = db.query(func.count(Record.id)).filter(
             Record.organization_id == organization_id, Record.module_key == module,
         )
@@ -142,10 +166,8 @@ def workspace_dashboard(
     tasks = []
     overdue = []
     if "workflows" in modules:
-        task_query = db.query(Record).filter_by(
-            organization_id=organization_id, module_key="workflow_engine", record_type="workflow.instance",
-        ).order_by(Record.id.desc()).limit(500)
-        task_query = _branch_filter(task_query, Record, branch_ids)
+        # Branch scope is applied before the row limit (SQLAlchemy requires this).
+        task_query = _workflow_task_query(db, organization_id, branch_ids)
         for row in task_query.all():
             data = row.data or {}
             if data.get("status") != "pending":
@@ -197,6 +219,8 @@ def workspace_dashboard(
         if audience.get("user_ids") and user.id not in audience["user_ids"]:
             continue
         if audience.get("platform_roles") and user.platform_role not in audience["platform_roles"]:
+            continue
+        if not _notice_matches_branch_scope(audience, branch_ids):
             continue
         alerts.append({
             "key": f"notice-{notice.id}",

@@ -1,6 +1,7 @@
 import { type ReactNode } from "react";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
+import { PublicAiLauncher } from "./PublicAiLauncher";
 import { getAccessToken } from "@/lib/api";
 
 export function SiteLayout({ children }: { children: ReactNode }) {
@@ -13,6 +14,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       <SiteHeader/>
       <main id="main" className="flex-1">{children}</main>
       <SiteFooter minimal={authenticated}/>
+      {!authenticated && <PublicAiLauncher/>}
     </div>
   );
 }

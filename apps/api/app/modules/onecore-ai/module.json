@@ -1,8 +1,11 @@
 {
   "category_number": 16,
-  "name": "OneCore AI",
-  "product_key": "onecore-ai",
-  "subscription_module_key": "ai",
+  "name": "AI integration layer",
+  "kind": "shared_platform_capability",
+  "assignable_as_module": false,
+  "standalone_product": false,
+  "subscription_module_key": null,
+  "product_key": null,
   "capabilities": [
     "ai_assistant",
     "ai_business_intelligence",
@@ -12,19 +15,26 @@
     "ai_superadmin",
     "ai_api_integrations"
   ],
+  "integration_points": [
+    "OneCore Technologies Ltd platform operations",
+    "eligible organisation business modules",
+    "shared support and workflow services"
+  ],
   "status": "integrated",
   "governance": {
     "organisation_scoped": true,
     "branch_scope_enforced": true,
-    "subscription_entitlements_required": true,
+    "module_entitlements_required": true,
     "organisation_admin_feature_controls": true,
     "provider_credentials_server_side_only": true,
     "agent_proposals_require_human_approval": true,
-    "audit_events": true
+    "audit_events": true,
+    "no_standalone_ai_entitlement": true
   },
   "production_boundaries": [
-    "Approved agent actions execute only through the durable worker and allow-listed CRM, support and existing-workflow adapters with execution-time permission revalidation.",
+    "AI requests inherit the caller's existing organisation, branch, module entitlements and permissions; AI never grants access to underlying module data.",
+    "Approved agent actions execute only through the durable worker and allow-listed adapters with execution-time permission revalidation.",
     "Business Intelligence analyses data supplied by an authorised caller and does not run arbitrary SQL.",
-    "Provider keys are configured in Render and are never exposed to the browser."
+    "Provider keys are configured server-side and are never exposed to the browser."
   ]
 }
