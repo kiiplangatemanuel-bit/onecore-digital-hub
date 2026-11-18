@@ -151,6 +151,16 @@ const modules: Record<string, ModuleConfig> = {
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
     resource("sales","Sales Transactions","/pos/sales","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Verify payment settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"MPESA-REF",evidence_note:"Confirmed in provider statement"})},{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
+    resource("payments","POS Payments & Card Terminal Authorization","/pos/payments",undefined,undefined,[
+      {label:"Authorize card payment on configured terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({terminal_config_id:1,idempotency_key:"replace-with-unique-key"})},
+      {label:"Check terminal payment status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
+      {label:"Cancel pending terminal authorization",path:"/pos/payments/{id}/terminal/cancel",body:json({reason:"Customer cancelled before authorization completed"})},
+      {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",evidence_note:"Matched against provider settlement statement"})}
+    ]),
+    resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:"REPLACE-WITH-BRANCH-ID",name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
+      {label:"Update terminal configuration",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true})}
+    ]),
+    resource("peripherals","Printer & Cash Drawer Commands","/pos/peripherals/commands","/pos/peripherals/commands",{device_id:1,peripheral_type:"receipt_printer",command:"test_print",payload:{message:"OneCore POS bridge test"}},[]),
     resource("loyalty","Loyalty Reward Policy","/pos/loyalty/reward-policy","",{},[{label:"Save reward policy",method:"PUT",path:"/pos/loyalty/reward-policy",body:json({earn_points_per_100_units:1,points_per_currency_unit:100,max_redemption_percent:"50.00",is_active:true})}]),
     resource("sync","Offline Sync Monitor","/pos/sync/monitor"),
     resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
@@ -401,6 +411,8 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
   fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
   product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  device_id: { endpoint: "/pos/devices", label: row => [row.name, row.branch_id].filter(Boolean).join(" · ") || String(row.id) },
+  terminal_config_id: { endpoint: "/pos/card-terminals", label: row => [row.name, row.provider, row.terminal_id].filter(Boolean).join(" · ") || String(row.id) },
 };
 function RecordReferenceField({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
   const source = referenceSources[field];
