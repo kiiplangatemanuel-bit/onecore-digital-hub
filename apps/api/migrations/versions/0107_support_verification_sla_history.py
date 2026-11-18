@@ -33,11 +33,10 @@ def upgrade() -> None:
         sa.Column("last_sent_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_error", sa.String(120), nullable=False, server_default=""),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.UniqueConstraint("token_hash", name="uq_support_ticket_verification_token_hash"),
     )
     op.create_index("ix_support_ticket_verifications_ticket_id", "support_ticket_verifications", ["ticket_id"])
     op.create_index("ix_support_ticket_verifications_email", "support_ticket_verifications", ["email"])
-    op.create_index("ix_support_ticket_verifications_token_hash", "support_ticket_verifications", ["token_hash"])
+    op.create_index("ix_support_ticket_verifications_token_hash", "support_ticket_verifications", ["token_hash"], unique=True)
     op.create_index("ix_support_ticket_verifications_expires_at", "support_ticket_verifications", ["expires_at"])
     op.create_table(
         "support_ticket_events",
