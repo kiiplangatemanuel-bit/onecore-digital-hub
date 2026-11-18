@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
@@ -341,6 +341,60 @@ def list_platform_organizations(q: str = Query(default="", max_length=120),
     return [_org(x, counts.get(x.id, 0)) for x in rows]
 
 
+class PlatformOrganizationProfileUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    industry: str | None = Field(default=None, min_length=2, max_length=100)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("name", "industry", "country", "currency", "timezone", "reason", mode="before")
+    @classmethod
+    def normalize_profile_values(cls, value):
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("Organization profile values must be strings")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_profile(self):
+        if not any(getattr(self, key) is not None for key in ("name", "industry", "country", "currency", "timezone")):
+            raise ValueError("Provide at least one non-null organization profile field")
+        if self.timezone is not None:
+            try:
+                ZoneInfo(self.timezone)
+            except ZoneInfoNotFoundError as exc:
+                raise ValueError("Timezone must be a valid IANA timezone") from exc
+        return self
+
+
+@router.patch("/organizations/{organization_id}")
+def update_platform_organization(
+    organization_id: int,
+    payload: PlatformOrganizationProfileUpdateIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Update tenant profile metadata without changing its immutable slug or subscription."""
+    org = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if org is None:
+        raise HTTPException(404, "Organization not found")
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True, exclude={"reason"})
+    before = {key: getattr(org, key) for key in changes}
+    for key, value in changes.items():
+        setattr(org, key, value.strip() if isinstance(value, str) else value)
+    changed = {key: {"from": before[key], "to": getattr(org, key)}
+               for key in changes if before[key] != getattr(org, key)}
+    if changed:
+        _audit(db, user, org.id, "platform.organization_profile_updated", "organization", org.id,
+               f"changes={changed};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(org)
+    return _org(org)
+
+
 @router.get("/organizations/{organization_id}")
 def get_platform_organization(
     organization_id: int,
@@ -467,6 +521,55 @@ def get_platform_organization(
             for event in audit_events
         ],
     }
+
+
+class OrganizationProfileUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    industry: str | None = Field(default=None, min_length=2, max_length=100)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        changes = self.model_dump(exclude={"reason"}, exclude_unset=True)
+        if not changes or any(
+            value is None or (isinstance(value, str) and not value.strip())
+            for value in changes.values()
+        ):
+            raise ValueError("Provide at least one non-blank organization profile field")
+        if not self.reason.strip():
+            raise ValueError("A non-blank administrative reason is required")
+        return self
+
+
+@router.patch("/organizations/{organization_id}")
+def update_platform_organization_profile(
+    organization_id: int,
+    payload: OrganizationProfileUpdateIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    changes = payload.model_dump(exclude={"reason"}, exclude_unset=True)
+    if "timezone" in changes:
+        try:
+            ZoneInfo(changes["timezone"])
+        except ZoneInfoNotFoundError as exc:
+            raise HTTPException(422, "Unknown organization timezone") from exc
+    before = {key: getattr(org, key) for key in changes}
+    for key, value in changes.items():
+        setattr(org, key, value.strip() if isinstance(value, str) else value)
+    _audit(db, user, org.id, "platform.organization_profile_updated", "organization", org.id,
+           f"reason={payload.reason}; changes=" + ",".join(
+               f"{key}:{before[key]}->{getattr(org, key)}" for key in sorted(changes)
+           ))
+    db.commit()
+    db.refresh(org)
+    return _org(org)
 
 
 class OrganizationProvisionIn(BaseModel):
