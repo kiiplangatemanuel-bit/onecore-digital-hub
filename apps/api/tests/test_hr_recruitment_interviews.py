@@ -418,7 +418,7 @@ def test_contract_cannot_activate_without_signature_evidence_and_records_signed_
     assert event.actor_user_id == api.admin.id
 
 
-def test_onboarding_checklist_assignment_and_completion_are_tenant_scoped(recruitment_api):
+def test_onboarding_checklist_assignment_rejects_unqualified_assignees_and_tracks_completion(recruitment_api):
     api = recruitment_api
     url = f"/api/v1/hr/workforce/onboarding/{api.onboarding.id}/checklist"
     created = api.client.post(url, json={
