@@ -41,6 +41,7 @@ jobs:
           --health-retries 10
     defaults:
       run:
+        shell: bash
         working-directory: apps/api
     env:
       PYTHONPATH: ${{ github.workspace }}/apps/api
