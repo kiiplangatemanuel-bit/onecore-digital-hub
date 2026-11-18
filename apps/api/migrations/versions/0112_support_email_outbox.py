@@ -66,7 +66,7 @@ def upgrade() -> None:
         op.execute(f"""
             CREATE POLICY support_email_outbox_insert ON support_email_outbox
             FOR INSERT TO {policy_roles} WITH CHECK (
-                EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = ticket_id
+                EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = support_email_outbox.ticket_id
                     AND (t.guest_token_hash = NULLIF(current_setting('app.support_guest_token_hash', true), '')
                          OR t.created_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
                          OR EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
