@@ -157,7 +157,7 @@ function OrganizationAdministration() {
         <label className="text-sm font-medium">Country code<input required pattern="[A-Z]{2}" maxLength={2} value={profileDraft.country} onChange={event => setProfileDraft(value => ({ ...value, country: event.target.value.toUpperCase() }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         <label className="text-sm font-medium">Base currency<input required pattern="[A-Z]{3}" maxLength={3} value={profileDraft.currency} onChange={event => setProfileDraft(value => ({ ...value, currency: event.target.value.toUpperCase() }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
         <label className="text-sm font-medium md:col-span-2">IANA timezone<input required value={profileDraft.timezone} onChange={event => setProfileDraft(value => ({ ...value, timezone: event.target.value }))} className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="Africa/Nairobi"/></label>
-        <p className="text-xs text-muted-foreground md:col-span-2">Workspace slug: {profile.data.slug} · Profile changes are persisted and audited by the API.</p>
+        <p className="text-xs text-muted-foreground md:col-span-2">Workspace slug: {profile.data?.slug ?? "—"} · Profile changes are persisted and audited by the API.</p>
         <div className="md:col-span-2"><Button type="submit" disabled={saveProfile.isPending}>{saveProfile.isPending ? "Saving…" : "Save organization profile"}</Button></div>
       </form>}
     </Section>
