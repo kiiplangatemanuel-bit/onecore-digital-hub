@@ -1,6 +1,6 @@
 import pytest
 
-from app.workers import workflow_notification_delivery as worker
+from app.services import provider_http as worker
 
 
 def test_provider_request_pins_public_ip_and_preserves_host_and_sni(monkeypatch):
@@ -42,7 +42,7 @@ def test_provider_request_pins_public_ip_and_preserves_host_and_sni(monkeypatch)
             return Response()
 
     monkeypatch.setattr(worker.httpx, "Client", Client)
-    response = worker._provider_post(
+    response = worker.safe_provider_post(
         "https://gateway.example/v1/messages",
         headers={"Authorization": "Bearer test-secret"},
         json={"to": "+254700000000"},
