@@ -297,6 +297,26 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         {"service": "AI worker", "status": "unknown", "detail": "No verified platform-wide heartbeat is exposed"},
     ]
 
+    # Operational queue metrics are permission-scoped independently. A dashboard
+    # grant alone must not reveal incident or maintenance details to delegated roles.
+    if "*" in permissions or "incidents.read" in permissions:
+        open_incident_statuses = ("open", "investigating", "mitigated")
+        result["open_incidents"] = db.query(func.count(PlatformIncident.id)).filter(
+            PlatformIncident.status.in_(open_incident_statuses)
+        ).scalar() or 0
+        result["critical_open_incidents"] = db.query(func.count(PlatformIncident.id)).filter(
+            PlatformIncident.status.in_(open_incident_statuses),
+            PlatformIncident.severity.in_(("SEV-1", "SEV-2")),
+        ).scalar() or 0
+
+    if "*" in permissions or "maintenance.read" in permissions:
+        result["pending_maintenance_approvals"] = db.query(func.count(PlatformMaintenanceWindow.id)).filter_by(
+            status="pending_approval"
+        ).scalar() or 0
+        result["scheduled_maintenance_windows"] = db.query(func.count(PlatformMaintenanceWindow.id)).filter(
+            PlatformMaintenanceWindow.status.in_(("scheduled", "active"))
+        ).scalar() or 0
+
     # Financial metrics are returned only to roles explicitly granted access.
     if "*" in permissions or "subscriptions.read" in permissions or "payments.read" in permissions:
         result["pending_subscription_payments"] = db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0
