@@ -1133,6 +1133,37 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
         job.status = "failed"
         job.completed_at = now
         job.last_error = "Execution lease expired after three attempts"
+
+        # Keep the agent run's visible state and audit trail consistent with
+        # the terminal queue state. Re-establish the tenant context from the
+        # persisted job only after the worker token has been validated.
+        actor = db.get(User, job.actor_user_id)
+        if actor and actor.is_active:
+            set_verified_user_context(db, actor.id)
+            membership = db.query(Membership).filter_by(
+                user_id=actor.id, organization_id=job.organization_id, is_active=True
+            ).first()
+            if membership:
+                set_verified_organization_context(db, membership.organization_id)
+                set_verified_branch_scope(db, membership.branch_scope or "")
+                run = db.query(Record).filter_by(
+                    id=job.agent_run_id, organization_id=job.organization_id,
+                    module_key="onecore_ai", record_type="ai_agent_run",
+                ).with_for_update().first()
+                if run:
+                    run_data = dict(run.data or {})
+                    run_data.update({
+                        "execution_status": "failed",
+                        "execution_error": job.last_error,
+                        "executed_at": _now(),
+                        "job_id": job.id,
+                    })
+                    run.data = run_data
+                _audit(
+                    db, membership, actor, "onecore_ai.agent_run.failed",
+                    job.agent_run_id,
+                    f"job_id={job.id};attempt={job.attempts};error=Execution lease expired",
+                )
         db.commit()
         log.error("AI agent job %s exhausted expired execution leases", job_id)
         return {"processed": True, "job_id": job_id, "status": "failed"}
