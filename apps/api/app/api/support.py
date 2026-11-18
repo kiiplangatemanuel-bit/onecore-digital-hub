@@ -101,8 +101,13 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
         "response_due_at": ticket.response_due_at.isoformat() if ticket.response_due_at else None,
         "sla_due_at": ticket.sla_due_at.isoformat() if ticket.sla_due_at else None,
-        "sla_breached": bool(_as_utc(ticket.sla_due_at) and _as_utc(ticket.sla_due_at) < datetime.now(timezone.utc) and ticket.status not in {"resolved", "closed", "rejected", "pending_verification"}),
+        "sla_breached": bool(ticket.status not in {"resolved", "closed", "rejected", "pending_verification"} and ((_as_utc(ticket.sla_due_at) and _as_utc(ticket.sla_due_at) < datetime.now(timezone.utc)) or (ticket.first_response_at is None and _as_utc(ticket.response_due_at) and _as_utc(ticket.response_due_at) < datetime.now(timezone.utc)))),
+        "sla_warning": bool(ticket.status not in {"resolved", "closed", "rejected", "pending_verification"} and (ticket.response_sla_warning_at or ticket.resolution_sla_warning_at) and not (ticket.response_sla_breached_at or ticket.resolution_sla_breached_at)),
         "first_response_at": ticket.first_response_at.isoformat() if ticket.first_response_at else None,
+        "response_sla_warning_at": ticket.response_sla_warning_at.isoformat() if ticket.response_sla_warning_at else None,
+        "response_sla_breached_at": ticket.response_sla_breached_at.isoformat() if ticket.response_sla_breached_at else None,
+        "resolution_sla_warning_at": ticket.resolution_sla_warning_at.isoformat() if ticket.resolution_sla_warning_at else None,
+        "resolution_sla_breached_at": ticket.resolution_sla_breached_at.isoformat() if ticket.resolution_sla_breached_at else None,
         "resolved_at": ticket.resolved_at.isoformat() if ticket.resolved_at else None,
         "closed_at": ticket.closed_at.isoformat() if ticket.closed_at else None,
         "resolution_confirmed_at": ticket.resolution_confirmed_at.isoformat() if ticket.resolution_confirmed_at else None,
@@ -1025,7 +1030,9 @@ def support_sla_summary(user: User = Depends(require_platform_permission("suppor
     overdue_count = open_query.filter(SupportTicket.sla_due_at < now).count()
     first_response_overdue = open_query.filter(SupportTicket.first_response_at.is_(None), SupportTicket.response_due_at < now).count()
     return {"open_tickets": open_count, "resolution_sla_breached": overdue_count,
-            "first_response_sla_breached": first_response_overdue, "checked_at": now.isoformat()}
+            "first_response_sla_breached": first_response_overdue,
+            "warning_count": open_query.filter(or_(SupportTicket.response_sla_warning_at.isnot(None), SupportTicket.resolution_sla_warning_at.isnot(None))).count(),
+            "checked_at": now.isoformat()}
 
 
 @router.get("/admin/tickets/{ticket_number}/events")
