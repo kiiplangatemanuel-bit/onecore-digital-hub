@@ -25,7 +25,7 @@ class _Request:
 
 def test_provider_receipt_body_accepts_bounded_chunked_payload():
     import asyncio
-    body = asyncio.run(read_bounded_body(_Request([b'{"status":', b'"delivered"}']))
+    body = asyncio.run(read_bounded_body(_Request([b'{"status":', b'"delivered"}'])))
     assert body == b'{"status":"delivered"}'
 
 
