@@ -225,6 +225,8 @@ export const api = {
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
   },
+  createPublicSupportAttachment: (ticket_number: string, token: string, file: File) => publicTicketRequest<{id:number;upload_url:string;method:string;required_headers:Record<string,string>}>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments", token, {method:"POST",body:{file_name:file.name,content_type:file.type,size_bytes:file.size}}),
+  completePublicSupportAttachment: (ticket_number: string, token: string, id: number) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments/" + id + "/complete", token, {method:"POST",body:{}}),
   readPublicSupportTicket: (ticket_number: string, token: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number), token),
   replyPublicSupportTicket: (ticket_number: string, token: string, body: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/messages", token, { method: "POST", body: { body } }),
   verifySupportTicket: (ticket_number: string, token: string) => publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>("/support/public/tickets/verify", { ticket_number, token }),
