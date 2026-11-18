@@ -13,7 +13,7 @@ from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User, Organization, Membership
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
-from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask
+from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
@@ -503,11 +503,11 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status != "offer_accepted":
         raise HTTPException(409,"Candidate must accept a valid offer before employee creation")
-    accepted_offer=next((row for row in _scope(db,membership,"offer").filter_by(status="accepted").all()
-        if row.payload.get("candidate_id")==candidate.id),None)
+    accepted_offer=db.query(HROffer).filter_by(organization_id=membership.organization_id,
+        candidate_record_id=candidate.id,status="accepted").first()
     if not accepted_offer:
         raise HTTPException(409,"An accepted offer record is required before hiring")
-    if accepted_offer.payload.get("valid_until") and date.fromisoformat(accepted_offer.payload["valid_until"]) < date.today():
+    if accepted_offer.valid_until < date.today():
         raise HTTPException(409,"Accepted offer has expired")
     if not payload.email:
         raise HTTPException(422,"A work email is required to link the employee self-service account")
@@ -586,26 +586,23 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
             organization_id=membership.organization_id,employment_status="active").first()
         if not manager or manager.branch_id != branch_id or not can_access_branch(membership,manager.branch_id):
             raise HTTPException(404,"Reporting manager not found")
-    pending=db.query(HRWorkforceRecord).filter(
-        HRWorkforceRecord.organization_id==membership.organization_id,
-        HRWorkforceRecord.record_type=="offer",
-        HRWorkforceRecord.status=="pending_acceptance"
-    ).all()
-    if any(row.payload.get("candidate_id")==candidate.id for row in pending):
+    pending=db.query(HROffer).filter_by(organization_id=membership.organization_id,
+        candidate_record_id=candidate.id,status="pending_acceptance").first()
+    if pending:
         raise HTTPException(409,"Candidate already has an outstanding offer")
-    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=branch_id,
-        record_type="offer",title="Employment offer - "+payload.position,status="pending_acceptance",
-        payload={"candidate_id":candidate.id,"position":payload.position,"department":payload.department,
-            "salary":str(payload.salary),"currency":payload.currency,"employment_type":payload.employment_type,
-            "valid_until":payload.valid_until.isoformat(),"benefits":payload.benefits,
-            "reporting_manager_employee_id":payload.reporting_manager_employee_id,
-            "issued_by":user.id,"issued_at":datetime.now(timezone.utc).isoformat()},
-        employee_visible=False,created_by=user.id,updated_by=user.id)
+    row=HROffer(organization_id=membership.organization_id,branch_id=branch_id,
+        candidate_record_id=candidate.id,position=payload.position,department=payload.department,
+        salary=payload.salary,currency=payload.currency,employment_type=payload.employment_type,
+        valid_until=payload.valid_until,benefits=payload.benefits,
+        reporting_manager_employee_id=payload.reporting_manager_employee_id,
+        status="pending_acceptance",issued_by=user.id)
     db.add(row); candidate.status="offered";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
-    _audit(db,user,membership.organization_id,"hr.candidate.offer_issued","offer",row.id,
+    _audit(db,user,membership.organization_id,"hr.candidate.offer_issued","hr_job_offer",row.id,
         "candidate_id="+str(candidate.id)+";valid_until="+payload.valid_until.isoformat())
     db.commit();db.refresh(row)
-    return _out(row)
+    return {"id":row.id,"candidate_record_id":row.candidate_record_id,"position":row.position,
+        "department":row.department,"salary":str(row.salary),"currency":row.currency,
+        "employment_type":row.employment_type,"valid_until":row.valid_until.isoformat(),"status":row.status}
 
 
 @router.get("/self-service/offers")
@@ -618,41 +615,41 @@ def list_my_candidate_offers(membership=Depends(active_membership),user: User=De
         ((row.payload or {}).get("Candidate email") or (row.payload or {}).get("candidate_email") or
          (row.payload or {}).get("email") or "").strip().casefold()==email)}
     if not candidate_ids: return []
-    offers=_scope(db,membership,"offer").filter_by(status="pending_acceptance").all()
-    result=[]
-    for offer in offers:
-        data=offer.payload or {}
-        if data.get("candidate_id") not in candidate_ids: continue
-        if date.fromisoformat(data["valid_until"]) < date.today(): continue
-        result.append({"id":offer.id,"title":offer.title,"position":data["position"],
-            "department":data["department"],"salary":data["salary"],"currency":data["currency"],
-            "employment_type":data["employment_type"],"valid_until":data["valid_until"],
-            "benefits":data.get("benefits",{}),"status":offer.status})
-    return result
+    query=db.query(HROffer).filter(
+        HROffer.organization_id==membership.organization_id,
+        HROffer.candidate_record_id.in_(candidate_ids),
+        HROffer.status=="pending_acceptance")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None: query=query.filter(HROffer.branch_id.in_(allowed))
+    offers=query.order_by(HROffer.created_at.desc()).all()
+    return [{"id":offer.id,"title":"Employment offer - "+offer.position,"position":offer.position,
+        "department":offer.department,"salary":str(offer.salary),"currency":offer.currency,
+        "employment_type":offer.employment_type,"valid_until":offer.valid_until.isoformat(),
+        "benefits":offer.benefits or {},"status":offer.status} for offer in offers
+        if offer.valid_until>=date.today()]
 
 
 @router.post("/workforce/offers/{offer_id}/accept")
 @router.post("/self-service/offers/{offer_id}/accept")
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
-    offer=_scope(db,membership,"offer",offer_id).with_for_update().first()
-    if not offer: raise HTTPException(404,"Offer not found")
+    offer=db.query(HROffer).filter_by(id=offer_id,organization_id=membership.organization_id).with_for_update().first()
+    if not offer or not can_access_branch(membership,offer.branch_id): raise HTTPException(404,"Offer not found")
     if offer.status!="pending_acceptance": raise HTTPException(409,"Offer is no longer awaiting acceptance")
-    candidate=_scope(db,membership,"candidate",offer.payload.get("candidate_id")).with_for_update().first()
+    candidate=_scope(db,membership,"candidate",offer.candidate_record_id).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     applicant_email=(candidate.payload or {}).get("Candidate email") or (candidate.payload or {}).get("candidate_email") or (candidate.payload or {}).get("email")
     if not applicant_email or applicant_email.strip().casefold()!=(user.email or "").strip().casefold():
         raise HTTPException(403,"Only the applicant's authenticated account may accept this offer")
-    if date.fromisoformat(offer.payload["valid_until"]) < date.today():
-        offer.status="expired";offer.updated_by=user.id
-        _audit(db,user,membership.organization_id,"hr.candidate.offer_expired","offer",offer.id)
+    if offer.valid_until < date.today():
+        offer.status="expired";offer.updated_at=datetime.now(timezone.utc)
+        _audit(db,user,membership.organization_id,"hr.candidate.offer_expired","hr_job_offer",offer.id)
         db.commit()
         raise HTTPException(409,"Offer has expired")
-    offer.status="accepted";offer.payload={**offer.payload,"accepted_by":user.id,
-        "accepted_at":datetime.now(timezone.utc).isoformat(),
-        "acceptance_note":payload.acceptance_note,"acceptance_reference":payload.acceptance_reference}
-    offer.updated_by=user.id;candidate.status="offer_accepted";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
-    _audit(db,user,membership.organization_id,"hr.candidate.offer_accepted","offer",offer.id,
+    offer.status="accepted";offer.accepted_by=user.id;offer.accepted_at=datetime.now(timezone.utc)
+    offer.acceptance_note=payload.acceptance_note;offer.acceptance_reference=payload.acceptance_reference
+    offer.updated_at=datetime.now(timezone.utc);candidate.status="offer_accepted";candidate.updated_by=user.id;candidate.updated_at=datetime.now(timezone.utc)
+    _audit(db,user,membership.organization_id,"hr.candidate.offer_accepted","hr_job_offer",offer.id,
         "candidate_id="+str(candidate.id)+";acceptance_reference="+payload.acceptance_reference)
     db.commit();db.refresh(offer)
     return {"offer_id":offer.id,"candidate_id":candidate.id,"status":"accepted",
