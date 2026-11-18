@@ -557,3 +557,12 @@ def test_payroll_applies_configured_kra_reliefs_and_nonresident_rules():
     assert nonresident["insurance_relief"] == "0.00"
     assert nonresident["paye"] == "12708.35"
 
+def test_statutory_rule_evidence_accepts_official_kenya_law_sha_regulation():
+    evidence_items = [
+        evidence("KRA", "https://www.kra.go.ke/news-center/public-notices/2307-guidance-on-employer-obligations-in-applying-tax-deductions-reliefs-and-exemptions"),
+        evidence("NSSF", "https://www.nssf.or.ke/notice-to-employers-year-4-2026-nssf-contribution-rates"),
+        evidence("SHA", "https://new.kenyalaw.org/akn/ke/act/ln/2024/49/eng%402024-09-20/source"),
+    ]
+    payload = RuleSetIn(**valid_rules(source_evidence=evidence_items))
+    assert {item["authority"] for item in payload.source_evidence} == {"KRA", "NSSF", "SHA"}
+
