@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { apiDownload, apiRequest, describeApiError } from "@/lib/api";
+import { apiDownload, apiRequest, describeApiError, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -36,9 +36,11 @@ function HRWorkforcePage(){
  const [candidateStatus,setCandidateStatus]=useState("");
 
 
+ const activeOrgId=getActiveOrganizationId()??"";
+ const activeBranchId=getActiveBranchId()??"";
  const qc=useQueryClient(), selected=workflows.find(w=>w.id===kind)!;
  const records=useQuery({
-  queryKey:["hr-workforce",kind,kind==="candidates"?candidateSearch:"",kind==="candidates"?candidateStatus:""],
+  queryKey:["hr-workforce",activeOrgId,activeBranchId,kind,kind==="candidates"?candidateSearch:"",kind==="candidates"?candidateStatus:""],
   queryFn:()=>{
    const params=new URLSearchParams();
    if(kind==="candidates"&&candidateSearch.trim())params.set("search",candidateSearch.trim());
@@ -47,7 +49,7 @@ function HRWorkforcePage(){
    return apiRequest<any[]>("/api/v1/hr/workforce/"+kind+(suffix?"?"+suffix:""));
   },
  });
- const interviewers=useQuery({queryKey:["hr-workforce-interviewers"],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates",retry:false});
+ const interviewers=useQuery({queryKey:["hr-workforce-interviewers",activeOrgId],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates",retry:false});
  const create=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/workforce/"+kind,{method:"POST",body:JSON.stringify({title,employee_id:employeeId?Number(employeeId):null,branch_id:branchId||null,payload:values,employee_visible:false})}),onSuccess:()=>{toast.success("HR record created");setTitle("");setEmployeeId("");setBranchId("");setValues({});qc.invalidateQueries({queryKey:["hr-workforce",kind]});},onError:e=>toast.error(describeApiError(e))});
  const transition=useMutation({mutationFn:(v:{id:number,status:string})=>apiRequest("/api/v1/hr/workforce/"+kind+"/"+v.id+"/transition",{method:"POST",body:JSON.stringify({status:v.status,reason:"Status updated in HR workspace"})}),onSuccess:()=>qc.invalidateQueries({queryKey:["hr-workforce",kind]}),onError:e=>toast.error(describeApiError(e))});
  const scheduleInterview=useMutation({
@@ -72,10 +74,10 @@ function HRWorkforcePage(){
   onSuccess:()=>{toast.success("Interview outcome saved");qc.invalidateQueries({queryKey:["hr-workforce","candidates"]});},
   onError:e=>toast.error(describeApiError(e)),
  });
- const profile=useQuery({queryKey:["hr-self-service"],queryFn:()=>apiRequest<any>("/api/v1/hr/self-service/me")});
- const slips=useQuery({queryKey:["hr-self-payslips"],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/payslips")});
+ const profile=useQuery({queryKey:["hr-self-service",activeOrgId,activeBranchId],queryFn:()=>apiRequest<any>("/api/v1/hr/self-service/me")});
+ const slips=useQuery({queryKey:["hr-self-payslips",activeOrgId,activeBranchId],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/payslips")});
  const downloadSlip=useMutation({mutationFn:async(id:number)=>{const blob=await apiDownload("/api/v1/hr/self-service/payslips/"+id+".pdf");const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="onecore-payslip-"+id+".pdf";document.body.appendChild(link);link.click();link.remove();window.setTimeout(() => URL.revokeObjectURL(url), 1000);},onError:e=>toast.error(describeApiError(e))});
- const leaveRows=useQuery({queryKey:["hr-self-leave"],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/leave")});
+ const leaveRows=useQuery({queryKey:["hr-self-leave",activeOrgId,activeBranchId],queryFn:()=>apiRequest<any[]>("/api/v1/hr/self-service/leave")});
  const leave=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/self-service/leave",{method:"POST",body:JSON.stringify({leave_type:leaveType,start_date:leaveStart,end_date:leaveEnd,days:leaveDays,reason:leaveReason})}),onSuccess:()=>{toast.success("Leave request submitted");setLeaveReason("");qc.invalidateQueries({queryKey:["hr-self-leave"]});},onError:e=>toast.error(describeApiError(e))});
  const packageReturn=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/statutory-filings/from-payroll/"+payrollRunId,{method:"POST",body:JSON.stringify({authority})}),onSuccess:()=>{toast.success("Statutory return package generated");qc.invalidateQueries({queryKey:["hr-workforce","statutory-filings"]});setKind("statutory-filings");},onError:e=>toast.error(describeApiError(e))});
  const hire=useMutation({mutationFn:(id:number)=>apiRequest("/api/v1/hr/workforce/candidates/"+id+"/hire",{method:"POST",body:JSON.stringify({...hireForm,branch_id:hireForm.branch_id||null,recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480})}),onSuccess:()=>{toast.success("Candidate hired; employee and onboarding records created");qc.invalidateQueries({queryKey:["hr-workforce","candidates"]});setHireForm({employee_number:"",first_name:"",last_name:"",email:"",phone:"",department:"",job_title:"",employment_type:"permanent",hire_date:"",base_salary:"",currency:"KES",branch_id:""});},onError:e=>toast.error(describeApiError(e))});
