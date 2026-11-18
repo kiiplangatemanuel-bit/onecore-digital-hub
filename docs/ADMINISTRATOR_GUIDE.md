@@ -71,7 +71,7 @@ A printer model is supported only after the exact model, firmware, OS, connectio
 3. Add the terminal to the POS module with the correct provider slug, branch, terminal ID and currency.
 4. Test approved, declined, cancelled, timeout, pending/unknown, reversal, duplicate callback and amount/currency mismatch in the provider sandbox.
 5. Confirm the provider transaction reference, OneCore POS payment and general-ledger journal reconcile exactly.
-6. Card-terminal refunds currently require the acquirer refund to be completed externally and the reference/evidence recorded in POS Refunds & Reconciliation. Card/bank refund rows remain pending until verified; M-Pesa refunds use their provider callback.
+6. Card refunds must be executed against the original approved terminal transaction and confirmed by the configured acquirer adapter. Cash refunds require an exact authorized till cash-out movement with reference `POS-REFUND-{refund_id}` before the refund is recorded. Bank refunds require independent bank-statement evidence; M-Pesa refunds use their verified provider callback.
 7. Move to live mode only after acquirer approval and signed customer UAT.
 
 The generic adapter is a compatibility contract, not certification for any named acquirer. A vendor-specific adapter may be required.
