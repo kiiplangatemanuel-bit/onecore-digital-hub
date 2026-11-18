@@ -651,3 +651,19 @@ def test_malformed_other_candidate_payload_does_not_crash_interview_calendar(rec
         },
     )
     assert response.status_code == 201, response.text
+
+
+def test_malformed_target_candidate_payload_returns_conflict_not_server_error(recruitment_api):
+    api = recruitment_api
+    api.candidate.payload = ["legacy malformed payload"]
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=4)).isoformat(),
+            "interviewer_user_ids": [api.interviewer.id],
+            "interview_type": "technical",
+        },
+    )
+    assert response.status_code == 409
+    assert "Candidate profile data is invalid" in response.text
