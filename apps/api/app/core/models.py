@@ -1680,7 +1680,7 @@ class SupportEmailOutbox(Base):
     recipient_email: Mapped[str] = mapped_column(String(320))
     encrypted_payload: Mapped[str] = mapped_column(Text)
     event_key: Mapped[str] = mapped_column(String(160), unique=True)
-    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
     last_error: Mapped[str] = mapped_column(String(500), default="", server_default="")
