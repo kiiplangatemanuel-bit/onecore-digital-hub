@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId } from "@/lib/api";
+import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId, resolveActiveOrganizationId, resolveActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/app")({
@@ -15,15 +15,15 @@ export const Route = createFileRoute("/app")({
   errorComponent: WorkspaceRouteError,
 });
 
-function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+/** Keep workspace rendering failures recoverable without reusing the failing shell. */
+export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
   return <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
     <section role="alert" className="w-full max-w-xl rounded-xl border border-destructive/30 bg-card p-6 shadow-sm">
-      <h1 className="text-lg font-semibold">Your workspace could not be displayed</h1>
-      <p className="mt-2 text-sm text-muted-foreground">The workspace encountered an unexpected rendering error. Your sign-in session has not been cleared. Retry the page or return to sign in.</p>
+      <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive" /> Your organization workspace could not be displayed</div>
+      <p className="mt-2 text-sm text-muted-foreground">Your sign-in session has been preserved. Retry loading the workspace, or return to sign-in if your session has expired.</p>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button onClick={reset}>Try again</Button>
-        <Button variant="outline" onClick={() => window.location.assign("/app")}>Reload workspace</Button>
-        <Button variant="ghost" onClick={() => window.location.assign("/login")}>Sign in</Button>
+        <Button variant="outline" onClick={() => window.location.assign("/login")}>Return to sign in</Button>
       </div>
     </section>
   </main>;
@@ -48,17 +48,32 @@ function Workspace() {
   const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && organizationAuthorized, retry: false });
   const dashboardState = getWorkspaceDashboardState(activeOrg, dashboard.isPending, dashboard.isError, organizationAuthorized);
   useEffect(() => {
-    if (organizations.isSuccess && activeOrg && !organizations.data.some(org => String(org.id) === activeOrg)) {
-      setActiveOrg("");
-      setActiveOrganizationId(null);
-      setActiveBranch("");
-      setActiveBranchId(null);
-    }
-    if (!activeOrg && organizations.data?.length) {
-      const first = String(organizations.data[0].id);
-      setActiveOrg(first); setActiveOrganizationId(first);
-    }
-  }, [activeOrg, organizations.data]);
+    if (!organizations.isSuccess) return;
+    const authorizedOrganizationId = resolveActiveOrganizationId(activeOrg, organizations.data);
+    if (authorizedOrganizationId === activeOrg) return;
+
+    // Membership can be revoked while a browser session remains open. Do not
+    // keep sending a stale tenant or branch header; move only to a membership
+    // returned by the authenticated organizations endpoint.
+    setActiveOrg(authorizedOrganizationId ?? "");
+    setActiveOrganizationId(authorizedOrganizationId);
+    setActiveBranch("");
+    setActiveBranchId(null);
+    void queryClient.removeQueries({ queryKey: ["workspace-access"] });
+    void queryClient.removeQueries({ queryKey: ["workspace-dashboard"] });
+  }, [activeOrg, organizations.data, organizations.isSuccess, queryClient]);
+  useEffect(() => {
+    if (!access.isSuccess) return;
+    const authorizedBranchId = resolveActiveBranchId(activeBranch, access.data.branches);
+    if (authorizedBranchId === activeBranch || !activeBranch) return;
+
+    // Branch assignments can be revoked independently of organization access.
+    // Drop the stale branch header and reload the dashboard at the remaining
+    // organization-wide scope rather than repeatedly querying a forbidden branch.
+    setActiveBranch("");
+    setActiveBranchId(null);
+    void queryClient.removeQueries({ queryKey: ["workspace-dashboard", activeOrg] });
+  }, [activeBranch, access.data, access.isSuccess, activeOrg, queryClient]);
   const signOut = () => { api.logout(); window.location.assign("/login"); };
 
   return <SiteLayout>
@@ -81,7 +96,7 @@ function Workspace() {
         </div>
         {dashboardState === "organization_required" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Select an active organization above to load its role-specific dashboard.</div> :
           dashboardState === "loading" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
-          dashboardState === "error" ? <div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(dashboard.error)}</div> :
+          dashboard.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive"><span>{describeApiError(dashboard.error)}</span><Button variant="outline" size="sm" onClick={() => void dashboard.refetch()} disabled={dashboard.isFetching}>{dashboard.isFetching ? "Retrying…" : "Retry dashboard"}</Button></div> :
           <section className="space-y-4" aria-label="Role-specific workspace dashboard">
             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow text-primary">Your operations</p><h2 className="mt-2 text-xl font-semibold">Dashboard · {dashboard.data.role.replaceAll("_", " ")}</h2><p className="mt-1 text-sm text-muted-foreground">{dashboard.data.pending_task_count} assigned tasks · {dashboard.data.overdue_task_count} overdue · {dashboard.data.active_branch_id ? "Selected branch scope" : "Assigned organization scope"}</p></div><a href="/app/workflows" className="text-sm font-semibold text-primary underline">Open task queue</a></div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{dashboard.data.kpis.map(item=><div key={item.key} className="rounded-xl border bg-card p-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p><p className="mt-2 text-2xl font-semibold tabular-nums">{item.value.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">{item.module}</p></div>)}</div>
