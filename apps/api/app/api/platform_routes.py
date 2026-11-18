@@ -262,6 +262,11 @@ def dismiss_notice(notice_id:int,user:User=Depends(current_user),db:Session=Depe
     if row.organization_id is not None:
         if not db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id,is_active=True).first():
             raise HTTPException(404,"Notice not found")
+    audience=row.audience or {}
+    if audience.get("user_ids") and user.id not in audience["user_ids"]:
+        raise HTTPException(404,"Notice not found")
+    if audience.get("platform_roles") and user.platform_role not in audience["platform_roles"]:
+        raise HTTPException(404,"Notice not found")
     if not db.query(NoticeDismissal).filter_by(notice_id=notice_id,user_id=user.id).first():
         db.add(NoticeDismissal(notice_id=notice_id,user_id=user.id));db.commit()
     return
