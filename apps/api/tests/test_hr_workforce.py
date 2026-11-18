@@ -240,9 +240,9 @@ def test_onboarding_task_model_and_activation_routes_are_registered():
     indexes={index.name for index in HROnboardingTask.__table__.indexes}
     assert "ix_hr_onboarding_task_org_employee_status" in indexes
     paths=app.openapi()["paths"]
-    assert "/api/v1/hr/hr/employees/{employee_id}/onboarding/tasks" in paths
-    assert "/api/v1/hr/hr/employees/{employee_id}/onboarding/tasks/{task_id}/complete" in paths
-    assert "/api/v1/hr/hr/employees/{employee_id}/onboarding/activate" in paths
+    assert "/api/v1/hr/employees/{employee_id}/onboarding/tasks" in paths
+    assert "/api/v1/hr/employees/{employee_id}/onboarding/tasks/{task_id}/complete" in paths
+    assert "/api/v1/hr/employees/{employee_id}/onboarding/activate" in paths
 
 
 def test_self_service_employee_lookup_denies_pending_onboarding_employee():
