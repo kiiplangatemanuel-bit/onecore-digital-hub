@@ -66,6 +66,12 @@ def _support_sla_deadline(start_at: datetime, target_minutes: int, priority: str
     return local.astimezone(timezone.utc)
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 def _hash_token(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -93,7 +99,7 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
         "response_due_at": ticket.response_due_at.isoformat() if ticket.response_due_at else None,
         "sla_due_at": ticket.sla_due_at.isoformat() if ticket.sla_due_at else None,
-        "sla_breached": bool(ticket.sla_due_at and ticket.sla_due_at < datetime.now(timezone.utc) and ticket.status not in {"resolved", "closed"}),
+        "sla_breached": bool(_as_utc(ticket.sla_due_at) and _as_utc(ticket.sla_due_at) < datetime.now(timezone.utc) and ticket.status not in {"resolved", "closed", "rejected", "pending_verification"}),
         "first_response_at": ticket.first_response_at.isoformat() if ticket.first_response_at else None,
         "resolved_at": ticket.resolved_at.isoformat() if ticket.resolved_at else None,
         "closed_at": ticket.closed_at.isoformat() if ticket.closed_at else None,
@@ -504,8 +510,8 @@ def _reopen_support_ticket(ticket: SupportTicket, reason: str, actor_user_id: in
     now = datetime.now(timezone.utc)
     if ticket.status not in {"resolved", "closed"}:
         raise HTTPException(409, "Only resolved or closed tickets can be reopened")
-    closed_at = ticket.closed_at or ticket.resolved_at
-    if not closed_at or now > closed_at + __import__("datetime").timedelta(days=settings.support_reopen_window_days):
+    closed_at = _as_utc(ticket.closed_at or ticket.resolved_at)
+    if not closed_at or now > closed_at + timedelta(days=settings.support_reopen_window_days):
         raise HTTPException(409, "The permitted ticket reopening window has expired")
     previous = ticket.status
     ticket.status = "reopened"
@@ -558,7 +564,8 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
         latest = db.query(SupportTicketVerification).filter_by(ticket_id=ticket.id).order_by(
             SupportTicketVerification.created_at.desc()
         ).first()
-        if not latest or (now - (latest.last_sent_at or latest.created_at)).total_seconds() >= 60:
+        latest_sent = _as_utc(latest.last_sent_at or latest.created_at) if latest else None
+        if not latest or (now - latest_sent).total_seconds() >= 60:
             if latest and latest.consumed_at is None:
                 latest.consumed_at = now
             raw_token = secrets.token_urlsafe(40)
@@ -585,7 +592,7 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
     ).with_for_update().first()
     if not verification or verification.ticket_id is None:
         raise HTTPException(404, "Support verification request not found")
-    if verification.consumed_at is not None or verification.expires_at <= now or verification.attempts >= 5:
+    if verification.consumed_at is not None or _as_utc(verification.expires_at) <= now or verification.attempts >= 5:
         raise HTTPException(410, "Support verification link is expired or already used")
     ticket = db.query(SupportTicket).filter_by(id=verification.ticket_id, ticket_number=payload.ticket_number).with_for_update().first()
     verification.attempts += 1
