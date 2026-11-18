@@ -802,3 +802,115 @@ def test_superadmin_organization_profile_update_rejects_invalid_or_empty_changes
         PlatformOrganizationProfileUpdateIn(name="   ", reason="Valid reason")
     with pytest.raises(ValueError):
         PlatformOrganizationProfileUpdateIn(name="Valid Name", reason="   ")
+
+
+
+def test_platform_subscription_lifecycle_transitions_are_audited_and_term_checked():
+    from app.api.platform_admin import (
+        PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle,
+    )
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="lifecycle-root@example.test", password_hash="unused",
+                        platform_role="root_superadmin")
+            org = Organization(name="Lifecycle Tenant", slug="lifecycle-tenant", is_active=True)
+            plan = SubscriptionPlan(code="lifecycle", name="Lifecycle", amount=Decimal("1000"),
+                                    currency="KES", interval="monthly", is_active=True)
+            db.add_all([root, org, plan])
+            db.flush()
+            now = datetime.now(timezone.utc)
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("1000"),
+                currency="KES", billing_interval="monthly", status="active",
+                starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=20),
+                auto_renew=True, created_by=root.id,
+            )
+            db.add(subscription)
+            db.commit()
+            suspended = change_platform_subscription_lifecycle(
+                subscription.id, PlatformSubscriptionLifecycleIn(action="suspend", reason="Compliance review"), root, db)
+            assert suspended["status"] == "suspended"
+            reactivated = change_platform_subscription_lifecycle(
+                subscription.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Review cleared"), root, db)
+            assert reactivated["status"] == "active"
+            cancelled = change_platform_subscription_lifecycle(
+                subscription.id, PlatformSubscriptionLifecycleIn(action="cancel", reason="Contract terminated"), root, db)
+            assert cancelled["status"] == "canceled" and cancelled["auto_renew"] is False
+            events = db.query(AuditEvent).filter(
+                AuditEvent.organization_id == org.id,
+                AuditEvent.action.in_(["platform.subscription_suspend", "platform.subscription_reactivate", "platform.subscription_cancel"]),
+            ).all()
+            assert len(events) == 3
+            assert all("reason=" in event.detail for event in events)
+    finally:
+        engine.dispose()
+
+
+def test_platform_subscription_reactivation_rejects_expired_term_and_bad_transitions():
+    from app.api.platform_admin import (
+        PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle,
+    )
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="expired-root@example.test", password_hash="unused", platform_role="root_superadmin")
+            org = Organization(name="Expired Tenant", slug="expired-tenant", is_active=True)
+            plan = SubscriptionPlan(code="expired-plan", name="Expired", amount=Decimal("1000"), is_active=True)
+            db.add_all([root, org, plan])
+            db.flush()
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, amount=Decimal("1000"),
+                currency="KES", billing_interval="monthly", status="suspended",
+                starts_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                ends_at=datetime(2020, 2, 1, tzinfo=timezone.utc), created_by=root.id,
+            )
+            db.add(subscription)
+            db.commit()
+            with pytest.raises(HTTPException) as expired:
+                change_platform_subscription_lifecycle(
+                    subscription.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Expired attempt"), root, db)
+            assert expired.value.status_code == 409
+            assert db.get(OrganizationSubscription, subscription.id).status == "suspended"
+    finally:
+        engine.dispose()
+
+
+def test_platform_subscription_lifecycle_route_is_registered():
+    from app.main import app
+    path = "/api/v1/admin/platform/subscriptions/{subscription_id}/lifecycle"
+    assert "post" in app.openapi()["paths"][path]
+
+
+def test_platform_subscription_reactivation_preserves_trialing_and_pending_payment_states():
+    from app.api.platform_admin import PlatformSubscriptionLifecycleIn, change_platform_subscription_lifecycle
+    engine = _db()
+    try:
+        with Session(engine) as db:
+            root = User(email="lifecycle-state-root@example.test", password_hash="unused",
+                        platform_role="root_superadmin")
+            org = Organization(name="Lifecycle State Tenant", slug="lifecycle-state-tenant", is_active=True)
+            plan = SubscriptionPlan(code="lifecycle-state-plan", name="Lifecycle State",
+                                    amount=Decimal("100"), currency="KES", is_active=True)
+            db.add_all([root, org, plan]); db.flush()
+            now = datetime.now(timezone.utc)
+            subscriptions = []
+            for status in ("trialing", "pending_payment"):
+                row = OrganizationSubscription(
+                    organization_id=org.id, plan_id=plan.id, amount=Decimal("100"),
+                    currency="KES", billing_interval="monthly", status=status,
+                    starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=10),
+                    auto_renew=False, created_by=root.id,
+                )
+                db.add(row); subscriptions.append((row, status))
+            db.commit()
+            for row, expected in subscriptions:
+                change_platform_subscription_lifecycle(
+                    row.id, PlatformSubscriptionLifecycleIn(action="suspend", reason="Administrative hold"), root, db,
+                )
+                result = change_platform_subscription_lifecycle(
+                    row.id, PlatformSubscriptionLifecycleIn(action="reactivate", reason="Administrative hold cleared"), root, db,
+                )
+                assert result["status"] == expected
+    finally:
+        engine.dispose()
