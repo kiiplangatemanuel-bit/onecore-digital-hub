@@ -1,6 +1,6 @@
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -16,6 +16,8 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/{collection}",
       "/api/v1/hr/workforce/{collection}/{record_id}/transition",
       "/api/v1/hr/workforce/candidates/{record_id}/hire",
+      "/api/v1/hr/workforce/candidates/{record_id}/interviews",
+      "/api/v1/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome",
       "/api/v1/hr/self-service/me",
       "/api/v1/hr/self-service/requests",
       "/api/v1/hr/self-service/payslips",
@@ -165,3 +167,23 @@ def test_employee_self_service_identity_respects_membership_branch_scope():
         except HTTPException as exc:
             assert exc.status_code == 404
     engine.dispose()
+
+
+def test_candidate_interview_input_requires_timezone_future_date_unique_interviewers_and_https():
+    from datetime import datetime, timedelta, timezone
+    from pydantic import ValidationError
+
+    valid = {
+        "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        "interviewer_user_ids": [10, 11], "interview_type": "panel",
+        "meeting_url": "https://meet.example.test/room/one", "notes": "Technical panel",
+    }
+    assert CandidateInterviewIn(**valid).interviewer_user_ids == [10, 11]
+    with __import__("pytest").raises(ValidationError):
+        CandidateInterviewIn(**{**valid, "interviewer_user_ids": [10, 10]})
+    with __import__("pytest").raises(ValidationError):
+        CandidateInterviewIn(**{**valid, "meeting_url": "http://meet.example.test/room/one"})
+    with __import__("pytest").raises(ValidationError):
+        CandidateInterviewIn(**{**valid, "scheduled_at": "2035-01-01T10:00:00"})
+    with __import__("pytest").raises(ValidationError):
+        CandidateInterviewOutcomeIn(outcome="unknown", feedback="Candidate feedback")
