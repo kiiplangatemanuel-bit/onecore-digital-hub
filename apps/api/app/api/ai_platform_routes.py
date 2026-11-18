@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (AuditEvent, Record, User, Organization, Membership, CRMActivity, CRMContact, CRMLead, SupportTicket, SupportMessage, OneCoreAIAgentJob)
+from app.services.ai_agent_retry import agent_job_retry_plan
 from app.core.security import current_user, require_root_superadmin, set_verified_user_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission, ALL_TENANT_MODULES
@@ -1173,10 +1174,17 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
         # after the already-validated internal worker request.
         db.execute(text("SELECT set_config('app.ai_worker', 'true', true)"))
         failed = db.query(OneCoreAIAgentJob).filter_by(id=job_id).with_for_update().first()
+        retryable = False
+        retry_delay = 0
         if failed:
-            failed.status = "failed"
-            failed.completed_at = datetime.now(timezone.utc)
-            failed.last_error = str(getattr(exc, "detail", "Execution failed"))[:500]
+            retryable, retry_delay = agent_job_retry_plan(exc, int(failed.attempts or 1))
+            failed.status = "queued" if retryable else "failed"
+            if retryable:
+                failed.available_at = datetime.now(timezone.utc) + timedelta(seconds=retry_delay)
+            failed.completed_at = None if retryable else datetime.now(timezone.utc)
+            status_code = getattr(exc, "status_code", None)
+            error_summary = f"HTTP {status_code}" if isinstance(status_code, int) else type(exc).__name__
+            failed.last_error = error_summary[:120]
             actor = db.get(User, failed.actor_user_id)
             active_actor_membership = None
             if actor and actor.is_active:
@@ -1194,15 +1202,30 @@ def run_ai_agent_worker_once(request: Request, db: Session = Depends(get_db)):
                 ).first()
             if run:
                 data = dict(run.data or {})
-                data.update({"execution_status": "failed", "execution_error": failed.last_error,
-                             "executed_at": _now()})
+                data.update({
+                    "execution_status": "retrying" if retryable else "failed",
+                    "execution_error": error_summary[:120],
+                    "executed_at": _now(),
+                    "retry_at": failed.available_at.isoformat() if retryable else None,
+                })
                 run.data = data
+            if active_actor_membership:
+                _audit(
+                    db, active_actor_membership, actor,
+                    "onecore_ai.agent_run.retry_scheduled" if retryable else "onecore_ai.agent_run.failed",
+                    failed.agent_run_id,
+                    f"job_id={failed.id};attempt={failed.attempts};retry_in={retry_delay};error={error_summary[:80]}",
+                )
             db.commit()
         if isinstance(exc, HTTPException):
             log.warning("AI agent job %s failed with HTTP %s", job_id, exc.status_code)
         else:
             log.exception("AI agent job %s failed", job_id)
-        return {"processed": True, "job_id": job_id, "status": "failed"}
+        return {
+            "processed": True, "job_id": job_id,
+            "status": "queued" if retryable else "failed",
+            "retry_in_seconds": retry_delay if retryable else None,
+        }
 
 
 @router.post("/providers/test")
