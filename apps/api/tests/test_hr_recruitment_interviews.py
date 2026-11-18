@@ -148,3 +148,29 @@ def test_recruitment_candidate_list_supports_search_status_pagination_and_branch
     assert invalid_status.status_code == 422
     foreign_branch = api.client.get("/api/v1/hr/workforce/candidates", params={"branch_id": "not-this-tenant"})
     assert foreign_branch.status_code == 404
+
+
+def test_candidate_interview_outcome_rejects_stale_stage_after_offer(recruitment_api):
+    api = recruitment_api
+    scheduled = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={
+            "scheduled_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "interviewer_user_ids": [api.interviewer.id],
+            "interview_type": "panel",
+        },
+    )
+    assert scheduled.status_code == 201, scheduled.text
+    interview = scheduled.json()["payload"]["interviews"][0]
+    api.candidate.status = "offered"
+    api.db.commit()
+    api.state["user"] = api.interviewer
+    api.state["membership"] = api.interviewer_membership
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews/{interview['id']}/outcome",
+        json={"outcome": "passed", "feedback": "Positive interview result."},
+    )
+    assert response.status_code == 409
+    api.db.refresh(api.candidate)
+    assert api.candidate.status == "offered"
+    assert api.candidate.payload["interviews"][0]["status"] == "scheduled"
