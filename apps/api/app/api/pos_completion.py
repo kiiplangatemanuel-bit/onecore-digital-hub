@@ -810,11 +810,11 @@ def verify_pos_refund_settlement(
     _branch(membership, sale.branch_id)
     if user.id == pos_return.created_by:
         raise HTTPException(403, "The refund initiator cannot independently verify bank refund settlement")
+    reference = payload.provider_reference.strip()
     if refund.provider_reference and refund.status == "pending" and refund.provider_reference != reference:
         raise HTTPException(409, "Bank refund reference does not match the submitted refund")
     if refund.method != "bank":
         raise HTTPException(409, "Only bank refunds use imported bank statement settlement; card, M-Pesa and cash refunds require their provider or cash-control confirmation workflow")
-    reference = payload.provider_reference.strip()
     if refund.provider_reference and refund.status == "recorded" and refund.provider_reference != reference:
         raise HTTPException(409, "POS refund is already settled with a different reference")
     duplicate = db.query(POSRefund).filter(
