@@ -577,3 +577,27 @@ def submit_interview_evaluation(interview_id: int,payload: InterviewEvaluationIn
     db.commit(); db.refresh(evaluation)
     return {"id":evaluation.id,"interview_id":interview.id,"overall_score":str(evaluation.overall_score),
         "recommendation":evaluation.recommendation,"submitted_at":evaluation.submitted_at.isoformat()}
+
+
+@router.get("/interviews/{interview_id}/evaluations")
+def list_interview_evaluations(interview_id: int,membership=Depends(active_membership),
+    db: Session=Depends(get_db)):
+    require_permission(membership,"read"); require_hr_read(membership)
+    interview=db.query(HRInterview).filter_by(id=interview_id,organization_id=membership.organization_id).first()
+    if not interview or not can_access_branch(membership,interview.branch_id):
+        raise HTTPException(404,"Interview not found")
+    rows=db.query(HRInterviewEvaluation).filter_by(
+        organization_id=membership.organization_id,interview_id=interview.id
+    ).order_by(HRInterviewEvaluation.submitted_at.asc()).all()
+    result=[]
+    for row in rows:
+        scores=db.query(HRInterviewEvaluationScore).filter_by(
+            organization_id=membership.organization_id,evaluation_id=row.id
+        ).order_by(HRInterviewEvaluationScore.id.asc()).all()
+        result.append({"id":row.id,"evaluator_user_id":row.evaluator_user_id,
+            "overall_score":str(row.overall_score),"recommendation":row.recommendation,
+            "feedback":row.feedback,"strengths":row.strengths,"weaknesses":row.weaknesses,
+            "submitted_at":row.submitted_at.isoformat(),
+            "scores":[{"criterion_code":x.criterion_code,"criterion_label":x.criterion_label,
+                "weight":str(x.weight),"score":str(x.score),"evidence":x.evidence} for x in scores]})
+    return result
