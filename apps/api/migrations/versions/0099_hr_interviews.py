@@ -40,12 +40,12 @@ def _enable_tenant_rls(table):
          OR (NULLIF(current_setting('app.branch_scope',true),'') IS NOT NULL
          AND branch_id::text = ANY(string_to_array(current_setting('app.branch_scope',true),','))))
     """)
-    op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO onecore_api")
+    op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {policy_roles}")
     sequence = bind.execute(sa.text(
         f"SELECT pg_get_serial_sequence('public.{table}','id')"
     )).scalar_one_or_none()
     if sequence:
-        op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {sequence} TO onecore_api")
+        op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {sequence} TO {policy_roles}")
 
 
 def upgrade():
