@@ -73,7 +73,7 @@ ALL_TENANT_MODULES = {
 }
 ROLE_MODULES = {
     "org_admin": ALL_TENANT_MODULES | {"customer-admin"},
-    "branch_admin": ALL_TENANT_MODULES | {"customer-admin"},
+    "branch_admin": ALL_TENANT_MODULES - {"customer-admin"},
     "manager": {"crm", "billing", "inventory", "procurement", "pos", "reports", "workflows", "documents"},
     "accountant": {"billing", "finance", "reports", "documents", "workflows"},
     "staff": {"crm", "inventory", "pos", "documents", "workflows"},
