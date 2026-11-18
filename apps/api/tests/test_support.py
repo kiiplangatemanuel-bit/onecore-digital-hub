@@ -74,6 +74,10 @@ def test_support_routes_are_registered():
     assert "/api/v1/support/admin/notifications" in paths
     assert "/api/v1/support/admin/notifications/{notification_id}/read" in paths
     assert "/api/v1/support/admin/tickets/{ticket_number}/events" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/reopen" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/feedback" in paths
+    assert "/api/v1/support/tickets/{ticket_number}/reopen" in paths
+    assert "/api/v1/support/tickets/{ticket_number}/feedback" in paths
     assert "/api/v1/support/tickets" in paths
     assert "/api/v1/support/admin/tickets" in paths
     ticket_list = app.openapi()["paths"]["/api/v1/support/admin/tickets"]["get"]
@@ -436,3 +440,13 @@ def test_support_status_payload_supports_all_controlled_states_and_reasons():
     with pytest.raises(ValidationError):
         SupportStatusIn(status="invented_status")
     assert SupportStatusIn(status="closed", reason="Issue resolved and confirmed").reason.startswith("Issue")
+
+
+def test_support_feedback_requires_valid_rating_and_reopen_reason():
+    from app.core.schemas import SupportFeedbackIn, SupportReopenIn
+    assert SupportFeedbackIn(rating=5,comment="Resolved quickly").rating==5
+    with pytest.raises(ValidationError):
+        SupportFeedbackIn(rating=6)
+    with pytest.raises(ValidationError):
+        SupportReopenIn(reason="No")
+    assert SupportReopenIn(reason="The issue is still occurring").reason.startswith("The issue")
