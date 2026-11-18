@@ -78,3 +78,5 @@ def test_organization_module_activation_routes_are_registered():
     assert "/api/v1/workspace/modules" in paths
     assert "get" in paths["/api/v1/workspace/modules"]
     assert "put" in paths["/api/v1/workspace/modules"]
+    assert "/api/v1/admin/platform/organizations/{organization_id}/modules" in paths
+    assert "put" in paths["/api/v1/admin/platform/organizations/{organization_id}/modules"]
