@@ -13,10 +13,13 @@ depends_on = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    op.add_column("support_tickets", sa.Column("response_due_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("support_tickets", sa.Column("sla_due_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("support_tickets", sa.Column("first_response_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("support_tickets", sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("support_tickets", sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True))
+    op.create_index("ix_support_tickets_response_due_at", "support_tickets", ["response_due_at"])
     op.create_index("ix_support_tickets_sla_due_at", "support_tickets", ["sla_due_at"])
     op.create_table(
         "support_ticket_verifications",
@@ -49,9 +52,88 @@ def upgrade() -> None:
     )
     op.create_index("ix_support_ticket_events_ticket_id", "support_ticket_events", ["ticket_id"])
     op.create_index("ix_support_ticket_events_event_type", "support_ticket_events", ["event_type"])
+    if bind.dialect.name == "postgresql":
+        for table in ("support_ticket_verifications", "support_ticket_events"):
+            op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+            op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY support_verification_select ON support_ticket_verifications
+            FOR SELECT USING (
+                token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), '')
+                OR EXISTS (
+                    SELECT 1 FROM support_tickets t WHERE t.id = support_ticket_verifications.ticket_id
+                    AND t.ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
+                    AND lower(t.contact_email) = lower(NULLIF(current_setting('app.support_ticket_email', true), ''))
+                )
+                OR EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                           AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin'))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_verification_insert ON support_ticket_verifications
+            FOR INSERT WITH CHECK (
+                EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = support_ticket_verifications.ticket_id
+                        AND t.guest_token_hash = NULLIF(current_setting('app.support_guest_token_hash', true), ''))
+                OR EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                           AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin'))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_verification_update ON support_ticket_verifications
+            FOR UPDATE USING (
+                token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), '')
+                OR EXISTS (SELECT 1 FROM support_tickets t WHERE t.id = support_ticket_verifications.ticket_id
+                           AND t.ticket_number = NULLIF(current_setting('app.support_ticket_reference', true), '')
+                           AND lower(t.contact_email) = lower(NULLIF(current_setting('app.support_ticket_email', true), '')))
+            ) WITH CHECK (true)
+        """)
+        op.execute("""
+            CREATE POLICY support_ticket_events_select ON support_ticket_events
+            FOR SELECT USING (
+                EXISTS (SELECT 1 FROM users u WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                        AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin'))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_ticket_events_insert ON support_ticket_events
+            FOR INSERT WITH CHECK (
+                actor_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                OR actor_user_id IS NULL
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_ticket_verify_select ON support_tickets
+            FOR SELECT USING (
+                EXISTS (SELECT 1 FROM support_ticket_verifications v
+                        WHERE v.ticket_id = support_tickets.id
+                        AND v.token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), ''))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_ticket_verify_update ON support_tickets
+            FOR UPDATE USING (
+                EXISTS (SELECT 1 FROM support_ticket_verifications v
+                        WHERE v.ticket_id = support_tickets.id
+                        AND v.token_hash = NULLIF(current_setting('app.support_verification_token_hash', true), ''))
+            ) WITH CHECK (true)
+        """)
 
 
 def downgrade() -> None:
+    if op.get_bind().dialect.name == "postgresql":
+        for policy, table in (
+            ("support_ticket_verify_update", "support_tickets"),
+            ("support_ticket_verify_select", "support_tickets"),
+            ("support_ticket_events_insert", "support_ticket_events"),
+            ("support_ticket_events_select", "support_ticket_events"),
+            ("support_verification_update", "support_ticket_verifications"),
+            ("support_verification_insert", "support_ticket_verifications"),
+            ("support_verification_select", "support_ticket_verifications"),
+        ):
+            op.execute(f"DROP POLICY IF EXISTS {policy} ON {table}")
+        for table in ("support_ticket_verifications", "support_ticket_events"):
+            op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+            op.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
     op.drop_index("ix_support_ticket_events_event_type", table_name="support_ticket_events")
     op.drop_index("ix_support_ticket_events_ticket_id", table_name="support_ticket_events")
     op.drop_table("support_ticket_events")
@@ -61,7 +143,9 @@ def downgrade() -> None:
     op.drop_index("ix_support_ticket_verifications_ticket_id", table_name="support_ticket_verifications")
     op.drop_table("support_ticket_verifications")
     op.drop_index("ix_support_tickets_sla_due_at", table_name="support_tickets")
+    op.drop_index("ix_support_tickets_response_due_at", table_name="support_tickets")
     op.drop_column("support_tickets", "closed_at")
     op.drop_column("support_tickets", "resolved_at")
     op.drop_column("support_tickets", "first_response_at")
     op.drop_column("support_tickets", "sla_due_at")
+    op.drop_column("support_tickets", "response_due_at")
