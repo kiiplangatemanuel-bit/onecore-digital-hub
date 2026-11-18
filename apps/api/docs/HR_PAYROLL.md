@@ -15,11 +15,11 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - Approved unpaid leave is prorated into a gross-pay deduction for the days overlapping the payroll month. Pending/rejected leave and unapproved attendance do not affect payroll. The calculation snapshot records overtime minutes/earnings and unpaid-leave days/deductions.
 - One-off earnings and deductions are submitted with an effective date, reason and idempotency key, then independently approved/rejected by HR. Only approved, unassigned adjustments in the payroll period are applied once; earnings enter taxable gross pay and deductions reduce net pay after statutory deductions. Each item and its reason are retained in the immutable payslip snapshot.
 - PAYE is progressive over the configured bands after the configured deductible pension amount and personal relief. NSSF is calculated by configured tiers. SHIF and Housing Levy use configured rates.
-- Draft payroll calculation snapshots and individual payslip snapshots are persisted. Multi-member organisations require independent maker-checker approval and a separate payment authorizer. A sole active organisation administrator may complete the approval, accounting and payment-confirmation workflow where no second staff member exists; each such exception is explicitly recorded in the immutable audit history. Payment references are confirmations only and do not initiate transfers.
+- Draft payroll calculation snapshots and individual payslip snapshots are persisted. Multi-member organisations require independent maker-checker approval and a separate payment authorizer. A sole active organisation administrator may complete the approval and accounting workflow where no second staff member exists; each exception is explicitly audited. Payment instruction entry is not settlement confirmation.
 - Idempotency key on payroll run creation; database uniqueness for employee numbers, rule versions, payroll idempotency keys and one payslip per employee per run.
 - Payroll-to-accounting mapping validates expense, liability and bank account types against the tenant chart of accounts.
 - Approved payroll posts a balanced accrual journal: gross earnings and employer contributions are debited; net pay and statutory/pension liabilities are credited.
-- External payment confirmation creates a separate settlement journal debiting net payroll payable and crediting the configured bank account. It records the supplied payment reference and does not initiate a transfer.
+- Only an exact imported bank-statement match for a submitted payment instruction creates the separate settlement journal debiting net payroll payable and crediting the configured bank account. The statement transaction date and imported reference are retained as evidence; the API does not initiate transfers.
 - Payroll accrual journals can be reversed before payment with a reason; the original run is marked cancelled and the period may be recalculated under a new idempotency key. The reversal itself is an immutable posted journal.
 - Tenant/branch permission checks and audit events for employee, leave, rule-set and payroll lifecycle actions.
 
@@ -41,11 +41,18 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - `GET/POST /api/v1/payroll/runs`
 - `POST /api/v1/payroll/runs/{run_id}/submit`
 - `POST /api/v1/payroll/runs/{run_id}/approve`
-- `POST /api/v1/payroll/runs/{run_id}/mark-paid`
+- `POST /api/v1/payroll/runs/{run_id}/mark-paid` (deprecated; returns 409 and cannot settle payroll without bank-statement evidence)
 - `GET /api/v1/payroll/runs/{run_id}/payslips`
 - `GET/PUT /api/v1/payroll/accounting-mapping`
 - `POST /api/v1/payroll/runs/{run_id}/post-to-accounting`
 - `POST /api/v1/payroll/runs/{run_id}/reverse-accounting-journal`
+- `GET/POST /api/v1/payroll/payment-batches`
+- `POST /api/v1/payroll/payment-batches/{batch_id}/submit`
+- `POST /api/v1/payroll/payment-batches/{batch_id}/approve`
+- `POST /api/v1/payroll/payment-batches/{batch_id}/settlements` (records instructions only)
+- `POST /api/v1/payroll/bank-statements/import` (bank-evidence matching and settlement posting)
+- `GET /api/v1/payroll/bank-statements`
+- `POST /api/v1/payroll/bank-statements/{line_id}/resolve`
 
 ## Calculation and release limitations
 This slice is not yet a complete statutory payroll product or a production compliance certification. The current calculation model covers recurring monthly salary/allowances/benefits, configured pension, PAYE, NSSF, SHIF and Housing Levy. Attendance capture, review and overtime-minute calculation are implemented, and approved overtime and unpaid leave now feed the immutable payroll calculation snapshot. Shift differentials, additional tax relief variants, employee self-service access, statutory return generation/filing, statutory remittance integrations, payment reversals and direct bank/M-Pesa transfer integrations remain follow-on work. The accrual journal, pre-payment accrual reversal and externally confirmed net-pay settlement journal are implemented; direct money movement is not.
