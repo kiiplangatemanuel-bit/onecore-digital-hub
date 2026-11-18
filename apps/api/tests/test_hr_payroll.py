@@ -582,6 +582,8 @@ def test_employee_creation_supports_draft_and_pending_approval_states():
     assert draft.employment_status == "draft"
     assert pending.employment_status == "pending_approval"
     assert default_employee.employment_status == "draft"
+    assigned_manager = EmployeeIn(**{**base, "employee_number": "EMP-MANAGED-01"}, manager_employee_id=22)
+    assert assigned_manager.manager_employee_id == 22
     with pytest.raises(ValidationError):
         EmployeeIn(**{**base, "employee_number": "EMP-ACTIVE-01"}, employment_status="active")
     assert EMPLOYMENT_TRANSITIONS["draft"] == {"pending_approval"}
