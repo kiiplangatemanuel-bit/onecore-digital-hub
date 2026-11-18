@@ -63,3 +63,14 @@ def test_hr_workforce_creation_inherits_employee_branch_and_validates_it():
     assert "branch_id = employee.branch_id" in section
     assert "_validated_hr_branch(db, membership.organization_id, branch_id, allowed)" in section
     assert "_assert_employee_branch_scope(employee, allowed)" in section
+
+
+def test_statutory_filing_package_lookup_is_branch_scoped():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "hr_workforce.py").read_text(encoding="utf-8")
+    start = source.index("def build_statutory_filing_package(")
+    section = source[start:source.index("@router.", start + 1)]
+    assert "allowed=branch_scope_ids(membership)" in section
+    assert "run_query=run_query.filter(PayrollRun.branch_id.in_(allowed))" in section
+    assert 'raise HTTPException(404,"Payroll run not found")' in section
