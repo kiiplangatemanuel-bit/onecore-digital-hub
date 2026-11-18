@@ -1647,6 +1647,9 @@ class SupportTicketVerification(Base):
     __tablename__ = "support_ticket_verifications"
     id: Mapped[int] = mapped_column(primary_key=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    ticket_number: Mapped[str] = mapped_column(String(32), index=True)
+    guest_token_hash: Mapped[str] = mapped_column(String(64))
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
     email: Mapped[str] = mapped_column(String(320), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
