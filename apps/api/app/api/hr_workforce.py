@@ -518,6 +518,8 @@ def record_candidate_interview_outcome(
     candidate = _scope(db, membership, "candidate", record_id).with_for_update().first()
     if candidate is None:
         raise HTTPException(404, "Candidate not found")
+    if candidate.status != "interview":
+        raise HTTPException(409, "Candidate stage changed; interview outcome cannot be recorded")
     stored_interviews = (candidate.payload or {}).get("interviews", [])
     if not isinstance(stored_interviews, list):
         raise HTTPException(409, "Candidate interview history is invalid; ask an administrator to review the record")
