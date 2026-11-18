@@ -139,7 +139,7 @@ def cancel_subscription(subscription_id: int, membership=Depends(active_membersh
     row = db.query(OrganizationSubscription).filter_by(
         id=subscription_id, organization_id=membership.organization_id
     ).with_for_update().first()
-    if not row or row.status not in {"pending_payment", "active", "past_due"}:
+    if not row or row.status not in {"pending_payment", "active", "trialing", "past_due"}:
         raise HTTPException(404, "Cancelable subscription not found")
     row.status = "canceled"
     row.auto_renew = False

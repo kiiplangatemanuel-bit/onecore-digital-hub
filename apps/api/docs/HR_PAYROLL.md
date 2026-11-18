@@ -137,6 +137,14 @@ Employee self-service:
 
 The guided workspace is available at `/app/hr-workforce` and linked from the HR module.
 
+Recruitment and contract controls added in the current implementation:
+- Candidate interviews can be scheduled only for shortlisted/in-interview candidates. Interview times must be future and timezone-aware; meeting links must use HTTPS.
+- `GET /api/v1/hr/workforce/interviewers` returns only active, authorized interviewer memberships in the selected organisation and branch scope. Scheduling revalidates every interviewer and serializes on interviewer membership rows to prevent concurrent double-booking at the same time.
+- `POST /api/v1/hr/workforce/candidates/{id}/interviews` stores the panel, schedule, meeting details and status in the candidate record, writes an audit event and queues notifications for interviewers.
+- `POST /api/v1/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome` is limited to an assigned interviewer or HR administrator; stale, already-completed and out-of-scope outcomes are rejected. The recruiting record creator receives an outcome notification.
+- Hiring an offered candidate creates the employee profile, employee-visible onboarding checklist and an inactive draft contract in the same transaction. The contract is not activated automatically.
+- `POST /api/v1/hr/workforce/contracts/{id}/signature` records HTTPS signed-document evidence, signer and timezone-aware signature time. The contract lifecycle refuses activation until this evidence exists.
+
 ### External integration release gate
 
 The statutory package and payment-instruction workflows are integration-ready records, not proof of electronic filing or money movement. KRA iTax, NSSF, SHA and bank/M-Pesa integrations require the organisation's approved provider contract/API specification, sandbox credentials, callback/signature details, settlement account configuration and authorised production secrets. No provider endpoint, credentials, filing acceptance, transfer or settlement is fabricated by this implementation. Until those provider details are supplied and sandbox callbacks are tested, filing submission and payment confirmation must be recorded against genuine external receipts/references by an authorised operator. The payroll engine does not silently transfer funds.
@@ -144,3 +152,64 @@ The statutory package and payment-instruction workflows are integration-ready re
 ### UAT and deployment gate
 
 Migration 0098 and the new API/UI tests must pass on a disposable PostgreSQL database with the same RLS/runtime-role configuration as production. UAT must include two organisations and multiple branches; recruitment-to-hire; contract signature and renewal; onboarding tasks; shift assignment and attendance/payroll handoff; employee self-service with cross-employee denial; performance/training/disciplinary approvals; statutory package reconciliation to payslips; maker-checker denial; payment instruction role checks; audit immutability; and tenant/branch isolation. No production migration is authorised by this PR.
+
+
+## Kenya statutory reference set for 2026 (validation evidence)
+
+The payroll engine remains configuration-driven: do not install these figures as silent defaults. The following official publications were checked on 18 November 2026 and are suitable references for a separately approved 2026 rule set:
+
+- **PAYE:** KRA's PAYE page publishes monthly bands of KES 24,000 at 10%, next KES 8,333 at 25%, next KES 467,667 at 30%, next KES 300,000 at 32.5%, and income above KES 800,000 at 35%; resident personal relief is KES 2,400/month. It also identifies SHIF and employee Affordable Housing Levy as deductions in arriving at taxable employment income and pension/NSSF deduction limits. Source: https://www.kra.go.ke/individual/filing-paying/types-of-taxes/paye
+- **NSSF Year 4 (2026):** NSSF's 18 February 2026 employer notice sets the lower earnings limit at KES 9,000, upper earnings limit at KES 108,000, and employee/employer contribution at 6% in each tier. Maximum employee contribution is KES 6,480 and maximum employer contribution is KES 6,480 per month. Source: https://www.nssf.or.ke/notice-to-employers-year-4-2026-nssf-contribution-rates and notice image https://www.nssf.or.ke/wp-content/uploads/2026/02/Notice.png
+- **SHIF:** Social Health Insurance (General) Regulations, 2024, regulation 17, sets salaried household contributions at 2.75% of gross salary/wage, minimum KES 300/month, payable by the ninth day of each month. Source: https://health.go.ke/sites/default/files/2024-01/Social%20Health%20Insurance%20%28General%29%20Regulations%2C%202024.pdf
+- **Affordable Housing Levy:** KRA states employee and employer each pay 1.5% of gross monthly salary; remittance is due within nine working days after month end. Source: https://www.kra.go.ke/individual/filing-paying/types-of-taxes/paye
+
+Regression tests cover the 2026 NSSF tier ceiling, SHIF minimum, PAYE progressive bands, personal relief, taxable-pay deductions and employer liabilities. These tests validate arithmetic against the published reference values; they do not replace approval of a tenant's source-backed rule set or certify external filing. The statutory rule set must retain the publication title, URL, effective date, checked date, approver and approval timestamp.
+## Evidence-based payroll settlement
+
+A typed payment reference is not proof of payment. POST /api/v1/payroll/runs/{run_id}/mark-paid is retained only as a deprecated endpoint and returns HTTP 409. Payroll accrual posting creates a pending_approval general-ledger journal; an independent finance reviewer must approve that journal before payment settlement.
+
+Payment batches have distinct instruction and confirmation phases. POST /api/v1/payroll/payment-batches/{batch_id}/settlements records submitted payment instructions only and does not mark payroll paid or create a settlement journal. An imported payroll bank statement must exactly match the submitted instruction reference, amount, currency and configured payroll bank account. Only then can the API mark the item/run paid and create the balanced net-payable-to-bank settlement journal using the statement transaction date.
+
+The settlement check revalidates the approved payroll run, posted accrual journal, active bank/payable accounts, batch state, run amount/currency, tenant and branch scope, duplicate statement linkage, open accounting period, and separation of payroll preparer, submitter, approver, accounting poster and payment confirmer. A single-active-administrator exception remains explicitly audited. Partial batches stay partially paid until all items are confirmed. This workflow records evidence; it does not initiate bank or mobile-money transfers.
+
+## Structured recruitment interviews and evaluations (migrations 0101 and 0103)
+
+The recruitment lifecycle now has dedicated relational records for interview scheduling, panel assignment, independent interviewer evaluations and criterion-level scores. This is intentionally separate from the legacy candidate workflow payload.
+
+- Schedule first-round, technical, panel and final interviews against an organisation-owned candidate record.
+- Interview timestamps must include an explicit offset and retain the named time zone. Candidate and interviewer overlapping bookings are rejected. Candidate-row and interviewer-user locks serialize competing booking attempts.
+- Every interviewer must be an active member of the same organisation and have access to the candidate branch.
+- Each assigned interviewer may submit one independent evaluation. Evaluations are immutable after submission and include weighted criterion scores (0–5), evidence, strengths, weaknesses, feedback and recommendation.
+- The overall score is calculated server-side as the weighted average. Duplicate criteria, invalid scores, duplicate panelists and duplicate interviewer submissions are rejected.
+- HR-authorized users can retrieve consolidated panel evaluations. Tenant and branch RLS is enforced on all four new tables; the API table guard requires FORCE RLS.
+- API paths: `POST /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `GET /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `POST /api/v1/hr/interviews/{interview_id}/evaluations`, and `GET /api/v1/hr/interviews/{interview_id}/evaluations`.
+
+Migrations 0101 and 0103 is additive and reversible. It has not been applied to production. Run the full migration chain and PostgreSQL RLS tests on a disposable/staging database before release.
+
+
+## Structured onboarding and employee access gate (migration 0102)
+
+Recruitment hiring now creates an employee profile in `pending_onboarding` status, not active status. A relational `hr_onboarding_tasks` checklist is created for contract approval/acceptance, identity and employment documents, bank/payment details, tax/statutory information, department/branch/manager assignment, equipment issuance, system-account provisioning, policy acknowledgement and induction/training. These tasks are tenant- and branch-scoped, individually auditable and protected by PostgreSQL RLS.
+
+HR users complete each task with a note and optional private evidence reference. A different authorized HR administrator must activate the employee after every required task is complete. The self-service identity lookup only resolves active employee profiles, so an applicant cannot use leave, request or payslip self-service before independent activation. Terminated employees remain excluded. Migration 0102 is additive and reversible; do not apply it to production before staging migration and RLS verification.
+
+
+### Interview conflict-of-interest control (migration 0103)
+
+Interview panelists can declare a conflict of interest with a reason. An authorized HR officer can also record a declaration on a panelist's behalf. The declaration is tenant/branch scoped and audited; a recused panelist cannot submit an evaluation. Rescheduling revalidates that every assigned interviewer remains an active organisation member with access to the interview branch. Conflict declarations are retained on the panelist record and are not editable through the candidate or evaluation interfaces.
+
+
+## Recruitment offers and applicant acceptance (migration 0104)
+
+Recruitment offers are created through the typed candidate-offer endpoint. The offer captures position, department, salary and currency, employment type, benefits, branch/manager assignment and a validity date. Applicant offer lookup matches the authenticated account email to the candidate application email and returns only that applicant's outstanding offers. Acceptance and decline require the same authenticated email; decline requires a reason. HR can withdraw an outstanding offer with a reason. Declined/withdrawn candidates can be returned to interview for a revised offer. Acceptance requires a traceable acceptance note/reference; this records an authenticated acceptance event, not a certified electronic signature. Offer terms are persisted in the typed, tenant- and branch-scoped `hr_job_offers` table, not a generic JSON workflow record.
+
+An offer being issued does not create an employee. Generic candidate status transitions cannot set `offer_accepted`. The hiring endpoint requires both the dedicated accepted candidate state and a persisted accepted offer record, and creates the employee in `pending_onboarding`. Employee access remains disabled until required onboarding tasks are completed and independently activated.
+
+API paths:
+- `POST /api/v1/hr/workforce/candidates/{candidate_id}/offers`
+- `GET /api/v1/hr/self-service/offers`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/accept`
+- `POST /api/v1/hr/self-service/offers/{offer_id}/decline`
+- `POST /api/v1/hr/workforce/offers/{offer_id}/withdraw`
+- `POST /api/v1/hr/workforce/candidates/{record_id}/hire`
+

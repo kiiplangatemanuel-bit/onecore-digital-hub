@@ -1,10 +1,11 @@
 import hashlib
 import secrets
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
-from sqlalchemy import func
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -86,7 +87,15 @@ class PeripheralIn(BaseModel):
     payload: dict = Field(default_factory=dict)
 class PeripheralAckIn(BaseModel):
     status: str = Field(pattern=r"^(completed|failed)$")
+    delivery_attempt: int = Field(ge=1, le=5)
     result: dict = Field(default_factory=dict)
+
+    @field_validator("result")
+    @classmethod
+    def limit_result_size(cls, value):
+        if len(json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")) > 8192:
+            raise ValueError("Peripheral acknowledgement result must not exceed 8 KB")
+        return value
 class SettlementIn(BaseModel):
     provider_reference: str = Field(min_length=3,max_length=120)
     evidence_note: str = Field(min_length=5,max_length=500)
@@ -361,6 +370,47 @@ def _trusted_device_by_token(db, device_id: int, token: str, organization_id: st
     return row
 
 
+PERIPHERAL_COMMAND_LEASE_SECONDS = 60
+PERIPHERAL_COMMAND_MAX_DELIVERY_ATTEMPTS = 5
+
+
+def _claim_peripheral_commands(db: Session, device, now: datetime | None = None):
+    """Claim queued commands and reclaim unacknowledged deliveries after a lease."""
+    now = now or datetime.now(timezone.utc)
+    lease_expired_before = now - timedelta(seconds=PERIPHERAL_COMMAND_LEASE_SECONDS)
+    eligible = or_(
+        POSPeripheralCommand.status == "queued",
+        and_(
+            POSPeripheralCommand.status == "delivered",
+            or_(
+                POSPeripheralCommand.delivered_at.is_(None),
+                POSPeripheralCommand.delivered_at <= lease_expired_before,
+            ),
+        ),
+    )
+    rows = db.query(POSPeripheralCommand).filter(
+        POSPeripheralCommand.organization_id == device.organization_id,
+        POSPeripheralCommand.branch_id == device.branch_id,
+        POSPeripheralCommand.device_id == device.id,
+        eligible,
+    ).order_by(POSPeripheralCommand.id).limit(25).with_for_update(skip_locked=True).all()
+    claimed = []
+    for row in rows:
+        if row.delivery_attempts >= PERIPHERAL_COMMAND_MAX_DELIVERY_ATTEMPTS:
+            row.status = "failed"
+            row.result = {
+                "error": "acknowledgement_timeout",
+                "delivery_attempts": row.delivery_attempts,
+            }
+            row.acknowledged_at = now
+            continue
+        row.status = "delivered"
+        row.delivered_at = now
+        row.delivery_attempts += 1
+        claimed.append(row)
+    return claimed
+
+
 @router.get("/devices/{device_id}/peripherals/commands")
 def poll_peripheral(
     device_id: int,
@@ -369,15 +419,11 @@ def poll_peripheral(
     db: Session = Depends(get_db),
 ):
     device = _trusted_device_by_token(db, device_id, x_pos_device_token, x_organization_id)
-    rows = db.query(POSPeripheralCommand).filter_by(
-        organization_id=device.organization_id, branch_id=device.branch_id,
-        device_id=device.id, status="queued"
-    ).order_by(POSPeripheralCommand.id).limit(25).with_for_update(skip_locked=True).all()
-    for row in rows:
-        row.status = "delivered"
+    rows = _claim_peripheral_commands(db, device)
     db.commit()
     return [{"id": x.id, "peripheral_type": x.peripheral_type, "command": x.command,
-             "payload": x.payload, "sale_id": x.sale_id} for x in rows]
+             "payload": x.payload, "sale_id": x.sale_id,
+             "delivery_attempt": x.delivery_attempts} for x in rows]
 
 
 @router.post("/devices/{device_id}/peripherals/commands/{command_id}/ack")
@@ -396,8 +442,10 @@ def acknowledge_peripheral(
         raise HTTPException(404, "Peripheral command not found")
     if row.status in {"completed", "failed"}:
         return {"id": row.id, "status": row.status, "idempotent": True}
-    if row.status not in {"queued", "delivered"}:
+    if row.status != "delivered":
         raise HTTPException(409, "Peripheral command is not awaiting acknowledgement")
+    if payload.delivery_attempt != row.delivery_attempts:
+        raise HTTPException(409, "Stale delivery attempt; poll again for the current attempt")
     row.status = payload.status
     row.result = payload.result
     row.acknowledged_at = datetime.now(timezone.utc)
