@@ -370,6 +370,46 @@ class OrganizationMemberUpdateIn(BaseModel):
     is_active: bool = True
 
 
+@router.get("/audit-history")
+def organization_audit_history(
+    limit: int = Query(default=50, ge=1, le=100),
+    before_id: int | None = Query(default=None, ge=1),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Read-only, tenant-scoped audit history for organization administrators."""
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organization administrator can view audit history")
+    require_permission(membership, "manage")
+    query = db.query(AuditEvent, User).outerjoin(
+        User, User.id == AuditEvent.actor_user_id
+    ).filter(AuditEvent.organization_id == membership.organization_id)
+    if before_id is not None:
+        query = query.filter(AuditEvent.id < before_id)
+    rows = query.order_by(AuditEvent.id.desc()).limit(limit + 1).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    items = [
+        {
+            "id": event.id,
+            "actor_user_id": event.actor_user_id,
+            "actor_name": actor.full_name if actor else None,
+            "actor_email": actor.email if actor else None,
+            "action": event.action,
+            "resource_type": event.resource_type,
+            "resource_id": event.resource_id,
+            "detail": event.detail,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+        }
+        for event, actor in rows
+    ]
+    return {
+        "items": items,
+        "has_more": has_more,
+        "next_before_id": items[-1]["id"] if has_more and items else None,
+    }
+
+
 @router.get("/members")
 def list_organization_members(membership=Depends(active_membership), db: Session = Depends(get_db)):
     if membership.role != "org_admin":
