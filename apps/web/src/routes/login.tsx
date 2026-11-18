@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
@@ -24,6 +24,8 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
   const [loginStatus, setLoginStatus] = useState("");
@@ -58,13 +60,12 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     },
   });
 
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const parsed = loginSchema.safeParse({
-      email: formData.get("email"),
-      password: formData.get("password"),
-    });
+  // Do not use a native HTML form for authentication. Some browsers submit a
+  // form before the client router hydrates, causing a full-page refresh and
+  // discarding the in-flight login. Explicit button and Enter handlers keep
+  // password and MFA submission inside this React flow only.
+  const submitCredentials = () => {
+    const parsed = loginSchema.safeParse({ email, password });
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error.issues));
       return;
@@ -80,13 +81,24 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       onStatus: setLoginStatus,
     });
   };
-  const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleCredentialKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!login.isPending) submitCredentials();
+    }
+  };
+  const submitMfa = () => {
     const token = login.data?.challenge_token;
     if (challengeSubmitted.current || challenge.isPending) return;
     if (typeof token === "string" && code.trim()) {
       challengeSubmitted.current = true;
       challenge.mutate({ token, value: code.trim() });
+    }
+  };
+  const handleMfaKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitMfa();
     }
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
@@ -144,11 +156,11 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
         </div>
       )}
       {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
-        <form onSubmit={onMfaSubmit} className="space-y-4">
+        <div role="form" aria-label="Multi-factor authentication" className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
-          <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
-          <Button type="submit" className="w-full" disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
-        </form>
+          <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={handleMfaKeyDown} autoComplete="one-time-code" />
+          <Button type="button" className="w-full" onClick={submitMfa} disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
+        </div>
       ) : login.data?.mfa_enrollment_required ? (
         <div role="status" className="rounded-lg border p-4 text-sm">
           Privileged accounts must enrol in multi-factor authentication before accessing OneCore.
@@ -181,11 +193,11 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           )}
         </div>
       ) : (
-        <form onSubmit={onSubmit} noValidate className="space-y-4">
-          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
-          <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
+        <div role="form" aria-label={adminMode ? "Administrator sign in" : "Customer sign in"} aria-busy={login.isPending} className="space-y-4">
+          <Field id="email" label="Work email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} onKeyDown={handleCredentialKeyDown} error={errors["email"]} />
+          <Field id="password" label="Password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={handleCredentialKeyDown} error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
-          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
+          <Button type="button" variant="hero" size="lg" className="w-full" onClick={submitCredentials} disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a></p>}
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
