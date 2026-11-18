@@ -345,6 +345,11 @@ def current_developer_api_key(
 def _developer_scope_membership(db: Session, key: DeveloperApiKey, scope: str, module: str):
     if scope not in (key.scopes or []):
         raise HTTPException(403, f"API key does not grant {scope}")
+    if key.environment == "sandbox":
+        raise HTTPException(
+            403,
+            "Sandbox credentials cannot read live organization records; synthetic fixtures are not enabled for this resource",
+        )
     membership = _membership(db, db.get(User, key.created_by_user_id), key.organization_id)
     from app.core.tenancy import _has_active_module_entitlement
     from app.core.authorization import has_effective_permission
