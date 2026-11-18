@@ -337,3 +337,57 @@ def test_verified_invited_user_can_finalize_existing_membership(monkeypatch):
         assert result["role"] == "staff"
         assert invitation.accepted_at is not None
     engine.dispose()
+
+
+def test_organization_registration_rejects_duplicate_email_and_slug_without_writes():
+    from fastapi import HTTPException
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__])
+    with Session(engine) as db:
+        existing_user = User(
+            email="existing@example.com",
+            full_name="Existing User",
+            phone="",
+            password_hash="unused",
+            is_active=True,
+            platform_role="customer",
+        )
+        db.add(existing_user)
+        db.flush()
+        db.add(Organization(
+            name="Existing Organization",
+            slug="existing-organization",
+            is_active=True,
+        ))
+        db.commit()
+
+        duplicate_email = OrganizationRegistrationIn(
+            organization_name="New Organization",
+            organization_slug="new-organization",
+            full_name="New Owner",
+            email="existing@example.com",
+            password="long-secure-password",
+            module_keys=["finance"],
+        )
+        with pytest.raises(HTTPException) as email_error:
+            register_organization(duplicate_email, db)
+        assert email_error.value.status_code == 409
+        db.rollback()
+
+        duplicate_slug = OrganizationRegistrationIn(
+            organization_name="Existing Organization",
+            organization_slug="existing-organization",
+            full_name="New Owner",
+            email="new-owner@example.com",
+            password="long-secure-password",
+            module_keys=["finance"],
+        )
+        with pytest.raises(HTTPException) as slug_error:
+            register_organization(duplicate_slug, db)
+        assert slug_error.value.status_code == 409
+        db.rollback()
+
+        assert db.query(User).count() == 1
+        assert db.query(Organization).count() == 1
+    engine.dispose()
