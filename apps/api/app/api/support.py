@@ -375,7 +375,7 @@ def _send_support_verification_email(ticket: SupportTicket, raw_token: str, veri
             settings.email_from.strip() and settings.public_site_url.strip()):
         verification.last_error = "email_provider_not_configured"
         return False
-    verify_url = settings.public_site_url.rstrip("/") + "/support/verify?ticket=" + ticket.ticket_number + "&token=" + raw_token
+    verify_url = settings.public_site_url.rstrip("/") + "/support/verify#ticket=" + ticket.ticket_number + "&token=" + raw_token
     body = (
         f"Hello {ticket.contact_name},\n\n"
         f"We received your OneCore support request ({ticket.ticket_number}). "
@@ -431,7 +431,9 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
     ticket.sla_due_at = now + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes)
     verification, _raw_token = _issue_support_verification(ticket, db)
     return {"ticket_number": ticket.ticket_number, "status": ticket.status,
-            "verification_required": True, "verification_expires_at": verification.expires_at.isoformat()}
+            "verification_required": True,
+            "verification_delivery_status": "accepted_by_provider" if verification.last_sent_at else "not_configured_or_failed",
+            "verification_expires_at": verification.expires_at.isoformat()}
 
 
 @router.post("/public/tickets/verification/resend", status_code=202)
@@ -870,6 +872,8 @@ def update_support_ticket(
     }
     if payload.status != previous_status and payload.status not in allowed.get(previous_status, set()):
         raise HTTPException(409, f"Invalid support status transition: {previous_status} -> {payload.status}")
+    if payload.status != previous_status and payload.status in {"closed", "reopened", "rejected", "escalated"} and len(payload.reason.strip()) < 4:
+        raise HTTPException(422, "A meaningful reason is required for closure, reopening, rejection or escalation")
     if payload.status != previous_status:
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="status",
                                   previous_value=previous_status, new_value=payload.status, reason=payload.reason.strip()))
