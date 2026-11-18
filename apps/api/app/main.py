@@ -484,6 +484,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         # HR and payroll are tenant-owned financial records and must never be
         # served by a production API role unless FORCE ROW LEVEL SECURITY is active.
         "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_workforce_records",
+        "hr_interviews", "hr_interview_panelists", "hr_interview_evaluations", "hr_interview_evaluation_scores",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
         "payroll_accounting_mappings", "payroll_accounting_links",
         "payroll_adjustments", "payroll_payment_batches",
