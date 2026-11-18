@@ -8,6 +8,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId, resolveActiveOrganizationId, resolveActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
+import { WorkspaceDashboardError } from "@/components/workspace/WorkspaceDashboardError";
 
 export const Route = createFileRoute("/app")({
   head: () => pageHead({ title: "Workspace", description: "Your secure OneCore customer workspace.", path: "/app", noindex: true }),
@@ -96,7 +97,7 @@ function Workspace() {
         </div>
         {dashboardState === "organization_required" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Select an active organization above to load its role-specific dashboard.</div> :
           dashboardState === "loading" ? <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your role-specific dashboard…</div> :
-          dashboard.isError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive"><span>{describeApiError(dashboard.error)}</span><Button variant="outline" size="sm" onClick={() => void dashboard.refetch()} disabled={dashboard.isFetching}>{dashboard.isFetching ? "Retrying…" : "Retry dashboard"}</Button></div> :
+          dashboard.isError ? <WorkspaceDashboardError message={describeApiError(dashboard.error)} retrying={dashboard.isFetching} onRetry={() => void dashboard.refetch()} /> :
           <section className="space-y-4" aria-label="Role-specific workspace dashboard">
             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow text-primary">Your operations</p><h2 className="mt-2 text-xl font-semibold">Dashboard · {dashboard.data.role.replaceAll("_", " ")}</h2><p className="mt-1 text-sm text-muted-foreground">{dashboard.data.pending_task_count} assigned tasks · {dashboard.data.overdue_task_count} overdue · {dashboard.data.active_branch_id ? "Selected branch scope" : "Assigned organization scope"}</p></div><a href="/app/workflows" className="text-sm font-semibold text-primary underline">Open task queue</a></div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{dashboard.data.kpis.map(item=><div key={item.key} className="rounded-xl border bg-card p-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p><p className="mt-2 text-2xl font-semibold tabular-nums">{item.value.toLocaleString()}</p><p className="mt-1 text-xs text-muted-foreground">{item.module}</p></div>)}</div>
