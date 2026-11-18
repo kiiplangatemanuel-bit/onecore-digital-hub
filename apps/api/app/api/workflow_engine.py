@@ -270,24 +270,58 @@ def _resolve_step_assignees(db: Session, organization_id: int, branch_id: str | 
 
 
 def _record_parallel_decision(step: dict[str, Any], user_id: int, decision: str) -> str:
-    """Record one approver's decision and return pending/approved/rejected."""
-    eligible = step.get("eligible_user_ids") or step.get("assignee_user_ids") or [user_id]
+    """Record one approver's decision and return pending/approved/rejected.
+
+    Treat the persisted workflow step as untrusted state: old or manually
+    corrupted JSON must never turn an unassigned user into an approver or
+    silently weaken an all/quorum threshold.
+    """
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(422, "decision must be approve or reject")
+    eligible = step.get("eligible_user_ids")
+    if eligible is None:
+        eligible = step.get("assignee_user_ids", [])
+    if (
+        not isinstance(eligible, list)
+        or not eligible
+        or any(type(uid) is not int or uid <= 0 for uid in eligible)
+        or len(eligible) != len(set(eligible))
+    ):
+        raise HTTPException(409, "Workflow approval step has an invalid approver set")
     if user_id not in eligible:
         raise HTTPException(403, "You are not assigned to this approval step")
-    decisions = dict(step.get("decisions") or {})
+
+    mode = step.get("approval_mode", "any")
+    if mode not in {"all", "any", "quorum"}:
+        raise HTTPException(409, "Workflow approval step has an invalid approval mode")
+    total = len(eligible)
+    if mode == "all":
+        required = total
+    elif mode == "any":
+        required = 1
+    else:
+        required = step.get("required_approvals", step.get("quorum"))
+        if type(required) is not int or not 1 <= required <= total:
+            raise HTTPException(409, "Workflow approval step has an invalid quorum threshold")
+
+    raw_decisions = step.get("decisions") or {}
+    if not isinstance(raw_decisions, dict):
+        raise HTTPException(409, "Workflow approval step has invalid decision state")
+    decisions = dict(raw_decisions)
+    eligible_keys = {str(uid) for uid in eligible}
+    if any(key not in eligible_keys or value not in {"approve", "reject"} for key, value in decisions.items()):
+        raise HTTPException(409, "Workflow approval step contains an invalid prior decision")
     key = str(user_id)
     if key in decisions:
         raise HTTPException(409, "You have already submitted a decision for this approval step")
     decisions[key] = decision
     step["decisions"] = decisions
+
     approved = sum(value == "approve" for value in decisions.values())
     rejected = sum(value == "reject" for value in decisions.values())
-    total = len(eligible)
-    mode = step.get("approval_mode", "any")
-    required = total if mode == "all" else (1 if mode == "any" else int(step.get("required_approvals", step.get("quorum", 1))))
+    remaining = total - approved - rejected
     if approved >= required:
         return "approved"
-    remaining = total - approved - rejected
     if mode == "all" and rejected:
         return "rejected"
     if mode == "any" and remaining == 0:
