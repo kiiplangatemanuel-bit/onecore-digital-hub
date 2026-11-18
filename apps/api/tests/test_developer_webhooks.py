@@ -63,7 +63,7 @@ def _endpoint(db, record, events=None):
 
 def test_webhook_activation_returns_encrypted_signing_secret_once(monkeypatch):
     engine = _db()
-    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda url: "hooks.example.com")
+    monkeypatch.setattr(webhooks, "_resolve_public_endpoint", lambda url: ("hooks.example.com", ["93.184.216.34"]))
     with Session(engine) as db:
         org = Organization(name="Tenant", slug="tenant")
         db.add(org)
@@ -123,8 +123,8 @@ def test_webhook_delivery_signs_exact_body_and_marks_success(monkeypatch):
             return self
         def __exit__(self, *args):
             return False
-        def post(self, url, content, headers):
-            sent.update(url=url, content=content, headers=headers)
+        def request(self, method, url, content, headers, extensions):
+            sent.update(method=method, url=str(url), content=content, headers=headers, extensions=extensions)
             return Response()
 
     monkeypatch.setattr(webhooks.httpx, "Client", Client)
@@ -171,7 +171,7 @@ def test_webhook_delivery_retries_with_bounded_backoff(monkeypatch):
             return self
         def __exit__(self, *args):
             return False
-        def post(self, *args, **kwargs):
+        def request(self, *args, **kwargs):
             return Response()
 
     monkeypatch.setattr(webhooks.httpx, "Client", Client)
@@ -209,6 +209,60 @@ def test_webhook_url_rejects_non_https_and_private_dns(monkeypatch):
     ])
     with pytest.raises(HTTPException) as denied:
         webhooks._validate_endpoint("https://hooks.example.com")
+    assert denied.value.status_code == 422
+
+
+
+def test_webhook_delivery_pins_dns_answer_and_preserves_tls_hostname(monkeypatch):
+    engine = _db()
+    monkeypatch.setattr(webhooks, "_resolve_public_endpoint", lambda url: ("hooks.example.com", ["93.184.216.34"]))
+    sent = {}
+
+    class Response:
+        status_code = 204
+
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["follow_redirects"] is False
+            assert kwargs["trust_env"] is False
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def request(self, method, url, content, headers, extensions):
+            sent.update(method=method, url=str(url), headers=headers, extensions=extensions)
+            return Response()
+
+    monkeypatch.setattr(webhooks.httpx, "Client", Client)
+    with Session(engine) as db:
+        org = Organization(name="Tenant", slug="tenant")
+        db.add(org)
+        db.flush()
+        user = _developer(db, org)
+        record = _webhook(db, org, user)
+        endpoint = _endpoint(db, record)
+        delivery = DeveloperWebhookDelivery(
+            endpoint_id=endpoint.id, organization_id=org.id,
+            event_id="evt_pinned_123", event_type="organization.updated",
+            payload={"id": "evt_pinned_123"}, status="pending", attempts=0,
+        )
+        db.add(delivery)
+        db.flush()
+        webhooks._deliver_one(db, delivery)
+        assert sent["method"] == "POST"
+        assert "93.184.216.34" in sent["url"]
+        assert sent["headers"]["Host"] == "hooks.example.com"
+        assert sent["extensions"]["sni_hostname"] == b"hooks.example.com"
+    engine.dispose()
+
+
+def test_webhook_dns_rejects_mixed_public_and_private_answers(monkeypatch):
+    monkeypatch.setattr(webhooks.socket, "getaddrinfo", lambda *args, **kwargs: [
+        (2, 1, 6, "", ("93.184.216.34", 443)),
+        (2, 1, 6, "", ("10.0.0.8", 443)),
+    ])
+    with pytest.raises(HTTPException) as denied:
+        webhooks._resolve_public_endpoint("https://hooks.example.com")
     assert denied.value.status_code == 422
 
 
