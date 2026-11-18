@@ -98,6 +98,7 @@ def upgrade() -> None:
             organization_id IS NULL
             AND status = 'published'
             AND created_by = NULLIF(current_setting('app.user_id', true), '')::integer
+            AND (audience::jsonb -> 'user_ids') IS NULL
             AND (audience::jsonb -> 'platform_roles') @>
                 '["root_superadmin", "support_admin"]'::jsonb
             AND EXISTS (
@@ -133,6 +134,7 @@ def upgrade() -> None:
                   AND ticket.created_by_user_id IS NOT NULL
                   AND (audience::jsonb -> 'user_ids') =
                     jsonb_build_array(ticket.created_by_user_id)
+                  AND (audience::jsonb -> 'platform_roles') IS NULL
                   AND message.author_user_id =
                     NULLIF(current_setting('app.user_id', true), '')::integer
                   AND message.is_staff = true
