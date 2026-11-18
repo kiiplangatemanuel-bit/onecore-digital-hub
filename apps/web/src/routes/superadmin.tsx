@@ -395,6 +395,7 @@ export function Superadmin() {
           {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
             <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
+            {can("organizations.manage")&&organizationProfile.data&&<OrganizationProfileEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
             {can("tenant_entitlements.read")&&<section className="space-y-3 border-t pt-4"><h3 className="font-semibold">Products & modules for this organization</h3><p className="text-sm text-muted-foreground">Review the organization's effective plan and enable or disable individual licensed products and modules. Backend entitlements remain enforced on business APIs.</p><CatalogControls tab="entitlements" can={can} initialOrgId={selectedOrgId}/></section>}
             {can("organizations.manage")&&<form onSubmit={createPlatformBranch} className="grid gap-2 sm:grid-cols-4"><input required placeholder="Branch code" value={branchForm.code} onChange={e=>setBranchForm({...branchForm,code:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input required placeholder="Branch name" value={branchForm.name} onChange={e=>setBranchForm({...branchForm,name:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input placeholder="Address" value={branchForm.address} onChange={e=>setBranchForm({...branchForm,address:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Add branch</Button></form>}
             {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationBranches.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationBranches.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{rowsFrom(organizationBranches.data).map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code??"—")} · {String(row.name??"Unnamed branch")} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}{rowsFrom(organizationBranches.data).length===0&&<p className="text-sm text-muted-foreground">No branches have been created for this organization.</p>}</div>}
@@ -601,6 +602,38 @@ function rowsFrom(value:unknown):Row[] {
     for(const key of ["items","results","data","records"]) if(Array.isArray(record[key])) return rowsFrom(record[key]);
   }
   return [];
+}
+
+function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>void}) {
+  const [form,setForm]=useState({
+    name:String(profile.name??""), industry:String(profile.industry??"general"),
+    country:String(profile.country??"KE"), currency:String(profile.currency??"KES"),
+    timezone:String(profile.timezone??"Africa/Nairobi"), reason:"Approved organization profile update",
+  });
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>setForm({
+    name:String(profile.name??""), industry:String(profile.industry??"general"),
+    country:String(profile.country??"KE"), currency:String(profile.currency??"KES"),
+    timezone:String(profile.timezone??"Africa/Nairobi"), reason:"Approved organization profile update",
+  }),[profile.id,profile.name,profile.industry,profile.country,profile.currency,profile.timezone]);
+  async function submit(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}`,{method:"PATCH",body:form});
+      toast.success("Organization profile updated and audited");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
+  return <form onSubmit={submit} className="space-y-3 rounded-lg border bg-card p-4">
+    <div><h3 className="font-semibold">Edit organization profile</h3><p className="text-xs text-muted-foreground">Changes are persisted through the platform API. The organization URL slug and subscription are not changed here.</p></div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {(["name","industry","country","currency","timezone"] as const).map(key=><label key={key} className="text-xs font-medium capitalize">{key.replaceAll("_"," ")}<input required value={form[key]} onChange={event=>setForm(current=>({...current,[key]:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>)}
+    </div>
+    <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={form.reason} onChange={event=>setForm(current=>({...current,reason:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+    <Button type="submit" disabled={saving}>{saving?"Saving…":"Save organization profile"}</Button>
+  </form>;
 }
 
 type OrganizationProfileQuery = { data?: Row; isPending: boolean; isError: boolean; error: unknown };
