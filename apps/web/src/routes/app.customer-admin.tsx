@@ -75,7 +75,7 @@ function OrganizationAdministration() {
 
   const activeBranches = (branches.data ?? []).filter(branch => branch.is_active !== false);
   return <SiteLayout><div className="mx-auto max-w-6xl px-4 py-8">
-    <PageHero eyebrow="Organization controls" title="Staff, roles & branch access" description="Manage who can access this organization. Branch assignments and role changes are enforced again by the OneCore API." />
+    <PageHero eyebrow="Organization controls" title="Staff, roles & branch access" intro="Manage who can access this organization. Branch assignments and role changes are enforced again by the OneCore API." />
     {!organizationId && <div role="alert" className="mt-6 rounded-lg border p-4 text-sm">Select an organization before managing staff access.</div>}
     {(members.isError || branches.isError || invitations.isError) && <div role="alert" className="mt-4 rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{describeApiError(members.error ?? branches.error ?? invitations.error)}</div>}
 
