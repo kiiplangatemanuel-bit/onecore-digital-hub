@@ -17,4 +17,8 @@ describe("workspace dashboard state", () => {
   it("renders dashboard data after a successful request", () => {
     expect(getWorkspaceDashboardState("42", false, false)).toBe("ready");
   });
+
+  it("does not load a dashboard for a stale or unauthorized organization selection", () => {
+    expect(getWorkspaceDashboardState("999", false, false, false)).toBe("organization_required");
+  });
 });
