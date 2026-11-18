@@ -633,8 +633,8 @@ def test_public_email_verification_rejects_expired_and_mismatched_tokens(monkeyp
                     ticket_number=ticket.ticket_number,token="expired-token-012345678901234567890123456789"),request,db)
             assert expired_error.value.status_code==410
             fresh="valid-token-012345678901234567890123456789"
-            row=SupportTicketVerification(ticket_id=ticket.id,email=ticket.contact_email,
-                token_hash=support_api._hash_token(fresh),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+            row=SupportTicketVerification(ticket_id=ticket.id,ticket_number=ticket.ticket_number,guest_token_hash=ticket.guest_token_hash,
+                email=ticket.contact_email,token_hash=support_api._hash_token(fresh),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
             db.add(row);db.commit()
             with pytest.raises(HTTPException) as mismatch:
                 support_api.verify_public_ticket(PublicSupportVerificationIn(
