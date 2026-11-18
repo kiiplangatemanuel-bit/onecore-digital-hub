@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone, date
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -23,6 +23,12 @@ MONEY = Decimal("0.01")
 
 def dec(value):
     return Decimal(str(value))
+
+
+def validate_inventory_quantity_precision(value: Decimal):
+    if not value.is_finite() or value.quantize(Q3) != value:
+        raise ValueError("Inventory quantities must be finite and use at most three decimal places")
+    return value
 
 
 def audit(db, user, org, action, kind, ident, detail=""):
@@ -90,11 +96,20 @@ class TransferLineIn(BaseModel):
     product_id: int = Field(gt=0)
     quantity: Decimal = Field(gt=0, le=Decimal("999999999999"))
 
+    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+
 
 class TransferIn(BaseModel):
     source_warehouse_id: int = Field(gt=0)
     destination_warehouse_id: int = Field(gt=0)
     lines: list[TransferLineIn] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def unique_product_lines(self):
+        product_ids = [line.product_id for line in self.lines]
+        if len(product_ids) != len(set(product_ids)):
+            raise ValueError("Transfer lines must contain each product only once")
+        return self
 
 
 class DispatchIn(BaseModel):
@@ -110,6 +125,8 @@ class ReservationIn(BaseModel):
     expires_at: datetime
     idempotency_key: str = Field(min_length=8, max_length=100)
 
+    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+
 
 class BatchReceiptIn(BaseModel):
     warehouse_id: int = Field(gt=0)
@@ -120,6 +137,8 @@ class BatchReceiptIn(BaseModel):
     quantity: Decimal = Field(gt=0)
     unit_cost: Decimal = Field(ge=0)
     idempotency_key: str = Field(min_length=8, max_length=100)
+
+    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
 
     @model_validator(mode="after")
     def validate_serial_quantity(self):
@@ -135,10 +154,14 @@ class BatchIssueIn(BaseModel):
     method: str = Field(default="FEFO", pattern=r"^(FEFO|FIFO)$")
     idempotency_key: str = Field(min_length=8, max_length=100)
 
+    _quantity_precision = field_validator("quantity")(validate_inventory_quantity_precision)
+
 
 class StocktakeLineIn(BaseModel):
     product_id: int = Field(gt=0)
     counted_quantity: Decimal = Field(ge=0)
+
+    _quantity_precision = field_validator("counted_quantity")(validate_inventory_quantity_precision)
 
 
 class StocktakeIn(BaseModel):
@@ -157,6 +180,9 @@ class ReorderRuleIn(BaseModel):
     minimum_quantity: Decimal = Field(ge=0)
     maximum_quantity: Decimal = Field(gt=0)
     lead_time_days: int = Field(default=7, ge=0, le=365)
+
+    _minimum_precision = field_validator("minimum_quantity")(validate_inventory_quantity_precision)
+    _maximum_precision = field_validator("maximum_quantity")(validate_inventory_quantity_precision)
 
     @model_validator(mode="after")
     def validate_range(self):
