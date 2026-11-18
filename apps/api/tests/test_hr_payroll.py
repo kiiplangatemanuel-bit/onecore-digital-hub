@@ -488,7 +488,7 @@ def test_employee_lifecycle_statuses_require_final_dates_and_enforce_terminal_tr
             EmploymentChangeIn(status=status, termination_date="2026-11-19", reason="Employment ended")
     with pytest.raises(ValidationError):
         EmploymentChangeIn(status="active", termination_date="2026-11-19", reason="Invalid date")
-    assert EMPLOYMENT_TRANSITIONS["active"] == {"on_probation", "on_leave", "suspended", "resigned", "terminated", "retired"}
+    assert EMPLOYMENT_TRANSITIONS["active"] == {"on_probation", "on_leave", "suspended"}
     assert EMPLOYMENT_TRANSITIONS["terminated"] == {"archived"}
     assert EMPLOYMENT_TRANSITIONS["archived"] == set()
 
