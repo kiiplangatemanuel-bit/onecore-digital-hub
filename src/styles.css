@@ -371,3 +371,166 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* OneCore operations surfaces: dashboards, module workbenches and admin consoles */
+@layer components {
+  .container-page {
+    width: min(calc(100% - 2rem), 90rem);
+    margin-inline: auto;
+  }
+
+  main#main, main[role="main"] {
+    min-width: 0;
+  }
+
+  [class*="rounded-xl"][class*="border"][class*="bg-card"],
+  [class*="rounded-2xl"][class*="border"][class*="bg-card"] {
+    border-color: color-mix(in oklab, var(--border) 88%, var(--foreground) 12%);
+    box-shadow: var(--shadow-elevated);
+  }
+
+  [class*="rounded-xl"][class*="border"][class*="bg-card"] h2,
+  [class*="rounded-2xl"][class*="border"][class*="bg-card"] h2 {
+    letter-spacing: -0.018em;
+  }
+
+  [aria-label="Platform administration sections"] {
+    position: sticky;
+    top: 4.5rem;
+    z-index: 20;
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding: 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: color-mix(in oklab, var(--background) 90%, transparent);
+    backdrop-filter: blur(16px);
+    scrollbar-width: thin;
+  }
+
+  [aria-label="Platform administration sections"] button {
+    flex: 0 0 auto;
+    min-height: 2.5rem;
+    border-radius: 0.7rem;
+    font-weight: 550;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+
+  form label {
+    color: var(--foreground);
+    font-weight: 550;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea,
+  select {
+    min-height: 2.65rem;
+    border-color: var(--input);
+    background-color: var(--card);
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):focus,
+  textarea:focus,
+  select:focus {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 16%, transparent);
+    outline: none;
+  }
+
+  input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--primary);
+  }
+
+  table {
+    min-width: 100%;
+    font-variant-numeric: tabular-nums;
+  }
+
+  thead th {
+    padding-block: 0.8rem;
+    background: var(--muted);
+    border-bottom: 1px solid var(--border);
+  }
+
+  tbody td {
+    padding-block: 0.75rem;
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  pre {
+    max-width: 100%;
+    overflow: auto;
+    border: 1px solid var(--border);
+  }
+
+  [role="alert"] {
+    overflow-wrap: anywhere;
+  }
+
+  .workspace-metric {
+    position: relative;
+    overflow: hidden;
+    border-radius: 1rem;
+    background:
+      radial-gradient(ellipse at 100% 0%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 58%),
+      var(--card);
+  }
+
+  .workspace-metric::after {
+    position: absolute;
+    inset: auto 1rem 0;
+    height: 2px;
+    content: "";
+    background: linear-gradient(90deg, color-mix(in oklab, var(--primary) 55%, transparent), transparent);
+  }
+}
+
+@media (min-width: 1024px) {
+  .container-page {
+    width: min(calc(100% - 3.5rem), 90rem);
+  }
+}
+
+@media (max-width: 767px) {
+  .container-page {
+    width: min(calc(100% - 1.25rem), 90rem);
+  }
+
+  [aria-label="Platform administration sections"] {
+    top: 4rem;
+    margin-inline: -0.25rem;
+    border-radius: 0.8rem;
+  }
+
+  [aria-label="Platform administration sections"] button {
+    min-height: 2.75rem;
+    padding-inline: 0.9rem;
+  }
+
+  table {
+    font-size: 0.78rem;
+  }
+
+  [class*="grid-cols-"] {
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-metric,
+  [class*="rounded-xl"][class*="border"][class*="bg-card"] {
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  }
+
+  .workspace-metric:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-elevated), var(--shadow-glow);
+  }
+}
