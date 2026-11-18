@@ -314,10 +314,12 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
     result = {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
+        "inactive_users": db.query(func.count(User.id)).filter_by(is_active=False).scalar() or 0,
         "organizations": db.query(func.count(Organization.id)).scalar() or 0,
         "active_organizations": db.query(func.count(Organization.id)).filter_by(is_active=True).scalar() or 0,
         "memberships": db.query(func.count(Membership.id)).filter_by(is_active=True).scalar() or 0,
         "enabled_modules": db.query(func.count(PlatformModule.id)).filter(PlatformModule.status.in_(("active", "beta"))).scalar() or 0,
+        "total_modules": db.query(func.count(PlatformModule.id)).scalar() or 0,
         "total_products": db.query(func.count(PlatformProduct.id)).scalar() or 0,
         "organizations_by_industry": [
             {"industry": str(industry or "general"), "count": int(count)}
