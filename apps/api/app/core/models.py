@@ -1671,6 +1671,25 @@ class SupportTicketVerification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class SupportEmailOutbox(Base):
+    __tablename__ = "support_email_outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    verification_id: Mapped[int | None] = mapped_column(ForeignKey("support_ticket_verifications.id", ondelete="SET NULL"), nullable=True, index=True)
+    recipient_email: Mapped[str] = mapped_column(String(320))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    event_key: Mapped[str] = mapped_column(String(160), unique=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    last_error: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    provider_message_id: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (Index("ix_support_email_outbox_status_next_attempt", "status", "next_attempt_at"),)
+
+
 class SupportNotification(Base):
     __tablename__ = "support_notifications"
     id: Mapped[int] = mapped_column(primary_key=True)
