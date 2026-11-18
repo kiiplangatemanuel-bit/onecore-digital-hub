@@ -35,7 +35,7 @@ def _ticket_number() -> str:
 def _message_out(message: SupportMessage) -> dict:
     return {
         "id": message.id, "author_name": message.author_name,
-        "body": message.body, "is_staff": message.is_staff,
+        "body": message.body, "is_staff": message.is_staff, "is_internal": message.is_internal,
         "created_at": message.created_at.isoformat(),
     }
 
