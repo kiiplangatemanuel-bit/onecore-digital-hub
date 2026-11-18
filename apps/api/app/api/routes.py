@@ -1754,7 +1754,7 @@ def _pos_shift_cash_totals(db,shift):
         POSSale.shift_id==shift.id,POSRefund.method=="cash",POSRefund.status=="recorded").scalar()
     moves=db.query(POSCashMovement).filter_by(organization_id=shift.organization_id,shift_id=shift.id,status="recorded").all()
     ci=sum((Decimal(str(x.amount)) for x in moves if x.movement_type=="cash_in"),Decimal("0"))
-    co=sum((Decimal(str(x.amount)) for x in moves if x.movement_type in ("cash_out","safe_drop")),Decimal("0"))
+    co=sum((Decimal(str(x.amount)) for x in moves if x.movement_type in ("cash_out","safe_drop") and not (x.reference or "").startswith("POS-REFUND-")),Decimal("0"))
     sales,refunds=Decimal(str(sales or 0)),Decimal(str(refunds or 0))
     return {"sales":sales,"refunds":refunds,"cash_in":ci,"cash_out":co,"expected":Decimal(str(shift.opening_cash))+sales-refunds+ci-co,"moves":moves}
 
@@ -2360,7 +2360,7 @@ def create_pos_return(sale_id: int, payload: POSReturnIn,
     for item in payload.refunds:
         db.add(POSRefund(organization_id=membership.organization_id, return_id=result.id,
             method=item.method, amount=money(item.amount), provider_reference=item.provider_reference,
-            status="recorded" if item.method == "cash" else "pending"))
+            status="pending"))
     customer_sale=db.query(POSCustomerSale).filter_by(organization_id=membership.organization_id,sale_id=sale.id).first()
     if customer_sale:
         earned=db.query(func.coalesce(func.sum(POSLoyaltyEntry.points_delta),0)).filter_by(
