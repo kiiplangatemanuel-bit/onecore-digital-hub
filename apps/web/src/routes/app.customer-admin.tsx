@@ -14,6 +14,7 @@ type Member = { id: number; user_id: number; email: string; full_name: string; r
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
 type MemberEdit = { role: string; branch_scope: string };
 type OrganizationProfile = { id: number; name: string; slug: string; industry: string; country: string; currency: string; timezone: string };
+type OrganizationAuditEntry = { id: number; actor_user_id: number; action: string; resource_type: string; resource_id: string; detail: string; created_at: string };
 type OrganizationModuleSettings = {
   enabled_modules: string[];
   entitled_modules: string[];
@@ -66,6 +67,12 @@ function OrganizationAdministration() {
   const moduleSettings = useQuery({
     queryKey: ["organization-admin-modules", organizationId],
     queryFn: () => apiRequest<OrganizationModuleSettings>("/workspace/modules"),
+    enabled: !!token && !!organizationId,
+    retry: false,
+  });
+  const auditHistory = useQuery({
+    queryKey: ["organization-admin-audit", organizationId],
+    queryFn: () => apiRequest<OrganizationAuditEntry[]>("/workspace/audit?limit=100"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -175,6 +182,17 @@ function OrganizationAdministration() {
         {moduleSettings.data.not_entitled.length > 0 && <p className="text-xs text-muted-foreground">Not included in the current subscription: {moduleSettings.data.not_entitled.join(", ")}. Contact the platform administrator to change the subscription.</p>}
         <Button disabled={saveModules.isPending || selectedModules.some(module => !moduleSettings.data.entitled_modules.includes(module))} onClick={() => saveModules.mutate()}>{saveModules.isPending ? "Saving…" : "Save assigned modules"}</Button>
       </div>}
+    </Section>
+
+
+    <Section title="Organization audit history" intro="Read-only history of administrative and operational events recorded for this organization. The API scopes every result to the active tenant.">
+      {auditHistory.isPending ? <p className="text-sm text-muted-foreground">Loading audit history…</p> : auditHistory.isError ? <div role="alert" className="text-sm text-destructive">{describeApiError(auditHistory.error)}</div> :
+      !auditHistory.data?.length ? <EmptyNotice title="No audit events yet" body="Organization changes and activity will appear here when recorded by the API." /> :
+      <div className="space-y-2">{auditHistory.data.map(event => <article key={event.id} className="rounded-lg border p-3">
+        <div className="flex flex-wrap items-start justify-between gap-2"><p className="text-sm font-semibold">{event.action.replaceAll("_", " ")}</p><time className="text-xs text-muted-foreground">{new Date(event.created_at).toLocaleString()}</time></div>
+        <p className="mt-1 text-xs text-muted-foreground">{event.resource_type} · {event.resource_id} · Actor user {event.actor_user_id}</p>
+        {event.detail && <p className="mt-2 whitespace-pre-wrap break-words text-sm">{event.detail}</p>}
+      </article>)}</div>}
     </Section>
 
     <Section title="Staff and access" intro="Edit each member's role, assign one or more active branches, or deactivate membership. The API protects tenant boundaries and prevents removal of the last organization administrator.">
