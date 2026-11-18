@@ -9,11 +9,32 @@ import {
   getAccessToken,
   getActiveBranchId,
   getActiveOrganizationId,
+  api,
 } from "@/lib/api";
 
 type AiStatus = { configured: boolean; notice?: string | null; primary_model?: string | null };
+type AdminOverview = { provider_configured: boolean };
 type ChatResult = { session_id?: number; answer: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
+
+export function resolveOneCoreAiSurface(
+  pathname: string,
+  authenticated: boolean,
+  platformRole?: string,
+): "hidden" | "public" | "organization" | "platform-admin" {
+  const authRoute = pathname.split("/").some((segment) => ["login", "register", "verify-email", "forgot-password", "reset-password", "mfa"].includes(segment));
+  if (authRoute) return "hidden";
+
+  const adminRoute = pathname.startsWith("/superadmin") ||
+    pathname.startsWith("/admin") || pathname.startsWith("/administrator");
+  if (adminRoute) {
+    return authenticated && platformRole === "root_superadmin" ? "platform-admin" : "hidden";
+  }
+
+  const inWorkspace = pathname === "/app" || pathname.startsWith("/app/");
+  if (inWorkspace) return authenticated ? "organization" : "hidden";
+  return "public";
+}
 
 export function OneCoreAIFloatingAssistant() {
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -24,24 +45,35 @@ export function OneCoreAIFloatingAssistant() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
   const organizationId = getActiveOrganizationId();
+  const adminRoute = pathname.startsWith("/superadmin") || pathname.startsWith("/admin") || pathname.startsWith("/administrator");
+  const authRoute = pathname.split("/").some((segment) => ["login", "register", "verify-email", "forgot-password", "reset-password", "mfa"].includes(segment));
+  const adminIdentity = useQuery({
+    queryKey: ["onecore-ai-admin-identity"],
+    queryFn: api.me,
+    enabled: adminRoute && !authRoute && Boolean(getAccessToken()),
+    retry: false,
+    staleTime: 30_000,
+  });
 
   useEffect(() => {
     setAuthenticated(Boolean(getAccessToken()));
   }, [pathname]);
 
-  const inWorkspace = pathname === "/app" || pathname.startsWith("/app/");
-  const restrictedAdminRoute = pathname.startsWith("/superadmin") ||
-    pathname.startsWith("/admin") || pathname.startsWith("/administrator");
-  const publicPage = !inWorkspace && !restrictedAdminRoute;
-  const visible = inWorkspace ? authenticated : publicPage;
-  const publicMode = publicPage;
+  const surface = resolveOneCoreAiSurface(pathname, authenticated, adminIdentity.data?.platform_role);
+  const adminMode = surface === "platform-admin";
+  const publicMode = surface === "public";
+  const visible = surface !== "hidden";
 
   const status = useQuery({
-    queryKey: ["onecore-ai-floating-status", publicMode ? "public" : organizationId],
-    queryFn: () =>
-      publicMode
-        ? publicApiRequest<AiStatus>("/ai/public/status")
-        : apiRequest<AiStatus>("/ai/status"),
+    queryKey: ["onecore-ai-floating-status", adminMode ? "platform-admin" : publicMode ? "public" : organizationId],
+    queryFn: async () => {
+      if (publicMode) return publicApiRequest<AiStatus>("/ai/public/status");
+      if (adminMode) {
+        const overview = await apiRequest<AdminOverview>("/ai-platform/admin/overview");
+        return { configured: overview.provider_configured };
+      }
+      return apiRequest<AiStatus>("/ai/status");
+    },
     enabled: visible,
     retry: false,
     staleTime: 60_000,
@@ -49,12 +81,17 @@ export function OneCoreAIFloatingAssistant() {
 
   const send = useMutation({
     mutationFn: () =>
-      publicMode
-        ? publicApiRequest<ChatResult>("/ai/public/chat", {
+      adminMode
+        ? apiRequest<ChatResult>("/ai-platform/admin/assistant", {
             method: "POST",
-            body: { prompt: prompt.trim(), language: "en" },
+            body: { question: prompt.trim() },
           })
-        : apiRequest<ChatResult>("/ai/chat", {
+        : publicMode
+          ? publicApiRequest<ChatResult>("/ai/public/chat", {
+              method: "POST",
+              body: { prompt: prompt.trim(), language: "en" },
+            })
+          : apiRequest<ChatResult>("/ai/chat", {
             method: "POST",
             body: {
               prompt: prompt.trim(),
@@ -81,9 +118,11 @@ export function OneCoreAIFloatingAssistant() {
 
   const configured = status.data?.configured === true;
   const busy = send.isPending;
-  const examples = publicMode
-    ? ["What does OneCore offer?", "How do I create an organisation account?", "How can I contact support?"]
-    : ["Summarise my task list", "Explain an approval workflow", "Help me understand a report"];
+  const examples = adminMode
+    ? ["Summarise platform health", "What AI jobs need attention?", "Explain current platform anomalies"]
+    : publicMode
+      ? ["What does OneCore offer?", "How do I create an organisation account?", "How can I contact support?"]
+      : ["Summarise my task list", "Explain an approval workflow", "Help me understand a report"];
 
   return (
     <div className="fixed bottom-4 right-4 z-[80] flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
@@ -98,7 +137,7 @@ export function OneCoreAIFloatingAssistant() {
               <div className="min-w-0">
                 <p className="font-semibold">OneCore AI</p>
                 <p className="truncate text-xs text-primary-foreground/75">
-                  {publicMode ? "Public website assistant" : "Your organisation assistant"}
+                  {adminMode ? "Platform administration assistant" : publicMode ? "Public website assistant" : "Your organisation assistant"}
                 </p>
               </div>
             </div>
@@ -123,9 +162,11 @@ export function OneCoreAIFloatingAssistant() {
               <div className="rounded-xl bg-muted/50 p-4">
                 <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Bot className="size-4 text-primary" /> Hello, I’m OneCore AI</div>
                 <p className="text-sm text-muted-foreground">
-                  {publicMode
-                    ? "I can help visitors learn about OneCore services, account setup and support. I cannot access private customer or organisation records."
-                    : "Ask about your OneCore workspace, get help understanding workflows, draft content or analyse information."}
+                  {adminMode
+                    ? "I can explain authorised aggregate platform metrics and operational anomalies. I cannot change platform configuration or access private tenant content."
+                    : publicMode
+                      ? "I can help visitors learn about OneCore services, account setup and support. I cannot access private customer or organisation records."
+                      : "Ask about your OneCore workspace, get help understanding workflows, draft content or analyse information."}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {examples.map((example) => (
@@ -163,14 +204,16 @@ export function OneCoreAIFloatingAssistant() {
                 }
               }}
               rows={2}
-              maxLength={publicMode ? 4000 : 20000}
+              maxLength={adminMode ? 2000 : publicMode ? 4000 : 20000}
               placeholder="Ask OneCore AI…"
               className="max-h-32 min-h-14 w-full resize-y rounded-xl border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <div className="mt-2 flex items-center justify-between gap-2">
-              {publicMode
-                ? <Link to="/support" className="text-xs font-medium text-primary underline underline-offset-2">Contact support</Link>
-                : <Link to="/app/ai" className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>}
+              {adminMode
+                ? <Link to="/admin" className="text-xs font-medium text-primary underline underline-offset-2">Platform administration</Link>
+                : publicMode
+                  ? <Link to="/support" className="text-xs font-medium text-primary underline underline-offset-2">Contact support</Link>
+                  : <Link to="/app/ai" className="text-xs font-medium text-primary underline underline-offset-2">Open full AI workspace</Link>}
               <button type="submit" disabled={!configured || busy || !prompt.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
                 <Send className="size-3.5" /> {busy ? "Sending…" : "Send"}
               </button>
