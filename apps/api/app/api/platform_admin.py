@@ -1085,7 +1085,20 @@ def change_platform_subscription_lifecycle(
             raise HTTPException(409, "An inactive or missing plan cannot be reactivated")
         if (starts and starts > now) or (ends and ends <= now):
             raise HTTPException(409, "The subscription term has expired or has not started; record a verified renewal first")
-        row.status = "active"
+        suspension = db.query(AuditEvent).filter_by(
+            organization_id=row.organization_id,
+            action="platform.subscription_suspend",
+            resource_type="subscription",
+            resource_id=str(row.id),
+        ).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).first()
+        if suspension is None:
+            raise HTTPException(409, "The prior subscription state cannot be verified; review the audit history before reactivation")
+        marker = "previous_status="
+        prior_status = (suspension.detail or "").split(marker, 1)[1].split(";", 1)[0] if marker in (suspension.detail or "") else ""
+        if prior_status not in {"active", "trialing", "past_due", "pending_payment"}:
+            raise HTTPException(409, "The prior subscription state is invalid; reconcile payment and audit history before reactivation")
+        # Preserve trial and unpaid states; only a previously active subscription returns to active.
+        row.status = prior_status
     else:
         if previous not in {"pending_payment", "active", "trialing", "past_due", "suspended", "payment_rejected"}:
             raise HTTPException(409, "Subscription cannot be cancelled from its current state")
