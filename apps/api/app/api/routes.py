@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 import json, re, uuid, hashlib, secrets
 from decimal import Decimal
 from sqlalchemy import func, and_, or_
@@ -537,14 +537,17 @@ def post_accounting_journal(payload: AccountingJournalIn,
             account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
             description=line.description, debit=line.debit, credit=line.credit
         ))
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.submitted", resource_type="accounting_journal",
+        resource_id=str(journal.id), detail=journal.journal_number,
+    ))
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Journal could not be posted due to a conflicting request")
     db.refresh(journal)
-    audit(db, user.id, membership.organization_id, "accounting.journal.submitted",
-          "accounting_journal", journal.id, journal.journal_number)
     return {"id": journal.id, "journal_number": journal.journal_number,
             "status": journal.status, "entry_date": payload.entry_date.isoformat()}
 
@@ -608,15 +611,26 @@ def approve_accounting_journal(journal_id: int,membership=Depends(active_members
     if {account.id for account in accounts}!=account_ids:
         raise HTTPException(409,"A journal account is no longer active or available")
     journal.status="posted";journal.posted_by=user.id;journal.posted_at=datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.posted", resource_type="accounting_journal",
+        resource_id=str(journal.id), detail=journal.journal_number,
+    ))
     db.commit();db.refresh(journal)
-    audit(db,user.id,membership.organization_id,"accounting.journal.posted",
-        "accounting_journal",journal.id,journal.journal_number)
     return {"id":journal.id,"journal_number":journal.journal_number,"status":journal.status,
         "posted_by":journal.posted_by,"posted_at":journal.posted_at.isoformat()}
 
 
 class AccountingJournalRejectIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("A rejection reason of at least three non-space characters is required")
+        return value
 
 
 @router.post("/accounting/journals/{journal_id}/reject")
@@ -639,9 +653,12 @@ def reject_accounting_journal(journal_id: int,payload: AccountingJournalRejectIn
         if any(line.branch_id is None or line.branch_id not in allowed for line in lines):
             raise HTTPException(404,"Journal not found")
     journal.status="rejected"
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.rejected", resource_type="accounting_journal",
+        resource_id=str(journal.id), detail=payload.reason,
+    ))
     db.commit();db.refresh(journal)
-    audit(db,user.id,membership.organization_id,"accounting.journal.rejected",
-        "accounting_journal",journal.id,payload.reason.strip())
     return {"id":journal.id,"status":journal.status}
 
 
