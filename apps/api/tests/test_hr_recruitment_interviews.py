@@ -242,3 +242,25 @@ def test_candidate_interview_rejects_inactive_interviewer_account(recruitment_ap
     assert response.status_code == 422
     api.db.refresh(api.candidate)
     assert api.candidate.payload.get("interviews", []) == []
+
+
+def test_candidate_interview_scheduling_rejects_double_booked_interviewer(recruitment_api):
+    api = recruitment_api
+    second_candidate = api.db.query(HRWorkforceRecord).filter_by(
+        organization_id=api.org_a.id, record_type="candidate", title="Junior Accountant",
+    ).one()
+    second_candidate.status = "shortlisted"
+    api.db.commit()
+    scheduled_at = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+    first = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
+        json={"scheduled_at": scheduled_at, "interviewer_user_ids": [api.interviewer.id]},
+    )
+    assert first.status_code == 201, first.text
+    second = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{second_candidate.id}/interviews",
+        json={"scheduled_at": scheduled_at, "interviewer_user_ids": [api.interviewer.id]},
+    )
+    assert second.status_code == 409
+    api.db.refresh(second_candidate)
+    assert second_candidate.payload.get("interviews", []) == []
