@@ -94,7 +94,8 @@ def test_public_ai_routes_are_registered_without_authentication_dependencies():
     paths = app.openapi()["paths"]
     assert "get" in paths["/api/v1/ai/public/status"]
     assert "post" in paths["/api/v1/ai/public/chat"]
-    assert not any(parameter.name in {"authorization", "token"} for parameter in public_ai_chat.__signature__.parameters.values())
+    from inspect import signature
+    assert set(signature(public_ai_chat).parameters) == {"payload", "request"}
 
 
 def test_public_chat_input_is_bounded_and_language_is_normalized_by_handler():
