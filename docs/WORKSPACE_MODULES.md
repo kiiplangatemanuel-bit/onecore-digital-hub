@@ -91,7 +91,7 @@ Developer API credentials remain in `/app/developer`; customer membership, invit
 The Finance and HR & Payroll modules use the authenticated `apiRequest` client, which attaches the bearer token and selected `X-Organization-ID` header and disables cached API responses. The client now accepts both relative API paths and backend routes that explicitly include `/api/v1`, preventing accidental double-prefix requests for the FX and statutory-remittance router.
 
 Finance frontend workflows:
-- Journal creation and posting through `POST /accounting/journals`; the backend validates balanced journal lines and posts the journal atomically.
+- Journal preparation through `POST /accounting/journals` creates a pending-approval draft; independent `POST /accounting/journals/{id}/approve` revalidates and posts it, while `POST /accounting/journals/{id}/reject` records a rejection reason. Posted-only reports exclude unapproved journals.
 - Financial statements, trial balance, cash flow and bank statement import/matching/reconciliation through accounting endpoints.
 - Budget creation uses the active open fiscal-period ID and repeatable budget lines (account, optional branch and amount); approval is a separate action and performance is loaded by budget ID.
 - FX rate entry, foreign-currency posting, period-end revaluation and realized settlement use the explicitly versioned `/api/v1/accounting/fx/*` backend routes. The FX rate convention is foreign-currency units per one unit of the organization's base currency. For KES base and USD 1 = KES 130, enter approximately 0.0076923077 USD per KES; do not enter 130.
