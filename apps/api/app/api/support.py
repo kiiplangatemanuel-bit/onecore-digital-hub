@@ -449,7 +449,7 @@ def _attachment_download(attachment: SupportAttachment) -> dict:
 def _queue_support_email(db: Session, ticket: SupportTicket, subject: str, body: str,
                          event_key: str, verification_id: int | None = None) -> bool:
     encryption_key = settings.identity_email_encryption_key.strip()
-    if not encryption_key:
+    if not encryption_key or not settings.public_site_url.strip():
         return False
     try:
         encrypted = Fernet(encryption_key.encode()).encrypt(
@@ -496,8 +496,7 @@ def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[Sup
         email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
     )
     db.add(verification)
-    db.commit()
-    db.refresh(verification)
+    db.flush()
     queued = _queue_support_verification_email(ticket, raw_token, verification, db)
     db.commit()
     db.refresh(verification)
@@ -588,8 +587,7 @@ def resend_public_ticket_verification(payload: PublicSupportResendIn, request: R
                 email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
             )
             db.add(verification)
-            db.commit()
-            db.refresh(verification)
+            db.flush()
             _queue_support_verification_email(ticket, raw_token, verification, db)
             db.commit()
     return {"message": "If the ticket and email match, verification instructions will be sent."}
@@ -1090,7 +1088,6 @@ def reply_as_support(
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
     _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
-    db.commit()
     if ticket.created_by_user_id is None:
         queued = _queue_support_email(db, ticket, "OneCore support replied to " + ticket.ticket_number,
             "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support/track",
@@ -1098,7 +1095,7 @@ def reply_as_support(
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
             previous_value="", new_value="queued" if queued else "blocked_missing_encryption_key",
             reason="Encrypted support email queued for asynchronous provider delivery"))
-        db.commit()
+    db.commit()
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
@@ -1163,7 +1160,6 @@ def update_support_ticket(
     ticket.updated_at = now
     _audit(db, user.id, ticket.organization_id, "support.ticket.updated", ticket,
            f"status={ticket.status};priority={ticket.priority};assigned_to={ticket.assigned_to_user_id}")
-    db.commit()
     if ticket.created_by_user_id is None and payload.status != previous_status:
         queued = _queue_support_email(db, ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
             "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support/track",
@@ -1171,5 +1167,5 @@ def update_support_ticket(
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
             previous_value="", new_value="queued" if queued else "blocked_missing_encryption_key",
             reason="Encrypted support email queued for asynchronous provider delivery"))
-        db.commit()
+    db.commit()
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
