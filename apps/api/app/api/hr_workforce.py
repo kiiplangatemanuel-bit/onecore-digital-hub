@@ -1565,6 +1565,11 @@ class OffboardingRequestIn(BaseModel):
         return cleaned
 
 
+class EmployeeResignationIn(BaseModel):
+    final_working_date: date
+    reason: str = Field(min_length=5, max_length=1000)
+
+
 class OffboardingDecisionIn(BaseModel):
     decision: str = Field(pattern="^(approved|rejected)$")
     note: str = Field(min_length=5, max_length=500)
@@ -1577,6 +1582,56 @@ class OffboardingCompletionIn(BaseModel):
     assets_returned: bool
     asset_return_note: str = Field(default="", max_length=500)
     final_documents_reference: str = Field(min_length=3, max_length=500)
+
+
+@router.get("/self-service/offboarding")
+def self_service_offboarding(membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    employee = _employee_for_user(db, membership, user)
+    rows = db.query(HRWorkforceRecord).filter_by(
+        organization_id=membership.organization_id, employee_id=employee.id,
+        record_type="offboarding",
+    ).order_by(HRWorkforceRecord.id.desc()).limit(30).all()
+    return [{"id": row.id, "status": row.status, "payload": row.payload or {},
+             "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows]
+
+
+@router.post("/self-service/offboarding", status_code=201)
+def self_service_submit_resignation(payload: EmployeeResignationIn,
+        membership=Depends(active_membership), user: User=Depends(current_user),
+        db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    employee = _employee_for_user(db, membership, user)
+    locked = db.query(HREmployee).filter_by(
+        id=employee.id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not locked or locked.employment_status not in {"active", "on_probation", "on_leave"}:
+        raise HTTPException(409, "An active employee profile is required to submit a resignation")
+    if payload.final_working_date < locked.hire_date.date():
+        raise HTTPException(422, "Final working date cannot precede hire date")
+    existing = db.query(HRWorkforceRecord).filter(
+        HRWorkforceRecord.organization_id == membership.organization_id,
+        HRWorkforceRecord.employee_id == locked.id,
+        HRWorkforceRecord.record_type == "offboarding",
+        HRWorkforceRecord.status.in_(("pending_approval", "approved")),
+    ).first()
+    if existing:
+        raise HTTPException(409, "An active offboarding request already exists")
+    data = {"final_status": "resigned", "final_working_date": payload.final_working_date.isoformat(),
+            "reason": payload.reason.strip(), "assets_to_return": [], "submitted_by_employee": True}
+    row = HRWorkforceRecord(
+        organization_id=membership.organization_id, branch_id=locked.branch_id,
+        employee_id=locked.id, record_type="offboarding",
+        title=f"Employee resignation: {locked.employee_number}",
+        status="pending_approval", payload=data, employee_visible=True,
+        created_by=user.id, updated_by=user.id,
+    )
+    db.add(row); db.flush()
+    _audit(db, user, membership.organization_id, "hr.employee.resignation_submitted",
+           "hr_offboarding", row.id, f"employee_id={locked.id};final_date={payload.final_working_date.isoformat()}")
+    db.commit(); db.refresh(row)
+    return {"id": row.id, "status": row.status, "final_working_date": payload.final_working_date.isoformat()}
 
 
 @router.get("/offboarding")
