@@ -169,6 +169,8 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         organization_id=organization.id if organization else None,
         created_by_user_id=user.id if user else None,
         guest_token_hash=guest_token_hash,
+        response_due_at=datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=settings.support_sla_first_response_minutes),
+        sla_due_at=datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=settings.support_sla_resolution_minutes),
     )
     db.add(ticket)
     db.flush()
