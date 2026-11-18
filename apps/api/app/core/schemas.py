@@ -747,6 +747,15 @@ class PublicSupportResendIn(BaseModel):
     email: str = Field(min_length=5, max_length=320)
 
 
+class SupportReopenIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class SupportFeedbackIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=2000)
+
+
 class OrganizationRegistrationIn(BaseModel):
     organization_name: str = Field(min_length=2, max_length=200)
     organization_slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,118}[a-z0-9]$")
