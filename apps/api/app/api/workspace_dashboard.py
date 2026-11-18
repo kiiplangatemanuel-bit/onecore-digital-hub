@@ -45,6 +45,8 @@ def _workflow_task_query(db, organization_id: int, branch_ids):
 
 def _notice_matches_branch_scope(audience: dict, branch_ids) -> bool:
     """Hide branch-targeted notices from memberships outside their branch scope."""
+    if not isinstance(audience, dict):
+        return False
     if "branch_ids" not in audience:
         return True
     targets = audience.get("branch_ids")
