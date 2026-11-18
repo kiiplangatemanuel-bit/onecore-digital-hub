@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -33,6 +33,10 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/self-service/payslips/{payslip_id}.pdf",
       "/api/v1/hr/self-service/leave",
       "/api/v1/hr/statutory-filings/from-payroll/{run_id}",
+      "/api/v1/hr/offboarding",
+      "/api/v1/hr/employees/{employee_id}/offboarding",
+      "/api/v1/hr/offboarding/{record_id}/decision",
+      "/api/v1/hr/offboarding/{record_id}/complete",
     }
     assert expected.issubset(paths)
 
@@ -595,3 +599,34 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 organization_id=org.id,action="hr.candidate.offer_accepted").count()==1
     finally:
         engine.dispose()
+
+def test_offboarding_requires_supported_final_status_and_complete_controls():
+    request = OffboardingRequestIn(
+        final_status="resigned", final_working_date="2026-11-30",
+        reason="Employee submitted a resignation letter",
+        assets_to_return=["Laptop", "Access card"],
+    )
+    assert request.final_status == "resigned"
+    assert len(request.assets_to_return) == 2
+    with pytest.raises(Exception):
+        OffboardingRequestIn(
+            final_status="active", final_working_date="2026-11-30",
+            reason="Invalid offboarding state",
+        )
+    with pytest.raises(Exception):
+        OffboardingRequestIn(
+            final_status="terminated", final_working_date="2026-11-30",
+            reason="Duplicate assets", assets_to_return=["Laptop", "Laptop"],
+        )
+    decision = OffboardingDecisionIn(decision="approved", note="Reviewed by independent HR approver")
+    assert decision.decision == "approved"
+    completion = OffboardingCompletionIn(
+        final_payroll_run_id=12, leave_balance_reviewed=True,
+        leave_balance_note="Leave balance checked against approved policy",
+        assets_returned=True, asset_return_note="Laptop and access card returned",
+        final_documents_reference="private-file:exit-pack-12",
+    )
+    assert completion.final_payroll_run_id == 12
+
+
+
