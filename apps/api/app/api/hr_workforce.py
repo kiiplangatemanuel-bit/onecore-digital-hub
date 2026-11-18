@@ -503,12 +503,8 @@ def hire_candidate(record_id: int,payload: EmployeeIn,membership=Depends(active_
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status != "offer_accepted":
         raise HTTPException(409,"Candidate must accept a valid offer before employee creation")
-    accepted_offer=db.query(HRWorkforceRecord).filter(
-        HRWorkforceRecord.organization_id==membership.organization_id,
-        HRWorkforceRecord.record_type=="offer",
-        HRWorkforceRecord.payload["candidate_id"].as_integer()==candidate.id,
-        HRWorkforceRecord.status=="accepted"
-    ).first()
+    accepted_offer=next((row for row in _scope(db,membership,"offer").filter_by(status="accepted").all()
+        if row.payload.get("candidate_id")==candidate.id),None)
     if not accepted_offer:
         raise HTTPException(409,"An accepted offer record is required before hiring")
     if accepted_offer.payload.get("valid_until") and date.fromisoformat(accepted_offer.payload["valid_until"]) < date.today():
