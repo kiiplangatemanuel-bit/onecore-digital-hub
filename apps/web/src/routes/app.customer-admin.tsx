@@ -47,7 +47,7 @@ function OrganizationAdmin() {
   const token = getAccessToken();
   const orgId = getActiveOrganizationId();
   const client = useQueryClient();
-  const workspaceAccess = useQuery({queryKey:["org-admin-effective-access",orgId],queryFn:()=>apiRequest<{modules:string[]}>("/workspace/access"),enabled:!!token&&!!orgId,retry:false});
+  const workspaceAccess = useQuery({queryKey:["org-admin-effective-access",orgId],queryFn:()=>apiRequest<{role:string;modules:string[]}>("/workspace/access"),enabled:!!token&&!!orgId,retry:false});
 
   const [branchCode,setBranchCode] = useState("");
   const [branchName,setBranchName] = useState("");
