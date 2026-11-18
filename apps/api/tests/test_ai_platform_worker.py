@@ -12,6 +12,52 @@ def test_ai_agent_worker_stays_disabled_without_server_secret(monkeypatch):
     monkeypatch.delenv("ONECORE_AI_WORKER_TOKEN", raising=False)
     assert run_one_ai_agent_job() == {"processed": False, "disabled": True}
 
+def test_ai_worker_execution_uses_authenticated_api_without_database_access(monkeypatch):
+    import httpx
+    from app.workers import ai_agent_execution
+
+    calls = {}
+
+    class Response:
+        status_code = 200
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {"processed": True, "job_id": 42, "status": "completed"}
+
+    class Client:
+        def __init__(self, timeout):
+            calls["timeout"] = timeout
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def post(self, url, headers):
+            calls["url"] = url
+            calls["headers"] = headers
+            return Response()
+
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "worker-test-token")
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "https://api.onecore.test/")
+    monkeypatch.setattr(httpx, "Client", Client)
+
+    assert ai_agent_execution.run_one_ai_agent_job() == {
+        "processed": True, "job_id": 42, "status": "completed",
+    }
+    assert calls["url"] == "https://api.onecore.test/api/v1/ai-platform/internal/agent-worker/tick"
+    assert calls["headers"] == {"x-onecore-ai-worker-token": "worker-test-token"}
+
+
+def test_ai_worker_rejects_non_https_api_origins(monkeypatch):
+    import pytest
+    from app.workers.ai_agent_execution import run_one_ai_agent_job
+
+    monkeypatch.setenv("ONECORE_AI_WORKER_TOKEN", "worker-test-token")
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "http://api.onecore.test")
+    with pytest.raises(RuntimeError, match="HTTPS API origin"):
+        run_one_ai_agent_job()
+
+
 def test_superadmin_ai_overview_uses_the_restricted_worker_scope_after_root_guard():
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "api" / "ai_platform_routes.py").read_text(encoding="utf-8")
