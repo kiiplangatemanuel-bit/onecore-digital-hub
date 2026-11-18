@@ -315,6 +315,9 @@ def test_pos_device_and_conflict_monitor_reads_require_read_permission():
         pos_completion.list_devices,
         pos_completion.list_conflicts,
         pos_completion.sync_monitor,
+        pos_completion.search_customers,
+        pos_completion.customer_history,
+        pos_completion.operations_report,
     ):
         with pytest.raises(HTTPException) as error:
             endpoint(membership=unauthorized, db=object())
