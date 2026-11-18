@@ -34,6 +34,7 @@ function HRWorkforcePage(){
  const [interviewOutcome,setInterviewOutcome]=useState<Record<string,{outcome:string;feedback:string}>>({});
  const [candidateSearch,setCandidateSearch]=useState("");
  const [candidateStatus,setCandidateStatus]=useState("");
+ const [checklistDraft,setChecklistDraft]=useState({title:"",assigned_user_id:"",due_date:""});
 
 
  const activeOrgId=getActiveOrganizationId()??"";
@@ -50,7 +51,7 @@ function HRWorkforcePage(){
    return apiRequest<any[]>("/api/v1/hr/workforce/"+kind+(suffix?"?"+suffix:""));
   },
  });
- const interviewers=useQuery({queryKey:["hr-workforce-interviewers",activeOrgId],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates",retry:false});
+ const interviewers=useQuery({queryKey:["hr-workforce-interviewers",activeOrgId],queryFn:()=>apiRequest<Array<{user_id:number;name:string;role:string}>>("/api/v1/hr/workforce/interviewers"),enabled:kind==="candidates"||kind==="onboarding",retry:false});
  const create=useMutation({mutationFn:()=>apiRequest("/api/v1/hr/workforce/"+kind,{method:"POST",body:JSON.stringify({title,employee_id:employeeId?Number(employeeId):null,branch_id:branchId||null,payload:values,employee_visible:false})}),onSuccess:()=>{toast.success("HR record created");setTitle("");setEmployeeId("");setBranchId("");setValues({});qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,kind]});},onError:e=>toast.error(describeApiError(e))});
  const transition=useMutation({mutationFn:(v:{id:number,status:string})=>apiRequest("/api/v1/hr/workforce/"+kind+"/"+v.id+"/transition",{method:"POST",body:JSON.stringify({status:v.status,reason:"Status updated in HR workspace"})}),onSuccess:()=>qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,kind]}),onError:e=>toast.error(describeApiError(e))});
  const scheduleInterview=useMutation({
@@ -73,6 +74,19 @@ function HRWorkforcePage(){
    return apiRequest("/api/v1/hr/workforce/candidates/"+v.id+"/interviews/"+encodeURIComponent(v.interviewId)+"/outcome",{method:"POST",body:JSON.stringify(form)});
   },
   onSuccess:()=>{toast.success("Interview outcome saved");qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,"candidates"]});},
+  onError:e=>toast.error(describeApiError(e)),
+ });
+ const addChecklistItem=useMutation({
+  mutationFn:(recordId:number)=>apiRequest<any>("/api/v1/hr/workforce/onboarding/"+recordId+"/checklist",{method:"POST",body:JSON.stringify({
+   title:checklistDraft.title,assigned_user_id:checklistDraft.assigned_user_id?Number(checklistDraft.assigned_user_id):null,
+   due_date:checklistDraft.due_date||null,
+  })}),
+  onSuccess:()=>{toast.success("Onboarding task assigned");setChecklistDraft({title:"",assigned_user_id:"",due_date:""});qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,"onboarding"]});},
+  onError:e=>toast.error(describeApiError(e)),
+ });
+ const updateChecklistItem=useMutation({
+  mutationFn:(v:{recordId:number;itemId:string;completed:boolean})=>apiRequest<any>("/api/v1/hr/workforce/onboarding/"+v.recordId+"/checklist/"+encodeURIComponent(v.itemId),{method:"PATCH",body:JSON.stringify({completed:v.completed,notes:v.completed?"Task completed and verified":""})}),
+  onSuccess:()=>{toast.success("Onboarding checklist updated");qc.invalidateQueries({queryKey:["hr-workforce",activeOrgId,activeBranchId,"onboarding"]});},
   onError:e=>toast.error(describeApiError(e)),
  });
  const profile=useQuery({queryKey:["hr-self-service",activeOrgId,activeBranchId],queryFn:()=>apiRequest<any>("/api/v1/hr/self-service/me")});
@@ -106,6 +120,19 @@ function HRWorkforcePage(){
     <label className="text-sm">Lifecycle status<select className="mt-1 w-full rounded-md border bg-background p-2" value={candidateStatus} onChange={e=>setCandidateStatus(e.target.value)}><option value="">All statuses</option>{statuses.candidates.map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
    </div>}
    {records.isLoading?<p>Loading…</p>:records.isError?<p>{describeApiError(records.error)}</p>:records.data?.length?<div className="space-y-3">{records.data.map((r:any)=><article key={r.id} className="rounded-lg border p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">{r.title}</h3><p className="text-xs text-muted-foreground">#{r.id} · {r.status} · Employee {r.employee_id||"unassigned"}</p></div><select className="rounded-md border bg-background p-2 text-sm" defaultValue="" onChange={e=>{if(e.target.value)transition.mutate({id:r.id,status:e.target.value});e.target.value="";}}><option value="">Change status…</option>{(HR_WORKFLOW_STATUSES[kind]||[]).map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></div><div className="mt-3 grid gap-2 sm:grid-cols-2">{Object.entries(r.payload||{}).map(([k,v])=><p key={k} className="break-words text-sm"><span className="text-muted-foreground">{k}: </span>{String(v)}</p>)}</div>
+    {kind==="onboarding"&&<div className="mt-4 space-y-3 rounded-lg border p-3">
+     <h4 className="font-semibold">Onboarding checklist</h4>
+     {(Array.isArray(r.payload?.checklist)?r.payload.checklist:[]).map((item:any)=><div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/30 p-3 text-sm">
+      <div><p className={item.completed?"line-through text-muted-foreground":"font-medium"}>{item.title}</p><p className="text-xs text-muted-foreground">{item.due_date?"Due "+item.due_date:"No due date"}{item.assigned_user_id?" · Assigned to "+(interviewers.data?.find(person=>person.user_id===item.assigned_user_id)?.name||"Member #"+item.assigned_user_id):" · Unassigned"}</p>{item.notes&&<p className="mt-1">{item.notes}</p>}</div>
+      <Button size="sm" variant={item.completed?"outline":"default"} disabled={updateChecklistItem.isPending||r.status==="completed"||r.status==="cancelled"} onClick={()=>updateChecklistItem.mutate({recordId:r.id,itemId:item.id,completed:!item.completed})}>{item.completed?"Reopen task":"Mark complete"}</Button>
+     </div>)}
+     {r.status!=="completed"&&r.status!=="cancelled"&&<div className="grid gap-2 sm:grid-cols-2">
+      <label className="text-xs sm:col-span-2">Checklist task<input className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.title} onChange={e=>setChecklistDraft(v=>({...v,title:e.target.value}))} placeholder="Verify identity and employment documents"/></label>
+      <label className="text-xs">Assign to<select className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.assigned_user_id} onChange={e=>setChecklistDraft(v=>({...v,assigned_user_id:e.target.value}))}><option value="">Unassigned</option>{interviewers.data?.map(person=><option key={person.user_id} value={person.user_id}>{person.name} · {person.role.replaceAll("_"," ")}</option>)}</select></label>
+      <label className="text-xs">Due date<input type="date" className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={checklistDraft.due_date} onChange={e=>setChecklistDraft(v=>({...v,due_date:e.target.value}))}/></label>
+      <Button className="sm:col-span-2" disabled={checklistDraft.title.trim().length<3||addChecklistItem.isPending} onClick={()=>addChecklistItem.mutate(r.id)}>Add onboarding task</Button>
+     </div>}
+    </div>}
     {kind==="candidates"&&Array.isArray(r.payload?.interviews)&&r.payload.interviews.length>0&&<div className="mt-4 space-y-3 rounded-lg border p-3">
      <h4 className="font-semibold">Interview history</h4>
      {r.payload.interviews.map((interview:any)=><div key={interview.id} className="rounded-md bg-muted/30 p-3 text-sm">
