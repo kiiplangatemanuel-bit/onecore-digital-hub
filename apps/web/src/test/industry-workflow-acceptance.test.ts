@@ -14,8 +14,11 @@ describe("industry workspace acceptance configuration", () => {
       expect(config.title.length).toBeGreaterThan(2);
       expect(config.resources.length).toBeGreaterThan(0);
       for (const resource of config.resources) {
-        expect(resource.endpoint).toBeTruthy();
-        expect(resource.endpoint).toMatch(/^\\//);
+        const endpoint = typeof resource.endpoint === "string"
+          ? resource.endpoint
+          : resource.endpoint("acceptance-org");
+        expect(endpoint).toBeTruthy();
+        expect(endpoint).toMatch(/^\\//);
       }
     }
   });
