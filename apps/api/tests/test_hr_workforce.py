@@ -19,6 +19,7 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/{collection}/{record_id}/transition",
       "/api/v1/hr/workforce/candidates/{record_id}/hire",
       "/api/v1/hr/workforce/interviewers",
+      "/api/v1/hr/workforce/assignees",
       "/api/v1/hr/workforce/contracts/{record_id}/signature",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome",
