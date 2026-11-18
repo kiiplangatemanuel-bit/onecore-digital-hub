@@ -532,6 +532,8 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
     sale=db.query(POSSale).filter_by(id=payment.sale_id,organization_id=membership.organization_id).first()
     if not sale:raise HTTPException(404,"Payment sale not found")
     _branch(membership,sale.branch_id)
+    if user.id == sale.cashier_user_id:
+        raise HTTPException(403,"The POS cashier cannot independently verify their own bank settlement")
     if payment.method != "bank":
         if payment.method == "mpesa":
             raise HTTPException(409,"M-Pesa settlement must be verified by the Daraja callback flow")
@@ -543,7 +545,7 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
         raise HTTPException(409,"Provider reference does not match the POS bank transfer")
     duplicate=db.query(POSPayment).filter(
         POSPayment.organization_id==membership.organization_id,
-        POSPayment.provider_reference==reference, POSPayment.status=="recorded",
+        POSPayment.provider_reference==reference,
         POSPayment.id!=payment.id,
     ).first()
     if duplicate:raise HTTPException(409,"Bank transfer reference has already been allocated to another POS payment")
@@ -756,7 +758,9 @@ def verify_pos_cash_refund_disbursement(
     ).first()
     expected_reference = f"POS-REFUND-{refund.id}"
     if (not movement or movement.reference != expected_reference
-            or Decimal(str(movement.amount)) != Decimal(str(refund.amount))):
+            or Decimal(str(movement.amount)) != Decimal(str(refund.amount))
+            or movement.authorized_by is None or movement.created_by == pos_return.created_by
+            or user.id == pos_return.created_by):
         raise HTTPException(409, "Cash movement must be a recorded cash-out for the exact refund amount and refund reference")
     if refund.status == "recorded":
         if refund.provider_reference == f"CASH-MOVEMENT-{movement.id}":
@@ -804,6 +808,10 @@ def verify_pos_refund_settlement(
         raise HTTPException(404, "POS refund not found")
     refund, pos_return, sale = row
     _branch(membership, sale.branch_id)
+    if user.id == pos_return.created_by:
+        raise HTTPException(403, "The refund initiator cannot independently verify bank refund settlement")
+    if refund.provider_reference and refund.status == "pending" and refund.provider_reference != reference:
+        raise HTTPException(409, "Bank refund reference does not match the submitted refund")
     if refund.method != "bank":
         raise HTTPException(409, "Only bank refunds use imported bank statement settlement; card, M-Pesa and cash refunds require their provider or cash-control confirmation workflow")
     reference = payload.provider_reference.strip()
@@ -812,7 +820,6 @@ def verify_pos_refund_settlement(
     duplicate = db.query(POSRefund).filter(
         POSRefund.organization_id == membership.organization_id,
         POSRefund.provider_reference == reference,
-        POSRefund.status == "recorded",
         POSRefund.id != refund.id,
     ).first()
     if duplicate:
