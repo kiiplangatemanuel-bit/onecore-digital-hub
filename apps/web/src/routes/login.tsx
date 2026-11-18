@@ -136,18 +136,25 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       ) : signedIn ? (
         <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
           Signed in successfully. Your secure session is ready.
-          {(adminMode || developerMode) ? profile.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking your account and permissions…</p>
+          {profile.isPending ? (
+            <p className="mt-3 text-muted-foreground">Checking your account and organization access…</p>
           ) : profile.isError ? (
-            <p className="mt-3 text-destructive">{describeApiError(profile.error)}</p>
-          ) : adminMode && canOpenAdmin ? (
-            <a href={adminDestination} className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
-          ) : developerMode && developerAccess.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking developer access…</p>
-          ) : developerMode && developerAllowed ? (
-            <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
-          ) : (
-            <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
+            <div className="mt-3 space-y-2">
+              <p className="text-destructive">{describeApiError(profile.error)}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => void profile.refetch()} disabled={profile.isFetching}>
+                {profile.isFetching ? "Retrying account check…" : "Retry account check"}
+              </Button>
+            </div>
+          ) : (adminMode || developerMode) ? (
+            adminMode && canOpenAdmin ? (
+              <a href={adminDestination} className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
+            ) : developerMode && developerAccess.isPending ? (
+              <p className="mt-3 text-muted-foreground">Checking developer access…</p>
+            ) : developerMode && developerAllowed ? (
+              <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
+            ) : (
+              <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
+            )
           ) : (
             <p className="mt-3 text-muted-foreground">Opening your workspace…</p>
           )}
