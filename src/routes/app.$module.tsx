@@ -612,8 +612,8 @@ function ModulePage() {
   function exportCurrentRowsCsv(){
     if(!rows.length||!columns.length){toast.error("There are no report rows to export");return;}
     const escapeCsv=(value:unknown)=>'"'+String(value==null?"":typeof value==="object"?JSON.stringify(value):value).replace(/"/g,'""')+'"';
-    const csv=[columns.map(escapeCsv).join(","),...rows.map(row=>columns.map(column=>escapeCsv(row[column])).join(","))].join("\\r\\n");
-    const blob=new Blob(["\\ufeff",csv],{type:"text/csv;charset=utf-8"});
+    const csv=[columns.map(escapeCsv).join(","),...rows.map(row=>columns.map(column=>escapeCsv(row[column])).join(","))].join("\r\n");
+    const blob=new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"});
     const url=URL.createObjectURL(blob);
     const anchor=document.createElement("a");
     anchor.href=url;
