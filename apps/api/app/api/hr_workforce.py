@@ -608,7 +608,31 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
     return _out(row)
 
 
-@router.post("/workforce/offers/{offer_id}/accept")
+@router.get("/self-service/offers")
+def list_my_candidate_offers(membership=Depends(active_membership),user: User=Depends(current_user),
+    db: Session=Depends(get_db)):
+    require_permission(membership,"read")
+    email=(user.email or "").strip().casefold()
+    candidates=_scope(db,membership,"candidate").all()
+    candidate_ids={row.id for row in candidates if (
+        ((row.payload or {}).get("Candidate email") or (row.payload or {}).get("candidate_email") or
+         (row.payload or {}).get("email") or "").strip().casefold()==email)}
+    if not candidate_ids: return []
+    offers=_scope(db,membership,"offer").filter_by(status="pending_acceptance").all()
+    result=[]
+    for offer in offers:
+        data=offer.payload or {}
+        if data.get("candidate_id") not in candidate_ids: continue
+        if date.fromisoformat(data["valid_until"]) < date.today(): continue
+        result.append({"id":offer.id,"title":offer.title,"position":data["position"],
+            "department":data["department"],"salary":data["salary"],"currency":data["currency"],
+            "employment_type":data["employment_type"],"valid_until":data["valid_until"],
+            "benefits":data.get("benefits",{}),"status":offer.status})
+    return result
+
+
+@router.post("/self-service/offers/{offer_id}/accept")
+
 def accept_candidate_offer(offer_id: int,payload: OfferAcceptanceIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     offer=_scope(db,membership,"offer",offer_id).with_for_update().first()
