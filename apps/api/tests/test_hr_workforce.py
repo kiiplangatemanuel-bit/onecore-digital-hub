@@ -2,7 +2,7 @@ import pytest
 
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, _default_onboarding_checklist, ContractSignatureIn
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -213,3 +213,13 @@ def test_contract_signature_input_requires_https_and_timezone_aware_past_time():
         ContractSignatureIn(**{**valid, "signed_contract_url": "http://files.example.test/signed.pdf"})
     with pytest.raises(ValidationError):
         ContractSignatureIn(**{**valid, "signed_at": "2026-11-17T10:00:00"})
+
+
+def test_hire_default_onboarding_checklist_uses_mutable_item_schema():
+    items = _default_onboarding_checklist(created_by=42)
+    assert len(items) == 6
+    assert len({item["id"] for item in items}) == 6
+    assert all(item["created_by"] == 42 for item in items)
+    assert all(item["completed"] is False for item in items)
+    assert all(isinstance(item["title"], str) and item["title"] for item in items)
+    assert all(item["assigned_user_id"] is None and item["due_date"] is None for item in items)
