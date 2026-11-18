@@ -776,6 +776,8 @@ def test_superadmin_organization_profile_update_rejects_invalid_or_empty_changes
     with pytest.raises(ValueError):
         PlatformOrganizationProfileUpdateIn(reason="No fields supplied")
     with pytest.raises(ValueError):
+        PlatformOrganizationProfileUpdateIn(name=None, reason="Null is not an update")
+    with pytest.raises(ValueError):
         PlatformOrganizationProfileUpdateIn(name="x", reason="Too short")
     with pytest.raises(ValueError):
         PlatformOrganizationProfileUpdateIn(name="   ", reason="Valid reason")
