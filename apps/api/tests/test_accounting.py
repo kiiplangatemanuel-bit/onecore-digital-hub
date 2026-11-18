@@ -73,10 +73,15 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
         org_a = Organization(name="Tenant A", slug="tenant-a", currency="KES")
         org_b = Organization(name="Tenant B", slug="tenant-b", currency="KES")
         user = User(email="finance-a@example.test", full_name="Finance A", password_hash="unused")
-        db.add_all([org_a, org_b, user])
+        reviewer = User(email="finance-reviewer@example.test", full_name="Finance Reviewer", password_hash="unused")
+        db.add_all([org_a, org_b, user, reviewer])
         db.flush()
         membership = Membership(
             user_id=user.id, organization_id=org_a.id, role="org_admin",
+            is_active=True, branch_scope="*",
+        )
+        reviewer_membership = Membership(
+            user_id=reviewer.id, organization_id=org_a.id, role="org_admin",
             is_active=True, branch_scope="*",
         )
         cash = AccountingAccount(
@@ -91,7 +96,7 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
             organization_id=org_b.id, code="1000", name="Other tenant cash", account_type="asset",
             created_by=user.id, is_active=True,
         )
-        db.add_all([membership, cash, revenue, foreign])
+        db.add_all([membership, reviewer_membership, cash, revenue, foreign])
         db.commit()
 
         payload = AccountingJournalIn(
@@ -103,10 +108,24 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
                 {"account_id": revenue.id, "debit": "0.00", "credit": "250.00"},
             ],
         )
-        posted = accounting_routes.post_accounting_journal(payload, membership, user, db)
-        assert posted["status"] == "posted"
+        submitted = accounting_routes.post_accounting_journal(payload, membership, user, db)
+        assert submitted["status"] == "pending_approval"
         assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
         assert db.query(AccountingJournalLine).filter_by(organization_id=org_a.id).count() == 2
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org_a.id, action="accounting.journal.submitted"
+        ).count() == 1
+
+        pending_report = accounting_routes.accounting_trial_balance(membership, db)
+        assert pending_report["balanced"] is True
+        assert Decimal(pending_report["total_debits"]) == Decimal("0.00")
+        assert Decimal(pending_report["total_credits"]) == Decimal("0.00")
+        with pytest.raises(HTTPException) as self_approval:
+            accounting_routes.approve_accounting_journal(submitted["id"],membership,user,db)
+        assert self_approval.value.status_code == 409
+
+        posted = accounting_routes.approve_accounting_journal(submitted["id"],reviewer_membership,reviewer,db)
+        assert posted["status"] == "posted"
         assert db.query(AuditEvent).filter_by(
             organization_id=org_a.id, action="accounting.journal.posted"
         ).count() == 1
@@ -182,3 +201,10 @@ def test_branch_scoped_journals_require_and_inherit_branch_and_hide_foreign_bran
         assert len(visible) == 1
         assert visible[0]["id"] == created["id"]
     engine.dispose()
+
+
+
+def test_accounting_journal_approval_routes_are_registered():
+    paths=app.openapi()["paths"]
+    assert "/api/v1/accounting/journals/{journal_id}/approve" in paths
+    assert "/api/v1/accounting/journals/{journal_id}/reject" in paths
