@@ -105,3 +105,12 @@ Payroll frontend workflows:
 - Statutory batches are created from approved payroll runs and use explicitly versioned `/api/v1/payroll/statutory-batches` routes. The return endpoint exports the calculation schedule; it does not file with KRA/NSSF/SHA or execute provider payments.
 
 These screens invoke live API requests and display API errors rather than substituting sample data. The frontend changes do not establish that a deployed API is reachable or that a production tenant has been tested. Run the backend integration suite and isolated-tenant acceptance checks before enabling production payroll or finance operations. Do not use example IDs, dates, rates, or idempotency keys as live transaction data.
+
+
+### General journal maker-checker workflow
+
+- `POST /api/v1/accounting/journals` creates a balanced, tenant/branch-scoped journal in `pending_approval` state. It does not affect the ledger.
+- `POST /api/v1/accounting/journals/{journal_id}/approve` requires a different finance user, rechecks the open accounting period, branch ownership, active accounts and balanced lines, then posts the journal atomically.
+- `POST /api/v1/accounting/journals/{journal_id}/reject` records a reason and rejects a pending journal. Rejected and posted journals cannot be re-approved.
+- Trial balance, cash flow, financial statements, bank reconciliation and budget actuals must read posted journals only. Draft/pending/rejected journals remain visible in the journal register but never affect reported balances.
+- Posted journals remain immutable; corrections use a separately audited reversal journal.
