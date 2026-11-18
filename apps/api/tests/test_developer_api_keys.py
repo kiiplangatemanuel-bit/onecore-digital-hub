@@ -143,6 +143,26 @@ def test_developer_api_key_rejects_unsupported_scopes():
     engine.dispose()
 
 
+def test_developer_api_key_supports_least_privilege_read_scopes():
+    from app.api.developer_api_keys import ALLOWED_SCOPES, DeveloperApiKeyCreate
+
+    expected = {
+        "organization:read", "inventory:read", "procurement:read",
+        "invoices:read", "payments:read",
+    }
+    assert ALLOWED_SCOPES == expected
+    payload = DeveloperApiKeyCreate(
+        organization_id=1, name="Read-only integration",
+        scopes=sorted(expected),
+    )
+    assert set(payload.scopes) == expected
+    with pytest.raises(ValidationError):
+        DeveloperApiKeyCreate(
+            organization_id=1, name="Unsafe write integration",
+            scopes=["inventory:write"],
+        )
+
+
 def test_developer_api_key_migration_is_chained_after_support_attachments():
     from pathlib import Path
 
@@ -162,6 +182,10 @@ def test_developer_api_key_routes_are_registered():
     assert "/api/v1/developer/api-keys/{key_id}/revoke" in paths
     assert "/api/v1/developer/api-keys/{key_id}/usage" in paths
     assert "/api/v1/developer/v1/organization" in paths
+    assert "/api/v1/developer/v1/inventory/movements" in paths
+    assert "/api/v1/developer/v1/procurement/orders" in paths
+    assert "/api/v1/developer/v1/invoices" in paths
+    assert "/api/v1/developer/v1/payments" in paths
 
 
 def test_developer_api_key_cannot_be_managed_by_another_tenant():
