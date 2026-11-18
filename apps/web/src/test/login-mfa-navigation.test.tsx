@@ -58,11 +58,8 @@ describe("MFA login navigation", () => {
   it("does not submit automatically and waits for an explicit Log in click", () => {
     renderLogin(false);
     const button = screen.getByRole("button", { name: "Log in" });
-    const form = button.closest("form");
     expect(button).toHaveAttribute("type", "button");
-    expect(form).not.toHaveAttribute("method");
-    if (!form) throw new Error("Login form was not rendered");
-    fireEvent.submit(form);
+    expect(button.closest("form")).toBeNull();
     expect(api.login).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
@@ -80,8 +77,9 @@ describe("MFA login navigation", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
-    const form = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
-    expect(form).not.toHaveAttribute("method");
+    const verifyButton = screen.getByRole("button", { name: "Verify and continue" });
+    expect(verifyButton).toHaveAttribute("type", "button");
+    expect(verifyButton.closest("form")).toBeNull();
   });
 
   it("clears cached identity before a new account is routed", async () => {
@@ -150,10 +148,9 @@ describe("MFA login navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     await screen.findByText(/Enter the six-digit code/i);
     fireEvent.change(screen.getByLabelText("Authenticator or recovery code"), { target: { value: "123456" } });
-    const verifyForm = screen.getByRole("button", { name: "Verify and continue" }).closest("form");
-    if (!verifyForm) throw new Error("MFA verification form was not rendered");
-    fireEvent.submit(verifyForm);
-    fireEvent.submit(verifyForm);
+    const verifyButton = screen.getByRole("button", { name: "Verify and continue" });
+    fireEvent.click(verifyButton);
+    fireEvent.click(verifyButton);
     expect(completeChallenge).toHaveBeenCalledTimes(1);
     resolveChallenge?.({ access_token: "verified-admin-access-token", token_type: "bearer" });
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/superadmin" }));
