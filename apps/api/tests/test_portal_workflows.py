@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.security import create_access_token, current_user
-from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User, CustomDomain
-from app.api.platform_routes import AcceptInvitationIn, accept_invitation, revoke_invitation, DomainIn, request_domain, remove_domain
+from app.core.models import AuditEvent, Branch, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User, CustomDomain
+from app.api.platform_routes import (AcceptInvitationIn, accept_invitation, revoke_invitation, DomainIn, request_domain, remove_domain, OrganizationMemberUpdateIn, update_organization_member)
 from app.api.portal_workflows import (
     PortalRecordCreate, PortalRecordUpdate, create_portal_record,
     list_portal_records, list_public_portal_content, read_portal_record,
@@ -22,7 +22,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, CustomDomain.__table__,
+        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, CustomDomain.__table__, Branch.__table__,
     ])
     return engine
 
@@ -36,6 +36,52 @@ def _identity(db, email, org, role="staff"):
     db.flush()
     return user
 
+
+
+def test_member_branch_scope_accepts_only_unique_active_branches_in_same_tenant():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Branch Scope Org", slug="branch-scope-org")
+        other_org = Organization(name="Other Branch Org", slug="other-branch-org")
+        admin = User(email="branch-admin@example.com", full_name="Branch Admin", password_hash="unused")
+        staff = User(email="branch-staff@example.com", full_name="Branch Staff", password_hash="unused")
+        db.add_all([org, other_org, admin, staff])
+        db.flush()
+        admin_membership = Membership(user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True)
+        staff_membership = Membership(user_id=staff.id, organization_id=org.id, role="staff", branch_scope="*", is_active=True)
+        active_branch = Branch(id="branch-active", organization_id=org.id, code="ACTIVE", name="Active Branch", is_active=True)
+        inactive_branch = Branch(id="branch-inactive", organization_id=org.id, code="INACTIVE", name="Inactive Branch", is_active=False)
+        foreign_branch = Branch(id="branch-foreign", organization_id=other_org.id, code="FOREIGN", name="Foreign Branch", is_active=True)
+        db.add_all([admin_membership, staff_membership, active_branch, inactive_branch, foreign_branch])
+        db.commit()
+
+        result = update_organization_member(
+            staff_membership.id,
+            OrganizationMemberUpdateIn(role="staff", branch_scope="branch-active", is_active=True),
+            admin_membership, admin, db,
+        )
+        assert result["branch_scope"] == "branch-active"
+
+        for invalid_scope in (
+            "branch-inactive", "branch-foreign", "branch-active,branch-active", "bad branch id!", ""
+        ):
+            with pytest.raises(HTTPException) as denied:
+                update_organization_member(
+                    staff_membership.id,
+                    OrganizationMemberUpdateIn(role="staff", branch_scope=invalid_scope, is_active=True),
+                    admin_membership, admin, db,
+                )
+            assert denied.value.status_code == 422
+            db.rollback()
+            assert db.get(Membership, staff_membership.id).branch_scope == "branch-active"
+
+        all_branches = update_organization_member(
+            staff_membership.id,
+            OrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True),
+            admin_membership, admin, db,
+        )
+        assert all_branches["branch_scope"] == "*"
+    engine.dispose()
 
 
 def test_accepting_organization_invitation_persists_audit_with_membership_and_consumption():
