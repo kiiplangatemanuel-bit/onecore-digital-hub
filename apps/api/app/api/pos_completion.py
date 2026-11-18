@@ -329,6 +329,33 @@ def redeem_points(customer_id:int,payload:LoyaltyRedeemIn,membership=Depends(act
     raise HTTPException(410,"Standalone loyalty deductions are disabled. Redeem points on a linked POS checkout so the currency discount, tax, sale and loyalty ledger are recorded together.")
 
 
+@router.get("/peripherals/commands")
+def list_peripheral_commands(membership=Depends(active_membership), db=Depends(get_db),
+                             device_id:int|None=Query(default=None,gt=0),
+                             status:str|None=Query(default=None,pattern=r"^(queued|delivered|acknowledged|failed)$")):
+    """List queued and completed hardware commands within the member's tenant and branch scope."""
+    require_permission(membership, "read")
+    query=db.query(POSPeripheralCommand).filter_by(organization_id=membership.organization_id)
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return []
+        query=query.filter(POSPeripheralCommand.branch_id.in_(allowed))
+    if device_id is not None:
+        query=query.filter(POSPeripheralCommand.device_id==device_id)
+    if status:
+        query=query.filter(POSPeripheralCommand.status==status)
+    rows=query.order_by(POSPeripheralCommand.id.desc()).limit(200).all()
+    return [{"id":row.id,"branch_id":row.branch_id,"device_id":row.device_id,
+             "sale_id":row.sale_id,"peripheral_type":row.peripheral_type,
+             "command":row.command,"status":row.status,"payload":row.payload,
+             "result":row.result,"delivery_attempts":row.delivery_attempts,
+             "created_at":row.created_at.isoformat(),
+             "delivered_at":row.delivered_at.isoformat() if row.delivered_at else None,
+             "acknowledged_at":row.acknowledged_at.isoformat() if row.acknowledged_at else None}
+            for row in rows]
+
+
 @router.post("/peripherals/commands",status_code=201)
 def queue_peripheral(payload:PeripheralIn,membership=Depends(active_membership),user=Depends(current_user),db:Session=Depends(get_db)):
     device=db.query(POSDevice).filter_by(id=payload.device_id,organization_id=membership.organization_id,status="active").first()
