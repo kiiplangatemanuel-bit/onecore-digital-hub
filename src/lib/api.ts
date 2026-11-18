@@ -68,6 +68,7 @@ export async function publicApiRequest<T>(
     headers,
     signal: init.signal,
     cache: "no-store",
+    credentials: "omit",
   };
   if (init.body !== undefined) {
     headers["Content-Type"] = "application/json";
