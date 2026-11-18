@@ -127,6 +127,8 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = ""
     s3_bucket: str = ""
     s3_region: str = ""
+    support_sla_first_response_minutes: int = Field(default=240, ge=5, le=10080)
+    support_sla_resolution_minutes: int = Field(default=2880, ge=30, le=43200)
     support_attachment_scanning_enabled: bool = False
     clamav_host: str = ""
     clamav_port: int = Field(default=3310, ge=1, le=65535)
