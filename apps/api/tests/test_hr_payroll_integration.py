@@ -295,6 +295,31 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 "base_salary": "18000.00", "currency": "KES",
             })
             assert new_employee.status_code == 201, new_employee.text
+            employee_id = new_employee.json()["id"]
+
+            # Employee master-data updates are partial, audited and branch-scoped.
+            updated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Senior Finance Officer", "base_salary": "19500.00",
+                "recurring_allowances": {"transport": "2500.00"},
+            })
+            assert updated_profile.status_code == 200, updated_profile.text
+            assert updated_profile.json()["job_title"] == "Senior Finance Officer"
+            assert updated_profile.json()["base_salary"] == "19500.00"
+            assert updated_profile.json()["recurring_allowances"] == {"transport": "2500.00"}
+
+            duplicate_number = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "employee_number": "PAY-001",
+            })
+            assert duplicate_number.status_code == 409
+
+            cross_branch_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "branch_id": other_branch_id,
+            })
+            assert cross_branch_edit.status_code == 404
+
+            empty_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={})
+            assert empty_edit.status_code == 422
+
             terminated = client.post(
                 f"/api/v1/hr/employees/{new_employee.json()['id']}/employment-status",
                 json={"status": "terminated", "termination_date": "2026-11-15",
