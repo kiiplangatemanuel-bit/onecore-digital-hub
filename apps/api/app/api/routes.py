@@ -1,3 +1,4 @@
+from pydantic import BaseModel, Field
 import json, re, uuid, hashlib, secrets
 from decimal import Decimal
 from sqlalchemy import func, and_, or_
