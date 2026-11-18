@@ -461,7 +461,7 @@ def test_support_reopen_window_and_feedback_are_persisted():
     from app.core.schemas import SupportFeedbackIn
     engine=create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
-        User.__table__,Organization.__table__,SupportTicket.__table__,SupportMessage.__table__,
+        User.__table__,Organization.__table__,SupportTicket.__table__,SupportMessage.__table__,SupportAttachment.__table__,
         SupportTicketEvent.__table__,SupportNotification.__table__,AuditEvent.__table__,
     ])
     try:
