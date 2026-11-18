@@ -26,8 +26,9 @@ def run():
     api_hostport = os.getenv("ONECORE_AI_WORKER_API_HOSTPORT", "").strip()
     if not api_url and api_hostport:
         api_url = "http://" + api_hostport
-    if not token or not api_url.startswith(("https://", "http://")):
-        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and API URL/hostport are required")
+    local_http = api_url.startswith(("http://127.0.0.1", "http://localhost"))
+    if not token or not (api_url.startswith("https://") or local_http):
+        raise RuntimeError("ONECORE_AI_WORKER_TOKEN and an HTTPS API URL are required")
     endpoint = api_url + "/api/v1/ai-platform/internal/agent-worker/tick"
     headers = {"x-onecore-ai-worker-token": token}
     signal.signal(signal.SIGTERM, _stop)
