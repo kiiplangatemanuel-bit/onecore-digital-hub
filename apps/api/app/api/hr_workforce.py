@@ -18,7 +18,7 @@ from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404,
 
 router = APIRouter(prefix="/api/v1/hr", tags=["HR workforce lifecycle"])
 KINDS = {
-    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","offered","hired","rejected","withdrawn"}),
+    "candidates": ("candidate", {"draft","applied","screening","shortlisted","interview","hired","rejected","withdrawn"}),
     "contracts": ("contract", {"draft","pending_signature","active","renewal_due","expired","terminated"}),
     "onboarding": ("onboarding", {"not_started","in_progress","awaiting_documents","ready_for_work","completed","cancelled"}),
     "shifts": ("shift", {"draft","published","assigned","completed","cancelled"}),
