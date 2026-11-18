@@ -50,6 +50,15 @@ def test_subscription_start_boundary_is_inclusive_and_end_boundary_is_exclusive(
     assert plan.id == 8
 
 
+def test_expired_subscription_is_not_reported_as_active():
+    row = SimpleNamespace(
+        id=4, plan_id=10,
+        starts_at=None,
+        ends_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+    )
+    assert _active_subscription(_DB([row]), 12) == (None, None)
+
+
 def test_naive_database_subscription_timestamps_are_treated_as_utc():
     row = SimpleNamespace(
         id=3, plan_id=9,
