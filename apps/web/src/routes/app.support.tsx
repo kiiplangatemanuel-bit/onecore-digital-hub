@@ -27,6 +27,7 @@ function OrganizationSupport() {
   const token = getAccessToken();
   const organizationId = getActiveOrganizationId();
   const client = useQueryClient();
+  const me = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
   const [selected, setSelected] = useState("");
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("technical");
@@ -58,7 +59,7 @@ function OrganizationSupport() {
       method: "POST",
       body: {
         subject: subject.trim(), category, message: message.trim(),
-        contact_name: contactName.trim(), contact_email: (me.data?.email ?? "").trim().toLowerCase(),
+        contact_name: (contactName.trim() || me.data?.full_name || me.data?.email || "").trim(), contact_email: (me.data?.email ?? "").trim().toLowerCase(),
         contact_phone: "", organization_id: organizationId,
       },
     }),
@@ -80,7 +81,7 @@ function OrganizationSupport() {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!organizationId) return toast.error("Select an organization first.");
-    if (!me.data?.email || subject.trim().length < 4 || message.trim().length < 10 || contactName.trim().length < 2) {
+    if (!me.data?.email || subject.trim().length < 4 || message.trim().length < 10 || (contactName.trim() || me.data?.full_name || me.data?.email || "").trim().length < 2) {
       return toast.error("Complete the contact details, a subject and a message of at least 10 characters.");
     }
     create.mutate();
@@ -111,7 +112,7 @@ function OrganizationSupport() {
               </button>)}</div>}
             <form onSubmit={submit} className="space-y-3 rounded-xl border p-4">
               <div className="flex items-center gap-2"><LifeBuoy className="size-5"/><h3 className="font-semibold">Create a support ticket</h3></div>
-              <label className="block text-sm">Your name<input required minLength={2} value={contactName} onChange={e=>setContactName(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
+              <label className="block text-sm">Your name<input required minLength={2} value={contactName || me.data?.full_name || ""} onChange={e=>setContactName(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
               <label className="block text-sm">Signed-in work email<input required type="email" readOnly value={me.data?.email ?? ""} className="mt-1 h-10 w-full rounded-md border bg-muted px-3" />{me.isPending && <span className="text-xs text-muted-foreground">Loading account email…</span>}</label>
               <label className="block text-sm">Subject<input required minLength={4} value={subject} onChange={e=>setSubject(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" /></label>
               <label className="block text-sm">Category<select value={category} onChange={e=>setCategory(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="technical">Technical issue</option><option value="account">Account access</option><option value="billing">Billing</option><option value="integration">Integration</option><option value="general">General</option><option value="security">Security</option></select></label>
