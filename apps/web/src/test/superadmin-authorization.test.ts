@@ -26,6 +26,7 @@ describe("Superadmin organization invitation role options", () => {
       "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
       "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
       "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
     ]);
   });
 });
