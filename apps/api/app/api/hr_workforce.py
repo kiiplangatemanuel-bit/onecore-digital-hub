@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
+from urllib.parse import urlsplit
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -66,9 +67,21 @@ class CandidateInterviewIn(BaseModel):
     @field_validator("meeting_url")
     @classmethod
     def require_secure_meeting_url(cls, value):
-        if value is not None and value.strip() and not value.strip().startswith("https://"):
-            raise ValueError("Meeting links must use HTTPS")
-        return value
+        if value is None or not value.strip():
+            return None
+        parsed = urlsplit(value.strip())
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Meeting links must be valid HTTPS URLs without embedded credentials")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Meeting link contains an invalid port") from exc
+        return value.strip()
 
     @field_validator("scheduled_at")
     @classmethod
