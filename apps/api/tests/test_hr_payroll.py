@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
-    _require_posted_payroll_accrual, LeaveIn, EmploymentChangeIn, EmployeeTaxProfileIn, EmployeeIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
+    _require_posted_payroll_accrual, _assert_complete_statutory_rules, LeaveIn, EmploymentChangeIn, EmployeeTaxProfileIn, EmployeeIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.core.models import AccountingJournal, Organization, User
@@ -644,4 +644,18 @@ def test_approved_planned_offboarding_date_prorates_final_pay_before_account_dea
     )
     result = _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30))
     assert result["gross_pay"] == "15000.00"
+
+def test_payroll_run_rejects_legacy_rule_sets_missing_current_statutory_relief_configuration():
+    rules = valid_rules()
+    _assert_complete_statutory_rules(rules)
+    legacy = dict(rules)
+    legacy.pop("insurance_relief_rate")
+    with pytest.raises(HTTPException) as error:
+        _assert_complete_statutory_rules(legacy)
+    assert error.value.status_code == 409
+    legacy = dict(rules)
+    legacy["source_evidence"] = [item for item in rules["source_evidence"] if item["authority"] != "SHA"]
+    with pytest.raises(HTTPException) as error:
+        _assert_complete_statutory_rules(legacy)
+    assert error.value.status_code == 409
 
