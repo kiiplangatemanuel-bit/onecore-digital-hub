@@ -23,9 +23,6 @@ ROLE_PERMISSIONS = {
     "payroll_payment": {"read", "update"},
     "payroll_accounting": {"read"},
     "developer": {"read", "create", "update", "delete", "manage"},
-    # SACCO specialist roles receive only the generic actions needed to reach the
-    # SACCO API; domain-specific actions are enforced by SACCO_ROLE_PERMISSIONS
-    # and LOAN_PERMISSIONS in their respective route modules.
     "sacco_manager": {"read", "create", "update"},
     "sacco_officer": {"read", "create"},
     "sacco_kyc_approver": {"read", "update"},
@@ -88,7 +85,6 @@ ROLE_MODULES = {
     "payroll_payment": {"hr", "finance", "reports"},
     "payroll_accounting": {"hr", "finance", "reports"},
     "developer": {"developer", "documents", "workflows"},
-    # SACCO staff do not inherit unrelated tenant modules.
     "sacco_manager": {"sacco"},
     "sacco_officer": {"sacco"},
     "sacco_kyc_approver": {"sacco"},
@@ -109,6 +105,9 @@ MODULE_PATH_PREFIXES = (
     ("/api/v1/pharmacy", "pharmacy"),
     ("/api/v1/lab", "laboratory"),
     ("/api/v1/platform/programme", "customer-admin"),
+    ("/api/v1/workspace/organization", "customer-admin"),
+    ("/api/v1/workspace/modules", "customer-admin"),
+    ("/api/v1/workspace/audit", "customer-admin"),
     ("/api/v1/domains", "customer-admin"),
     ("/api/v1/branches", "customer-admin"),
     ("/api/v1/members", "customer-admin"),

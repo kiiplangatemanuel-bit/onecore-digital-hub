@@ -389,3 +389,7 @@ Finance must validate their business meaning and account selection before enabli
 this integration. This bridge does not initiate payments, move funds, reconcile a
 bank account, or change provider transaction states. PostgreSQL migration/RLS,
 full database-backed maker-checker regression, and finance UAT remain release gates.
+
+## Budget actuals and branch approval controls
+
+Approved budget performance counts posted general-ledger journals only; draft, pending and rejected journals are excluded. Journal headers and lines are both tenant-filtered. Branch-scoped approvers cannot approve budgets containing organisation-wide or out-of-scope branch lines. A budget may contain multiple lines, but the same account/branch pair may appear only once to prevent duplicated actuals and ambiguous variances.
