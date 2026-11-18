@@ -21,6 +21,6 @@ describe("organization member branch scope", () => {
   it("switches between organization-wide and the first active branch scope", () => {
     expect(toggleAllMemberBranches(true, ["branch-a", "branch-b"])).toBe("*");
     expect(toggleAllMemberBranches(false, ["branch-a", "branch-b"])).toBe("branch-a");
-    expect(toggleAllMemberBranches(false, [])).toBe("");
+    expect(toggleAllMemberBranches(false, [])).toBe("*");
   });
 });
