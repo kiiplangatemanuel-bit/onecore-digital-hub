@@ -18,6 +18,7 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/{collection}",
       "/api/v1/hr/workforce/{collection}/{record_id}/transition",
       "/api/v1/hr/workforce/candidates/{record_id}/hire",
+      "/api/v1/hr/workforce/interviewers",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome",
       "/api/v1/hr/self-service/me",
@@ -183,7 +184,7 @@ def test_candidate_interview_input_requires_timezone_future_date_unique_intervie
     assert CandidateInterviewIn(**valid).interviewer_user_ids == [10, 11]
     with pytest.raises(ValidationError):
         CandidateInterviewIn(**{**valid, "interviewer_user_ids": [10, 10]})
-    with __import__("pytest").raises(ValidationError):
+    with pytest.raises(ValidationError):
         CandidateInterviewIn(**{**valid, "meeting_url": "http://meet.example.test/room/one"})
     with __import__("pytest").raises(ValidationError):
         CandidateInterviewIn(**{**valid, "scheduled_at": "2035-01-01T10:00:00"})
