@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Settings, LayoutDashboard, ShieldCheck, Bell } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { ApiError, api, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -20,6 +20,7 @@ const moduleLabels: Record<string,string> = {
   reports:"Reports & Analytics", workflows:"Approval Workflows", ai:"OneCore AI",
   "customer-admin":"Organization Settings", permissions:"Permissions", support:"Support",
 };
+type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null };
 const privilegedRoles = new Set(["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"]);
 
 export function SiteHeader() {
@@ -44,6 +45,11 @@ export function SiteHeader() {
     }
   },[token,user.error]);
   const organizations = useQuery({queryKey:["organizations"],queryFn:api.organizations,enabled:ready && !!token && user.isSuccess,retry:false,staleTime:30_000});
+  const notices = useQuery({queryKey:["site-notices"],queryFn:()=>apiRequest<SiteNotice[]>("/notices"),enabled:ready && !!token && user.isSuccess,retry:false,refetchInterval:60_000});
+  async function markNoticeRead(id:number) {
+    try { await apiRequest(`/notices/${id}/dismiss`,{method:"POST"}); await notices.refetch(); }
+    catch { /* Keep the notice visible if the read state was not persisted. */ }
+  }
   useEffect(() => {
     if (!organizations.data?.length) return;
     const valid = organizations.data.some(item => String(item.id) === organizationId);
@@ -110,6 +116,14 @@ export function SiteHeader() {
         </nav>}
         <div className="ml-auto flex items-center gap-2">
           {!authenticated && !token && ready && <><ThemeToggle/><Button variant="ghost" asChild className="hidden sm:inline-flex"><Link to="/login">Customer login</Link></Button><Button variant="hero" asChild className="hidden sm:inline-flex"><Link to="/register">Get Started</Link></Button></>}
+          {authenticated && <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Notifications, ${notices.data?.length??0} unread`} className="relative"><Bell className="size-4"/>{!!notices.data?.length&&<span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{notices.data.length>99?"99+":notices.data.length}</span>}</Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-2">
+              <div className="flex items-center justify-between border-b px-2 pb-2"><p className="text-sm font-semibold">Notifications</p><span className="text-xs text-muted-foreground">{notices.data?.length??0} unread</span></div>
+              {notices.isPending?<p className="px-2 py-4 text-xs text-muted-foreground">Loading notifications…</p>:notices.isError?<p role="alert" className="px-2 py-4 text-xs text-destructive">Notifications could not be loaded.</p>:!notices.data?.length?<p className="px-2 py-4 text-xs text-muted-foreground">You’re all caught up.</p>:
+                <div className="max-h-96 space-y-2 overflow-y-auto pt-2">{notices.data.map(notice=><article key={notice.id} className="rounded-md bg-muted/60 p-2"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{notice.title}</p><p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{notice.message}</p><p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">{notice.severity}</p></div><button type="button" aria-label={`Mark ${notice.title} as read`} onClick={()=>void markNoticeRead(notice.id)} className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium hover:bg-background">Mark as read</button></div></article>)}</div>}
+            </DropdownMenuContent>
+          </DropdownMenu>}
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
             {isPlatformAdmin ? <><Button variant="outline" asChild><a href="/admin">Administration</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
