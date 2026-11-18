@@ -554,8 +554,8 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
     statement=db.query(AccountingBankStatement).filter_by(
         id=line.statement_id, organization_id=membership.organization_id,
     ).first()
-    if not statement or statement.status != "draft":
-        raise HTTPException(409,"Bank statement must be imported and remain open for reconciliation")
+    if not statement or statement.status not in {"draft", "reconciled"}:
+        raise HTTPException(409, "Bank statement is not available for reconciliation")
     if statement.branch_id and statement.branch_id != sale.branch_id:
         raise HTTPException(409,"Bank statement belongs to a different branch")
     if statement.branch_id is None and branch_scope_ids(membership) is not None:
@@ -825,8 +825,8 @@ def verify_pos_refund_settlement(
     statement = db.query(AccountingBankStatement).filter_by(
         id=line.statement_id, organization_id=membership.organization_id,
     ).first()
-    if not statement or statement.status != "draft":
-        raise HTTPException(409, "Bank statement must be imported and remain open for reconciliation")
+    if not statement or statement.status not in {"draft", "reconciled"}:
+        raise HTTPException(409, "Bank statement is not available for reconciliation")
     if statement.branch_id and statement.branch_id != sale.branch_id:
         raise HTTPException(409, "Bank statement belongs to a different branch")
     if statement.branch_id is None and branch_scope_ids(membership) is not None:
