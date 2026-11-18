@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.security import create_access_token, current_user
-from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User
-from app.api.platform_routes import AcceptInvitationIn, accept_invitation, revoke_invitation
+from app.core.models import AuditEvent, Membership, Organization, OrganizationInvitation, PortalWorkflowRecord, User, CustomDomain
+from app.api.platform_routes import AcceptInvitationIn, accept_invitation, revoke_invitation, DomainIn, request_domain, remove_domain
 from app.api.portal_workflows import (
     PortalRecordCreate, PortalRecordUpdate, create_portal_record,
     list_portal_records, list_public_portal_content, read_portal_record,
@@ -22,7 +22,7 @@ def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__,
+        OrganizationInvitation.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, CustomDomain.__table__,
     ])
     return engine
 
@@ -97,6 +97,36 @@ def test_revoking_organization_invitation_persists_audit_atomically():
         ).one()
         assert audit.actor_user_id == admin.id
         assert audit.organization_id == org.id
+    engine.dispose()
+
+
+
+def test_custom_domain_create_and_remove_commit_with_audit_records():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Domain Org", slug="domain-org")
+        admin = User(email="domain-admin@example.com", full_name="Domain Admin", password_hash="unused")
+        db.add_all([org, admin])
+        db.flush()
+        membership = Membership(
+            user_id=admin.id, organization_id=org.id, role="org_admin", is_active=True,
+        )
+        db.add(membership)
+        db.commit()
+
+        created = request_domain(DomainIn(hostname="tenant.example.com"), membership, admin, db)
+        domain = db.query(CustomDomain).filter_by(id=created["id"]).one()
+        created_audit = db.query(AuditEvent).filter_by(
+            action="domain.requested", resource_id=str(domain.id),
+        ).one()
+        assert created_audit.organization_id == org.id
+
+        remove_domain(domain.id, membership, admin, db)
+        assert db.query(CustomDomain).filter_by(id=domain.id).first() is None
+        removed_audit = db.query(AuditEvent).filter_by(
+            action="domain.removed", resource_id=str(domain.id),
+        ).one()
+        assert removed_audit.organization_id == org.id
     engine.dispose()
 
 
