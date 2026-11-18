@@ -45,6 +45,8 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         raw_step_name = step.get("name", "")
         raw_step_key = step.get("key")
         raw_role = step.get("assignee_role", "")
+        if raw_role is None:
+            raw_role = ""
         if not isinstance(raw_step_name, str):
             raise HTTPException(422, f"Step {index + 1} name must be a string")
         if raw_step_key is not None and not isinstance(raw_step_key, str):
@@ -104,6 +106,8 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
     if type(maker_checker) is not bool:
         raise HTTPException(422, "maker_checker must be a boolean")
     description = payload.get("description", "")
+    if description is None:
+        description = ""
     if not isinstance(description, str):
         raise HTTPException(422, "Workflow description must be a string")
     return {
