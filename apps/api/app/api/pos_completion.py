@@ -188,6 +188,7 @@ def revoke_device(device_id:int,membership=Depends(active_membership),user=Depen
 
 @router.get("/devices")
 def list_devices(membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSDevice).filter_by(organization_id=membership.organization_id)
     allowed=branch_scope_ids(membership)
     if allowed is not None:q=q.filter(POSDevice.branch_id.in_(allowed or ["__none__"]))
@@ -213,6 +214,7 @@ def report_conflict(device_id:int,payload:ConflictIn,x_pos_device_token:str=Head
 
 @router.get("/conflicts")
 def list_conflicts(status:str=Query(default="pending",pattern="^(pending|resolved|all)$"),membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSOfflineConflict).filter_by(organization_id=membership.organization_id)
     allowed=branch_scope_ids(membership)
     if allowed is not None:q=q.filter(POSOfflineConflict.branch_id.in_(allowed or ["__none__"]))
@@ -243,6 +245,7 @@ def sync_heartbeat(device_id:int,x_pos_device_token:str=Header(default=""),statu
 
 @router.get("/sync/monitor")
 def sync_monitor(membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSDevice).filter_by(organization_id=membership.organization_id)
     allowed=branch_scope_ids(membership)
     if allowed is not None:q=q.filter(POSDevice.branch_id.in_(allowed or ["__none__"]))
