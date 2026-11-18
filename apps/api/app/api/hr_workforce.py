@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User
+from app.core.models import AuditEvent, User, Branch
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip
 from app.api.hr_payroll import LeaveIn, EmployeeIn
 from app.core.hr_workforce_models import HRWorkforceRecord
@@ -74,7 +74,11 @@ def _employee_for_user(db, membership, user):
         raise HTTPException(404,"No active employee profile is linked to this account")
     if len(matches) > 1:
         raise HTTPException(409,"More than one employee profile uses this account email; ask an administrator to resolve the link")
-    return matches[0]
+    employee = matches[0]
+    allowed = branch_scope_ids(membership)
+    if allowed is not None and employee.branch_id is not None and employee.branch_id not in allowed:
+        raise HTTPException(404, "Employee profile not found")
+    return employee
 
 @router.get("/workforce/{collection}")
 def list_workforce_records(collection: str, membership=Depends(active_membership), db: Session=Depends(get_db),
@@ -89,19 +93,30 @@ def create_workforce_record(collection: str,payload: RecordIn,membership=Depends
                             user: User=Depends(current_user),db: Session=Depends(get_db)):
     if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
     require_hr_write(membership)
+    branch_id = payload.branch_id
+    allowed = branch_scope_ids(membership)
     if payload.employee_id is not None:
         employee=db.query(HREmployee).filter_by(id=payload.employee_id,organization_id=membership.organization_id).first()
         if not employee: raise HTTPException(404,"Employee not found")
-        if payload.branch_id and employee.branch_id and payload.branch_id != employee.branch_id:
+        if allowed is not None and employee.branch_id is not None and employee.branch_id not in allowed:
+            raise HTTPException(404,"Employee not found")
+        if branch_id and employee.branch_id and branch_id != employee.branch_id:
             raise HTTPException(422,"Employee and workflow branch do not match")
-    allowed=branch_scope_ids(membership)
-    if allowed is not None and payload.branch_id is not None and payload.branch_id not in allowed:
-        raise HTTPException(404,"Branch not found")
+        if employee.branch_id:
+            branch_id = employee.branch_id
+    if branch_id is not None:
+        branch = db.query(Branch).filter_by(
+            id=branch_id, organization_id=membership.organization_id, is_active=True
+        ).first()
+        if not branch:
+            raise HTTPException(404,"Branch not found")
+        if allowed is not None and branch.id not in allowed:
+            raise HTTPException(404,"Branch not found")
     kind=KINDS[collection][0]
     initial={"candidates":"applied","contracts":"draft","onboarding":"not_started","shifts":"draft",
              "reviews":"draft","training":"planned","disciplinary":"open","statutory-filings":"draft",
              "payment-instructions":"draft"}[collection]
-    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=payload.branch_id,
+    row=HRWorkforceRecord(organization_id=membership.organization_id,branch_id=branch_id,
         employee_id=payload.employee_id,record_type=kind,title=payload.title,status=initial,
         payload=payload.payload,employee_visible=payload.employee_visible,created_by=user.id,updated_by=user.id)
     db.add(row); db.flush(); _audit(db,user,membership.organization_id,kind+".created",kind,row.id)
