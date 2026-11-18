@@ -161,6 +161,13 @@ def _organization_module_activation(db: Session, organization_id: int, entitled:
     return set(configured) & set(entitled)
 
 
+def _role_administration_modules(role: str) -> set[str]:
+    """Organization-wide administration screens belong only to org_admin."""
+    if (role or "").lower() == "org_admin":
+        return {"customer-admin", "permissions"}
+    return set()
+
+
 def _require_org_admin(membership):
     if (membership.role or "").lower() != "org_admin":
         raise HTTPException(403, "Organization administrator role required")
@@ -241,10 +248,7 @@ def workspace_access(
         module for module in ALL_TENANT_MODULES
         if module in enabled_modules and has_effective_permission(db, membership, module, "read")
     }
-    if role in {"org_admin", "branch_admin"}:
-        allowed_modules.add("customer-admin")
-    if role == "org_admin":
-        allowed_modules.add("permissions")
+    allowed_modules.update(_role_administration_modules(role))
     allowed = sorted(allowed_modules | {"support"})
 
     if user.platform_role in PLATFORM_ROLES:
