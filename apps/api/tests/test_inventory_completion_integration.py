@@ -108,6 +108,26 @@ def test_inventory_transfer_moves_stock_once_and_enforces_both_branch_scopes():
             duplicate_receive = client.post(f"/api/v1/inventory/transfers/{transfer_id}/receive")
             assert duplicate_receive.status_code == 409
 
+            # Reservation idempotency must replay the original reservation
+            # and reject reuse of the same key for a different payload.
+            reservation_payload = {
+                "warehouse_id": source_id,
+                "product_id": product_id,
+                "source_type": "pos_order",
+                "source_reference": "POS-RESERVE-001",
+                "quantity": "2.000",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+                "idempotency_key": "reservation-replay-001",
+            }
+            first_reservation = client.post("/api/v1/inventory/reservations", json=reservation_payload)
+            assert first_reservation.status_code == 201, first_reservation.text
+            replay_reservation = client.post("/api/v1/inventory/reservations", json=reservation_payload)
+            assert replay_reservation.status_code == 201, replay_reservation.text
+            assert replay_reservation.json()["id"] == first_reservation.json()["id"]
+            conflicting_payload = {**reservation_payload, "quantity": "3.000"}
+            conflicting_reservation = client.post("/api/v1/inventory/reservations", json=conflicting_payload)
+            assert conflicting_reservation.status_code == 409, conflicting_reservation.text
+
             # A branch-scoped administrator cannot create or list transfers
             # spanning a warehouse outside their assigned branch.
             state["membership"].branch_scope = branch_a.id
