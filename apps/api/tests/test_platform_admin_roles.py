@@ -738,3 +738,11 @@ def test_superadmin_org_admin_role_requires_organization_wide_branch_scope():
         email="new-admin@example.test", role="org_admin", branch_scope="*",
         reason="Approved administrator invitation",
     ).branch_scope == "*"
+
+
+def test_superadmin_organization_member_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "get" in paths["/api/v1/admin/platform/organizations/{organization_id}/members"]
+    assert "patch" in paths["/api/v1/admin/platform/organizations/{organization_id}/members/{membership_id}"]
