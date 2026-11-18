@@ -165,3 +165,12 @@ def test_employee_self_service_identity_respects_membership_branch_scope():
         except HTTPException as exc:
             assert exc.status_code == 404
     engine.dispose()
+
+
+def test_leave_overlap_is_inclusive_and_adjacent_dates_are_allowed():
+    from datetime import datetime, timezone
+    from app.api.hr_workforce import _leave_periods_overlap
+    start=datetime(2026,12,10,tzinfo=timezone.utc)
+    end=datetime(2026,12,12,tzinfo=timezone.utc)
+    assert _leave_periods_overlap(start,end,datetime(2026,12,12,tzinfo=timezone.utc),datetime(2026,12,14,tzinfo=timezone.utc))
+    assert not _leave_periods_overlap(start,end,datetime(2026,12,13,tzinfo=timezone.utc),datetime(2026,12,15,tzinfo=timezone.utc))
