@@ -609,6 +609,18 @@ function ModulePage() {
   const action = actions.find(x => x.label === selectedAction) ?? actions[0];
 
   async function refresh() { await qc.invalidateQueries({queryKey:["workspace-module",module]}); }
+  function exportCurrentRowsCsv(){
+    if(!rows.length||!columns.length){toast.error("There are no report rows to export");return;}
+    const escapeCsv=(value:unknown)=>'"'+String(value==null?"":typeof value==="object"?JSON.stringify(value):value).replace(/"/g,'""')+'"';
+    const csv=[columns.map(escapeCsv).join(","),...rows.map(row=>columns.map(column=>escapeCsv(row[column])).join(","))].join("\\r\\n");
+    const blob=new Blob(["\\ufeff",csv],{type:"text/csv;charset=utf-8"});
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement("a");
+    anchor.href=url;
+    anchor.download=(current?.id??"finance-report")+"-"+new Date().toISOString().slice(0,10)+".csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
   async function createRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!current?.createPath) return;
@@ -747,7 +759,7 @@ function ModulePage() {
       <div className="min-w-0 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
-          <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
+          <div className="flex flex-wrap gap-2">{module==="finance"&&<><Button variant="outline" size="sm" onClick={exportCurrentRowsCsv} disabled={!rows.length}><Download className="mr-2 size-4"/> Export CSV</Button><Button variant="outline" size="sm" onClick={()=>window.print()} disabled={!rows.length}>Print / Save PDF</Button></>}<Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
         </div>
         {module==="customer-admin" && current?.id==="member-overrides" && <MembershipOverrideEditor org={org} role={access.data?.role ?? ""}/>}
         {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}\n        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
