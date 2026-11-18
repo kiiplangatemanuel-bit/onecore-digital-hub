@@ -47,6 +47,7 @@ def test_accounting_completion_models_and_payloads():
 def test_accounting_completion_routes_are_registered():
     paths = set(app.openapi()["paths"])
     assert "/api/v1/accounting/cash-flow" in paths
+    assert "/api/v1/accounting/industry-reconciliation" in paths
     assert "/api/v1/accounting/statutory-tax-summary" in paths
     statement_params = app.openapi()["paths"]["/api/v1/accounting/financial-statements"]["get"]["parameters"]
     assert {item["name"]: item["required"] for item in statement_params}["start_date"] is False
