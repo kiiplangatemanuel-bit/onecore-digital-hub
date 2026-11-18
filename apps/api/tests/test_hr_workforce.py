@@ -1,6 +1,10 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+import pytest
+from fastapi import HTTPException
 from app.main import app
-from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn
+from app.core.hr_workforce_models import HROffer, HRWorkforceRecord, HROnboardingTask\nfrom app.api.hr_payroll import EmployeeIn\nfrom app.core.models import Organization, User, Membership, AuditEvent
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, OfferCreateIn, OfferAcceptanceIn, issue_candidate_offer, accept_candidate_offer, hire_candidate
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -239,3 +243,249 @@ def test_interview_evaluation_input_rejects_duplicate_criteria_and_out_of_range_
         InterviewEvaluationIn(**base, scores=[
             {"criterion_code":"technical","criterion_label":"Technical ability","weight":"1","score":"6"},
         ])
+
+
+
+def test_onboarding_task_model_and_activation_routes_are_registered():
+    from app.core.hr_workforce_models import HROnboardingTask
+    assert HROnboardingTask.__tablename__=="hr_onboarding_tasks"
+    indexes={index.name for index in HROnboardingTask.__table__.indexes}
+    assert "ix_hr_onboarding_task_org_employee_status" in indexes
+    paths=app.openapi()["paths"]
+    assert "/api/v1/hr/employees/{employee_id}/onboarding/tasks" in paths
+    assert "/api/v1/hr/employees/{employee_id}/onboarding/tasks/{task_id}/complete" in paths
+    assert "/api/v1/hr/employees/{employee_id}/onboarding/activate" in paths
+
+
+def test_self_service_employee_lookup_denies_pending_onboarding_employee():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.hr_payroll_models import HREmployee
+    from app.api.hr_workforce import _employee_for_user
+    from app.core.models import Organization, User, Membership
+
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Pending Employee",slug="pending-employee",currency="KES")
+            user=User(email="pending.employee@example.test",password_hash="unused")
+            db.add_all([org,user]);db.flush()
+            membership=Membership(user_id=user.id,organization_id=org.id,role="employee",is_active=True,branch_scope="*")
+            employee=HREmployee(organization_id=org.id,employee_number="PENDING-1",
+                first_name="Pending",last_name="Worker",email=user.email,employment_status="pending_onboarding",
+                hire_date=datetime(2026,11,1,tzinfo=timezone.utc),base_salary=Decimal("50000.00"),created_by=user.id)
+            db.add_all([membership,employee]);db.commit()
+            with pytest.raises(HTTPException) as denied:
+                _employee_for_user(db,membership,user)
+            assert denied.value.status_code==404
+    finally:
+        engine.dispose()
+
+
+
+def test_onboarding_activation_requires_completed_tasks_and_independent_approver():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.models import Organization, User, Membership
+    from app.core.hr_payroll_models import HREmployee
+    from app.core.hr_workforce_models import HROnboardingTask
+    from app.api.hr_workforce import activate_employee_after_onboarding, OnboardingActivateIn
+
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Onboarding Tenant",slug="onboarding-tenant",currency="KES")
+            maker=User(email="onboarding-maker@example.test",password_hash="unused")
+            checker=User(email="onboarding-checker@example.test",password_hash="unused")
+            db.add_all([org,maker,checker]);db.flush()
+            maker_membership=Membership(user_id=maker.id,organization_id=org.id,role="org_admin",is_active=True,branch_scope="*")
+            checker_membership=Membership(user_id=checker.id,organization_id=org.id,role="org_admin",is_active=True,branch_scope="*")
+            employee=HREmployee(organization_id=org.id,employee_number="ONB-001",
+                first_name="New",last_name="Employee",email="new.employee@example.test",
+                employment_status="pending_onboarding",hire_date=datetime(2026,11,1,tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"),created_by=maker.id)
+            db.add_all([maker_membership,checker_membership,employee]);db.flush()
+            completed=HROnboardingTask(organization_id=org.id,employee_id=employee.id,
+                task_code="identity",title="Verify identity",required=True,status="completed",
+                completed_by=maker.id,completed_at=datetime.now(timezone.utc),created_by=maker.id)
+            pending=HROnboardingTask(organization_id=org.id,employee_id=employee.id,
+                task_code="contract",title="Approve contract",required=True,status="pending",created_by=maker.id)
+            db.add_all([completed,pending]);db.commit()
+
+            with pytest.raises(HTTPException) as incomplete:
+                activate_employee_after_onboarding(employee.id,
+                    OnboardingActivateIn(reason="Attempt before all tasks are done"),checker_membership,checker,db)
+            assert incomplete.value.status_code==409
+            with pytest.raises(HTTPException) as self_activation:
+                activate_employee_after_onboarding(employee.id,
+                    OnboardingActivateIn(reason="Maker attempts own activation"),maker_membership,maker,db)
+            assert self_activation.value.status_code==403
+            pending.status="completed";pending.completed_by=maker.id;pending.completed_at=datetime.now(timezone.utc)
+            db.commit()
+            result=activate_employee_after_onboarding(employee.id,
+                OnboardingActivateIn(reason="All onboarding checks independently verified"),checker_membership,checker,db)
+            assert result["employment_status"]=="active"
+            assert result["access_enabled"] is True
+            assert db.query(HREmployee).filter_by(id=employee.id).one().employment_status=="active"
+    finally:
+        engine.dispose()
+
+
+def test_interviewer_conflict_declaration_recuses_panelist_from_evaluation():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.models import Organization, User, Membership, AuditEvent
+    from app.core.hr_workforce_models import HRInterview, HRInterviewPanelist, HRInterviewEvaluation
+    from app.api.hr_workforce import (
+        InterviewConflictIn, InterviewEvaluationIn, InterviewEvaluationScoreIn,
+        declare_interview_conflict, submit_interview_evaluation,
+    )
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Interview COI Tenant",slug="interview-coi",currency="KES")
+            interviewer=User(email="panelist@example.test",password_hash="unused")
+            db.add_all([org,interviewer]);db.flush()
+            membership=Membership(user_id=interviewer.id,organization_id=org.id,
+                role="org_admin",is_active=True,branch_scope="*")
+            candidate=HRWorkforceRecord(organization_id=org.id,record_type="candidate",
+                title="Candidate A",status="interview",payload={},created_by=interviewer.id,
+                updated_by=interviewer.id)
+            db.add_all([membership,candidate]);db.flush()
+            interview=HRInterview(organization_id=org.id,candidate_record_id=candidate.id,
+                stage="technical",starts_at=datetime(2026,12,1,9,tzinfo=timezone.utc),
+                ends_at=datetime(2026,12,1,10,tzinfo=timezone.utc),timezone_name="Africa/Nairobi",
+                status="scheduled",created_by=interviewer.id,updated_by=interviewer.id)
+            db.add(interview);db.flush()
+            panelist=HRInterviewPanelist(organization_id=org.id,interview_id=interview.id,
+                user_id=interviewer.id)
+            db.add(panelist);db.commit()
+            result=declare_interview_conflict(interview.id,interviewer.id,
+                InterviewConflictIn(reason="I have a close personal relationship with this applicant"),
+                membership,interviewer,db)
+            assert result["status"]=="recused"
+            assert panelist.conflict_of_interest is True
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id,action="hr.interview.conflict_declared").count()==1
+            evaluation=InterviewEvaluationIn(
+                recommendation="hold",feedback="Cannot provide an impartial evaluation",
+                scores=[InterviewEvaluationScoreIn(criterion_code="technical",
+                    criterion_label="Technical ability",weight=Decimal("1"),score=Decimal("3"))])
+            with pytest.raises(HTTPException) as denied:
+                submit_interview_evaluation(interview.id,evaluation,membership,interviewer,db)
+            assert denied.value.status_code==409
+            assert db.query(HRInterviewEvaluation).count()==0
+    finally:
+        engine.dispose()
+
+
+def test_interview_conflict_route_is_registered():
+    path="/api/v1/hr/interviews/{interview_id}/panelists/{interviewer_user_id}/conflict"
+    assert "post" in app.openapi()["paths"][path]
+
+
+def test_offer_acceptance_is_required_before_hiring_and_not_a_generic_transition():
+    paths=app.openapi()["paths"]
+    assert "/api/v1/hr/workforce/candidates/{candidate_id}/offers" in paths
+    assert "/api/v1/hr/workforce/offers/{offer_id}/accept" in paths
+    assert "/api/v1/hr/self-service/offers" in paths
+    assert "/api/v1/hr/self-service/offers/{offer_id}/accept" in paths
+    assert "/api/v1/hr/self-service/offers/{offer_id}/decline" in paths
+    assert "/api/v1/hr/workforce/offers/{offer_id}/withdraw" in paths
+    assert "/api/v1/hr/workforce/candidates/{record_id}/hire" in paths
+    # Only the dedicated applicant acceptance route may move a candidate to
+    # offer_accepted; generic HR status transitions cannot forge acceptance.
+    assert "offer_accepted" not in KINDS["candidates"][1]
+    assert "offered" not in KINDS["candidates"][1]
+
+
+def test_offer_schema_requires_valid_compensation_and_expiry():
+    from datetime import date, timedelta
+    from pydantic import ValidationError
+    offer=OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000.00"),
+        currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=7))
+    assert offer.salary==Decimal("85000.00")
+    with pytest.raises(ValidationError):
+        OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("0"),
+            currency="KES",employment_type="permanent",valid_until=date.today()+timedelta(days=7))
+    with pytest.raises(ValidationError):
+        OfferCreateIn(position="Accountant",department="Finance",salary=Decimal("85000"),
+            currency="KES",employment_type="permanent",valid_until=date.today()-timedelta(days=1))
+
+
+def test_offer_acceptance_payload_requires_traceable_reference():
+    from pydantic import ValidationError
+    accepted=OfferAcceptanceIn(acceptance_note="I accept the employment terms",
+        acceptance_reference="SIGNED-OFFER-2026-001")
+    assert accepted.acceptance_reference=="SIGNED-OFFER-2026-001"
+    with pytest.raises(ValidationError):
+        OfferAcceptanceIn(acceptance_note="ok",acceptance_reference="x")
+
+
+def test_employment_offers_use_typed_tenant_branch_model():
+    assert HROffer.__tablename__ == "hr_job_offers"
+    indexes={index.name for index in HROffer.__table__.indexes}
+    assert "ix_hr_job_offer_org_candidate_status" in indexes
+    assert "ix_hr_job_offer_org_branch_status" in indexes
+    assert HROffer.__table__.c.salary.type.precision == 18
+    assert HROffer.__table__.c.salary.type.scale == 2
+
+
+def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monkeypatch):
+    from datetime import date, timedelta
+    import app.api.hr_workforce as workforce
+    engine=create_engine("sqlite://")
+    from app.core.database import Base
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(workforce,"require_hr_write",lambda *args,**kwargs:None)
+    monkeypatch.setattr(workforce,"branch_or_404",lambda *args,**kwargs:None)
+    monkeypatch.setattr(workforce,"can_access_branch",lambda *args,**kwargs:True)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Offer Tenant",slug="offer-tenant",currency="KES")
+            hr_user=User(email="hr-offer@example.test",password_hash="unused")
+            applicant=User(email="applicant@example.test",password_hash="unused")
+            db.add_all([org,hr_user,applicant]);db.flush()
+            hr_membership=Membership(user_id=hr_user.id,organization_id=org.id,role="org_admin",
+                is_active=True,branch_scope="*")
+            applicant_membership=Membership(user_id=applicant.id,organization_id=org.id,role="employee",
+                is_active=True,branch_scope="*")
+            candidate=HRWorkforceRecord(organization_id=org.id,record_type="candidate",
+                title="Finance applicant",status="interview",
+                payload={"Candidate email":"applicant@example.test"},
+                created_by=hr_user.id,updated_by=hr_user.id)
+            db.add_all([hr_membership,applicant_membership,candidate]);db.commit();db.refresh(candidate)
+            offer=issue_candidate_offer(candidate.id,OfferCreateIn(position="Senior Accountant",
+                department="Finance",salary=Decimal("95000.00"),currency="KES",
+                employment_type="permanent",valid_until=date.today()+timedelta(days=10),
+                benefits={"medical":"cover"}),hr_membership,hr_user,db)
+            assert offer["status"]=="pending_acceptance"
+            assert db.query(HROffer).filter_by(candidate_record_id=candidate.id).count()==1
+            accepted=accept_candidate_offer(offer["id"],OfferAcceptanceIn(
+                acceptance_note="I accept the offer terms",
+                acceptance_reference="SIGNED-OFFER-REF-001"),applicant_membership,applicant,db)
+            assert accepted["status"]=="accepted"
+            employee=hire_candidate(candidate.id,EmployeeIn(
+                employee_number="OFFER-EMP-001",first_name="Applicant",last_name="One",
+                email="employee@example.test",hire_date=date.today(),base_salary=Decimal("1.00"),
+                currency="KES"),hr_membership,hr_user,db)
+            assert employee["employment_status"]=="pending_onboarding"
+            from app.core.hr_payroll_models import HREmployee
+            row=db.query(HREmployee).filter_by(id=employee["employee_id"],organization_id=org.id).one()
+            assert row.job_title=="Senior Accountant"
+            assert row.department=="Finance"
+            assert row.base_salary==Decimal("95000.00")
+            assert row.currency=="KES"
+            assert row.employment_status=="pending_onboarding"
+            assert db.query(HROnboardingTask).filter_by(
+                organization_id=org.id,employee_id=row.id,required=True).count()==9
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id,action="hr.candidate.offer_accepted").count()==1
+    finally:
+        engine.dispose()

@@ -1,5 +1,5 @@
 """Tenant-scoped HR lifecycle records for recruiting, contracts and workforce operations."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
@@ -31,7 +31,7 @@ class HRWorkforceRecord(Base):
 
 
 from decimal import Decimal
-from sqlalchemy import Numeric, UniqueConstraint, CheckConstraint
+from sqlalchemy import Date, Numeric, UniqueConstraint, CheckConstraint
 
 
 class HRInterview(Base):
@@ -67,6 +67,8 @@ class HRInterviewPanelist(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     invitation_status: Mapped[str] = mapped_column(String(24), default="invited")
     attendance_status: Mapped[str] = mapped_column(String(24), default="unknown")
+    conflict_of_interest: Mapped[bool] = mapped_column(Boolean, default=False)
+    conflict_reason: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint("interview_id", "user_id", name="uq_hr_interview_panelist"),)
 
@@ -102,4 +104,64 @@ class HRInterviewEvaluationScore(Base):
         UniqueConstraint("evaluation_id", "criterion_code", name="uq_hr_eval_criterion"),
         CheckConstraint("weight > 0", name="ck_hr_eval_weight_positive"),
         CheckConstraint("score >= 0 AND score <= 5", name="ck_hr_eval_score_range"),
+    )
+
+
+class HROnboardingTask(Base):
+    __tablename__ = "hr_onboarding_tasks"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "employee_id", "task_code", name="uq_hr_onboarding_task_employee_code"),
+        Index("ix_hr_onboarding_task_org_employee_status", "organization_id", "employee_id", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id", ondelete="CASCADE"), index=True)
+    task_code: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(180))
+    required: Mapped[bool] = mapped_column(default=True)
+    assigned_to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completion_note: Mapped[str] = mapped_column(Text, default="")
+    evidence_reference: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class HROffer(Base):
+    """Typed, immutable-after-acceptance employment offer linked to one applicant record."""
+    __tablename__ = "hr_job_offers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    candidate_record_id: Mapped[int] = mapped_column(ForeignKey("hr_workforce_records.id"), index=True)
+    position: Mapped[str] = mapped_column(String(180))
+    department: Mapped[str] = mapped_column(String(120))
+    salary: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3))
+    employment_type: Mapped[str] = mapped_column(String(24))
+    valid_until: Mapped[date] = mapped_column(Date)
+    benefits: Mapped[dict] = mapped_column(JSON, default=dict)
+    reporting_manager_employee_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employees.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending_acceptance", index=True)
+    issued_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    accepted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acceptance_note: Mapped[str] = mapped_column(Text, default="")
+    acceptance_reference: Mapped[str] = mapped_column(String(240), default="")
+    decision_reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("salary > 0", name="ck_hr_job_offer_salary_positive"),
+        CheckConstraint("employment_type IN ('permanent','fixed_term','probationary','temporary','casual')",
+            name="ck_hr_job_offer_employment_type"),
+        CheckConstraint("status IN ('pending_acceptance','accepted','expired','rejected','withdrawn')",
+            name="ck_hr_job_offer_status"),
+        Index("ix_hr_job_offer_org_candidate_status", "organization_id", "candidate_record_id", "status"),
+        Index("ix_hr_job_offer_org_branch_status", "organization_id", "branch_id", "status"),
     )
