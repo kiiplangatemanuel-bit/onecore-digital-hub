@@ -91,7 +91,7 @@ def test_render_ai_workers_receive_no_database_credentials():
         source = (root / filename).read_text(encoding="utf-8")
         worker = source.split(f"name: {service_name}", 1)[1].split("\n  - type:", 1)[0]
         assert "ONECORE_AI_WORKER_API_URL" in worker
-        for forbidden in ("DATABASE_URL", "SUPABASE_DB_URL", "ALEMBIC_DATABASE_URL", "ONECORE_DATABASE_RUNTIME_ROLE"):
+        for forbidden in ("DATABASE_URL", "SUPABASE_DB_URL", "ALEMBIC_DATABASE_URL", "ONECORE_DATABASE_RUNTIME_ROLE", "SECRET_KEY"):
             assert forbidden not in worker
 
 
