@@ -67,6 +67,8 @@ class HRInterviewPanelist(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     invitation_status: Mapped[str] = mapped_column(String(24), default="invited")
     attendance_status: Mapped[str] = mapped_column(String(24), default="unknown")
+    conflict_of_interest: Mapped[bool] = mapped_column(Boolean, default=False)
+    conflict_reason: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint("interview_id", "user_id", name="uq_hr_interview_panelist"),)
 
