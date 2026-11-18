@@ -1648,6 +1648,19 @@ def decide_offboarding(record_id: int, payload: OffboardingDecisionIn,
         raise HTTPException(409, "Only pending offboarding requests can be decided")
     if row.created_by == user.id:
         raise HTTPException(403, "The offboarding requester cannot approve their own request")
+    employee = db.query(HREmployee).filter_by(
+        id=row.employee_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not employee:
+        raise HTTPException(404, "Employee not found")
+    request_data = row.payload or {}
+    if payload.decision == "approved":
+        final_date = date.fromisoformat(request_data["final_working_date"])
+        employee.planned_termination_date = datetime.combine(final_date, datetime.max.time(), tzinfo=timezone.utc)
+        employee.planned_termination_status = request_data["final_status"]
+    else:
+        employee.planned_termination_date = None
+        employee.planned_termination_status = None
     row.status = payload.decision
     row.payload = {**(row.payload or {}), "decision_note": payload.note.strip(),
                    "decided_by": user.id, "decided_at": datetime.now(timezone.utc).isoformat()}
@@ -1736,6 +1749,8 @@ def complete_offboarding(record_id: int, payload: OffboardingCompletionIn,
                    "membership", memberships[0].id, f"employee_id={employee.id};final_date={final_date.isoformat()}")
     employee.employment_status = request_data["final_status"]
     employee.termination_date = datetime.combine(final_date, datetime.max.time(), tzinfo=timezone.utc)
+    employee.planned_termination_date = None
+    employee.planned_termination_status = None
     row.status = "completed"
     row.payload = {
         **request_data,
