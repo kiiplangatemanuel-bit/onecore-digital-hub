@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
 import { Field, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { api, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
 
@@ -24,25 +24,23 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [accessMessage,setAccessMessage] = useState("");
-  const [loginStatus,setLoginStatus] = useState("");
+  const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
+  const challengeSubmitted = useRef(false);
 
-  // Older cached clients may have submitted credentials through a native GET.
-  // Strip them from the address bar immediately; never preserve them in history.
+  // Clean credentials left in the URL by an older deployed login bundle or
+  // accidental native GET submission. Preserve unrelated query parameters.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const currentUrl = new URL(window.location.href);
-    const credentialKeys = ["email", "password", "username"];
-    const hasCredentials = credentialKeys.some((key) => currentUrl.searchParams.has(key));
-    if (!hasCredentials) return;
-    credentialKeys.forEach((key) => currentUrl.searchParams.delete(key));
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
-    );
+    const url = new URL(window.location.href);
+    const hasCredentials = ["email", "password", "username"].some((key) => url.searchParams.has(key));
+    if (hasCredentials) {
+      for (const key of ["email", "password", "username"]) url.searchParams.delete(key);
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
   }, []);
   const login = useMutation({ mutationFn: api.login, onSuccess: () => { setLoginStatus(""); queryClient.removeQueries({ queryKey: ["login-account-profile"] }); queryClient.removeQueries({ queryKey: ["current-user"] }); queryClient.removeQueries({ queryKey: ["organizations"] }); queryClient.removeQueries({ queryKey: ["workspace-access"] }); queryClient.removeQueries({ queryKey: ["workspace-dashboard"] }); queryClient.removeQueries({ queryKey: ["developer-login-organizations"] }); queryClient.removeQueries({ queryKey: ["developer-login-access"] }); } });
   const challenge = useMutation({
@@ -50,29 +48,69 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     onSuccess: () => {
       // The profile and audience checks below choose the correct destination.
     },
+    onError: (error) => {
+      challengeSubmitted.current = false;
+      setCode("");
+      // A consumed/expired challenge cannot be retried. Return to password sign-in
+      // so the next attempt receives a fresh server-issued challenge.
+      if (error instanceof ApiError && error.status === 401) {
+        api.logout();
+        login.reset();
+      }
+    },
   });
 
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    const parsed = loginSchema.safeParse({ email: fd.get("email"), password: fd.get("password") });
-    if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
+  // Authentication is intentionally button/keyboard-driven, never native-form-driven.
+  // Do not use a native HTML form for authentication. Some browsers submit a
+  // form before the client router hydrates, causing a full-page refresh and
+  // discarding the in-flight login. Explicit button and Enter handlers keep
+  // password and MFA submission inside this React flow only.
+  const submitCredentials = () => {
+    const parsed = loginSchema.safeParse({ email, password });
+    if (!parsed.success) {
+      setErrors(fieldErrors(parsed.error.issues));
+      return;
+    }
     setErrors({});
     setAccessMessage("");
     setLoginStatus("Connecting to OneCore…");
-    login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer",onStatus:setLoginStatus});
+    challengeSubmitted.current = false;
+    challenge.reset();
+    login.mutate({
+      ...parsed.data,
+      audience: adminMode ? "admin" : developerMode ? "developer" : "customer",
+      onStatus: setLoginStatus,
+    });
   };
-  const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleCredentialKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!login.isPending) submitCredentials();
+    }
+  };
+  const submitMfa = () => {
     const token = login.data?.challenge_token;
-    if (typeof token === "string" && code.trim()) challenge.mutate({ token, value: code.trim() });
+    if (challengeSubmitted.current || challenge.isPending) return;
+    if (typeof token === "string" && code.trim()) {
+      challengeSubmitted.current = true;
+      challenge.mutate({ token, value: code.trim() });
+    }
+  };
+  const handleMfaKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitMfa();
+    }
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
   const profile = useQuery({ queryKey: ["login-account-profile"], queryFn: api.me, enabled: signedIn, retry: false });
   const role = profile.data?.platform_role ?? "";
+  // Only the authenticated platform role controls administrator routing.
+  // Email identity is not an authorization attribute.
   const privilegedRoles = ["root_superadmin","platform_admin","security_admin","cms_admin","support_admin","developer_api_admin","maintenance_admin","incident_commander","release_manager","analytics_admin","recruitment_admin"];
   const privileged = privilegedRoles.includes(role);
   const canOpenAdmin = privileged;
+  const adminDestination = role === "root_superadmin" ? "/superadmin" : "/admin";
   const developerOrganizations = useQuery({ queryKey:["developer-login-organizations"], queryFn:api.organizations, enabled:developerMode && signedIn && profile.isSuccess && !privileged, retry:false });
   useEffect(() => {
     if (!developerOrganizations.data?.length) return;
@@ -85,7 +123,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (adminMode) {
-      if (canOpenAdmin) void navigate({ to: "/admin" });
+      if (canOpenAdmin) void navigate({ to: adminDestination });
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
       return;
     }
@@ -106,7 +144,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     const safeNext = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/app";
     if (safeNext === "/app") void navigate({ to: "/app" });
     else window.location.assign(safeNext);
-  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate]);
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate]);
 
   return (
     <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
@@ -119,11 +157,11 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
         </div>
       )}
       {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
-        <form method="post" onSubmit={onMfaSubmit} className="space-y-4">
+        <div role="form" aria-label="Multi-factor authentication" className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
-          <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
-          <Button type="submit" className="w-full" disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
-        </form>
+          <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={handleMfaKeyDown} autoComplete="one-time-code" />
+          <Button type="button" className="w-full" onClick={submitMfa} disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
+        </div>
       ) : login.data?.mfa_enrollment_required ? (
         <div role="status" className="rounded-lg border p-4 text-sm">
           Privileged accounts must enrol in multi-factor authentication before accessing OneCore.
@@ -132,34 +170,41 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
       ) : signedIn ? (
         <div role="status" className="rounded-lg border border-success/40 bg-success/10 p-4 text-sm">
           Signed in successfully. Your secure session is ready.
-          {(adminMode || developerMode) ? profile.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking your account and permissions…</p>
+          {profile.isPending ? (
+            <p className="mt-3 text-muted-foreground">Checking your account and organization access…</p>
           ) : profile.isError ? (
-            <p className="mt-3 text-destructive">{describeApiError(profile.error)}</p>
-          ) : adminMode && canOpenAdmin ? (
-            <a href="/admin" className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
-          ) : developerMode && developerAccess.isPending ? (
-            <p className="mt-3 text-muted-foreground">Checking developer access…</p>
-          ) : developerMode && developerAllowed ? (
-            <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
-          ) : (
-            <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
+            <div className="mt-3 space-y-2">
+              <p className="text-destructive">{describeApiError(profile.error)}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => void profile.refetch()} disabled={profile.isFetching}>
+                {profile.isFetching ? "Retrying account check…" : "Retry account check"}
+              </Button>
+            </div>
+          ) : (adminMode || developerMode) ? (
+            adminMode && canOpenAdmin ? (
+              <a href={adminDestination} className="mt-3 block font-semibold text-primary underline">Continue to authorized platform workspace →</a>
+            ) : developerMode && developerAccess.isPending ? (
+              <p className="mt-3 text-muted-foreground">Checking developer access…</p>
+            ) : developerMode && developerAllowed ? (
+              <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
+            ) : (
+              <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
+            )
           ) : (
             <p className="mt-3 text-muted-foreground">Opening your workspace…</p>
           )}
         </div>
       ) : (
-        <form method="post" onSubmit={onSubmit} noValidate className="space-y-4">
-          <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
-          <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
+        <div role="form" aria-label={adminMode ? "Administrator sign in" : "Customer sign in"} aria-busy={login.isPending} className="space-y-4">
+          <Field id="email" label="Work email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} onKeyDown={handleCredentialKeyDown} error={errors["email"]} />
+          <Field id="password" label="Password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={handleCredentialKeyDown} error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
-          <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
+          <Button type="button" variant="hero" size="lg" className="w-full" onClick={submitCredentials} disabled={!configured || login.isPending}>{login.isPending ? (loginStatus || "Signing in…") : "Log in"}</Button>
           <p className="text-center text-sm"><Link to="/support" className="text-muted-foreground hover:text-foreground">Trouble signing in? Contact support</Link></p>
           {!adminMode && !developerMode && !applicantMode && !partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/login" className="underline">Developer sign in</a> · <a href="/careers/login" className="underline">Job applicant sign in</a></p>}
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
           {partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/partners/register" className="underline">Apply for partner account</a></p>}
           {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>}
-        </form>
+        </div>
       )}
     </AuthShell>
   );
