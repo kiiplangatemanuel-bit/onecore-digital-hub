@@ -60,6 +60,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     },
   });
 
+  // Authentication is intentionally button/keyboard-driven, never native-form-driven.
   // Do not use a native HTML form for authentication. Some browsers submit a
   // form before the client router hydrates, causing a full-page refresh and
   // discarding the in-flight login. Explicit button and Enter handlers keep
