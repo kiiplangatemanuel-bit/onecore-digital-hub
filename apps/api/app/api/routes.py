@@ -615,8 +615,12 @@ def approve_accounting_journal(journal_id: int,membership=Depends(active_members
         "posted_by":journal.posted_by,"posted_at":journal.posted_at.isoformat()}
 
 
+class AccountingJournalRejectIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 @router.post("/accounting/journals/{journal_id}/reject")
-def reject_accounting_journal(journal_id: int,payload: ReasonIn,
+def reject_accounting_journal(journal_id: int,payload: AccountingJournalRejectIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_permission(membership,"manage")
     journal=db.query(AccountingJournal).filter_by(
