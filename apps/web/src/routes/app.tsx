@@ -6,7 +6,7 @@ import { LogOut, Building2, UserRound, LifeBuoy, Clock3, AlertTriangle, CheckCir
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId } from "@/lib/api";
+import { api, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId, getActiveBranchId, setActiveBranchId, resolveActiveOrganizationId, resolveActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/app")({
@@ -24,11 +24,32 @@ function Workspace() {
   const access = useQuery({ queryKey: ["workspace-access", activeOrg], queryFn: api.workspaceAccess, enabled: !!token && !!activeOrg, retry: false });
   const dashboard = useQuery({ queryKey: ["workspace-dashboard", activeOrg, activeBranch], queryFn: api.workspaceDashboard, enabled: !!token && !!activeOrg, retry: false });
   useEffect(() => {
-    if (!activeOrg && organizations.data?.length) {
-      const first = String(organizations.data[0].id);
-      setActiveOrg(first); setActiveOrganizationId(first);
-    }
-  }, [activeOrg, organizations.data]);
+    if (!organizations.isSuccess) return;
+    const authorizedOrganizationId = resolveActiveOrganizationId(activeOrg, organizations.data);
+    if (authorizedOrganizationId === activeOrg) return;
+
+    // Membership can be revoked while a browser session remains open. Do not
+    // keep sending a stale tenant or branch header; move only to a membership
+    // returned by the authenticated organizations endpoint.
+    setActiveOrg(authorizedOrganizationId ?? "");
+    setActiveOrganizationId(authorizedOrganizationId);
+    setActiveBranch("");
+    setActiveBranchId(null);
+    void queryClient.removeQueries({ queryKey: ["workspace-access"] });
+    void queryClient.removeQueries({ queryKey: ["workspace-dashboard"] });
+  }, [activeOrg, organizations.data, organizations.isSuccess, queryClient]);
+  useEffect(() => {
+    if (!access.isSuccess) return;
+    const authorizedBranchId = resolveActiveBranchId(activeBranch, access.data.branches);
+    if (authorizedBranchId === activeBranch || !activeBranch) return;
+
+    // Branch assignments can be revoked independently of organization access.
+    // Drop the stale branch header and reload the dashboard at the remaining
+    // organization-wide scope rather than repeatedly querying a forbidden branch.
+    setActiveBranch("");
+    setActiveBranchId(null);
+    void queryClient.removeQueries({ queryKey: ["workspace-dashboard", activeOrg] });
+  }, [activeBranch, access.data, access.isSuccess, activeOrg, queryClient]);
   const signOut = () => { api.logout(); window.location.assign("/login"); };
 
   return <SiteLayout>
