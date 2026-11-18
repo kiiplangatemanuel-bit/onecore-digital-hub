@@ -205,13 +205,15 @@ def download_self_service_payslip_pdf(
     slip = db.query(PayrollPayslip).filter_by(
         id=payslip_id, organization_id=membership.organization_id, employee_id=employee.id,
     ).first()
-    if not slip or not can_access_branch(membership, employee.branch_id):
+    if not slip:
         raise HTTPException(404, "Payslip not found")
     run = db.query(PayrollRun).filter_by(
         id=slip.payroll_run_id, organization_id=membership.organization_id,
     ).first()
     if not run or run.status not in {"approved", "paid"}:
         raise HTTPException(409, "Payslip is available only after payroll approval")
+    if not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payslip not found")
     organization = db.query(Organization).filter_by(
         id=membership.organization_id,
     ).first()
