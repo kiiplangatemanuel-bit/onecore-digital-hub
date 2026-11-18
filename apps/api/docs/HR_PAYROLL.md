@@ -130,7 +130,7 @@ These records are append-audited and lifecycle changes require a reason. No gene
 
 Employee self-service:
 - `GET /api/v1/hr/self-service/me` resolves the employee by the authenticated account email and active organisation; clients cannot supply another employee ID.
-- `GET /api/v1/hr/self-service/payslips` returns only the linked employee's payslips.
+- `GET /api/v1/hr/self-service/payslips` returns only the linked employee's payslips from approved or paid payroll runs.
 - `GET /api/v1/hr/self-service/payslips/{payslip_id}.pdf` returns a private, no-store PDF only for the authenticated employee, only within their active organisation/branch, and only after the payroll run is approved or paid.
 - `GET/POST /api/v1/hr/self-service/leave` lists and submits leave requests for the linked employee without accepting a client-supplied employee ID.
 - `POST /api/v1/hr/self-service/requests` submits an employee request into the HR workflow queue.
