@@ -676,3 +676,22 @@ def test_superadmin_organization_member_directory_is_tenant_scoped_searchable_an
         engine.dispose()
 
 
+
+
+def test_superadmin_org_admin_role_requires_organization_wide_branch_scope():
+    from app.api.platform_admin import PlatformInvitationIn, PlatformOrganizationMemberUpdateIn
+
+    with pytest.raises(ValidationError, match="organization-wide branch scope"):
+        PlatformInvitationIn(
+            email="new-admin@example.test", role="org_admin",
+            branch_scope="branch-a", reason="Approved administrator invitation",
+        )
+    with pytest.raises(ValidationError, match="organization-wide branch scope"):
+        PlatformOrganizationMemberUpdateIn(
+            role="org_admin", branch_scope="branch-a", is_active=True,
+            reason="Approved administrator role change",
+        )
+    assert PlatformInvitationIn(
+        email="new-admin@example.test", role="org_admin", branch_scope="*",
+        reason="Approved administrator invitation",
+    ).branch_scope == "*"
