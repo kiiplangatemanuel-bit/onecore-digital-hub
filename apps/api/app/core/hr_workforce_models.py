@@ -158,6 +158,10 @@ class HROffer(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (
         CheckConstraint("salary > 0", name="ck_hr_job_offer_salary_positive"),
+        CheckConstraint("employment_type IN ('permanent','fixed_term','probationary','temporary','casual')",
+            name="ck_hr_job_offer_employment_type"),
+        CheckConstraint("status IN ('pending_acceptance','accepted','expired','rejected','withdrawn')",
+            name="ck_hr_job_offer_status"),
         Index("ix_hr_job_offer_org_candidate_status", "organization_id", "candidate_record_id", "status"),
         Index("ix_hr_job_offer_org_branch_status", "organization_id", "branch_id", "status"),
     )
