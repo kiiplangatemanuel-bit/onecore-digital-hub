@@ -55,8 +55,9 @@ The following were observed during the 18 November 2026 implementation audit; re
 - The production Supabase project is active and healthy. The production Alembic revision observed during the audit is `0105_pos_peripheral_delivery_retry_lease`.
 - All 203 public base tables observed during the audit had RLS enabled and forced.
 - No Supabase development branch or Render PostgreSQL instance was present in the connected account inventory.
-- The existing Render API is on the Free plan. The AI worker blueprint exists, but no AI worker resource was present in the Render service inventory.
+- The existing Render API is on the Free plan. The AI worker blueprint exists, but no AI worker resource was present in the Render service inventory. The identity-email worker is provisioned as a Free web service rather than the declared always-on background worker; its logs show a clean shutdown after roughly ten minutes, so continuous delivery must not be assumed.
 - The latest inspected GitHub Actions jobs failed before recording executable steps. Do not interpret a runner-empty job as a passing or failing application test.
+- Vercel reported its Free-plan deployment quota exceeded (more than 100 deployments in 24 hours) on a recent PR preview. Do not repeatedly trigger preview deployments until the quota window resets or the account's deployment capacity is increased.
 - Supabase performance advisors reported unindexed foreign keys and other index/RLS policy optimisation findings. Review them individually; do not apply bulk production changes.
 
 ## Change and release rules
