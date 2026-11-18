@@ -11,7 +11,7 @@ const sources: {id:Source;label:string}[] = [
   {id:"authenticated",label:"Signed-in users"},
   {id:"public",label:"Public visitors"},
 ];
-const statuses = ["open","in_progress","waiting_on_customer","resolved","closed"];
+const statuses = ["open","assigned","in_progress","waiting_on_customer","waiting_on_internal","escalated","resolved","closed","reopened","rejected"];
 
 export function SupportInbox() {
   const qc = useQueryClient();
@@ -19,11 +19,17 @@ export function SupportInbox() {
   const [selected,setSelected] = useState("");
   const [reply,setReply] = useState("");
   const [internalNote,setInternalNote] = useState("");
+  const [statusFilter,setStatusFilter] = useState("");
+  const [priorityFilter,setPriorityFilter] = useState("");
+  const [search,setSearch] = useState("");
+  const [assignee,setAssignee] = useState("");
   const queue = useQuery({
-    queryKey:["superadmin-support-tickets",source],
-    queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250`),
+    queryKey:["superadmin-support-tickets",source,statusFilter,priorityFilter,search],
+    queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250${statusFilter?`&status=${statusFilter}`:""}${priorityFilter?`&priority=${priorityFilter}`:""}${search.trim()?`&search=${encodeURIComponent(search.trim())}`:""}`),
     retry:false,
   });
+  const notifications = useQuery({queryKey:["superadmin-support-notifications"],queryFn:()=>apiRequest<{unread_count:number;items:Row[]}>("/support/admin/notifications"),retry:false});
+  const events = useQuery({queryKey:["superadmin-support-events",selected],queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets/${encodeURIComponent(selected)}/events`),enabled:!!selected,retry:false});
   const ticket = useQuery({
     queryKey:["superadmin-support-ticket",selected],
     queryFn:()=>apiRequest<Row>(`/support/admin/tickets/${encodeURIComponent(selected)}`),
@@ -32,7 +38,8 @@ export function SupportInbox() {
   });
   async function refresh(){
     await qc.invalidateQueries({queryKey:["superadmin-support-tickets"]});
-    if(selected) await qc.invalidateQueries({queryKey:["superadmin-support-ticket",selected]});
+    if(selected) { await qc.invalidateQueries({queryKey:["superadmin-support-ticket",selected]}); await qc.invalidateQueries({queryKey:["superadmin-support-events",selected]}); }
+    await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});
   }
   async function sendReply(e:React.FormEvent){
     e.preventDefault();
@@ -54,6 +61,15 @@ export function SupportInbox() {
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
   }
+  async function assignTicket(){
+    if(!selected||!assignee.trim())return;
+    try{await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status:ticket.data?.status,assigned_to_user_id:Number(assignee),reason:"Assigned from support inbox"}});toast.success("Ticket assigned");await refresh();}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  async function markNotificationRead(id:number){
+    try{await apiRequest(`/support/admin/notifications/${id}/read`,{method:"POST"});await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});}
+    catch(error){toast.error(describeApiError(error));}
+  }
   async function changeStatus(status:string){
     if(!selected)return;
     try{
@@ -65,12 +81,14 @@ export function SupportInbox() {
   return <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
     <section className="rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">Support inbox</h2>
+        <div><h2 className="font-semibold">Support inbox</h2><p className="text-xs text-muted-foreground">{notifications.data?.unread_count??0} unread support notifications</p></div>
         <Button size="sm" variant="outline" onClick={refresh} disabled={queue.isFetching}>Refresh</Button>
       </div>
+      {notifications.data?.items?.length ? <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-muted/30 p-2">{notifications.data.items.slice(0,8).map(item=><div key={item.id} className="flex items-center justify-between gap-2 text-xs"><span className={item.is_read?"text-muted-foreground":"font-semibold"}>{item.title}: {item.message}</span>{!item.is_read&&<button className="shrink-0 underline" onClick={()=>markNotificationRead(item.id)}>Mark read</button>}</div>)}</div>:null}
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Support ticket source">
         {sources.map(item=><button key={item.id} role="tab" aria-selected={source===item.id} onClick={()=>{setSource(item.id);setSelected("");}} className={"rounded-md border px-3 py-2 text-xs "+(source===item.id?"border-primary bg-primary text-primary-foreground":"bg-background")}>{item.label}</button>)}
       </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3"><input aria-label="Search tickets" placeholder="Search reference, subject or email" value={search} onChange={e=>setSearch(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"/><select aria-label="Filter by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All statuses</option>{statuses.map(x=><option key={x} value={x}>{x.replaceAll("_"," ")}</option>)}</select><select aria-label="Filter by priority" value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All priorities</option>{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select></div>
       {queue.isPending?<p className="py-6 text-sm text-muted-foreground">Loading tickets…</p>:queue.isError?<p role="alert" className="py-6 text-sm text-destructive">{describeApiError(queue.error)}</p>:!queue.data?.length?<p className="py-6 text-sm text-muted-foreground">No tickets in this queue.</p>:
         <div className="mt-3 max-h-[680px] space-y-2 overflow-y-auto">
           {queue.data.map(row=><button key={row.ticket_number} onClick={()=>setSelected(String(row.ticket_number))} className={"w-full rounded-lg border p-3 text-left "+(selected===row.ticket_number?"border-primary bg-primary/5":"hover:bg-muted/50")}>
@@ -89,12 +107,14 @@ export function SupportInbox() {
         <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-xs text-muted-foreground">{ticket.data.ticket_number}</p><h2 className="mt-1 text-lg font-semibold">{ticket.data.subject}</h2><p className="mt-1 text-xs text-muted-foreground">{ticket.data.contact_name} · {ticket.data.contact_email}</p></div><span className="rounded-full border px-2 py-1 text-xs capitalize">{ticket.data.source}</span></div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">Status<select value={ticket.data.status} onChange={e=>changeStatus(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{statuses.map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></label>
-          <div className="text-sm"><span className="block">Category / priority</span><p className="mt-1 rounded-md border px-3 py-2">{ticket.data.category} · {ticket.data.priority}</p></div>
+          <div className="text-sm"><span className="block">Category / priority</span><p className="mt-1 rounded-md border px-3 py-2">{ticket.data.category} · {ticket.data.priority}</p><p className="mt-1 text-xs text-muted-foreground">SLA due: {ticket.data.sla_due_at?new Date(ticket.data.sla_due_at).toLocaleString():"Not configured"} {ticket.data.sla_breached?"· BREACHED":""}</p></div>
+          <div className="flex gap-2"><input aria-label="Support agent user ID" inputMode="numeric" placeholder="Agent user ID" value={assignee} onChange={e=>setAssignee(e.target.value)} className="h-10 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/><Button type="button" variant="outline" onClick={assignTicket} disabled={!assignee.trim()}>Assign</Button></div>
         </div>
         <div className="max-h-[430px] space-y-3 overflow-y-auto rounded-lg border p-3">
           {(ticket.data.messages??[]).map((message:Row)=><article key={message.id} className="rounded-md bg-muted/50 p-3"><div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{message.author_name}{message.is_internal?" · INTERNAL NOTE":message.is_staff?" · OneCore Support":""}</span><time>{new Date(message.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap text-sm">{message.body}</p></article>)}
         </div>
         <form onSubmit={sendReply} className="space-y-2"><label className="block text-sm font-medium" htmlFor="support-admin-reply">Reply to requester</label><textarea id="support-admin-reply" required minLength={2} rows={4} value={reply} onChange={e=>setReply(e.target.value)} className="w-full rounded-md border bg-background p-3 text-sm"/><Button type="submit" disabled={!reply.trim()||ticket.isFetching}>Send reply</Button></form>
+        <div className="rounded-lg border p-3"><h3 className="text-sm font-semibold">Ticket activity</h3><div className="mt-2 space-y-1">{(events.data??[]).map((event:Row)=><p key={event.id} className="text-xs text-muted-foreground">{event.event_type}: {event.previous_value} → {event.new_value} · {new Date(event.created_at).toLocaleString()} {event.reason?`· ${event.reason}`:""}</p>)}</div></div>
         <form onSubmit={addInternalNote} className="space-y-2 rounded-lg border border-dashed p-3"><label className="block text-sm font-medium" htmlFor="support-admin-note">Internal note (visible only to authorised support staff)</label><textarea id="support-admin-note" minLength={2} rows={3} value={internalNote} onChange={e=>setInternalNote(e.target.value)} className="w-full rounded-md border bg-background p-3 text-sm"/><Button type="submit" variant="outline" disabled={!internalNote.trim()||ticket.isFetching}>Add internal note</Button></form>
       </div>}
     </section>
