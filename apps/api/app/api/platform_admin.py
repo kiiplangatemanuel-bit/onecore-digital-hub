@@ -1099,8 +1099,8 @@ def cancel_platform_subscription(
     ).with_for_update().first()
     if row is None:
         raise HTTPException(404, "Subscription not found")
-    if row.status not in {"pending_payment", "active", "past_due"}:
-        raise HTTPException(409, "Only pending, active or past-due subscriptions can be canceled")
+    if row.status not in {"pending_payment", "active", "trialing", "past_due"}:
+        raise HTTPException(409, "Only pending, active, trialing or past-due subscriptions can be canceled")
     previous_status = row.status
     row.status = "canceled"
     row.auto_renew = False
