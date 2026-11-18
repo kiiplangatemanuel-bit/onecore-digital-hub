@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.core.database import Base
-from app.core.models import (AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Membership, Organization, User)
+from app.core.models import (AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Membership, Organization, User, Branch)
 from app.core.schemas import AccountingAccountIn, AccountingJournalIn
 from app.services.accounting import validate_journal_lines
 from app.main import app
@@ -129,4 +129,56 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
         assert denied.value.status_code == 404
         assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
 
+    engine.dispose()
+
+
+def test_branch_scoped_journals_require_and_inherit_branch_and_hide_foreign_branch_lines(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(accounting_routes, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+
+    with Session(engine) as db:
+        org = Organization(name="Branch Finance", slug="branch-finance", currency="KES")
+        user = User(email="branch-finance@example.test", full_name="Branch Finance", password_hash="unused")
+        db.add_all([org, user])
+        db.flush()
+        branch_a = Branch(id="branch-a", organization_id=org.id, code="A", name="Branch A", is_active=True)
+        branch_b = Branch(id="branch-b", organization_id=org.id, code="B", name="Branch B", is_active=True)
+        cash = AccountingAccount(organization_id=org.id, code="1000", name="Cash", account_type="asset", created_by=user.id, is_active=True)
+        income = AccountingAccount(organization_id=org.id, code="4000", name="Income", account_type="income", created_by=user.id, is_active=True)
+        db.add_all([branch_a, branch_b, cash, income])
+        db.flush()
+        scoped = Membership(user_id=user.id, organization_id=org.id, role="org_admin", is_active=True, branch_scope="branch-a")
+        unrestricted = Membership(user_id=user.id, organization_id=org.id, role="org_admin", is_active=True, branch_scope="*")
+        db.add_all([scoped, unrestricted])
+        db.commit()
+
+        missing_branch = AccountingJournalIn(
+            entry_date=date(2026, 11, 14),
+            lines=[{"account_id": cash.id, "debit": "25", "credit": "0"},
+                   {"account_id": income.id, "debit": "0", "credit": "25"}],
+        )
+        with pytest.raises(HTTPException) as missing:
+            accounting_routes.post_accounting_journal(missing_branch, scoped, user, db)
+        assert missing.value.status_code == 403
+
+        inferred_branch = AccountingJournalIn(
+            entry_date=date(2026, 11, 14),
+            lines=[{"account_id": cash.id, "branch_id": "branch-a", "debit": "25", "credit": "0"},
+                   {"account_id": income.id, "branch_id": "branch-a", "debit": "0", "credit": "25"}],
+        )
+        created = accounting_routes.post_accounting_journal(inferred_branch, scoped, user, db)
+        journal = db.query(AccountingJournal).filter_by(id=created["id"]).one()
+        assert journal.branch_id == "branch-a"
+        assert {line.branch_id for line in db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()} == {"branch-a"}
+
+        other_branch_journal = AccountingJournalIn(
+            entry_date=date(2026, 11, 14),
+            lines=[{"account_id": cash.id, "branch_id": "branch-b", "debit": "10", "credit": "0"},
+                   {"account_id": income.id, "branch_id": "branch-b", "debit": "0", "credit": "10"}],
+        )
+        accounting_routes.post_accounting_journal(other_branch_journal, unrestricted, user, db)
+        visible = accounting_routes.list_accounting_journals(scoped, db)
+        assert len(visible) == 1
+        assert visible[0]["id"] == created["id"]
     engine.dispose()
