@@ -19,6 +19,7 @@ from app.core.authorization import require_permission, branch_scope_ids, can_acc
 router = APIRouter(prefix="/api/v1/inventory", tags=["Inventory completion"])
 Q3 = Decimal("0.001")
 MONEY = Decimal("0.01")
+MAX_COST_VALUE = Decimal("99999999999999.9999")
 MAX_STOCK_QUANTITY = Decimal("999999999999999.999")
 
 
@@ -35,6 +36,18 @@ def validate_inventory_quantity_precision(value: Decimal):
         raise ValueError("Inventory quantity exceeds the supported precision") from exc
     if rounded != value:
         raise ValueError("Inventory quantities must use at most three decimal places")
+    return value
+
+
+def validate_inventory_cost_precision(value: Decimal):
+    if not value.is_finite() or value > MAX_COST_VALUE:
+        raise ValueError("Inventory unit cost exceeds the supported finite range")
+    try:
+        rounded = value.quantize(Decimal("0.0001"))
+    except InvalidOperation as exc:
+        raise ValueError("Inventory unit cost exceeds the supported precision") from exc
+    if rounded != value:
+        raise ValueError("Inventory unit cost must use at most four decimal places")
     return value
 
 
@@ -101,7 +114,7 @@ class WarehouseIn(BaseModel):
 
 class TransferLineIn(BaseModel):
     product_id: int = Field(gt=0)
-    quantity: Decimal = Field(gt=0, le=Decimal("999999999999"))
+    quantity: Decimal = Field(gt=0, le=MAX_STOCK_QUANTITY)
 
     @field_validator("quantity")
     @classmethod
@@ -148,13 +161,18 @@ class BatchReceiptIn(BaseModel):
     serial_number: str = Field(default="", max_length=100)
     expiry_date: date | None = None
     quantity: Decimal = Field(gt=0, le=MAX_STOCK_QUANTITY)
-    unit_cost: Decimal = Field(ge=0)
+    unit_cost: Decimal = Field(ge=0, le=MAX_COST_VALUE)
     idempotency_key: str = Field(min_length=8, max_length=100)
 
     @field_validator("quantity")
     @classmethod
     def quantity_precision(cls, value):
         return validate_inventory_quantity_precision(value)
+
+    @field_validator("unit_cost")
+    @classmethod
+    def unit_cost_precision(cls, value):
+        return validate_inventory_cost_precision(value)
 
     @model_validator(mode="after")
     def validate_serial_quantity(self):
