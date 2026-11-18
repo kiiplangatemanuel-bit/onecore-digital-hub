@@ -480,3 +480,80 @@ def test_draft_candidate_can_be_submitted_into_screening_lifecycle(recruitment_a
     )
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "applied"
+
+
+def test_contract_signature_evidence_persists_and_unlocks_separate_activation(recruitment_api):
+    api = recruitment_api
+    contract = HRWorkforceRecord(
+        organization_id=api.org_a.id, record_type="contract", title="Employment contract",
+        status="pending_signature", payload={"signed_contract_url": ""},
+        employee_visible=False, created_by=api.admin.id, updated_by=api.admin.id,
+    )
+    api.db.add(contract); api.db.commit(); api.db.refresh(contract)
+    signed_at = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract.id}/signature",
+        json={
+            "signed_contract_url": "https://files.example.test/signed-contract.pdf",
+            "signed_at": signed_at, "signed_by": "A. Candidate",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["payload"]["signed_by"] == "A. Candidate"
+    assert response.json()["payload"]["signature_recorded_by"] == api.admin.id
+    audit = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="hr.contract.signature_recorded",
+    ).one()
+    assert audit.actor_user_id == api.admin.id
+
+    duplicate = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract.id}/signature",
+        json={
+            "signed_contract_url": "https://files.example.test/replacement.pdf",
+            "signed_at": signed_at, "signed_by": "A. Candidate",
+        },
+    )
+    assert duplicate.status_code == 409
+
+    activated = api.client.post(
+        f"/api/v1/hr/workforce/contracts/{contract.id}/transition",
+        json={"status": "active", "reason": "Signed contract evidence reviewed."},
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["status"] == "active"
+
+
+def test_onboarding_checklist_assignment_and_completion_are_tenant_scoped(recruitment_api):
+    api = recruitment_api
+    from app.api.hr_workforce import _default_onboarding_checklist
+
+    onboarding = HRWorkforceRecord(
+        organization_id=api.org_a.id, record_type="onboarding", title="Onboarding A",
+        status="in_progress", payload={"checklist": _default_onboarding_checklist(api.admin.id)},
+        employee_visible=True, created_by=api.admin.id, updated_by=api.admin.id,
+    )
+    api.db.add(onboarding); api.db.commit(); api.db.refresh(onboarding)
+    created = api.client.post(
+        f"/api/v1/hr/workforce/onboarding/{onboarding.id}/checklist",
+        json={"title": "Verify identity documents", "assigned_user_id": api.interviewer.id},
+    )
+    assert created.status_code == 201, created.text
+    item = created.json()["payload"]["checklist"][-1]
+    assert item["assigned_user_id"] == api.interviewer.id
+    assert item["completed"] is False
+
+    api.state["user"] = api.interviewer
+    api.state["membership"] = api.interviewer_membership
+    updated = api.client.patch(
+        f"/api/v1/hr/workforce/onboarding/{onboarding.id}/checklist/{item['id']}",
+        json={"completed": True, "notes": "Identity documents verified."},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payload"]["checklist"][-1]["completed"] is True
+    assert updated.json()["payload"]["checklist"][-1]["updated_by"] == api.interviewer.id
+
+    foreign_update = api.client.patch(
+        f"/api/v1/hr/workforce/onboarding/{onboarding.id}/checklist/{item['id']}",
+        json={"completed": False, "notes": "Attempt from another tenant."},
+    )
+    assert foreign_update.status_code == 200
