@@ -50,7 +50,13 @@ def recruitment_api(monkeypatch):
         status="in_progress", payload={"checklist": []},
         employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
     )
-    db.add_all([candidate, second_candidate, onboarding]); db.commit(); db.refresh(candidate); db.refresh(onboarding)
+    contract = HRWorkforceRecord(
+        organization_id=org_a.id, record_type="contract", title="Finance Officer Employment Contract",
+        status="pending_signature", payload={"signed_contract_url": ""},
+        employee_visible=False, created_by=hr_admin.id, updated_by=hr_admin.id,
+    )
+    db.add_all([candidate, second_candidate, onboarding, contract]); db.commit()
+    db.refresh(candidate); db.refresh(onboarding); db.refresh(contract)
     state = {"user": hr_admin, "membership": admin_membership}
 
     def override_db():
@@ -65,7 +71,7 @@ def recruitment_api(monkeypatch):
         "admin": hr_admin, "interviewer": interviewer, "general_manager": general_manager, "foreign": foreign,
         "admin_membership": admin_membership, "interviewer_membership": interviewer_membership,
         "general_manager_membership": general_manager_membership,
-        "foreign_membership": foreign_membership, "candidate": candidate, "onboarding": onboarding,
+        "foreign_membership": foreign_membership, "candidate": candidate, "onboarding": onboarding, "contract": contract,
     })()
     app.dependency_overrides.clear()
     db.close()
@@ -593,3 +599,36 @@ def test_hiring_candidate_creates_employee_structured_onboarding_and_draft_contr
     ).one()
     assert contract.status == "draft"
     assert contract.employee_visible is False
+
+
+def test_contract_signature_evidence_is_audited_immutable_and_tenant_scoped(recruitment_api):
+    api = recruitment_api
+    url = f"/api/v1/hr/workforce/contracts/{api.contract.id}/signature"
+    payload = {
+        "signed_contract_url": "https://documents.example.test/contracts/signed/contract-1",
+        "signed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        "signed_by": "Employee Name",
+    }
+    recorded = api.client.post(url, json=payload)
+    assert recorded.status_code == 200, recorded.text
+    assert recorded.json()["payload"]["signed_by"] == "Employee Name"
+    assert recorded.json()["payload"]["signature_recorded_by"] == api.admin.id
+
+    audit = api.db.query(AuditEvent).filter_by(
+        organization_id=api.org_a.id, action="hr.contract.signature_recorded",
+    ).one()
+    assert audit.actor_user_id == api.admin.id
+
+    overwrite = api.client.post(url, json={
+        **payload, "signed_contract_url": "https://documents.example.test/contracts/signed/changed",
+    })
+    assert overwrite.status_code == 409
+
+    api.contract.status = "active"
+    api.contract.payload = {"signed_contract_url": ""}
+    api.db.commit()
+    wrong_stage = api.client.post(url, json=payload)
+    assert wrong_stage.status_code == 409
+
+    hidden = api.client.post("/api/v1/hr/workforce/contracts/999999/signature", json=payload)
+    assert hidden.status_code == 404
