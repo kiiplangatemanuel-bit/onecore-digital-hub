@@ -419,7 +419,7 @@ def _attachment_download(attachment: SupportAttachment) -> dict:
 
 def _send_support_email(ticket: SupportTicket, subject: str, body: str, idempotency_key: str) -> bool:
     if not (settings.integration_email_enabled and settings.resend_api_key.strip() and
-            settings.email_from.strip()):
+            settings.email_from.strip() and settings.public_site_url.strip()):
         return False
     try:
         response = httpx.post(
@@ -1052,9 +1052,13 @@ def reply_as_support(
     _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
     db.commit()
     if ticket.created_by_user_id is None:
-        _send_support_email(ticket, "OneCore support replied to " + ticket.ticket_number,
+        accepted = _send_support_email(ticket, "OneCore support replied to " + ticket.ticket_number,
             "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support/track",
             "reply-" + str(ticket.id) + "-" + str(ticket.updated_at.timestamp()))
+        db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
+            previous_value="", new_value="accepted_by_provider" if accepted else "not_configured_or_failed",
+            reason="Provider acceptance is not proof of recipient delivery"))
+        db.commit()
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
@@ -1121,7 +1125,11 @@ def update_support_ticket(
            f"status={ticket.status};priority={ticket.priority};assigned_to={ticket.assigned_to_user_id}")
     db.commit()
     if ticket.created_by_user_id is None and payload.status != previous_status:
-        _send_support_email(ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
+        accepted = _send_support_email(ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
             "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support/track",
             "status-" + str(ticket.id) + "-" + str(ticket.updated_at.timestamp()))
+        db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
+            previous_value="", new_value="accepted_by_provider" if accepted else "not_configured_or_failed",
+            reason="Provider acceptance is not proof of recipient delivery"))
+        db.commit()
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
