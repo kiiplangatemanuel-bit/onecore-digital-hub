@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.database import Base
-from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, User, AuditEvent
+from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, User, AuditEvent
 from app.core.schemas import SupportMessageIn, SupportTicketCreateIn
 from app.api.support import _create_ticket, _guest_ticket, _user_ticket
 
@@ -452,3 +452,64 @@ def test_support_feedback_requires_valid_rating_and_reopen_reason():
     with pytest.raises(ValidationError):
         SupportReopenIn(reason="No")
     assert SupportReopenIn(reason="The issue is still occurring").reason.startswith("The issue")
+
+
+def test_support_reopen_window_and_feedback_are_persisted():
+    from datetime import datetime, timedelta, timezone
+    from fastapi import HTTPException
+    from app.api.support import _reopen_support_ticket, _record_support_feedback
+    from app.core.schemas import SupportFeedbackIn
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,SupportMessage.__table__,
+        SupportTicketEvent.__table__,SupportNotification.__table__,AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            ticket=SupportTicket(ticket_number="OCS-REOPEN001",subject="Resolved issue",category="technical",
+                status="resolved",contact_name="Guest",contact_email="guest@example.test",
+                resolved_at=datetime.now(timezone.utc)-timedelta(days=1))
+            db.add(ticket);db.commit()
+            feedback=_record_support_feedback(ticket,SupportFeedbackIn(rating=4,comment="Helpful support"),None,db)
+            assert feedback["feedback_rating"]==4
+            reopened=_reopen_support_ticket(ticket,"The error returned after resolution",None,db)
+            assert reopened["status"]=="reopened"
+            assert reopened["feedback_rating"]==4
+            assert ticket.resolved_at is None and ticket.sla_due_at is not None
+            expired=SupportTicket(ticket_number="OCS-REOPEN002",subject="Old issue",category="technical",
+                status="closed",contact_name="Guest",contact_email="guest@example.test",
+                closed_at=datetime.now(timezone.utc)-timedelta(days=30))
+            db.add(expired);db.commit()
+            with pytest.raises(HTTPException) as denied:
+                _reopen_support_ticket(expired,"Please reopen this old issue",None,db)
+            assert denied.value.status_code==409
+    finally:
+        engine.dispose()
+
+
+def test_support_notifications_are_recipient_scoped_and_mark_read():
+    from app.api.support import _queue_support_notifications, list_my_support_notifications, mark_my_support_notification_read
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,SupportNotification.__table__,AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            owner=User(email="ticket-owner@example.test",password_hash="unused")
+            admin=User(email="support-admin@example.test",password_hash="unused",platform_role="platform_admin")
+            db.add_all([owner,admin]);db.flush()
+            ticket=SupportTicket(ticket_number="OCS-NOTIFY001",subject="Notification test",category="general",
+                contact_name="Owner",contact_email=owner.email,created_by_user_id=owner.id)
+            db.add(ticket);db.flush()
+            _queue_support_notifications(db,ticket,"staff_reply","Support replied","A response is available",requester=True)
+            db.commit()
+            owner_rows=list_my_support_notifications(False,50,owner,db)
+            admin_rows=list_my_support_notifications(False,50,admin,db)
+            assert owner_rows["unread_count"]==1
+            assert admin_rows["unread_count"]==1
+            marked=mark_my_support_notification_read(owner_rows["items"][0]["id"],owner,db)
+            assert marked["is_read"] is True
+            assert list_my_support_notifications(True,50,owner,db)["unread_count"]==0
+            assert list_my_support_notifications(True,50,admin,db)["unread_count"]==1
+    finally:
+        engine.dispose()
