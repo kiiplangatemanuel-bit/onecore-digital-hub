@@ -71,6 +71,19 @@ export async function apiRequest<T>(path: string, init: { method?: string; body?
   return parseResponse<T>(await fetch(`${base}${requestPath}`, req));
 }
 
+/** Public guest submissions must not inherit a signed-in user's bearer or tenant headers. */
+async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  return parseResponse<T>(await fetch(`${base}${requestPath}`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  }));
+}
+
 export async function apiUpload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -179,10 +192,10 @@ export const api = {
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => apiRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", { method: "POST", body: {
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
     contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
-  }}),
+  }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
