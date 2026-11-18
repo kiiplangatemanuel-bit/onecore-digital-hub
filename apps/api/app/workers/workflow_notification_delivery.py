@@ -36,7 +36,9 @@ def _response_payload(response: httpx.Response) -> dict:
 
 
 def _check_provider_response(response: httpx.Response) -> dict:
-    if response.status_code >= 400:
+    # A redirect is not a provider acceptance: redirects are deliberately
+    # disabled by the safe transport so credentials cannot be forwarded.
+    if not 200 <= response.status_code < 300:
         retryable = response.status_code in {408, 425, 429} or response.status_code >= 500
         raise ProviderDeliveryError(
             f"Provider returned HTTP {response.status_code}",
