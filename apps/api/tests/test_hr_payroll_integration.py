@@ -28,7 +28,8 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
     db.add_all(users)
     db.flush()
     branch = Branch(id="payroll-branch", organization_id=org.id, code="HQ", name="Head Office")
-    db.add(branch)
+    other_branch = Branch(id="payroll-other-branch", organization_id=org.id, code="OTHER", name="Other Branch")
+    db.add_all([branch, other_branch])
     accounts = [
         AccountingAccount(organization_id=org.id, code="5000", name="Salaries expense", account_type="expense", created_by=users[0].id),
         AccountingAccount(organization_id=org.id, code="5010", name="Employer statutory expense", account_type="expense", created_by=users[0].id),
@@ -44,10 +45,10 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
     db.add_all(accounts)
     db.commit()
     account_ids = [x.id for x in accounts]
-    org_id, branch_id = org.id, branch.id
+    org_id, branch_id, other_branch_id = org.id, branch.id, other_branch.id
     db.close()
 
-    actor = {"user": users[0], "role": "hr_admin"}
+    actor = {"user": users[0], "role": "hr_admin", "branch_scope": branch_id}
 
     def override_db():
         session = TestingSession()
@@ -61,7 +62,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
     def override_membership():
         return type("MembershipContext", (), {
-            "organization_id": org_id, "role": actor["role"], "branch_scope": branch_id
+            "organization_id": org_id, "role": actor["role"], "branch_scope": actor["branch_scope"]
         })()
 
     app.dependency_overrides[get_db] = override_db
@@ -208,6 +209,11 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert pdf.headers["content-type"].startswith("application/pdf")
             assert 'attachment; filename="onecore-payslips-run-' in pdf.headers["content-disposition"]
             assert pdf.content.startswith(b"%PDF-")
+            # A payroll manager scoped to a different branch cannot export this run.
+            actor["branch_scope"] = other_branch_id
+            cross_branch_pdf = client.get(f"/api/v1/payroll/runs/{run_id}/payslips.pdf")
+            assert cross_branch_pdf.status_code == 404
+            actor["branch_scope"] = branch_id
             actor["user"], actor["role"] = users[2], "employee"
             forbidden_pdf = client.get(f"/api/v1/payroll/runs/{run_id}/payslips.pdf")
             assert forbidden_pdf.status_code == 403
