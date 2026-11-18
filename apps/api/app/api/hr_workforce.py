@@ -175,7 +175,15 @@ def self_service_request(payload: SelfServiceRequest,membership=Depends(active_m
 def self_service_payslips(membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_permission(membership,"read")
     employee=_employee_for_user(db,membership,user)
-    rows=db.query(PayrollPayslip).filter_by(organization_id=membership.organization_id,employee_id=employee.id).order_by(PayrollPayslip.created_at.desc()).limit(36).all()
+    rows=(db.query(PayrollPayslip)
+        .join(PayrollRun, PayrollRun.id == PayrollPayslip.payroll_run_id)
+        .filter(
+            PayrollPayslip.organization_id == membership.organization_id,
+            PayrollPayslip.employee_id == employee.id,
+            PayrollRun.organization_id == membership.organization_id,
+            PayrollRun.status.in_(("approved", "paid")),
+        )
+        .order_by(PayrollPayslip.created_at.desc()).limit(36).all())
     return [{"id":r.id,"payroll_run_id":r.payroll_run_id,"employee_number":r.employee_number,"employee_name":r.employee_name,
         "currency":r.currency,"gross_pay":str(r.gross_pay),"total_deductions":str(r.total_deductions),"net_pay":str(r.net_pay),
         "snapshot":r.snapshot,"created_at":r.created_at.isoformat()} for r in rows]
