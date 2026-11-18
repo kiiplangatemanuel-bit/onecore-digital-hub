@@ -525,11 +525,13 @@ def get_platform_organization(
         from app.core.tenancy import _has_active_module_entitlement
         entitled = _has_active_module_entitlement(db, org.id, item.module_key) and item.status in ("active", "beta")
         enabled = entitled and (item.module_key in configured_modules if isinstance(configured_modules, list) else True)
+        publication = (item.metadata_json or {}).get("publication_approval", {})
         module_rows.append({
-            "module_key": item.module_key, "name": item.name,
+            "module_id": item.id, "module_key": item.module_key, "name": item.name,
             "product_key": product.product_key if product else None,
             "product_name": product.name if product else None,
             "catalog_status": item.status,
+            "publication_status": publication.get("status", "not_requested"),
             "entitled": entitled,
             "enabled": enabled,
             "source": state["source"],
