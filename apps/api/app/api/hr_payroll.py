@@ -301,7 +301,7 @@ def payroll_adjustment_out(row):
 
 
 def employee_out(x):
-    return {"id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None, "branch_id": x.branch_id, "employee_number": x.employee_number,
+    return {"id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None, "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None, "planned_termination_status": x.planned_termination_status, "branch_id": x.branch_id, "employee_number": x.employee_number,
             "first_name": x.first_name, "last_name": x.last_name, "email": x.email,
             "phone": x.phone, "department": x.department, "job_title": x.job_title,
             "employment_type": x.employment_type, "employment_status": x.employment_status,
