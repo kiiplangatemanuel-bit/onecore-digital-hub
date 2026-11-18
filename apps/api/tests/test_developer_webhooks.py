@@ -109,7 +109,7 @@ def test_webhook_event_queue_is_idempotent_and_tenant_scoped():
 
 def test_webhook_delivery_signs_exact_body_and_marks_success(monkeypatch):
     engine = _db()
-    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda url: "hooks.example.com")
+    monkeypatch.setattr(webhooks, "_resolve_public_endpoint", lambda url: ("hooks.example.com", ["93.184.216.34"]))
     sent = {}
 
     class Response:
@@ -159,7 +159,7 @@ def test_webhook_delivery_signs_exact_body_and_marks_success(monkeypatch):
 
 def test_webhook_delivery_retries_with_bounded_backoff(monkeypatch):
     engine = _db()
-    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda url: "hooks.example.com")
+    monkeypatch.setattr(webhooks, "_resolve_public_endpoint", lambda url: ("hooks.example.com", ["93.184.216.34"]))
 
     class Response:
         status_code = 503
@@ -288,7 +288,7 @@ def test_webhook_test_event_is_endpoint_scoped_and_rate_limited():
 
 def test_webhook_configuration_update_and_deactivation_are_audited(monkeypatch):
     engine = _db()
-    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda url: "hooks.example.com")
+    monkeypatch.setattr(webhooks, "_resolve_public_endpoint", lambda url: ("hooks.example.com", ["93.184.216.34"]))
     with Session(engine) as db:
         org = Organization(name="Tenant", slug="tenant")
         db.add(org)
@@ -405,7 +405,7 @@ def test_webhook_migration_has_tenant_rls_and_idempotency():
 
 def test_worker_claims_and_persists_one_delivery_per_transaction(monkeypatch):
     engine = _db()
-    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda url: "hooks.example.com")
+    monkeypatch.setattr(webhooks, "_resolve_public_endpoint", lambda url: ("hooks.example.com", ["93.184.216.34"]))
 
     class Response:
         status_code = 200
