@@ -517,6 +517,14 @@ def record_candidate_interview_outcome(
     candidate.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, "candidate.interview_outcome_recorded", "candidate", candidate.id,
            f"interview_id={interview_id};outcome={payload.outcome};feedback_length={len(payload.feedback.strip())}")
+    from app.api.workflow_engine import _queue_notification
+    _queue_notification(
+        db, organization_id=membership.organization_id, branch_id=candidate.branch_id,
+        created_by=user.id, notification_type="hr_candidate_interview_outcome",
+        title="Candidate interview outcome recorded",
+        message=f"{candidate.title}: interview outcome is {payload.outcome}",
+        recipient_user_ids=[candidate.created_by], instance_id=None, module_key="hr",
+    )
     db.commit()
     db.refresh(candidate)
     return _out(candidate)
