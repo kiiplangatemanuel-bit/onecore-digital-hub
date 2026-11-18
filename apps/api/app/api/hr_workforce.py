@@ -573,7 +573,7 @@ def add_onboarding_checklist_item(
         raise HTTPException(409, "Closed onboarding records cannot accept checklist items")
     data = dict(onboarding.payload or {})
     checklist = data.get("checklist", [])
-    if not isinstance(checklist, list):
+    if not isinstance(checklist, list) or any(not isinstance(entry, dict) for entry in checklist):
         raise HTTPException(409, "Onboarding checklist data is invalid")
     if payload.assigned_user_id is not None:
         assigned = db.query(Membership).filter_by(
@@ -628,7 +628,7 @@ def update_onboarding_checklist_item(
         raise HTTPException(409, "Closed onboarding records cannot be changed")
     data = dict(onboarding.payload or {})
     checklist = data.get("checklist", [])
-    if not isinstance(checklist, list):
+    if not isinstance(checklist, list) or any(not isinstance(entry, dict) for entry in checklist):
         raise HTTPException(409, "Onboarding checklist data is invalid")
     item = next((entry for entry in checklist if entry.get("id") == item_id), None)
     if item is None:
