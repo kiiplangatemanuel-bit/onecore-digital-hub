@@ -14,6 +14,14 @@ type Branch = { id: string; code: string; name: string; address?: string; is_act
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
 type Member = { id: number; user_id: number; email: string; full_name: string; role: string; branch_scope: string; is_active: boolean; user_is_active: boolean };
 type MemberEdit = { role: string; branch_scope: string };
+
+export function buildModuleActivationPayload(selectedModules: string[], entitledModules: string[]) {
+  const selected = [...new Set(selectedModules.map(module => module.trim().toLowerCase()))].sort();
+  const entitled = new Set(entitledModules.map(module => module.trim().toLowerCase()));
+  const unsupported = selected.filter(module => !entitled.has(module));
+  if (unsupported.length) throw new Error("Modules are not included in this organization's active subscription: " + unsupported.join(", "));
+  return { modules: selected };
+}
 type AuditEventRow = { id:number; actor_user_id:number|null; actor_name:string|null; actor_email:string|null; action:string; resource_type:string; resource_id:string; detail:string; created_at:string|null };
 type AuditHistoryPage = { items:AuditEventRow[]; has_more:boolean; next_before_id:number|null };
 type WorkflowNotification = { id:number; title:string; message:string; notification_type:string; module_key:string; is_read:boolean; created_at:string; branch_id:string|null };
@@ -63,7 +71,7 @@ function OrganizationAdmin() {
   const invitations = useQuery({ queryKey:["org-admin-invitations",orgId], queryFn:()=>apiRequest<Invitation[]>("/invitations"), enabled:!!token && !!orgId, retry:false });
   const members = useQuery({ queryKey:["org-admin-members",orgId], queryFn:()=>apiRequest<Member[]>("/members"), enabled:!!token && !!orgId, retry:false });
   const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
-  const moduleAccess = useQuery({queryKey:["org-admin-modules",orgId],queryFn:()=>apiRequest<{entitled_modules:string[];enabled_modules:string[];available_to_activate:string[];not_entitled:string[]}>("/workspace/modules"),enabled:!!token&&!!orgId,retry:false});
+  const moduleAccess = useQuery({queryKey:["org-admin-modules",orgId],queryFn:()=>apiRequest<{entitled_modules:string[];enabled_modules:string[];available_to_activate:string[];not_entitled:string[];subscription_status:string;plan_code:string|null}>("/workspace/modules"),enabled:!!token&&!!orgId,retry:false});
   const auditHistory = useQuery({queryKey:["org-admin-audit-history",orgId,auditBeforeId],queryFn:()=>apiRequest<AuditHistoryPage>(`/audit-history?limit=50${auditBeforeId?`&before_id=${auditBeforeId}`:""}`),enabled:!!token&&!!orgId,retry:false});
   const notifications = useQuery({queryKey:["org-admin-notifications",orgId],queryFn:()=>apiRequest<WorkflowNotification[]>("/workflows/notifications"),enabled:!!token&&!!orgId,retry:false});
   const assignableBranches=branches.data?.filter(branch=>branch.is_active!==false)??[];
@@ -73,7 +81,7 @@ function OrganizationAdmin() {
   useEffect(()=>{if(organization.data)setProfileForm({name:organization.data.name,industry:organization.data.industry,country:organization.data.country,currency:organization.data.currency,timezone:organization.data.timezone});},[organization.data]);
   useEffect(()=>{if(moduleAccess.data)setEnabledModules(moduleAccess.data.enabled_modules);},[moduleAccess.data]);
   const saveProfile=useMutation({mutationFn:()=>apiRequest("/workspace/organization",{method:"PUT",body:profileForm}),onSuccess:()=>{toast.success("Organization profile updated");void client.invalidateQueries({queryKey:["org-admin-profile",orgId]});},onError:e=>toast.error(describeApiError(e))});
-  const saveModules=useMutation({mutationFn:()=>apiRequest("/workspace/modules",{method:"PUT",body:{modules:enabledModules}}),onSuccess:()=>{toast.success("Assigned module access updated");void client.invalidateQueries({queryKey:["org-admin-modules",orgId]});void client.invalidateQueries({queryKey:["workspace-access",orgId]});},onError:e=>toast.error(describeApiError(e))});
+  const saveModules=useMutation({mutationFn:()=>apiRequest("/workspace/modules",{method:"PUT",body:buildModuleActivationPayload(enabledModules,moduleAccess.data?.entitled_modules??[])}),onSuccess:()=>{toast.success("Assigned module access updated");void client.invalidateQueries({queryKey:["org-admin-modules",orgId]});void client.invalidateQueries({queryKey:["workspace-access",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const addBranch=useMutation({mutationFn:()=>apiRequest<Branch>("/branches",{method:"POST",body:{code:branchCode.trim().toUpperCase(),name:branchName.trim(),address:branchAddress.trim()}}),onSuccess:()=>{toast.success("Branch created");setBranchCode("");setBranchName("");setBranchAddress("");refresh();},onError:e=>toast.error(describeApiError(e))});
   const setBranchStatus=useMutation({mutationFn:(input:{id:string;is_active:boolean})=>apiRequest(`/branches/${input.id}/status`,{method:"PATCH",body:{is_active:input.is_active,reason:"Organization administrator branch lifecycle update"}}),onSuccess:()=>{toast.success("Branch status updated");refresh();},onError:e=>toast.error(describeApiError(e))});
   const invite=useMutation({mutationFn:()=>apiRequest<Invitation>("/invitations",{method:"POST",body:{email:email.trim().toLowerCase(),role,branch_scope:branchScope}}),onSuccess:()=>{toast.success("Invitation email queued");setEmail("");refresh();},onError:e=>toast.error(describeApiError(e))});
@@ -103,6 +111,7 @@ function OrganizationAdmin() {
         </form>}
       </section>
       <section className="rounded-xl border bg-card p-5"><h2 className="text-lg font-semibold">Assigned module access</h2><p className="mt-1 text-sm text-muted-foreground">Activate only modules granted to this organization by Superadmin. Subscription entitlements are enforced by the API.</p>
+        {moduleAccess.data&&<p className="mt-2 text-xs text-muted-foreground">Plan: {moduleAccess.data.plan_code??"No active plan"} · Subscription: {moduleAccess.data.subscription_status} · {enabledModules.length} enabled</p>}
         {moduleAccess.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(moduleAccess.error)}</p>:moduleAccess.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading module entitlements…</p>:<><div className="mt-4 max-h-72 space-y-2 overflow-y-auto">{moduleAccess.data?.entitled_modules.map(module=><label key={module} className="flex items-center justify-between gap-3 rounded-lg border p-2 text-sm"><span>{module.replaceAll("-"," ").replaceAll("_"," ")}</span><input type="checkbox" checked={enabledModules.includes(module)} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,module])]:current.filter(item=>item!==module))}/></label>)}</div><p className="mt-2 text-xs text-muted-foreground">{moduleAccess.data?.not_entitled.length??0} modules are not included in the active subscription and cannot be activated here.</p><Button className="mt-3" disabled={saveModules.isPending} onClick={()=>saveModules.mutate()}>{saveModules.isPending?"Saving…":"Save module access"}</Button></>}
       </section>
     </div>
