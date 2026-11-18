@@ -48,6 +48,7 @@ class FilingPackageIn(BaseModel):
     authority: str = Field(pattern="^(KRA|NSSF|SHA)$")
 
 class CandidateInterviewIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     scheduled_at: datetime
     interviewer_user_ids: list[int] = Field(min_length=1, max_length=10)
     interview_type: Literal["phone", "video", "onsite", "technical", "panel"] = "panel"
@@ -62,6 +63,13 @@ class CandidateInterviewIn(BaseModel):
             raise ValueError("Interviewers must be unique valid user IDs")
         return value
 
+    @field_validator("meeting_url")
+    @classmethod
+    def require_secure_meeting_url(cls, value):
+        if value is not None and value.strip() and not value.strip().startswith("https://"):
+            raise ValueError("Meeting links must use HTTPS")
+        return value
+
     @field_validator("scheduled_at")
     @classmethod
     def require_timezone(cls, value):
@@ -73,6 +81,7 @@ class CandidateInterviewIn(BaseModel):
 
 
 class CandidateInterviewOutcomeIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     outcome: Literal["passed", "failed", "follow_up"]
     feedback: str = Field(min_length=3, max_length=2000)
 
@@ -435,7 +444,10 @@ def schedule_candidate_interview(
     for interviewer in interviewers:
         if candidate.branch_id is not None and not can_access_branch(interviewer, candidate.branch_id):
             raise HTTPException(422, "An interviewer is not assigned to the candidate's branch")
-    interviews = list((candidate.payload or {}).get("interviews", []))
+    stored_interviews = (candidate.payload or {}).get("interviews", [])
+    if not isinstance(stored_interviews, list):
+        raise HTTPException(409, "Candidate interview history is invalid; ask an administrator to review the record")
+    interviews = list(stored_interviews)
     interview = {
         "id": str(uuid4()),
         "scheduled_at": payload.scheduled_at.astimezone(timezone.utc).isoformat(),
@@ -483,13 +495,16 @@ def record_candidate_interview_outcome(
     candidate = _scope(db, membership, "candidate", record_id).with_for_update().first()
     if candidate is None:
         raise HTTPException(404, "Candidate not found")
-    interviews = list((candidate.payload or {}).get("interviews", []))
+    stored_interviews = (candidate.payload or {}).get("interviews", [])
+    if not isinstance(stored_interviews, list):
+        raise HTTPException(409, "Candidate interview history is invalid; ask an administrator to review the record")
+    interviews = list(stored_interviews)
     interview = next((item for item in interviews if item.get("id") == interview_id), None)
     if interview is None:
         raise HTTPException(404, "Candidate interview not found")
     if interview.get("status") != "scheduled":
         raise HTTPException(409, "Only scheduled interviews can receive an outcome")
-    if user.id not in interview.get("interviewer_user_ids", []) and membership.role not in {"org_admin", "hr_admin", "hr_manager"}:
+    if user.id not in interview.get("interviewer_user_ids", []) and (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager"}:
         raise HTTPException(403, "Only an assigned interviewer or HR administrator can record the outcome")
     interview["status"] = "completed"
     interview["outcome"] = payload.outcome
@@ -501,7 +516,7 @@ def record_candidate_interview_outcome(
     candidate.updated_by = user.id
     candidate.updated_at = datetime.now(timezone.utc)
     _audit(db, user, membership.organization_id, "candidate.interview_outcome_recorded", "candidate", candidate.id,
-           f"interview_id={interview_id};outcome={payload.outcome};feedback={payload.feedback.strip()}")
+           f"interview_id={interview_id};outcome={payload.outcome};feedback_length={len(payload.feedback.strip())}")
     db.commit()
     db.refresh(candidate)
     return _out(candidate)
