@@ -196,3 +196,113 @@ def test_bank_statement_matching_candidates_are_scoped_to_statement_bank_and_per
         db=Session()
         db.close()
         engine.dispose()
+
+
+def test_statutory_remittance_requires_exact_bank_statement_evidence():
+    from types import SimpleNamespace
+    from app.core.models import Membership, AccountingFiscalPeriod
+    from app.core.hr_payroll_models import PayrollRuleSet, PayrollRun, PayrollAccountingLink
+    from app.core.finance_ops_models import PayrollStatutoryBatch
+    from app.api.finance_payroll_ops import (
+        StatutoryPaymentIn, StatutoryPaymentReconcileIn,
+        record_statutory_payment, reconcile_statutory_payment,
+    )
+    engine=create_engine("sqlite://",connect_args={"check_same_thread":False},poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session=sessionmaker(bind=engine,autoflush=False,autocommit=False,expire_on_commit=False)
+    try:
+        with Session() as db:
+            org=Organization(name="Statutory Evidence",slug="statutory-evidence",currency="KES")
+            maker=User(email="statutory-maker@example.test",password_hash="x")
+            submitter=User(email="statutory-submitter@example.test",password_hash="x")
+            approver=User(email="statutory-approver@example.test",password_hash="x")
+            poster=User(email="statutory-poster@example.test",password_hash="x")
+            instruction_user=User(email="statutory-instruction@example.test",password_hash="x")
+            reviewer=User(email="statutory-reviewer@example.test",password_hash="x")
+            db.add_all([org,maker,submitter,approver,poster,instruction_user,reviewer]);db.flush()
+            rule=PayrollRuleSet(organization_id=org.id,version=1,
+                effective_from=datetime(2026,1,1,tzinfo=timezone.utc),currency="KES",
+                rules={},source_evidence=[],status="approved",created_by=maker.id,approved_by=approver.id)
+            db.add(rule);db.flush()
+            run=PayrollRun(organization_id=org.id,rule_set_id=rule.id,
+                period_start=datetime(2026,11,1,tzinfo=timezone.utc),
+                period_end=datetime(2026,11,30,23,59,tzinfo=timezone.utc),
+                status="approved",currency="KES",employee_count=1,
+                gross_total=Decimal("1000"),deductions_total=Decimal("600"),
+                net_total=Decimal("400"),employer_cost_total=Decimal("100"),
+                idempotency_key="statutory-evidence-run-001",calculation_snapshot={"items":[]},
+                created_by=maker.id,submitted_by=submitter.id,approved_by=approver.id,
+                approved_at=datetime.now(timezone.utc))
+            db.add(run);db.flush()
+            accrual=AccountingJournal(organization_id=org.id,journal_number="STAT-ACCRUAL-001",
+                status="posted",entry_date=datetime(2026,11,30,tzinfo=timezone.utc),created_by=poster.id,
+                posted_by=poster.id,posted_at=datetime.now(timezone.utc))
+            db.add(accrual);db.flush()
+            db.add(PayrollAccountingLink(organization_id=org.id,payroll_run_id=run.id,
+                journal_id=accrual.id,mapping_snapshot={},created_by=poster.id))
+            bank=AccountingAccount(organization_id=org.id,code="1000",name="Bank",account_type="asset",created_by=maker.id)
+            liabilities=[
+                AccountingAccount(organization_id=org.id,code=str(2000+i),name="Statutory liability "+str(i),
+                    account_type="liability",created_by=maker.id) for i in range(5)
+            ]
+            period=AccountingFiscalPeriod(organization_id=org.id,code="FY26",
+                start_date=datetime(2026,1,1,tzinfo=timezone.utc),
+                end_date=datetime(2026,12,31,23,59,tzinfo=timezone.utc),status="open",created_by=maker.id)
+            db.add_all([bank,*liabilities,period]);db.flush()
+            totals={"PAYE":"100.00","NSSF_EMPLOYEE":"100.00","NSSF_EMPLOYER":"100.00",
+                "SHIF":"100.00","HOUSING_LEVY_EMPLOYEE":"50.00",
+                "HOUSING_LEVY_EMPLOYER":"50.00","PENSION":"100.00"}
+            batch=PayrollStatutoryBatch(organization_id=org.id,
+                period_start=datetime(2026,11,1,tzinfo=timezone.utc),
+                period_end=datetime(2026,11,30,23,59,tzinfo=timezone.utc),currency="KES",
+                status="approved",totals=totals,employee_lines=[],source_run_ids=[run.id],
+                idempotency_key="statutory-batch-evidence-001",payload_hash="a"*64,
+                created_by=maker.id,submitted_by=submitter.id,approved_by=approver.id)
+            db.add(batch);db.flush()
+            statement=AccountingBankStatement(organization_id=org.id,bank_account_id=bank.id,
+                statement_reference="BANK-STATEMENT-001",start_date=datetime(2026,11,1,tzinfo=timezone.utc),
+                end_date=datetime(2026,11,30,23,59,tzinfo=timezone.utc),opening_balance=Decimal("10000"),
+                closing_balance=Decimal("9400"),status="draft",created_by=maker.id)
+            db.add(statement);db.flush()
+            statement_line=AccountingBankStatementLine(organization_id=org.id,statement_id=statement.id,
+                line_number=1,transaction_date=datetime(2026,11,30,tzinfo=timezone.utc),
+                description="Statutory payment",reference="KRA-STAT-REF-001",
+                amount=Decimal("-600.00"))
+            db.add(statement_line);db.commit()
+            instruction_membership=SimpleNamespace(organization_id=org.id,role="payroll_payment",branch_scope="*")
+            payload=StatutoryPaymentIn(payment_reference="KRA-STAT-REF-001",
+                payment_date=__import__("datetime").date(2026,11,30),paid_amount=Decimal("600.00"),
+                bank_account_id=bank.id,paye_payable_account_id=liabilities[0].id,
+                nssf_payable_account_id=liabilities[1].id,shif_payable_account_id=liabilities[2].id,
+                housing_levy_payable_account_id=liabilities[3].id,pension_payable_account_id=liabilities[4].id)
+            instruction=record_statutory_payment(batch.id,payload,instruction_membership,instruction_user,db)
+            assert instruction["status"]=="payment_pending"
+            assert instruction["payment_journal_id"] is None
+            assert db.query(AccountingJournal).filter_by(organization_id=org.id).count()==1
+
+            reviewer_membership=SimpleNamespace(organization_id=org.id,role="payroll_payment",branch_scope="*")
+            with pytest.raises(Exception):
+                reconcile_statutory_payment(batch.id,
+                    StatutoryPaymentReconcileIn(bank_statement_line_id=statement_line.id,
+                        review_note="Verified bank export reference and amount"),
+                    reviewer_membership,instruction_user,db)
+            with pytest.raises(Exception):
+                reconcile_statutory_payment(batch.id,
+                    StatutoryPaymentReconcileIn(bank_statement_line_id=statement_line.id,
+                        review_note="Verified bank export reference and amount"),
+                    reviewer_membership,approver,db)
+            result=reconcile_statutory_payment(batch.id,
+                StatutoryPaymentReconcileIn(bank_statement_line_id=statement_line.id,
+                    review_note="Verified bank export reference and amount"),
+                reviewer_membership,reviewer,db)
+            assert result["status"]=="remitted"
+            assert result["payment_journal_id"] is not None
+            assert result["bank_statement_line_id"]==statement_line.id
+            db.refresh(statement_line)
+            assert statement_line.matched_journal_line_id is not None
+            journal=db.query(AccountingJournal).filter_by(id=result["payment_journal_id"]).one()
+            journal_lines=db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
+            assert sum((Decimal(x.debit) for x in journal_lines),Decimal("0.00"))==Decimal("600.00")
+            assert sum((Decimal(x.credit) for x in journal_lines),Decimal("0.00"))==Decimal("600.00")
+    finally:
+        engine.dispose()
