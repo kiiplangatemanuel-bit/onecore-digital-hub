@@ -55,15 +55,11 @@ describe("workspace navigation", () => {
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
   });
 
-  it("shows only modules returned by the authenticated workspace access API", async () => {
-    window.sessionStorage.setItem("onecore_access_token", "customer-token");
-    window.sessionStorage.setItem("onecore_active_organization_id", "10");
-    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
-      modules: ["finance", "hr"], role: "org_admin", organization_id: 10,
-    } as Awaited<ReturnType<typeof api.workspaceAccess>>);
+  it("keeps the in-page sidebar limited to the workspace overview entry", () => {
     renderSidebar();
-    expect(await screen.findByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
-    expect(screen.getByRole("link", { name: "HR & Payroll" })).toHaveAttribute("href", "/app/hr");
+    expect(screen.getByRole("link", { name: "Workspace overview" })).toHaveAttribute("href", "/app");
+    expect(screen.queryByText(/Your modules/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Finance & Accounting" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
   });
 });
