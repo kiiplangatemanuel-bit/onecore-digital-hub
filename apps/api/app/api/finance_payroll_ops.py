@@ -623,6 +623,7 @@ def reconcile_statutory_payment(batch_id:int,payload:StatutoryPaymentReconcileIn
         f"STATUTORY-BATCH-{row.id}",
         f"Bank statement confirmed statutory remittance; external reference {row.payment_reference}",
         lines,source_run.branch_id)
+    db.flush()
     bank_journal_line=db.query(AccountingJournalLine).filter_by(
         organization_id=membership.organization_id,journal_id=journal.id,
         account_id=snapshot["bank_account_id"]).first()
