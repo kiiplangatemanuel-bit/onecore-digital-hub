@@ -18,6 +18,11 @@ const tabs: {id:Tab;label:string}[] = [
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
   {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules & Registration"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"}
 ];
+function localDateTimeValue(value:unknown):string {
+  const date=new Date(String(value??""));
+  if(Number.isNaN(date.getTime()))return "";
+  return new Date(date.getTime()-date.getTimezoneOffset()*60_000).toISOString().slice(0,16);
+}
 const PLATFORM_ADMIN_ROLES = new Set([
   "root_superadmin", "platform_admin", "security_admin", "cms_admin", "support_admin",
   "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
@@ -55,6 +60,8 @@ export function Superadmin() {
   const [paymentNote,setPaymentNote]=useState("Settlement confirmed against provider statement");
   const [featureFlag,setFeatureFlag]=useState({flag_key:"",name:"",description:"",scope_type:"global",scope_id:"",is_enabled:false,rollout_percentage:"100",conditions:"{}",reason:"Approved controlled feature rollout"});
   const [maintenance,setMaintenance]=useState({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
+  const [maintenanceEditId,setMaintenanceEditId]=useState<number|null>(null);
+  const [maintenanceScope,setMaintenanceScope]=useState<Record<string,unknown>>({});
   const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
@@ -255,11 +262,29 @@ export function Superadmin() {
     }catch(error){toast.error(describeApiError(error));}
   }
 
+  async function completeMaintenanceWindow(id:number){
+    const completionReason=window.prompt("Reason for marking this maintenance as completed:");
+    if(!completionReason||completionReason.trim().length<3)return;
+    try{
+      await apiRequest(`/admin/platform/maintenance-windows/${id}/complete?reason=${encodeURIComponent(completionReason.trim())}`,{method:"POST"});
+      toast.success("Maintenance window marked completed");
+      await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
+      await refresh();
+    }catch(error){toast.error(describeApiError(error));}
+  }
+
   async function createMaintenanceWindow(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
     try{
-      await apiRequest("/admin/platform/maintenance-windows",{method:"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope:maintenance.services.trim()?{services:maintenance.services.split(",").map(v=>v.trim()).filter(Boolean)}:{},timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
-      toast.success(role==="root_superadmin"||maintenance.mode==="announcement_only"?"Maintenance update published to OneCore users":"Maintenance window submitted for independent approval");
+      const scope={...maintenanceScope};
+      if(maintenance.services.trim())scope.services=maintenance.services.split(",").map(v=>v.trim()).filter(Boolean);
+      else delete scope.services;
+      const editingId=maintenanceEditId;
+      await apiRequest(editingId?`/admin/platform/maintenance-windows/${editingId}`:"/admin/platform/maintenance-windows",{method:editingId?"PATCH":"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope,timezone:maintenance.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
+      setMaintenanceEditId(null);
+      setMaintenanceScope({});
+
+      toast.success(editingId?"Maintenance window updated":"Maintenance window created");
       await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
@@ -378,16 +403,16 @@ export function Superadmin() {
         </div>}
 
         {tab==="maintenance"&&<div className="space-y-5">
-          <DataPanel title="Scheduled maintenance windows" query={maintenanceWindows} columns={["id","title","mode","status","scope","timezone","starts_at","ends_at","created_by_user_id","approved_by_user_id"]} action={can("maintenance.manage")?(row)=><div className="flex gap-2">{row.status==="pending_approval"&&Number(row.created_by_user_id)!==Number(me.data?.id)&&<Button size="sm" onClick={()=>approveMaintenanceWindow(Number(row.id))}>Approve</Button>}{!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>cancelMaintenanceWindow(Number(row.id))}>Cancel</Button>}</div>:undefined}/>
+          <DataPanel title="Scheduled maintenance windows" query={maintenanceWindows} columns={["id","title","mode","status","scope","timezone","starts_at","ends_at","created_by_user_id","approved_by_user_id"]} action={can("maintenance.manage")?(row)=><div className="flex flex-wrap gap-2">{row.status==="pending_approval"&&Number(row.created_by_user_id)!==Number(me.data?.id)&&<Button size="sm" onClick={()=>approveMaintenanceWindow(Number(row.id))}>Approve</Button>}{role==="root_superadmin"&&!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>{const scope=row.scope&&typeof row.scope==="object"?row.scope as Record<string,unknown>:{};setMaintenanceEditId(Number(row.id));setMaintenanceScope(scope);setMaintenance({title:String(row.title??""),description:String(row.description??""),mode:String(row.mode??"announcement_only"),services:Array.isArray(scope.services)?scope.services.map(String).join(", "):"",starts_at:localDateTimeValue(row.starts_at),ends_at:localDateTimeValue(row.ends_at),timezone:String(row.timezone??"Africa/Nairobi"),reason:"Root Superadmin maintenance update"});}}>Edit / Extend</Button>}{["active","scheduled"].includes(String(row.status))&&new Date(String(row.starts_at))<=new Date()&&<Button size="sm" onClick={()=>completeMaintenanceWindow(Number(row.id))}>Mark completed</Button>}{!["completed","cancelled"].includes(String(row.status))&&<Button size="sm" variant="outline" onClick={()=>cancelMaintenanceWindow(Number(row.id))}>Cancel</Button>}</div>:undefined}/>
           {can("maintenance.manage")&&<form onSubmit={createMaintenanceWindow} className="space-y-3 rounded-xl border bg-card p-5">
-            <h2 className="font-semibold">Schedule maintenance or service notice</h2>
+            <h2 className="font-semibold">{maintenanceEditId?"Edit / extend maintenance window":"Schedule maintenance or service notice"}</h2>
             <p className="text-sm text-muted-foreground">Announcement-only windows do not restrict services. Restrictive modes remain pending until a different authorized administrator approves them. This record does not itself switch traffic or stop workers.</p>
             <Field label="Title" value={maintenance.title} onChange={v=>setMaintenance({...maintenance,title:v})}/>
             <label className="block text-sm">Description<textarea value={maintenance.description} onChange={e=>setMaintenance({...maintenance,description:e.target.value})} rows={3} className="mt-1 w-full rounded-md border bg-background p-3"/></label>
             <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Mode<select value={maintenance.mode} onChange={e=>setMaintenance({...maintenance,mode:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["announcement_only","partial_restriction","read_only","api_maintenance","worker_maintenance","database_maintenance","full_restriction"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select></label><Field label="Affected service IDs (comma separated)" value={maintenance.services} onChange={v=>setMaintenance({...maintenance,services:v})}/><Field label="Starts at (local time)" type="datetime-local" value={maintenance.starts_at} onChange={v=>setMaintenance({...maintenance,starts_at:v})}/><Field label="Ends at (local time)" type="datetime-local" value={maintenance.ends_at} onChange={v=>setMaintenance({...maintenance,ends_at:v})}/></div>
             <p className="text-xs text-muted-foreground">Start and end times are interpreted in this device timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC"}.</p>
             <Field label="Reason" value={maintenance.reason} onChange={v=>setMaintenance({...maintenance,reason:v})}/>
-            <Button type="submit" disabled={!maintenance.title||!maintenance.starts_at||!maintenance.ends_at}>Save maintenance window</Button>
+            <div className="flex flex-wrap gap-2"><Button type="submit" disabled={!maintenance.title||!maintenance.starts_at||!maintenance.ends_at}>{maintenanceEditId?"Save maintenance changes":"Schedule maintenance"}</Button>{maintenanceEditId&&<Button type="button" variant="outline" onClick={()=>{setMaintenanceEditId(null);setMaintenanceScope({});setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});}}>Cancel editing</Button>}</div>
           </form>}
         </div>}
         {tab==="incidents"&&<div className="space-y-5">
