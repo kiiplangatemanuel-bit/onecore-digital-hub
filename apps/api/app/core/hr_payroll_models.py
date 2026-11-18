@@ -25,7 +25,7 @@ class HREmployee(Base):
     email: Mapped[str] = mapped_column(String(320), default="")
     phone: Mapped[str] = mapped_column(String(32), default="")
     department: Mapped[str] = mapped_column(String(120), default="")
-    manager_employee_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employees.id"), nullable=True, index=True)
+    manager_employee_id: Mapped[int | None] = mapped_column(ForeignKey("hr_employees.id", ondelete="SET NULL"), nullable=True, index=True)
     job_title: Mapped[str] = mapped_column(String(120), default="")
     employment_type: Mapped[str] = mapped_column(String(24), default="permanent")
     employment_status: Mapped[str] = mapped_column(String(24), default="active")
