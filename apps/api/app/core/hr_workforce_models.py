@@ -103,3 +103,28 @@ class HRInterviewEvaluationScore(Base):
         CheckConstraint("weight > 0", name="ck_hr_eval_weight_positive"),
         CheckConstraint("score >= 0 AND score <= 5", name="ck_hr_eval_score_range"),
     )
+
+
+class HROnboardingTask(Base):
+    __tablename__ = "hr_onboarding_tasks"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "employee_id", "task_code", name="uq_hr_onboarding_task_employee_code"),
+        Index("ix_hr_onboarding_task_org_employee_status", "organization_id", "employee_id", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("hr_employees.id", ondelete="CASCADE"), index=True)
+    task_code: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(180))
+    required: Mapped[bool] = mapped_column(default=True)
+    assigned_to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    completed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completion_note: Mapped[str] = mapped_column(Text, default="")
+    evidence_reference: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
