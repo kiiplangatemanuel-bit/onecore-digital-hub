@@ -325,3 +325,58 @@ def test_onboarding_activation_requires_completed_tasks_and_independent_approver
             assert db.query(HREmployee).filter_by(id=employee.id).one().employment_status=="active"
     finally:
         engine.dispose()
+
+
+def test_interviewer_conflict_declaration_recuses_panelist_from_evaluation():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.models import Organization, User, Membership, AuditEvent
+    from app.core.hr_workforce_models import HRInterview, HRInterviewPanelist, HRInterviewEvaluation
+    from app.api.hr_workforce import (
+        InterviewConflictIn, InterviewEvaluationIn, InterviewEvaluationScoreIn,
+        declare_interview_conflict, submit_interview_evaluation,
+    )
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Interview COI Tenant",slug="interview-coi",currency="KES")
+            interviewer=User(email="panelist@example.test",password_hash="unused")
+            db.add_all([org,interviewer]);db.flush()
+            membership=Membership(user_id=interviewer.id,organization_id=org.id,
+                role="org_admin",is_active=True,branch_scope="*")
+            candidate=HRWorkforceRecord(organization_id=org.id,record_type="candidate",
+                title="Candidate A",status="interview",payload={},created_by=interviewer.id,
+                updated_by=interviewer.id)
+            db.add_all([membership,candidate]);db.flush()
+            interview=HRInterview(organization_id=org.id,candidate_record_id=candidate.id,
+                stage="technical",starts_at=datetime(2026,12,1,9,tzinfo=timezone.utc),
+                ends_at=datetime(2026,12,1,10,tzinfo=timezone.utc),timezone_name="Africa/Nairobi",
+                status="scheduled",created_by=interviewer.id,updated_by=interviewer.id)
+            db.add(interview);db.flush()
+            panelist=HRInterviewPanelist(organization_id=org.id,interview_id=interview.id,
+                user_id=interviewer.id)
+            db.add(panelist);db.commit()
+            result=declare_interview_conflict(interview.id,interviewer.id,
+                InterviewConflictIn(reason="I have a close personal relationship with this applicant"),
+                membership,interviewer,db)
+            assert result["status"]=="recused"
+            assert panelist.conflict_of_interest is True
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id,action="hr.interview.conflict_declared").count()==1
+            evaluation=InterviewEvaluationIn(
+                recommendation="hold",feedback="Cannot provide an impartial evaluation",
+                scores=[InterviewEvaluationScoreIn(criterion_code="technical",
+                    criterion_label="Technical ability",weight=Decimal("1"),score=Decimal("3"))])
+            with pytest.raises(HTTPException) as denied:
+                submit_interview_evaluation(interview.id,evaluation,membership,interviewer,db)
+            assert denied.value.status_code==409
+            assert db.query(HRInterviewEvaluation).count()==0
+    finally:
+        engine.dispose()
+
+
+def test_interview_conflict_route_is_registered():
+    path="/api/v1/hr/interviews/{interview_id}/panelists/{interviewer_user_id}/conflict"
+    assert "post" in app.openapi()["paths"][path]
