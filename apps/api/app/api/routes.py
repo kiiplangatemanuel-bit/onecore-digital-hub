@@ -3262,6 +3262,12 @@ def approve_accounting_budget(budget_id:int,membership=Depends(active_membership
     if not row: raise HTTPException(404,"Budget not found")
     _require_distinct_budget_approver(row.created_by, user.id)
     if row.status!="draft": raise HTTPException(409,"Only draft budgets can be approved")
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        budget_lines=db.query(AccountingBudgetLine).filter_by(
+            organization_id=membership.organization_id,budget_id=row.id).all()
+        if any(line.branch_id is None or line.branch_id not in allowed for line in budget_lines):
+            raise HTTPException(404,"Budget not found")
     period=db.query(AccountingFiscalPeriod).filter_by(
         id=row.fiscal_period_id,organization_id=membership.organization_id,status="open").first()
     if not period: raise HTTPException(409,"Budget fiscal period is closed")
@@ -3288,6 +3294,7 @@ def accounting_budget_performance(budget_id:int,membership=Depends(active_member
         q=db.query(func.coalesce(func.sum(AccountingJournalLine.debit-AccountingJournalLine.credit),0)).join(
             AccountingJournal,AccountingJournal.id==AccountingJournalLine.journal_id).filter(
             AccountingJournalLine.organization_id==membership.organization_id,
+            AccountingJournal.organization_id==membership.organization_id,
             AccountingJournalLine.account_id==item.account_id,
             AccountingJournal.status=="posted",
             AccountingJournal.entry_date>=period.start_date,AccountingJournal.entry_date<=period.end_date)
