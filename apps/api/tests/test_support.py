@@ -513,3 +513,23 @@ def test_support_notifications_are_recipient_scoped_and_mark_read():
             assert list_my_support_notifications(True,50,admin,db)["unread_count"]==1
     finally:
         engine.dispose()
+
+
+def test_support_sla_uses_working_hours_weekends_holidays_and_priority(monkeypatch):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from app.api.support import _support_sla_deadline
+    from app.core.config import settings
+    monkeypatch.setattr(settings,"support_sla_use_business_hours",True)
+    monkeypatch.setattr(settings,"support_sla_timezone","Africa/Nairobi")
+    monkeypatch.setattr(settings,"support_sla_business_start_hour",8)
+    monkeypatch.setattr(settings,"support_sla_business_end_hour",17)
+    monkeypatch.setattr(settings,"support_sla_holidays","")
+    start=datetime(2026,11,20,16,0,tzinfo=ZoneInfo("Africa/Nairobi")) # Friday
+    standard=_support_sla_deadline(start,120,"normal")
+    urgent=_support_sla_deadline(start,120,"urgent")
+    assert standard.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,23,9,0,tzinfo=ZoneInfo("Africa/Nairobi"))
+    assert urgent.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,20,17,0,tzinfo=ZoneInfo("Africa/Nairobi"))
+    monkeypatch.setattr(settings,"support_sla_holidays","2026-11-23")
+    holiday=_support_sla_deadline(start,120,"normal")
+    assert holiday.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,24,9,0,tzinfo=ZoneInfo("Africa/Nairobi"))
