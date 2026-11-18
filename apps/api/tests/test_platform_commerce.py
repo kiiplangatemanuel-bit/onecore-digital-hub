@@ -39,9 +39,33 @@ def test_platform_commerce_models_and_routes_are_registered():
         "/api/v1/files/{file_id}/shares", "/api/v1/files/shared/{token}/download",
         "/api/v1/files/{file_id}/versions", "/api/v1/files/{file_id}/versions/{version_id}/download",
         "/api/v1/admin/platform/subscription-payments/{payment_id}/review",
+        "/api/v1/admin/platform/integrations/overview",
         "/api/v1/pos/sales", "/api/v1/procurement/supplier-statements",
     ):
         assert path in paths
+
+
+
+def test_platform_integration_overview_never_returns_secret_values(monkeypatch):
+    from app.api.platform_admin import platform_integrations_overview
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "integration_mpesa_enabled", True)
+    monkeypatch.setattr(settings, "mpesa_consumer_key", "test-consumer-key")
+    monkeypatch.setattr(settings, "mpesa_consumer_secret", "do-not-return-this-secret")
+    monkeypatch.setattr(settings, "mpesa_shortcode", "123456")
+    monkeypatch.setattr(settings, "mpesa_passkey", "test-passkey")
+    monkeypatch.setattr(settings, "mpesa_callback_url", "https://example.test/callback")
+
+    result = platform_integrations_overview(None)
+    mpesa = next(item for item in result["providers"] if item["provider"] == "mpesa")
+    assert mpesa["enabled"] is True
+    assert mpesa["configured"] is True
+    assert mpesa["connection_verified"] is False
+    serialized = str(result)
+    assert "do-not-return-this-secret" not in serialized
+    assert "test-consumer-key" not in serialized
+    assert "test-passkey" not in serialized
 
 
 def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verification():
