@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from app.core.database import get_db
-from app.core.authorization import require_permission, branch_scope_ids
+from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.models import AuditEvent, User
@@ -179,6 +179,95 @@ def self_service_payslips(membership=Depends(active_membership),user: User=Depen
     return [{"id":r.id,"payroll_run_id":r.payroll_run_id,"employee_number":r.employee_number,"employee_name":r.employee_name,
         "currency":r.currency,"gross_pay":str(r.gross_pay),"total_deductions":str(r.total_deductions),"net_pay":str(r.net_pay),
         "snapshot":r.snapshot,"created_at":r.created_at.isoformat()} for r in rows]
+
+@router.get("/self-service/payslips/{payslip_id}.pdf")
+def download_self_service_payslip_pdf(
+    payslip_id: int,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Download only the authenticated employee's approved payslip."""
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+
+    from fastapi import HTTPException
+    from fastapi.responses import StreamingResponse
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    require_permission(membership, "read")
+    employee = _employee_for_user(db, membership, user)
+    slip = db.query(PayrollPayslip).filter_by(
+        id=payslip_id, organization_id=membership.organization_id, employee_id=employee.id,
+    ).first()
+    if not slip or not can_access_branch(membership, employee.branch_id):
+        raise HTTPException(404, "Payslip not found")
+    run = db.query(PayrollRun).filter_by(
+        id=slip.payroll_run_id, organization_id=membership.organization_id,
+    ).first()
+    if not run or run.status not in {"approved", "paid"}:
+        raise HTTPException(409, "Payslip is available only after payroll approval")
+    organization = db.query(__import__("app.core.models", fromlist=["Organization"]).Organization).filter_by(
+        id=membership.organization_id,
+    ).first()
+
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm,
+        title=f"Employee payslip {slip.id}", author="OneCore Technologies Ltd.",
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "OneCoreEmployeePayslipTitle", parent=styles["Title"], alignment=TA_CENTER,
+        fontSize=16, leading=20, spaceAfter=5 * mm,
+    )
+    rows = [
+        ("Employee number", slip.employee_number), ("Employee name", slip.employee_name),
+        ("Pay period", f"{run.period_start.isoformat()} to {run.period_end.isoformat()}"),
+        ("Currency", slip.currency), ("Gross pay", slip.gross_pay),
+        ("Taxable pay", slip.taxable_pay), ("PAYE", slip.paye),
+        ("Employee NSSF", slip.nssf_employee), ("Employee SHIF", slip.shif_employee),
+        ("Employee Housing Levy", slip.housing_levy_employee),
+        ("Employee pension", slip.pension_employee), ("Total deductions", slip.total_deductions),
+        ("Net pay", slip.net_pay), ("Employer NSSF", slip.nssf_employer),
+        ("Employer Housing Levy", slip.housing_levy_employer),
+    ]
+    table = Table(
+        [[Paragraph(escape(str(label)), styles["BodyText"]),
+          Paragraph(escape(str(value if value is not None else "")), styles["BodyText"])]
+         for label, value in rows],
+        colWidths=[68 * mm, 94 * mm],
+    )
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), "#F1F5F9"),
+        ("GRID", (0, 0), (-1, -1), 0.4, "#CBD5E1"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story = [
+        Paragraph(escape(organization.name if organization else "OneCore organisation"), title_style),
+        Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
+        Spacer(1, 5 * mm), table,
+    ]
+    document.build(story)
+    output.seek(0)
+    return StreamingResponse(
+        output, media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="onecore-payslip-{slip.id}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
 
 @router.post("/statutory-filings/from-payroll/{run_id}",status_code=201)
 def build_statutory_filing_package(run_id: int,payload: FilingPackageIn,
