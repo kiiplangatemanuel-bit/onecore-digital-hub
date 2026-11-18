@@ -16,7 +16,7 @@ def upgrade() -> None:
     op.add_column("support_tickets", sa.Column("branch_id", sa.String(length=36),
         sa.ForeignKey("branches.id"), nullable=True))
     op.add_column("support_tickets", sa.Column("module_key", sa.String(length=60), nullable=True))
-    op.add_column("support_ticket_verifications", sa.Column("branch_id", sa.String(length=36), nullable=True))
+    op.add_column("support_ticket_verifications", sa.Column("branch_id", sa.String(length=36), sa.ForeignKey("branches.id"), nullable=True))
     op.create_index("ix_support_ticket_verifications_branch_id", "support_ticket_verifications", ["branch_id"])
     op.create_index("ix_support_tickets_branch_id", "support_tickets", ["branch_id"])
     op.create_index("ix_support_tickets_module_key", "support_tickets", ["module_key"])
