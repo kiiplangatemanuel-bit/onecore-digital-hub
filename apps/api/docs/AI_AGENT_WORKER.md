@@ -28,3 +28,8 @@ The worker only POSTs to `/api/v1/ai-platform/internal/agent-worker/tick` over a
 6. Test worker restart/retry behavior and confirm duplicate ticks cannot execute a completed job twice.
 
 A running process and passing automated tests do not replace staging evidence for each supported action type.
+
+
+## Failure handling
+
+Approved job execution retries only transient provider/network failures. The API re-queues a job for at most three total attempts, with 30-second then 60-second delays. Authorization, revoked membership, validation and stale-approval failures are terminal. Each retry and final failure is recorded in the organisation audit trail. The worker process separately backs off when its authenticated API tick request fails.
