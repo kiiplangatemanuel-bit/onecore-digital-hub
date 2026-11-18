@@ -17,7 +17,9 @@ type MemberEdit = { role: string; branch_scope: string };
 const MEMBER_ROLE_OPTIONS = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
   "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
-  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
+  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+  "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier", "developer",
 ] as const;
 
 
@@ -98,7 +100,7 @@ function OrganizationAdmin() {
       <section className="rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><Mail className="size-5 text-primary"/> Invite staff by email</h2><p className="mt-1 text-sm text-muted-foreground">Each invitation is single-use, expires after seven days and is restricted to this organization.</p>
         <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();invite.mutate();}}>
           <label className="block text-sm font-medium">Staff email<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="staff@example.com" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-          <label className="block text-sm font-medium">Role<select value={role} onChange={e=>setRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["staff","viewer","manager","branch_admin","accountant","hr_admin","hr_manager","payroll_manager"].map(r=><option key={r} value={r}>{r.replaceAll("_"," ")}</option>)}</select></label>
+          <label className="block text-sm font-medium">Role<select value={role} onChange={e=>setRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["staff","viewer","manager","branch_admin","accountant","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor","sacco_credit_officer","sacco_credit_approver","sacco_guarantor_verifier"].map(r=><option key={r} value={r}>{r.replaceAll("_"," ")}</option>)}</select></label>
           <label className="block text-sm font-medium">Branch access<select value={branchScope} onChange={e=>setBranchScope(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="*">All branches (within this organization)</option>{assignableBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
           <Button type="submit" disabled={invite.isPending}>{invite.isPending?"Sending invitation…":"Send invitation email"}</Button>
         </form>
