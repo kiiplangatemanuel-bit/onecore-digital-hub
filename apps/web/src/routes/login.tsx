@@ -203,7 +203,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           {applicantMode && <p className="text-center text-xs text-muted-foreground"><a href="/careers/register" className="underline">Create applicant account</a></p>}
           {partnerMode && <p className="text-center text-xs text-muted-foreground"><a href="/partners/register" className="underline">Apply for partner account</a></p>}
           {developerMode && <p className="text-center text-xs text-muted-foreground"><a href="/developers/register" className="underline">Create developer account</a></p>}
-        </form>
+        </div>
       )}
     </AuthShell>
   );
