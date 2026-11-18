@@ -335,7 +335,26 @@ export function Superadmin() {
           <Metric icon={<Building2 className="size-5"/>} label="Active organizations" value={overview.data.active_organizations}/>
           <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
           <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
-        </div>}</>}
+          {overview.data.suspended_organizations!==undefined&&<Metric icon={<ShieldAlert className="size-5"/>} label="Suspended organizations" value={overview.data.suspended_organizations}/>}
+          {overview.data.pending_owner_invitations!==undefined&&<Metric icon={<Mail className="size-5"/>} label="Pending owner invitations" value={overview.data.pending_owner_invitations}/>}
+          {overview.data.active_branches!==undefined&&<Metric icon={<GitBranch className="size-5"/>} label="Active branches" value={overview.data.active_branches}/>}
+          {overview.data.expired_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Expired subscription terms" value={overview.data.expired_subscriptions}/>}
+          {overview.data.security_events_last_7_days!==undefined&&<Metric icon={<ShieldCheck className="size-5"/>} label="Security-related audit events (7 days)" value={overview.data.security_events_last_7_days}/>}
+          {overview.data.open_incidents!==undefined&&<Metric icon={<ShieldAlert className="size-5"/>} label="Open incidents" value={overview.data.open_incidents}/>}
+          {overview.data.scheduled_maintenance_windows!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Scheduled/active maintenance" value={overview.data.scheduled_maintenance_windows}/>}
+        </div>}
+        {tab==="overview"&&!overview.isPending&&!overview.isError&&<div className="mt-5 grid gap-5 lg:grid-cols-2">
+          <section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Verified subscription revenue</h2><p className="mt-1 text-sm text-muted-foreground">Totals include only payments with verified status. Amounts are grouped by currency.</p>
+            {Array.isArray(overview.data.verified_subscription_revenue_by_currency)&&overview.data.verified_subscription_revenue_by_currency.length>0?<div className="mt-3 flex flex-wrap gap-3">{overview.data.verified_subscription_revenue_by_currency.map((item:Row)=><div key={String(item.currency)} className="rounded-lg bg-muted px-3 py-2"><p className="text-lg font-semibold">{String(item.currency)} {Number(item.amount).toLocaleString()}</p><p className="text-xs text-muted-foreground">{String(item.payments)} verified payments</p></div>)}</div>:<p className="mt-3 text-sm text-muted-foreground">No verified subscription payment revenue recorded.</p>}
+          </section>
+          <section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Service health</h2><p className="mt-1 text-sm text-muted-foreground">A service is healthy only when the backend has evidence for that status.</p>
+            <div className="mt-3 space-y-2">{(Array.isArray(overview.data.system_services)?overview.data.system_services:[]).map((item:Row)=><div key={String(item.service)} className="flex items-center justify-between gap-3 rounded-lg border p-3"><div><p className="text-sm font-medium">{String(item.service)}</p><p className="text-xs text-muted-foreground">{String(item.detail??"")}</p></div><span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{String(item.status)}</span></div>)}</div>
+          </section>
+          <section className="rounded-xl border bg-card p-5 lg:col-span-2"><h2 className="font-semibold">Recent security events</h2><p className="mt-1 text-sm text-muted-foreground">Events are drawn from the immutable administrative audit stream; this is not a substitute for external SIEM alerting.</p>
+            {Array.isArray(overview.data.recent_security_events)&&overview.data.recent_security_events.length>0?<div className="mt-3 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Time</th><th className="p-2">Action</th><th className="p-2">Target</th><th className="p-2">Actor</th></tr></thead><tbody>{overview.data.recent_security_events.map((event:Row)=><tr key={String(event.id)} className="border-b"><td className="p-2 whitespace-nowrap">{event.created_at?new Date(String(event.created_at)).toLocaleString():"—"}</td><td className="p-2">{String(event.action)}</td><td className="p-2">{String(event.resource_type??"")} {String(event.resource_id??"")}</td><td className="p-2">{String(event.actor_user_id??"System")}</td></tr>)}</tbody></table></div>:<p className="mt-3 text-sm text-muted-foreground">No matching security-related audit events were recorded in the last seven days.</p>}
+          </section>
+        </div>}
+</>}
         {tab==="organizations"&&<div className="space-y-5">
           {can("organizations.manage")&&<form onSubmit={provisionOrganization} className="rounded-xl border bg-card p-5 space-y-3">
             <h2 className="font-semibold">Provision an organization</h2>
