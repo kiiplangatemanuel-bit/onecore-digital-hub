@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isPlatformAdministratorRole, isRootSuperadminRole } from "@/routes/superadmin";
+import { isPlatformAdministratorRole, isRootSuperadminRole, ORGANIZATION_INVITATION_ROLES } from "@/routes/superadmin";
+import { INVITABLE_MEMBER_ROLE_OPTIONS, MEMBER_ROLE_OPTIONS } from "@/routes/app.customer-admin";
 
 describe("Superadmin route role gating", () => {
   it("recognizes only explicitly assigned platform administrator roles", () => {
@@ -15,5 +16,36 @@ describe("Superadmin route role gating", () => {
     expect(isRootSuperadminRole("root_superadmin")).toBe(true);
     expect(isRootSuperadminRole("platform_admin")).toBe(false);
     expect(isRootSuperadminRole("org_admin")).toBe(false);
+  });
+});
+
+describe("SACCO specialist invitation and membership roles", () => {
+  it("matches the platform invitation role contract", () => {
+    expect(ORGANIZATION_INVITATION_ROLES).toEqual([
+      "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
+      "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+      "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+      "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+    ]);
+  });
+
+  it("keeps organization membership options aligned with supported roles", () => {
+    expect(MEMBER_ROLE_OPTIONS).toEqual([
+      "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
+      "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
+      "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+      "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier", "developer",
+    ]);
+  });
+
+  it("keeps staff invitation options aligned with the invitation API", () => {
+    expect(INVITABLE_MEMBER_ROLE_OPTIONS).toEqual([
+      "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
+      "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+      "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+      "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+    ]);
   });
 });

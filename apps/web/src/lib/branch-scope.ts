@@ -8,3 +8,9 @@ export function toggleBranchScope(currentScope: string, branchId: string, checke
 export function toggleAllBranches(checked: boolean, activeBranchIds: string[]): string {
   return checked || activeBranchIds.length === 0 ? "*" : activeBranchIds[0];
 }
+
+// Preserve the organization-admin helper names used by the customer-admin route.
+export {
+  toggleBranchScope as toggleMemberBranchScope,
+  toggleAllBranches as toggleAllMemberBranches,
+};
