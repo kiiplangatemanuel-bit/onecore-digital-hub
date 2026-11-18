@@ -89,11 +89,18 @@ def _resolve_workforce_branch(employee, requested_branch_id, allowed_branch_ids)
 
 def _employee_for_user(db, membership, user):
     # Self-service identity is deliberately matched by verified account email; never accept employee_id from the client.
-    matches = db.query(HREmployee).filter(
+    employee_query = db.query(HREmployee).filter(
         HREmployee.organization_id == membership.organization_id,
         HREmployee.employment_status == "active",
         HREmployee.email.ilike(user.email),
-    ).limit(2).all()
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        employee_query = employee_query.filter(or_(
+            HREmployee.branch_id.is_(None),
+            HREmployee.branch_id.in_(allowed),
+        ))
+    matches = employee_query.limit(2).all()
     if not matches:
         raise HTTPException(404,"No active employee profile is linked to this account")
     if len(matches) > 1:
