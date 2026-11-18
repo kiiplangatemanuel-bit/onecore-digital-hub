@@ -168,13 +168,13 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Verify cash refund disbursement",path:"/pos/refunds/{id}/verify-cash-disbursement",body:json({cash_movement_id:1,evidence_note:"Verified against recorded till cash-out movement"})},
       {label:"Execute physical card-terminal refund",path:"/pos/refunds/{id}/terminal/execute",body:json({idempotency_key:"replace-with-unique-refund-key"})},
       {label:"Check card-terminal refund status",method:"GET",path:"/pos/refunds/{id}/terminal/status"},
-      {label:"Verify bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",evidence_note:"Verified against bank statement"})}
+      {label:"Verify bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
     ]),
     resource("payments","POS Payments & Settlement","/pos/payments","",{},[
       {label:"Authorize at card terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({})},
       {label:"Check card terminal status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
       {label:"Cancel pending card transaction",path:"/pos/payments/{id}/terminal/cancel"},
-      {label:"Manually verify bank/card settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",evidence_note:"Verified against provider statement"})}
+      {label:"Manually verify bank/card settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-EXTERNAL-REFERENCE",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
     ]),
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
