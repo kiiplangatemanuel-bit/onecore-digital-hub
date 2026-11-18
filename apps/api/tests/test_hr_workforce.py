@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -33,6 +33,7 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/self-service/payslips/{payslip_id}.pdf",
       "/api/v1/hr/self-service/leave",
       "/api/v1/hr/statutory-filings/from-payroll/{run_id}",
+      "/api/v1/hr/self-service/offboarding",
       "/api/v1/hr/offboarding",
       "/api/v1/hr/employees/{employee_id}/offboarding",
       "/api/v1/hr/offboarding/{record_id}/decision",
@@ -628,5 +629,11 @@ def test_offboarding_requires_supported_final_status_and_complete_controls():
     )
     assert completion.final_payroll_run_id == 12
 
-
+def test_employee_self_service_resignation_is_limited_to_final_working_date_and_reason():
+    request = EmployeeResignationIn(
+        final_working_date="2027-01-15",
+        reason="I am submitting my formal resignation",
+    )
+    assert request.final_working_date.isoformat() == "2027-01-15"
+    assert len(request.reason) >= 5
 
