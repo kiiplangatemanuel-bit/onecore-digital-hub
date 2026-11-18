@@ -468,3 +468,15 @@ def test_onboarding_checklist_cannot_change_closed_or_foreign_tenant_records(rec
     foreign_url = "/api/v1/hr/workforce/onboarding/999999/checklist"
     hidden = api.client.post(foreign_url, json={"title": "Cross tenant task"})
     assert hidden.status_code == 404
+
+
+def test_draft_candidate_can_be_submitted_into_screening_lifecycle(recruitment_api):
+    api = recruitment_api
+    api.candidate.status = "draft"
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/transition",
+        json={"status": "applied", "reason": "Candidate application details have been reviewed."},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "applied"
