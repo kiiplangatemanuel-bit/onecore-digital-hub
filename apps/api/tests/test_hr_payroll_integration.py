@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.authorization import ROLE_PERMISSIONS
 from app.core.database import Base, get_db
-from app.core.models import Organization, User, Branch, AccountingAccount
+from app.core.models import Organization, User, Branch, AccountingAccount, AuditEvent
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.main import app
@@ -306,6 +306,25 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert updated_profile.json()["job_title"] == "Senior Finance Officer"
             assert updated_profile.json()["base_salary"] == "19500.00"
             assert updated_profile.json()["recurring_allowances"] == {"transport": "2500.00"}
+
+            audit_db = TestingSession()
+            try:
+                profile_event = audit_db.query(AuditEvent).filter_by(
+                    organization_id=org_id, action="hr.employee.profile_updated",
+                    resource_id=str(employee_id),
+                ).one()
+                assert "base_salary" in profile_event.detail
+                assert "job_title" in profile_event.detail
+                assert "19500" not in profile_event.detail
+            finally:
+                audit_db.close()
+
+            actor["role"] = "staff"
+            unauthorized_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "job_title": "Unauthorized change",
+            })
+            assert unauthorized_edit.status_code == 403
+            actor["role"] = "hr_admin"
 
             duplicate_number = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
                 "employee_number": "PAY-001",
