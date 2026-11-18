@@ -70,7 +70,10 @@ const modules: Record<string, ModuleConfig> = {
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
-    resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]}),
+    resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[
+      {label:"Approve pending journal (enter journal ID)",path:"/accounting/journals/{id}/approve"},
+      {label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Journal rejected after independent review"})}
+    ]),
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
@@ -86,10 +89,20 @@ const modules: Record<string, ModuleConfig> = {
   hr: { title:"HR & Payroll", description:"Employee administration, leave, attendance, payroll runs, statutory batches and payment controls.", resources:[
     resource("candidates","Recruitment & Applicant Tracking","/hr/workforce/candidates","/hr/workforce/candidates",{branch_id:null,employee_id:null,title:"Candidate — Finance Officer",payload:{candidate_name:"Candidate Name",email:"candidate@example.com",phone:"+254700000000",position_title:"Finance Officer",source:"website",resume_url:"https://files.example.test/resume.pdf",skills:["accounting","reconciliation"],expected_salary:"80000",notes:"Application notes"},employee_visible:false},[
       {label:"Advance candidate stage",method:"POST",path:"/hr/workforce/candidates/{id}/transition",body:json({status:"screening",reason:"Application reviewed"})},
-      {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"2026-12-01T09:00:00+03:00",interviewer_user_ids:[1],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
+      {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"",interviewer_user_ids:[],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
       {label:"Record interview outcome (candidate ID, interview ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",body:json({outcome:"passed",feedback:"Candidate meets the role requirements"})}
     ]),
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[{label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},{label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}]),
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[
+      {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
+      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"terminated",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
+      {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
+    ]),
+    resource("contracts","Employment Contracts","/hr/workforce/contracts","/hr/workforce/contracts",{branch_id:null,employee_id:null,title:"Employment contract — Finance Officer",payload:{employment_type:"permanent",job_title:"Finance Officer",department:"Finance",start_date:"2026-12-01",end_date:"",agreed_salary:"85000",currency:"KES",signed_contract_url:""},employee_visible:false},[
+      {label:"Issue contract for signature",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"pending_signature",reason:"Contract reviewed and issued for signature."})},
+      {label:"Record signed contract evidence",path:"/hr/workforce/contracts/{id}/signature",body:json({signed_contract_url:"https://files.example.test/contracts/signed.pdf",signed_at:"",signed_by:"Employee full name"})},
+      {label:"Activate signed contract",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"active",reason:"Signature evidence checked and approved."})}
+    ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
@@ -98,15 +111,15 @@ const modules: Record<string, ModuleConfig> = {
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
-      {label:"Mark paid",path:"/payroll/runs/{id}/mark-paid",body:json({payment_reference:"BANK-REF"})},
+      {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
     resource("payment-batches","Payroll Payment Batches","/payroll/payment-batches","/payroll/payment-batches",{payroll_run_ids:[1],idempotency_key:"payroll-batch-001"},[
       {label:"Submit batch",path:"/payroll/payment-batches/{id}/submit"},{label:"Approve batch",path:"/payroll/payment-batches/{id}/approve"},
-      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Record confirmed settlements",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
+      {label:"Cancel batch",path:"/payroll/payment-batches/{id}/cancel"},{label:"Submit payment instructions (not proof of payment)",path:"/payroll/payment-batches/{id}/settlements",body:json({items:[{payroll_run_id:1,payment_reference:"BANK-REF-001"}]})}
     ]),
     resource("payroll-bank-statements","Payroll Bank Statements & Reconciliation","/payroll/bank-statements","/payroll/bank-statements/import",{lines:[{transaction_date:"2026-11-30",reference:"BANK-REF-001",amount:"50000",currency:"KES"}]},[
-      {label:"Resolve reconciliation exception (enter statement line ID)",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Exact reference, amount and currency match"})}
+      {label:"Resolve statement exception against submitted instruction",path:"/payroll/bank-statements/{id}/resolve",body:json({batch_item_id:1,note:"Verified bank statement reference, amount and currency against submitted instruction"})}
     ]),
     resource("payroll-accounting-mapping","Payroll Accounting Mapping","/payroll/accounting-mapping",undefined,undefined,[
       {label:"Save payroll ledger mappings",method:"PUT",path:"/payroll/accounting-mapping",body:json({salary_expense_account_id:1,employer_contribution_expense_account_id:2,net_payable_account_id:3,paye_payable_account_id:4,nssf_payable_account_id:5,shif_payable_account_id:6,housing_levy_payable_account_id:7,pension_payable_account_id:8,bank_account_id:9,other_deductions_payable_account_id:null})}
@@ -164,6 +177,16 @@ const modules: Record<string, ModuleConfig> = {
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
     resource("sales","Sales Transactions","/pos/sales","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Verify payment settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"MPESA-REF",evidence_note:"Confirmed in provider statement"})},{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
+    resource("payments","POS Payments & Card Terminal Authorization","/pos/payments",undefined,undefined,[
+      {label:"Authorize card payment on configured terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({terminal_config_id:1,idempotency_key:"replace-with-unique-key"})},
+      {label:"Check terminal payment status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
+      {label:"Cancel pending terminal authorization",path:"/pos/payments/{id}/terminal/cancel",body:json({reason:"Customer cancelled before authorization completed"})},
+      {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",evidence_note:"Matched against provider settlement statement"})}
+    ]),
+    resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:null,name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
+      {label:"Update terminal configuration",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true})}
+    ]),
+    resource("peripherals","Printer & Cash Drawer Commands","/pos/peripherals/commands","/pos/peripherals/commands",{device_id:1,peripheral_type:"receipt_printer",command:"test_print",payload:{message:"OneCore POS bridge test"}},[]),
     resource("loyalty","Loyalty Reward Policy","/pos/loyalty/reward-policy","",{},[{label:"Save reward policy",method:"PUT",path:"/pos/loyalty/reward-policy",body:json({earn_points_per_100_units:1,points_per_currency_unit:100,max_redemption_percent:"50.00",is_active:true})}]),
     resource("sync","Offline Sync Monitor","/pos/sync/monitor"),
     resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
@@ -394,6 +417,7 @@ const choiceFields: Record<string,string[]> = {
 const accountReference = { endpoint: "/accounting/accounts", label: (row: Record<string, unknown>) => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) };
 const referenceSources: Record<string, { endpoint: string; label: (row: Record<string, unknown>) => string }> = {
   branch_id: { endpoint: "/branches", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  interviewer_user_ids: { endpoint: "/hr/workforce/interviewers", label: row => [row.name, row.role].filter(Boolean).join(" · ") || String(row.id) },
   account_id: accountReference,
   control_account_id: accountReference,
   debit_account_id: accountReference,
@@ -416,6 +440,8 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
   fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
   product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
+  device_id: { endpoint: "/pos/devices", label: row => [row.name, row.branch_id].filter(Boolean).join(" · ") || String(row.id) },
+  terminal_config_id: { endpoint: "/pos/card-terminals", label: row => [row.name, row.provider, row.terminal_id].filter(Boolean).join(" · ") || String(row.id) },
 };
 function RecordReferenceField({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
   const source = referenceSources[field];
@@ -437,7 +463,7 @@ function RecordReferenceField({ field, value, onChange }: { field: string; value
   </label>;
 }
 const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
-const dateKey = (key:string) => /date|expires_at|created_at|offline_created_at/i.test(key);
+const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
   const write = (next:GuidedValue) => onChange(json(next));
@@ -446,7 +472,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(referenceSources[key]) return <RecordReferenceField field={key} value={current} onChange={update}/>;
     if(typeof current==="boolean") return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={current} onChange={e=>update(e.target.checked)} className="size-4"/> {fieldLabel(key)}</label>;
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
-    const inputType=dateKey(key) ? (String(current ?? "").includes("T") ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
+    const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
     return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
@@ -469,6 +495,60 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
   return <div className="space-y-3"><p className="text-xs text-muted-foreground">Complete the fields below. Add or remove line items as needed; OneCore validates the final transaction. Example templates do not contain real customer records: related-record ID fields are deliberately blank. Enter an ID from a record in this organization; never use a guessed ID.</p>{renderObject(data,write,"root")}</div>;
 }
 
+
+
+type BankStatementRow = {
+  id: number;
+  statement_reference: string;
+  status: string;
+  lines: Array<{id:number;line_number:number;transaction_date:string;description:string;reference:string;amount:string;matched_journal_line_id:number|null}>;
+};
+type BankMatchCandidate = {
+  id:number; journal_id:number; journal_number:string; entry_date:string;
+  description:string; reference:string|null; debit:string; credit:string; amount:string;
+};
+function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Promise<void>}) {
+  const [statementId,setStatementId]=useState("");
+  const [statementLineId,setStatementLineId]=useState("");
+  const [journalLineId,setJournalLineId]=useState("");
+  const validId=/^[1-9]\d*$/.test(statementId);
+  const statement=useQuery({
+    queryKey:["finance-bank-match-statement",org,statementId],
+    queryFn:()=>apiRequest<BankStatementRow>("/accounting/bank-statements/"+encodeURIComponent(statementId)),
+    enabled:!!org&&validId,retry:false,
+  });
+  const candidates=useQuery({
+    queryKey:["finance-bank-match-candidates",org,statementId],
+    queryFn:()=>apiRequest<BankMatchCandidate[]>("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/candidates"),
+    enabled:!!org&&validId&&statement.isSuccess&&statement.data?.status==="draft",retry:false,
+  });
+  const unmatched=statement.data?.lines.filter(line=>!line.matched_journal_line_id)??[];
+  const selectedLine=unmatched.find(line=>String(line.id)===statementLineId);
+  const match=useMutation({
+    mutationFn:()=>apiRequest("/accounting/bank-statements/"+encodeURIComponent(statementId)+"/match",{
+      method:"POST",body:{statement_line_id:Number(statementLineId),journal_line_id:Number(journalLineId)},
+    }),
+    onSuccess:async()=>{toast.success("Bank statement line matched to its posted ledger entry");setStatementLineId("");setJournalLineId("");await statement.refetch();await candidates.refetch();await onComplete();},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  return <div className="rounded-xl border bg-card p-5 space-y-4">
+    <div><h3 className="font-semibold">Guided bank reconciliation</h3><p className="mt-1 text-xs text-muted-foreground">Choose a bank statement, select an unmatched statement line and match it to a posted journal line from the same organization, bank account, period and branch. The API verifies exact amount equality before saving.</p></div>
+    <label className="block text-sm">Bank statement ID<input inputMode="numeric" className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementId} onChange={event=>{setStatementId(event.target.value.trim());setStatementLineId("");setJournalLineId("");}} placeholder="Enter a statement ID returned by the Bank Statements list"/></label>
+    {statement.isPending&&validId&&<p className="text-sm text-muted-foreground">Loading statement…</p>}
+    {statement.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(statement.error)}</p>}
+    {statement.data&&<div className="space-y-3">
+      <div className="rounded-lg bg-muted/30 p-3 text-sm"><strong>{statement.data.statement_reference}</strong><span className="ml-2 text-muted-foreground">· {statement.data.status}</span><p className="mt-1 text-xs text-muted-foreground">{unmatched.length} unmatched of {statement.data.lines.length} statement lines</p></div>
+      {statement.data.status!=="draft"?<p className="text-sm text-muted-foreground">This statement is not in draft status; matching is disabled.</p>:<>
+        <label className="block text-sm">Unmatched statement line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={statementLineId} onChange={event=>{setStatementLineId(event.target.value);setJournalLineId("");}}><option value="">Select a statement line</option>{unmatched.map(line=><option key={line.id} value={line.id}>Line {line.line_number} · {line.transaction_date} · {line.description} · {line.amount} · {line.reference}</option>)}</select></label>
+        {selectedLine&&<div className="rounded-lg border p-3 text-sm"><strong>Selected statement movement: {selectedLine.amount}</strong><p className="mt-1 text-muted-foreground">{selectedLine.description} · {selectedLine.transaction_date} · {selectedLine.reference}</p></div>}
+        {candidates.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(candidates.error)}</p>}
+        {statementLineId&&<label className="block text-sm">Posted journal line<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={journalLineId} onChange={event=>setJournalLineId(event.target.value)} disabled={candidates.isPending||candidates.isError}><option value="">{candidates.isPending?"Loading eligible posted journal lines…":"Select a matching ledger line"}</option>{candidates.data?.map(item=><option key={item.id} value={item.id}>{item.journal_number} · {item.entry_date} · {item.description} · movement {item.amount} · ref {item.reference||"—"}</option>)}</select></label>}
+        {candidates.isSuccess&&candidates.data.length===0&&<p className="text-sm text-muted-foreground">No eligible unmatched posted journal lines were found for this statement.</p>}
+        <Button disabled={!statementLineId||!journalLineId||match.isPending||!selectedLine} onClick={()=>match.mutate()}>{match.isPending?"Matching…":"Match selected lines"}</Button>
+      </>}
+    </div>}
+  </div>;
+}
 
 type OrganizationModuleSettings = {
   enabled_modules: string[];
@@ -727,7 +807,8 @@ function ModulePage() {
           <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>
         {module==="customer-admin" && current?.id==="member-overrides" && <MembershipOverrideEditor org={org} role={access.data?.role ?? ""}/>}
-        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}\n        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
@@ -748,7 +829,8 @@ function ModulePage() {
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
               <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
             </div>}
-            {actions.length>0 && <div className="rounded-xl border bg-card p-5">
+            {module === "finance" && current?.id === "bank-statements" && <BankStatementMatchPanel org={org} onComplete={refresh}/>}
+            {actions.length>0 && !(module === "finance" && current?.id === "bank-statements") && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>

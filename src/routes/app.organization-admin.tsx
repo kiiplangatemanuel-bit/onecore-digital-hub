@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Users, Mail, GitBranch, ShieldCheck } from "lucide-react";
+import { Building2, Users, Mail, GitBranch, ShieldCheck, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -18,6 +18,11 @@ const MEMBER_ROLE_OPTIONS = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
   "teacher", "guardian", "school_admin", "hr_admin", "hr_manager",
   "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting", "developer",
+] as const;
+export const INVITATION_ROLE_OPTIONS = [
+  "branch_admin", "manager", "accountant", "staff", "viewer", "hr_admin", "hr_manager",
+  "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+  "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
 ] as const;
 
 
@@ -45,6 +50,7 @@ function OrganizationAdmin() {
   const members = useQuery({ queryKey:["org-admin-members",orgId], queryFn:()=>apiRequest<Member[]>("/members"), enabled:!!token && !!orgId, retry:false });
   const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
   const moduleAccess = useQuery({queryKey:["org-admin-modules",orgId],queryFn:()=>apiRequest<{entitled_modules:string[];enabled_modules:string[];available_to_activate:string[];not_entitled:string[]}>("/workspace/modules"),enabled:!!token&&!!orgId,retry:false});
+  const audit = useQuery({queryKey:["org-admin-audit",orgId],queryFn:()=>apiRequest<Array<{id:number;actor_user_id:number|null;action:string;resource_type:string;resource_id:string;detail:string;created_at:string}>>("/operations/audit?limit=100"),enabled:!!token&&!!orgId,retry:false});
   const assignableBranches=branches.data?.filter(branch=>branch.is_active!==false)??[];
   const refresh=()=>{void client.invalidateQueries({queryKey:["org-admin-branches",orgId]});void client.invalidateQueries({queryKey:["org-admin-invitations",orgId]});void client.invalidateQueries({queryKey:["org-admin-members",orgId]});void client.invalidateQueries({queryKey:["organizations"]});};
   useEffect(()=>{if(organization.data)setProfileForm({name:organization.data.name,industry:organization.data.industry,country:organization.data.country,currency:organization.data.currency,timezone:organization.data.timezone});},[organization.data]);
@@ -60,7 +66,12 @@ function OrganizationAdmin() {
     onSuccess:()=>{toast.success("Staff access updated");refresh();},
     onError:e=>toast.error(describeApiError(e)),
   });
-  if(!token) return <SiteLayout><Section><EmptyNotice title="Sign in required" body="Sign in to manage your organization." action={<Link className="text-primary underline" to="/login">Sign in</Link>} /></Section></SiteLayout>;
+  if(!token) return <SiteLayout><Section><EmptyNotice title="Sign in required" body="Sign in to manage your organization." action={<Link className="text-primary underline" to="/login">Sign in</Link>} /><section className="mt-6 rounded-xl border bg-card p-5">
+      <h2 className="flex items-center gap-2 text-lg font-semibold"><FileText className="size-5 text-primary"/> Organization audit history</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Read-only history of recorded changes within this organization. Audit entries cannot be edited or deleted from this workspace.</p>
+      {audit.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading audit history…</p>:audit.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(audit.error)}</p>:!audit.data?.length?<p className="mt-3 text-sm text-muted-foreground">No audit events have been recorded yet.</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Time</th><th className="p-2">Action</th><th className="p-2">Resource</th><th className="p-2">Actor ID</th><th className="p-2">Details</th></tr></thead><tbody>{audit.data.map(event=><tr key={event.id} className="border-b align-top"><td className="whitespace-nowrap p-2">{new Date(event.created_at).toLocaleString()}</td><td className="p-2 font-medium">{event.action}</td><td className="p-2">{event.resource_type||"—"} {event.resource_id?"#"+event.resource_id:""}</td><td className="p-2">{event.actor_user_id??"System"}</td><td className="max-w-md whitespace-pre-wrap break-words p-2">{event.detail||"—"}</td></tr>)}</tbody></table></div>}
+    </section>
+    </Section></SiteLayout>;
   if(!orgId) return <SiteLayout><Section><EmptyNotice title="Choose an organization" body="Return to your workspace and select the organization you want to configure." action={<Link className="text-primary underline" to="/app">Open workspace</Link>} /></Section></SiteLayout>;
   const activeInvites=invitations.data?.filter(x=>!x.accepted_at&&!x.revoked_at)??[];
   return <SiteLayout><PageHero eyebrow="Organization administration" title="Set up your organization" intro="Configure branches, invite your team by email and manage access from one place." /><Section>
@@ -98,7 +109,7 @@ function OrganizationAdmin() {
       <section className="rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><Mail className="size-5 text-primary"/> Invite staff by email</h2><p className="mt-1 text-sm text-muted-foreground">Each invitation is single-use, expires after seven days and is restricted to this organization.</p>
         <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();invite.mutate();}}>
           <label className="block text-sm font-medium">Staff email<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="staff@example.com" className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-          <label className="block text-sm font-medium">Role<select value={role} onChange={e=>setRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{["staff","viewer","manager","branch_admin","accountant","hr_admin","hr_manager","payroll_manager"].map(r=><option key={r} value={r}>{r.replaceAll("_"," ")}</option>)}</select></label>
+          <label className="block text-sm font-medium">Role<select value={role} onChange={e=>setRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{INVITATION_ROLE_OPTIONS.map(r=><option key={r} value={r}>{r.replaceAll("_"," ")}</option>)}</select></label>
           <label className="block text-sm font-medium">Branch access<select value={branchScope} onChange={e=>setBranchScope(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="*">All branches (within this organization)</option>{assignableBranches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
           <Button type="submit" disabled={invite.isPending}>{invite.isPending?"Sending invitation…":"Send invitation email"}</Button>
         </form>
