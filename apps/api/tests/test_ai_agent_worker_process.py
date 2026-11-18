@@ -24,6 +24,12 @@ def test_http_worker_uses_authenticated_api_without_database_credentials():
     assert 'ALEMBIC_DATABASE_URL' not in source
 
 
+def test_api_exposes_only_the_canonical_authenticated_agent_worker_tick_route():
+    routes = (Path(__file__).parents[1] / "app" / "api" / "ai_platform_routes.py").read_text(encoding="utf-8")
+    assert '@router.post("/internal/agent-worker/tick")' in routes
+    assert '@router.post("/internal/worker/run-once")' not in routes
+
+
 def test_api_can_disable_embedded_worker_when_external_worker_is_deployed():
     source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
     assert 'ONECORE_AI_WORKER_MODE' in source
