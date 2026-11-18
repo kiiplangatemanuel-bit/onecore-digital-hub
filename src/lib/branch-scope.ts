@@ -14,6 +14,8 @@ export function toggleMemberBranchScope(
 }
 
 export function toggleAllMemberBranches(checked: boolean, activeBranchIds: string[]): string {
-  if (checked) return "*";
-  return activeBranchIds[0] ?? "";
+  // Without active branches, retain organization-wide access rather than
+  // producing an empty scope that the API must reject.
+  if (checked || activeBranchIds.length === 0) return "*";
+  return activeBranchIds[0];
 }
