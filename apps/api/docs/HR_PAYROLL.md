@@ -159,3 +159,10 @@ The recruitment lifecycle now has dedicated relational records for interview sch
 - API paths: `POST /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `GET /api/v1/hr/workforce/candidates/{candidate_id}/interviews`, `POST /api/v1/hr/interviews/{interview_id}/evaluations`, and `GET /api/v1/hr/interviews/{interview_id}/evaluations`.
 
 Migration 0099 is additive and reversible. It has not been applied to production. Run the full migration chain and PostgreSQL RLS tests on a disposable/staging database before release.
+
+
+## Structured onboarding and employee access gate (migration 0100)
+
+Recruitment hiring now creates an employee profile in `pending_onboarding` status, not active status. A relational `hr_onboarding_tasks` checklist is created for contract approval/acceptance, identity and employment documents, bank/payment details, tax/statutory information, department/branch/manager assignment, equipment issuance, system-account provisioning, policy acknowledgement and induction/training. These tasks are tenant- and branch-scoped, individually auditable and protected by PostgreSQL RLS.
+
+HR users complete each task with a note and optional private evidence reference. A different authorized HR administrator must activate the employee after every required task is complete. The self-service identity lookup only resolves active employee profiles, so an applicant cannot use leave, request or payslip self-service before independent activation. Terminated employees remain excluded. Migration 0100 is additive and reversible; do not apply it to production before staging migration and RLS verification.
