@@ -83,6 +83,10 @@ class InterviewRescheduleIn(BaseModel):
         return self
 
 
+class InterviewCancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class InterviewAttendanceIn(BaseModel):
     interviewer_user_id: int = Field(ge=1)
     attendance_status: str = Field(pattern="^(attended|no_show|excused)$")
@@ -668,7 +672,7 @@ def reschedule_candidate_interview(interview_id: int,payload: InterviewReschedul
 
 
 @router.post("/interviews/{interview_id}/cancel")
-def cancel_candidate_interview(interview_id: int,payload: TransitionIn,
+def cancel_candidate_interview(interview_id: int,payload: InterviewCancelIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_hr_write(membership)
     interview=db.query(HRInterview).filter_by(
