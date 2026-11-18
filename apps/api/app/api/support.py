@@ -17,10 +17,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, User,
+    AuditEvent, Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn, SupportReopenIn, SupportFeedbackIn
 from app.core.security import current_user, require_platform_admin, require_platform_permission
+from app.core.authorization import can_access_branch, branch_scope_ids
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
@@ -93,8 +94,8 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "ticket_number": ticket.ticket_number, "subject": ticket.subject,
         "category": ticket.category, "status": ticket.status, "priority": ticket.priority,
         "contact_name": ticket.contact_name, "contact_email": ticket.contact_email,
-        "organization_id": ticket.organization_id,
-        "created_by_user_id": ticket.created_by_user_id,
+        "organization_id": ticket.organization_id, "branch_id": ticket.branch_id,
+        "module_key": ticket.module_key, "created_by_user_id": ticket.created_by_user_id,
         "assigned_to_user_id": ticket.assigned_to_user_id,
         "source": "public" if ticket.created_by_user_id is None else ("organization" if ticket.organization_id is not None else "authenticated"),
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
@@ -201,6 +202,7 @@ def _queue_support_notifications(db: Session, ticket: SupportTicket, notificatio
 def _create_ticket(payload: SupportTicketCreateIn, db: Session,
                    user: User | None = None, guest_token_hash: str | None = None) -> SupportTicket:
     organization = None
+    membership = None
     if payload.organization_id is not None:
         if user is None:
             raise HTTPException(401, "Sign in before attaching a support ticket to an organization")
@@ -212,12 +214,19 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         ).first()
         if not membership or not organization:
             raise HTTPException(403, "You do not have access to this organization")
+    if payload.branch_id:
+        if not user or not organization or not membership:
+            raise HTTPException(422, "A branch can only be attached to an authenticated organization ticket")
+        branch = db.query(Branch).filter_by(id=payload.branch_id, organization_id=organization.id, is_active=True).first()
+        if not branch or not can_access_branch(membership, branch.id):
+            raise HTTPException(403, "You do not have access to the selected branch")
     created_at = datetime.now(timezone.utc)
     ticket = SupportTicket(
         ticket_number=_ticket_number(), subject=payload.subject.strip(),
         category=payload.category, contact_name=payload.contact_name.strip(),
         contact_email=str(payload.contact_email).lower(), contact_phone=payload.contact_phone.strip(),
         organization_id=organization.id if organization else None,
+        branch_id=payload.branch_id if organization else None, module_key=payload.module_key,
         created_by_user_id=user.id if user else None,
         guest_token_hash=guest_token_hash,
         response_due_at=_support_sla_deadline(created_at, settings.support_sla_first_response_minutes, "normal"),
