@@ -281,7 +281,7 @@ except ValidationError as exc:
     # Validator messages are developer-controlled but may interpolate rejected
     # values. Report schema field names only; never forward arbitrary error text.
     fields = sorted({
-        ".".join(str(part) for part in item.get("loc", ())) or "configuration"
+        ".".join(str(part).upper() for part in item.get("loc", ())) or "configuration"
         for item in safe_errors
     })
     field_summary = ", ".join(fields) if fields else "configuration"
