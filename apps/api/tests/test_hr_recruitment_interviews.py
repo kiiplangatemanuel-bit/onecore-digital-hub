@@ -66,6 +66,12 @@ def recruitment_api(monkeypatch):
 
 def test_candidate_interview_schedule_persists_notifies_and_records_outcome(recruitment_api):
     api = recruitment_api
+    interviewers = api.client.get("/api/v1/hr/workforce/interviewers")
+    assert interviewers.status_code == 200, interviewers.text
+    visible_ids = {item["user_id"] for item in interviewers.json()}
+    assert api.admin.id in visible_ids
+    assert api.interviewer.id in visible_ids
+    assert api.foreign.id not in visible_ids
     response = api.client.post(
         f"/api/v1/hr/workforce/candidates/{api.candidate.id}/interviews",
         json={
