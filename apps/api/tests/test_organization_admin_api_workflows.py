@@ -355,3 +355,23 @@ def test_organization_audit_history_is_tenant_scoped_read_only_and_paginated(adm
 
     # The endpoint is strictly read-only: neither pagination nor retrieval mutates audit rows.
     assert api.db.query(AuditEvent).filter_by(organization_id=api.org_a.id).count() == 2
+
+
+def test_staff_invitation_supports_specialist_roles_and_multiple_tenant_branches(admin_api):
+    api = admin_api
+    second = Branch(
+        id="tenant-a-second-branch", organization_id=api.org_a.id,
+        code="A2", name="A Second Branch", is_active=True,
+    )
+    api.db.add(second)
+    api.db.commit()
+
+    response = api.client.post("/api/v1/invitations", json={
+        "email": "payroll.approver@tenant-a.test",
+        "role": "payroll_approver",
+        "branch_scope": f"{api.branch_a.id},{second.id}",
+    })
+    assert response.status_code == 201, response.text
+    invitation = api.db.query(OrganizationInvitation).filter_by(id=response.json()["id"]).one()
+    assert invitation.role == "payroll_approver"
+    assert set(invitation.branch_scope.split(",")) == {api.branch_a.id, second.id}
