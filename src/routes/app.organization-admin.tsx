@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Users, Mail, GitBranch, ShieldCheck } from "lucide-react";
@@ -24,6 +24,60 @@ const MEMBER_ROLE_OPTIONS = [
 export const Route = createFileRoute("/app/organization-admin")({
   head: () => pageHead({ title: "Organization setup and staff", description: "Set up your organization, branches and staff access.", path: "/app/organization-admin", noindex: true }),
   component: OrganizationAdmin,
+
+function OrganizationPermissionControls({members}:{members:Member[]}) {
+  const client=useQueryClient();
+  const roles=useQuery({queryKey:["org-admin-role-permissions"],queryFn:()=>apiRequest<Array<{role:string;permissions:Record<string,boolean>}>>("/workspace/permissions/roles"),retry:false});
+  const overrides=useQuery({queryKey:["org-admin-member-overrides"],queryFn:()=>apiRequest<Array<{membership_id:number;user_id:number;role:string;permission_key:string;allowed:boolean;reason:string}>>("/workspace/permissions/overrides"),retry:false});
+  const [selectedRole,setSelectedRole]=useState("staff");
+  const [selectedModule,setSelectedModule]=useState("finance");
+  const [roleEdits,setRoleEdits]=useState<Record<string,boolean>>({});
+  const [memberId,setMemberId]=useState("");
+  const [permissionKey,setPermissionKey]=useState("finance.read");
+  const [overrideAllowed,setOverrideAllowed]=useState(true);
+  const [overrideReason,setOverrideReason]=useState("Approved individual access adjustment");
+  const roleRow=roles.data?.find(row=>row.role===selectedRole);
+  const permissionKeys=Object.keys(roleRow?.permissions??{});
+  const modules=[...new Set(permissionKeys.map(key=>key.split(".")[0]))].sort();
+  const memberChoices=members.filter(member=>member.is_active&&member.user_is_active&&member.role!=="org_admin");
+  const saveRole=useMutation({
+    mutationFn:()=>apiRequest(`/workspace/permissions/roles/${selectedRole}`,{method:"PUT",body:{permissions:permissionKeys.map(permission_key=>({permission_key,allowed:roleEdits[permission_key]??false}))}}),
+    onSuccess:async()=>{toast.success("Role permission matrix saved");await client.invalidateQueries({queryKey:["org-admin-role-permissions"]});},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  const saveOverride=useMutation({
+    mutationFn:()=>apiRequest(`/workspace/permissions/memberships/${memberId}/overrides/${encodeURIComponent(permissionKey)}`,{method:"PUT",body:{allowed:overrideAllowed,reason:overrideReason}}),
+    onSuccess:async()=>{toast.success("Individual permission override saved");await client.invalidateQueries({queryKey:["org-admin-member-overrides"]});},
+    onError:error=>toast.error(describeApiError(error)),
+  });
+  async function removeOverride(row:{membership_id:number;permission_key:string}) {
+    if(!window.confirm(`Remove the ${row.permission_key} override for this member?`))return;
+    try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides"]});}
+    catch(error){toast.error(describeApiError(error));}
+  }
+  useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];if(first)setSelectedModule(first.split(".")[0]);}},[roleRow?.role,roleRow?.permissions]);
+  useEffect(()=>{if(!memberId&&memberChoices.length)setMemberId(String(memberChoices[0].id));},[memberId,memberChoices.length]);
+  const moduleKeys=permissionKeys.filter(key=>key.startsWith(selectedModule+"."));
+  return <section className="mt-6 space-y-5 rounded-xl border bg-card p-5">
+    <div><h2 className="text-lg font-semibold">Roles and granular permissions</h2><p className="mt-1 text-sm text-muted-foreground">Configure tenant roles and individual member exceptions. The API enforces organization scope and protects administrator accounts.</p></div>
+    {roles.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(roles.error)}</p>:<div className="grid gap-4 md:grid-cols-2">
+      <div className="space-y-3"><label className="block text-sm font-medium">Role<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={selectedRole} onChange={event=>setSelectedRole(event.target.value)}>{(roles.data??[]).filter(row=>row.role!=="org_admin").map(row=><option key={row.role} value={row.role}>{row.role.replaceAll("_"," ")}</option>)}</select></label>
+        <label className="block text-sm font-medium">Module<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={selectedModule} onChange={event=>setSelectedModule(event.target.value)}>{modules.map(module=><option key={module} value={module}>{module.replaceAll("_"," ")}</option>)}</select></label>
+        <div className="space-y-2 rounded-lg border p-3">{moduleKeys.map(key=><label key={key} className="flex items-center justify-between gap-3 text-sm"><span>{key.split(".")[1]}</span><input type="checkbox" checked={roleEdits[key]??false} onChange={event=>setRoleEdits(current=>({...current,[key]:event.target.checked}))}/></label>)}</div>
+        <Button disabled={saveRole.isPending||!roleRow} onClick={()=>saveRole.mutate()}>{saveRole.isPending?"Saving…":"Save role permissions"}</Button>
+      </div>
+      <div className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">Individual member override</h3>
+        <label className="block text-sm">Member<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={memberId} onChange={event=>setMemberId(event.target.value)}>{memberChoices.map(member=><option key={member.id} value={member.id}>{member.full_name||member.email} · {member.role}</option>)}</select></label>
+        <label className="block text-sm">Permission<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={permissionKey} onChange={event=>setPermissionKey(event.target.value)}>{Object.keys(roles.data?.[0]?.permissions??{}).map(key=><option key={key} value={key}>{key}</option>)}</select></label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={overrideAllowed} onChange={event=>setOverrideAllowed(event.target.checked)}/> Allow this permission</label>
+        <label className="block text-sm">Reason<input minLength={3} required value={overrideReason} onChange={event=>setOverrideReason(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+        <Button disabled={saveOverride.isPending||!memberId||!permissionKey||overrideReason.trim().length<3} onClick={()=>saveOverride.mutate()}>{saveOverride.isPending?"Saving…":"Save member override"}</Button>
+      </div>
+    </div>}
+    <div><h3 className="font-semibold">Existing individual overrides</h3>{overrides.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(overrides.error)}</p>:!overrides.data?.length?<p className="mt-2 text-sm text-muted-foreground">No individual overrides configured.</p>:<div className="mt-2 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead><tr className="border-b"><th className="p-2">Member</th><th className="p-2">Permission</th><th className="p-2">Decision</th><th className="p-2">Reason</th><th className="p-2">Action</th></tr></thead><tbody>{overrides.data.map(row=><tr key={row.membership_id+"-"+row.permission_key} className="border-b"><td className="p-2">{members.find(member=>member.id===row.membership_id)?.email??`Membership #${row.membership_id}`}</td><td className="p-2">{row.permission_key}</td><td className="p-2">{row.allowed?"Allowed":"Denied"}</td><td className="p-2">{row.reason}</td><td className="p-2"><Button size="sm" variant="outline" onClick={()=>removeOverride(row)}>Remove</Button></td></tr>)}</tbody></table></div>}</div>
+  </section>;
+}
+
 });
 
 function OrganizationAdmin() {
@@ -82,6 +136,7 @@ function OrganizationAdmin() {
     <section className="mt-6 rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><ShieldCheck className="size-5 text-primary"/> Staff and access</h2><p className="mt-1 text-sm text-muted-foreground">Manage each member’s organization role and branch scope. All changes are checked by the API against organization ownership, branch isolation and last-administrator safeguards.</p>
       {members.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(members.error)}</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Name</th><th className="p-2">Email</th><th className="p-2">Role</th><th className="p-2">Branch access</th><th className="p-2">Status</th><th className="p-2">Actions</th></tr></thead><tbody>{members.data?.map(m=>{const edit=memberEdits[m.id]??{role:m.role,branch_scope:m.branch_scope};const active=m.is_active&&m.user_is_active;return <tr key={m.id} className="border-b"><td className="p-2">{m.full_name||"—"}</td><td className="p-2">{m.email}</td><td className="p-2"><select aria-label={`Role for ${m.email}`} value={edit.role} onChange={e=>setMemberEdits(current=>({...current,[m.id]:{...edit,role:e.target.value}}))} className="h-9 rounded-md border bg-background px-2">{[...new Set([...MEMBER_ROLE_OPTIONS,m.role])].map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select></td><td className="p-2"><fieldset className="min-w-44 space-y-1" aria-label={`Branch access for ${m.email}`}><legend className="sr-only">{`Branch access for ${m.email}`}</legend><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={edit.branch_scope==="*"} onChange={e=>setMemberEdits(current=>({...current,[m.id]:{...edit,branch_scope:toggleAllMemberBranches(e.target.checked,branches.data?.map(branch=>branch.id)??[])}}))}/> All branches</label>{branches.data?.map(branch=>{const selected=edit.branch_scope==="*"||edit.branch_scope.split(",").includes(branch.id);return <label key={branch.id} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selected} disabled={edit.branch_scope==="*"} onChange={e=>{const nextScope=toggleMemberBranchScope(edit.branch_scope,branch.id,e.target.checked);if(nextScope!==edit.branch_scope)setMemberEdits(current=>({...current,[m.id]:{...edit,branch_scope:nextScope}}));}}/> {branch.name}</label>;})}</fieldset></td><td className="p-2">{active?"Active":"Inactive"}</td><td className="p-2"><div className="flex flex-wrap gap-2"><Button size="sm" disabled={updateMember.isPending} onClick={()=>updateMember.mutate({id:m.id,role:edit.role,branch_scope:edit.branch_scope,is_active:m.is_active})}>Save</Button><Button size="sm" variant="outline" disabled={updateMember.isPending} onClick={()=>updateMember.mutate({id:m.id,role:edit.role,branch_scope:edit.branch_scope,is_active:!m.is_active})}>{m.is_active?"Deactivate":"Reactivate"}</Button></div></td></tr>;})}</tbody></table></div>}
     </section>
+    <OrganizationPermissionControls members={members.data??[]}/>
     <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
   </Section></SiteLayout>;
 }
