@@ -66,7 +66,7 @@ def test_year_end_close_requires_explicit_confirmation_code():
 
 
 def test_cash_flow_and_tax_workpapers_are_derived_from_posted_ledger():
-    from datetime import datetime, timezone
+    from datetime import date, datetime, timezone
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
     from app.core.database import Base
