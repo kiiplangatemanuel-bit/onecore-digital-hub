@@ -25,7 +25,11 @@ def test_role_module_grants_are_narrower_than_subscription_entitlements():
 def test_workspace_access_route_is_registered():
     from app.main import app
 
-    assert "/api/v1/workspace/access" in app.openapi()["paths"]
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workspace/access" in paths
+    assert "/api/v1/workspace/audit" in paths
+    assert "get" in paths["/api/v1/workspace/audit"]
+    assert "delete" not in paths["/api/v1/workspace/audit"]
 
 
 def test_operational_api_paths_resolve_to_entitlement_modules():
