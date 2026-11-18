@@ -47,6 +47,16 @@ def _check_provider_response(response: httpx.Response) -> dict:
     return _response_payload(response)
 
 
+def _post_provider(url: str, **kwargs):
+    """Send a provider request without ambient proxies or cross-origin redirects."""
+    with httpx.Client(
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+        return client.post(url, **kwargs)
+
+
 def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
     if not (
         settings.integration_sms_enabled
@@ -65,7 +75,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
             or f"/Accounts/{account_sid}/Messages.json" not in settings.sms_base_url
         ):
             raise ProviderDeliveryError("Twilio endpoint does not match the configured account", retryable=False)
-        response = httpx.post(
+        response = _post_provider(
             settings.sms_base_url,
             auth=(account_sid, auth_token),
             data={
