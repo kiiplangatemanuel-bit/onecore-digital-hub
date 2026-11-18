@@ -75,6 +75,10 @@ def test_ai_worker_rejects_non_https_api_origins(monkeypatch):
     with pytest.raises(RuntimeError, match="HTTPS API origin"):
         run_one_ai_agent_job()
 
+    monkeypatch.setenv("ONECORE_AI_WORKER_API_URL", "https://[invalid")
+    with pytest.raises(RuntimeError, match="HTTPS API origin"):
+        run_one_ai_agent_job()
+
 
 
 def test_ai_worker_endpoint_rejects_missing_or_incorrect_shared_token(monkeypatch):
