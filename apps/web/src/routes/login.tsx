@@ -29,7 +29,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
   const challengeSubmitted = useRef(false);
-  const loginFormRef = useRef<HTMLFormElement>(null);
+  const loginFormRef = useRef<HTMLDivElement>(null);
 
   // Clean credentials left in the URL by an older deployed login bundle or
   // accidental native GET submission. Preserve unrelated query parameters.
@@ -59,14 +59,12 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     },
   });
 
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-  };
   const onLoginClick = () => {
     const form = loginFormRef.current;
     if (!form) return;
-    const fd = new FormData(form);
-    const parsed = loginSchema.safeParse({ email: fd.get("email"), password: fd.get("password") });
+    const email = form.querySelector<HTMLInputElement>('[name="email"]')?.value ?? "";
+    const password = form.querySelector<HTMLInputElement>('[name="password"]')?.value ?? "";
+    const parsed = loginSchema.safeParse({ email, password });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     setAccessMessage("");
@@ -75,8 +73,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     challenge.reset();
     login.mutate({...parsed.data,audience:adminMode ? "admin" : developerMode ? "developer" : "customer", onStatus: setLoginStatus});
   };
-  const onMfaSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const onMfaClick = () => {
     const token = login.data?.challenge_token;
     if (challengeSubmitted.current || challenge.isPending) return;
     if (typeof token === "string" && code.trim()) {
@@ -139,11 +136,11 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
         </div>
       )}
       {login.data?.mfa_required && !signedIn && typeof login.data.challenge_token === "string" ? (
-        <form method="dialog" onSubmit={onMfaSubmit} className="space-y-4">
+        <div className="space-y-4">
           <p className="text-sm text-muted-foreground">Enter the six-digit code from your authenticator app, or use a recovery code.</p>
           <Field id="mfa-code" label="Authenticator or recovery code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
-          <Button type="submit" className="w-full" disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
-        </form>
+          <Button type="button" onClick={onMfaClick} className="w-full" disabled={challenge.isPending || !code.trim()}>{challenge.isPending ? "Verifying…" : "Verify and continue"}</Button>
+        </div>
       ) : login.data?.mfa_enrollment_required ? (
         <div role="status" className="rounded-lg border p-4 text-sm">
           Privileged accounts must enrol in multi-factor authentication before accessing OneCore.
@@ -176,7 +173,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
           )}
         </div>
       ) : (
-        <form ref={loginFormRef} onSubmit={onSubmit} noValidate className="space-y-4">
+        <div ref={loginFormRef} className="space-y-4">
           <Field id="email" label="Work email" type="email" autoComplete="email" error={errors["email"]} />
           <Field id="password" label="Password" type="password" autoComplete="current-password" error={errors["password"]} />
           <p className="text-right text-sm"><a href="/forgot-password" className="text-primary hover:underline">Forgot password?</a></p>
