@@ -197,11 +197,11 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
       {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})}
     ]),
-    resource("rfqs","Requests for Quotation (RFQs)","/procurement/orders","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
+    resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
       {label:"Compare supplier quotations",method:"GET",path:"/procurement/rfqs/{id}/comparison"},
       {label:"Award quotation and create draft PO",path:"/procurement/rfqs/{id}/quotes/{line_id}/award"}
     ]),
-    resource("supplier-invoices","Supplier Invoice Matching","/procurement/orders","/procurement/supplier-invoices",{supplier_id:1,purchase_order_id:1,invoice_number:"SUP-INV-001",invoice_date:"2026-11-14",currency:"KES",tax_total:"0",lines:[{purchase_order_line_id:1,quantity:"1",unit_cost:"1000"}]},[
+    resource("supplier-invoices","Supplier Invoice Matching","/procurement/supplier-invoices","/procurement/supplier-invoices",{supplier_id:1,purchase_order_id:1,invoice_number:"SUP-INV-001",invoice_date:"2026-11-14",currency:"KES",tax_total:"0",lines:[{purchase_order_line_id:1,quantity:"1",unit_cost:"1000"}]},[
       {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"}
     ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[

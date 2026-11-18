@@ -44,6 +44,9 @@ def test_pos_completion_routes_registered():
         "/api/v1/pos/operations/report",
     }
     assert expected <= paths
+    assert "get" in app.openapi()["paths"]["/api/v1/pos/peripherals/commands"]
+    assert "post" in app.openapi()["paths"]["/api/v1/pos/peripherals/commands"]
+
 
 def test_pos_device_credentials_are_not_stored_as_plaintext():
     import inspect

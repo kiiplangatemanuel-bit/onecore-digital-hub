@@ -60,7 +60,7 @@ describe("MFA login navigation", () => {
     const button = screen.getByRole("button", { name: "Log in" });
     const form = button.closest("form");
     expect(button).toHaveAttribute("type", "submit");
-    expect(form).not.toHaveAttribute("method");
+    expect(form).toHaveAttribute("method", "post");
     if (!form) throw new Error("Login form was not rendered");
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });

@@ -193,6 +193,7 @@ def test_procurement_completion_models_and_routes_are_registered():
         "/api/v1/procurement/approval-rules",
         "/api/v1/procurement/orders/{order_id}/approvals",
         "/api/v1/procurement/rfqs",
+        "/api/v1/procurement/supplier-invoices",
         "/api/v1/procurement/rfqs/{rfq_id}/quotes",
         "/api/v1/procurement/rfqs/{rfq_id}/comparison",
         "/api/v1/procurement/rfqs/{rfq_id}/quotes/{quote_id}/award",
@@ -201,6 +202,16 @@ def test_procurement_completion_models_and_routes_are_registered():
         "/api/v1/procurement/supplier-performance",
     ]
     assert set(expected) <= paths
+    assert "get" in app.openapi()["paths"]["/api/v1/procurement/rfqs"]
+    assert "get" in app.openapi()["paths"]["/api/v1/procurement/supplier-invoices"]
+
+
+def test_procurement_workspace_lists_use_matching_api_resources():
+    from pathlib import Path
+    page = Path(__file__).resolve().parents[2] / "web" / "src" / "routes" / "app.$module.tsx"
+    source = page.read_text(encoding="utf-8")
+    assert 'resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs"' in source
+    assert 'resource("supplier-invoices","Supplier Invoice Matching","/procurement/supplier-invoices","/procurement/supplier-invoices"' in source
 
 
 def test_procurement_workspace_has_completion_workflow_controls():

@@ -1464,6 +1464,23 @@ def list_procurement_approval_rules(membership=Depends(active_membership),db:Ses
     return [{"id":x.id,"minimum_amount":str(x.minimum_amount),"maximum_amount":str(x.maximum_amount) if x.maximum_amount is not None else None,"approval_level":x.approval_level,"approver_role":x.approver_role} for x in rows]
 
 
+@router.get("/procurement/rfqs")
+def list_procurement_rfqs(membership=Depends(active_membership), db:Session=Depends(get_db),
+                          limit:int=Query(default=100, ge=1, le=500)):
+    """List RFQs visible to this organization and the member's assigned branches."""
+    require_permission(membership, "read")
+    query=db.query(ProcurementRFQ).filter_by(organization_id=membership.organization_id)
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return []
+        query=query.filter(ProcurementRFQ.branch_id.in_(allowed))
+    rows=query.order_by(ProcurementRFQ.id.desc()).limit(limit).all()
+    return [{"id":row.id,"rfq_number":row.rfq_number,"status":row.status,
+             "closing_date":row.closing_date.isoformat(),"notes":row.notes,
+             "branch_id":row.branch_id} for row in rows]
+
+
 @router.post("/procurement/rfqs",status_code=201)
 def create_procurement_rfq(payload:ProcurementRFQIn,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -1554,6 +1571,32 @@ def award_procurement_quote(rfq_id:int,quote_id:int,membership=Depends(active_me
     audit(db,user.id,membership.organization_id,"procurement.rfq.awarded","procurement_rfq",rfq.id,order.order_number)
     db.commit()
     return {"id":order.id,"order_number":order.order_number,"status":order.status,"supplier_id":supplier.id}
+
+
+@router.get("/procurement/supplier-invoices")
+def list_procurement_supplier_invoices(membership=Depends(active_membership), db:Session=Depends(get_db),
+                                      limit:int=Query(default=100, ge=1, le=500)):
+    """List supplier invoices through their purchase order's tenant and branch scope."""
+    require_permission(membership, "read")
+    query=db.query(ProcurementSupplierInvoice, ProcurementPurchaseOrder).join(
+        ProcurementPurchaseOrder,
+        ProcurementPurchaseOrder.id == ProcurementSupplierInvoice.purchase_order_id,
+    ).filter(
+        ProcurementSupplierInvoice.organization_id == membership.organization_id,
+        ProcurementPurchaseOrder.organization_id == membership.organization_id,
+    )
+    allowed=branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return []
+        query=query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed))
+    rows=query.order_by(ProcurementSupplierInvoice.id.desc()).limit(limit).all()
+    return [{"id":invoice.id,"invoice_number":invoice.invoice_number,
+             "supplier_id":invoice.supplier_id,"purchase_order_id":invoice.purchase_order_id,
+             "invoice_date":invoice.invoice_date.isoformat(),"currency":invoice.currency,
+             "status":invoice.status,"subtotal":str(invoice.subtotal),
+             "tax_total":str(invoice.tax_total),"total":str(invoice.subtotal+invoice.tax_total),
+             "branch_id":order.branch_id} for invoice,order in rows]
 
 
 @router.post("/procurement/supplier-invoices",status_code=201)
@@ -3504,9 +3547,14 @@ def depreciate_accounting_fixed_asset(asset_id:int,payload:AccountingDepreciatio
 
 
 @router.get("/accounting/financial-statements")
-def accounting_financial_statements(start_date:date,end_date:date,
+def accounting_financial_statements(start_date:date|None=None,end_date:date|None=None,
     membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
+    # The workspace overview may request the report without date controls.
+    # Default to year-to-date while preserving explicit report periods.
+    today=datetime.now(timezone.utc).date()
+    start_date=start_date or date(today.year,1,1)
+    end_date=end_date or today
     if end_date<start_date: raise HTTPException(422,"End date must not precede start date")
     end=datetime.combine(end_date,time.max,tzinfo=timezone.utc)
     start=datetime.combine(start_date,time.min,tzinfo=timezone.utc)

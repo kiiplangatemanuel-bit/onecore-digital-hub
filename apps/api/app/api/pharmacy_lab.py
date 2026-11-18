@@ -1826,8 +1826,14 @@ def pharmacy_stock_report(branch_id:str,m=Depends(active_membership),
 
 
 @router.get("/lab/reports/operations")
-def laboratory_operations_report(branch_id:str,m=Depends(active_membership),
-    u:User=Depends(current_user),db:Session=Depends(get_db)):
+def laboratory_operations_report(branch_id:str|None=Query(default=None),
+    x_branch_id:str|None=Header(default=None,alias="X-Branch-ID"),
+    m=Depends(active_membership),u:User=Depends(current_user),db:Session=Depends(get_db)):
+    # The shared frontend API client supplies the selected branch in this header.
+    # Keep an explicit query override for direct report links and API consumers.
+    branch_id=branch_id or x_branch_id
+    if not branch_id:
+        raise HTTPException(422,"Select an active branch to view the laboratory operations report")
     _need(db,m,u,"lab.manage",branch_id)
     orders=_resource_list(db,m,"lab_order",branch_id=branch_id,limit=5000)
     samples=_resource_list(db,m,"lab_sample",branch_id=branch_id,limit=5000)
