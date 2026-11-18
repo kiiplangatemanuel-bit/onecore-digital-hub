@@ -430,7 +430,7 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         ).group_by(PlatformModule.status).all()}
 
     if "*" in permissions or "support.read" in permissions:
-        open_support_statuses = ("open", "in_progress", "waiting_on_customer", "reopened")
+        open_support_statuses = ("open", "in_progress", "waiting_on_customer")
         result["open_support_tickets"] = db.query(func.count(SupportTicket.id)).filter(
             SupportTicket.status.in_(open_support_statuses)
         ).scalar() or 0
