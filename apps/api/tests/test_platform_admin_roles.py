@@ -619,3 +619,16 @@ def test_superadmin_organization_member_update_rejects_blank_reason():
     from app.api.platform_admin import PlatformOrganizationMemberUpdateIn
     with pytest.raises(ValidationError):
         PlatformOrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True, reason="   ")
+
+
+def test_superadmin_organization_profile_patch_route_is_registered_once():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert paths["/api/v1/admin/platform/organizations/{organization_id}"]["patch"]["operationId"] == "update_platform_organization"
+    assert sum(
+        1 for route in app.routes
+        if getattr(route, "path", None) == "/api/v1/admin/platform/organizations/{organization_id}"
+        and "PATCH" in (getattr(route, "methods", set()) or set())
+    ) == 1
+
