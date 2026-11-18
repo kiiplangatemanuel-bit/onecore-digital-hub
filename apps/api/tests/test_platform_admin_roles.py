@@ -543,6 +543,211 @@ def test_superadmin_organization_profile_rejects_blank_fields_and_reason():
     with pytest.raises(ValidationError):
         OrganizationProfileUpdateIn(reason="Approved profile correction")
 
+
+@pytest.mark.parametrize("initial_status", ["active", "trialing"])
+def test_superadmin_subscription_cancellation_persists_reason_and_audit_without_deleting_subscription(initial_status):
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import PlatformSubscriptionCancelIn, cancel_platform_subscription
+    from app.core.database import Base
+    from app.core.models import AuditEvent, Organization, User
+    from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, AuditEvent.__table__,
+        SubscriptionPlan.__table__, OrganizationSubscription.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            root = User(email="billing-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            org = Organization(name="Billing Tenant", slug="billing-tenant", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            plan = SubscriptionPlan(code="billing-test", name="Billing Test", amount=Decimal("100"), currency="KES", interval="monthly", entitlements={"finance": True}, is_active=True)
+            db.add_all([root, org, plan]); db.commit(); db.refresh(root); db.refresh(org); db.refresh(plan)
+            subscription = OrganizationSubscription(
+                organization_id=org.id, plan_id=plan.id, status=initial_status,
+                amount=Decimal("100"), currency="KES", billing_interval="monthly",
+                auto_renew=True, created_by=root.id,
+            )
+            db.add(subscription); db.commit(); db.refresh(subscription)
+            result = cancel_platform_subscription(
+                subscription.id,
+                PlatformSubscriptionCancelIn(reason="Customer contract termination approved"),
+                user=root, db=db,
+            )
+            db.refresh(subscription)
+            event = db.query(AuditEvent).filter_by(
+                action="platform.subscription_canceled", resource_id=str(subscription.id),
+            ).one()
+            assert result["status"] == "canceled"
+            assert subscription.status == "canceled" and subscription.auto_renew is False
+            assert db.get(OrganizationSubscription, subscription.id) is not None
+            assert event.organization_id == org.id and event.actor_user_id == root.id
+            assert "Customer contract termination approved" in event.detail
+            with pytest.raises(HTTPException) as repeated:
+                cancel_platform_subscription(
+                    subscription.id,
+                    PlatformSubscriptionCancelIn(reason="Repeat cancellation"),
+                    user=root, db=db,
+                )
+            assert repeated.value.status_code == 409
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_subscription_cancellation_rejects_blank_reason():
+    from app.api.platform_admin import PlatformSubscriptionCancelIn
+    with pytest.raises(ValidationError):
+        PlatformSubscriptionCancelIn(reason="   ")
+
+
+def test_superadmin_organization_member_update_is_tenant_scoped_validated_and_audited():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import PlatformOrganizationMemberUpdateIn, update_platform_organization_member
+    from app.core.database import Base
+    from app.core.models import AuditEvent, Branch, Membership, Organization, User
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__, Branch.__table__, AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            root = User(email="member-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            owner = User(email="owner@example.test", full_name="Owner", password_hash="x")
+            staff = User(email="staff@example.test", full_name="Staff", password_hash="x")
+            foreign = User(email="foreign@example.test", full_name="Foreign", password_hash="x")
+            org = Organization(name="Member Tenant", slug="member-tenant", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            other_org = Organization(name="Other Tenant", slug="other-tenant", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            db.add_all([root, owner, staff, foreign, org, other_org]); db.flush()
+            admin_member = Membership(user_id=owner.id, organization_id=org.id, role="org_admin", branch_scope="*", is_active=True)
+            staff_member = Membership(user_id=staff.id, organization_id=org.id, role="staff", branch_scope="*", is_active=True)
+            foreign_member = Membership(user_id=foreign.id, organization_id=other_org.id, role="staff", branch_scope="*", is_active=True)
+            branch_a = Branch(id="tenant-a-1", organization_id=org.id, code="A1", name="A1", is_active=True)
+            branch_b = Branch(id="tenant-a-2", organization_id=org.id, code="A2", name="A2", is_active=True)
+            foreign_branch = Branch(id="tenant-b-1", organization_id=other_org.id, code="B1", name="B1", is_active=True)
+            db.add_all([admin_member, staff_member, foreign_member, branch_a, branch_b, foreign_branch]); db.commit()
+
+            result = update_platform_organization_member(
+                org.id, staff_member.id,
+                PlatformOrganizationMemberUpdateIn(
+                    role="payroll_approver", branch_scope="tenant-a-1,tenant-a-2",
+                    is_active=True, reason="Approved payroll access assignment",
+                ), user=root, db=db,
+            )
+            db.refresh(staff_member)
+            assert result["role"] == "payroll_approver"
+            assert staff_member.branch_scope == "tenant-a-1,tenant-a-2"
+            event = db.query(AuditEvent).filter_by(
+                action="platform.organization_member_access_updated", resource_id=str(staff_member.id),
+            ).one()
+            assert event.organization_id == org.id and event.actor_user_id == root.id
+            assert "Approved payroll access assignment" in event.detail
+
+            with pytest.raises(HTTPException) as cross_tenant:
+                update_platform_organization_member(
+                    org.id, foreign_member.id,
+                    PlatformOrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True, reason="Cross tenant attempt"),
+                    user=root, db=db,
+                )
+            assert cross_tenant.value.status_code == 404
+
+            with pytest.raises(HTTPException) as foreign_branch_scope:
+                update_platform_organization_member(
+                    org.id, staff_member.id,
+                    PlatformOrganizationMemberUpdateIn(role="staff", branch_scope="tenant-b-1", is_active=True, reason="Invalid branch scope"),
+                    user=root, db=db,
+                )
+            assert foreign_branch_scope.value.status_code == 422
+
+            with pytest.raises(HTTPException) as last_admin:
+                update_platform_organization_member(
+                    org.id, admin_member.id,
+                    PlatformOrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True, reason="Remove last administrator"),
+                    user=root, db=db,
+                )
+            assert last_admin.value.status_code == 409
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_organization_member_update_rejects_blank_reason():
+    from app.api.platform_admin import PlatformOrganizationMemberUpdateIn
+    with pytest.raises(ValidationError):
+        PlatformOrganizationMemberUpdateIn(role="staff", branch_scope="*", is_active=True, reason="   ")
+
+
+def test_superadmin_organization_member_directory_is_tenant_scoped_searchable_and_paginated():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.platform_admin import list_platform_organization_members
+    from app.core.database import Base
+    from app.core.models import Membership, Organization, User
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, Membership.__table__])
+    try:
+        with Session(engine) as db:
+            root = User(email="member-list-root@example.test", full_name="Root", password_hash="x", platform_role="root_superadmin")
+            alice = User(email="alice@tenant-a.test", full_name="Alice A", password_hash="x")
+            bob = User(email="bob@tenant-a.test", full_name="Bob B", password_hash="x")
+            foreign = User(email="alice@tenant-b.test", full_name="Alice Foreign", password_hash="x")
+            org_a = Organization(name="Tenant A", slug="member-list-a", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            org_b = Organization(name="Tenant B", slug="member-list-b", industry="general", country="KE", currency="KES", timezone="Africa/Nairobi", is_active=True)
+            db.add_all([root, alice, bob, foreign, org_a, org_b]); db.flush()
+            db.add_all([
+                Membership(user_id=alice.id, organization_id=org_a.id, role="staff", branch_scope="branch-a", is_active=True),
+                Membership(user_id=bob.id, organization_id=org_a.id, role="accountant", branch_scope="*", is_active=False),
+                Membership(user_id=foreign.id, organization_id=org_b.id, role="staff", branch_scope="*", is_active=True),
+            ])
+            db.commit()
+            searched = list_platform_organization_members(org_a.id, limit=50, offset=0, search="Alice", role=None, is_active=None, user=root, db=db)
+            assert searched["total"] == 1
+            assert searched["items"][0]["email"] == "alice@tenant-a.test"
+            assert searched["has_more"] is False
+            inactive = list_platform_organization_members(org_a.id, limit=50, offset=0, search=None, role="accountant", is_active=False, user=root, db=db)
+            assert inactive["total"] == 1
+            assert inactive["items"][0]["email"] == "bob@tenant-a.test"
+            page = list_platform_organization_members(org_a.id, limit=1, offset=1, search=None, role=None, is_active=None, user=root, db=db)
+            assert page["total"] == 2
+            assert page["offset"] == 1 and len(page["items"]) == 1
+            assert page["has_more"] is False
+            with pytest.raises(HTTPException) as missing:
+                list_platform_organization_members(999999, limit=50, offset=0, user=root, db=db)
+            assert missing.value.status_code == 404
+    finally:
+        engine.dispose()
+
+
+def test_superadmin_org_admin_role_requires_organization_wide_branch_scope():
+    from app.api.platform_admin import PlatformInvitationIn, PlatformOrganizationMemberUpdateIn
+
+    with pytest.raises(ValidationError, match="organization-wide branch scope"):
+        PlatformInvitationIn(
+            email="new-admin@example.test", role="org_admin",
+            branch_scope="branch-a", reason="Approved administrator invitation",
+        )
+    with pytest.raises(ValidationError, match="organization-wide branch scope"):
+        PlatformOrganizationMemberUpdateIn(
+            role="org_admin", branch_scope="branch-a", is_active=True,
+            reason="Approved administrator role change",
+        )
+    assert PlatformInvitationIn(
+        email="new-admin@example.test", role="org_admin", branch_scope="*",
+        reason="Approved administrator invitation",
+    ).branch_scope == "*"
+
+
+def test_superadmin_organization_member_routes_are_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "get" in paths["/api/v1/admin/platform/organizations/{organization_id}/members"]
+    assert "patch" in paths["/api/v1/admin/platform/organizations/{organization_id}/members/{membership_id}"]
+
+
 def test_superadmin_organization_profile_patch_route_is_registered_once():
     from app.api import platform_admin
 

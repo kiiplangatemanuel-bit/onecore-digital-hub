@@ -112,8 +112,8 @@ async def _identity_email_delivery_loop():
 
 
 async def _ai_agent_execution_loop():
-    """Drain approved OneCore AI jobs; each claim uses PostgreSQL SKIP LOCKED."""
-    if os.getenv("ONECORE_AI_WORKER_MODE", "embedded").strip().lower() == "external":
+    """Run the API-mediated AI poller only when explicitly enabled."""
+    if os.getenv("ONECORE_AI_WORKER_MODE", "external").strip().lower() == "external":
         logger.info("Embedded AI worker disabled; dedicated worker service owns the queue")
         return
     if not os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip():
@@ -517,6 +517,32 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     ]
     if missing or unsafe:
         raise RuntimeError("Critical tenant RLS schema is incomplete or unsafe")
+
+    # Verify the exact append-only audit controls needed by pre-auth MFA flows.
+    audit_insert_policy = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_policy p
+            JOIN pg_class c ON c.oid = p.polrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'audit_events'
+              AND p.polname = 'audit_event_insert' AND p.polcmd = 'a'
+        )
+    """)).scalar_one()
+    if not audit_insert_policy:
+        raise RuntimeError("Critical audit_events INSERT RLS policy is missing")
+
+    audit_immutability_trigger = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'audit_events'
+              AND t.tgname = 'trg_audit_events_immutable'
+              AND t.tgenabled IN ('O', 'A') AND NOT t.tgisinternal
+        )
+    """)).scalar_one()
+    if not audit_immutability_trigger:
+        raise RuntimeError("Critical audit_events immutability trigger is missing or disabled")
 
     branch_policy_gaps = [row["relname"] for row in connection.execute(text("""
         SELECT c.relname

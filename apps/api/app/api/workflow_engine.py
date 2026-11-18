@@ -28,7 +28,10 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
     """Normalize and validate a sequential approval chain."""
     if not isinstance(payload, dict):
         raise HTTPException(422, "Workflow definition must be an object")
-    name = str(payload.get("name", "")).strip()
+    raw_name = payload.get("name", "")
+    if not isinstance(raw_name, str):
+        raise HTTPException(422, "Workflow name must be a string")
+    name = raw_name.strip()
     steps = payload.get("steps")
     if not name or len(name) > 120:
         raise HTTPException(422, "A workflow name (1-120 characters) is required")
@@ -39,10 +42,21 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise HTTPException(422, f"Step {index + 1} must be an object")
-        step_name = str(step.get("name", "")).strip()
-        step_key = str(step.get("key") or f"step-{index + 1}").strip().lower()
+        raw_step_name = step.get("name", "")
+        raw_step_key = step.get("key")
+        raw_role = step.get("assignee_role", "")
+        if raw_role is None:
+            raw_role = ""
+        if not isinstance(raw_step_name, str):
+            raise HTTPException(422, f"Step {index + 1} name must be a string")
+        if raw_step_key is not None and not isinstance(raw_step_key, str):
+            raise HTTPException(422, f"Step {index + 1} key must be a string")
+        if not isinstance(raw_role, str):
+            raise HTTPException(422, f"Step {index + 1} assignee_role must be a string")
+        step_name = raw_step_name.strip()
+        step_key = (raw_step_key or f"step-{index + 1}").strip().lower()
         users = step.get("assignee_user_ids", [])
-        role = str(step.get("assignee_role", "")).strip().lower()
+        role = raw_role.strip().lower()
         if not step_name or len(step_name) > 100:
             raise HTTPException(422, f"Step {index + 1} requires a name")
         if not step_key or len(step_key) > 64 or not all(ch.isalnum() or ch in "-_" for ch in step_key):
@@ -50,13 +64,16 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
         if step_key in step_keys:
             raise HTTPException(422, f"Duplicate workflow step key: {step_key}")
         step_keys.add(step_key)
-        if not isinstance(users, list) or any(not isinstance(uid, int) or uid <= 0 for uid in users):
+        if not isinstance(users, list) or any(type(uid) is not int or uid <= 0 for uid in users):
             raise HTTPException(422, f"Step {index + 1} has invalid assignee_user_ids")
         if not users and not role:
             raise HTTPException(422, f"Step {index + 1} requires a user or role assignee")
         if len(users) != len(set(users)):
             raise HTTPException(422, f"Step {index + 1} contains duplicate assignees")
-        approval_mode = str(step.get("approval_mode", "any")).strip().lower()
+        raw_approval_mode = step.get("approval_mode", "any")
+        if not isinstance(raw_approval_mode, str):
+            raise HTTPException(422, f"Step {index + 1} approval_mode must be a string")
+        approval_mode = raw_approval_mode.strip().lower()
         if approval_mode not in {"all", "any", "quorum"}:
             raise HTTPException(422, f"Step {index + 1} approval_mode must be all, any or quorum")
         supplied_quorum = step.get("quorum", step.get("required_approvals"))
@@ -74,9 +91,12 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
             required_approvals = supplied_quorum
         quorum = required_approvals
         sla_hours = step.get("sla_hours", 72)
-        if not isinstance(sla_hours, int) or not 1 <= sla_hours <= 8760:
+        if type(sla_hours) is not int or not 1 <= sla_hours <= 8760:
             raise HTTPException(422, f"Step {index + 1} sla_hours must be between 1 and 8760")
-        escalation_role = str(step.get("escalation_role", "org_admin")).strip().lower()
+        raw_escalation_role = step.get("escalation_role", "org_admin")
+        if not isinstance(raw_escalation_role, str):
+            raise HTTPException(422, f"Step {index + 1} escalation_role must be a string")
+        escalation_role = raw_escalation_role.strip().lower()
         if not escalation_role or len(escalation_role) > 64:
             raise HTTPException(422, f"Step {index + 1} has an invalid escalation_role")
         normalized.append({
@@ -88,10 +108,18 @@ def validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
     modules = payload.get("module_keys", [])
     if not isinstance(modules, list) or any(not isinstance(x, str) or not x.strip() for x in modules):
         raise HTTPException(422, "module_keys must be a list of non-empty module keys")
+    maker_checker = payload.get("maker_checker", True)
+    if type(maker_checker) is not bool:
+        raise HTTPException(422, "maker_checker must be a boolean")
+    description = payload.get("description", "")
+    if description is None:
+        description = ""
+    if not isinstance(description, str):
+        raise HTTPException(422, "Workflow description must be a string")
     return {
-        "name": name, "description": str(payload.get("description", ""))[:1000],
+        "name": name, "description": description[:1000],
         "module_keys": sorted(set(x.strip() for x in modules)),
-        "maker_checker": bool(payload.get("maker_checker", True)),
+        "maker_checker": maker_checker,
         "steps": normalized, "version": 1, "versions": [], "status": "active",
     }
 

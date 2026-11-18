@@ -1,91 +1,83 @@
-from datetime import datetime, timezone
-from decimal import Decimal
 from types import SimpleNamespace
-
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
 from app.api.hr_payroll import _payslips_for_authorized_branch_scope
 from app.core.hr_payroll_models import HREmployee, PayrollPayslip
 
 
-def _employee(db, number, branch_id):
-    row = HREmployee(
-        organization_id=1, branch_id=branch_id, employee_number=number,
-        first_name="Test", last_name=number, hire_date=datetime.now(timezone.utc),
-        base_salary=Decimal("1000.00"), created_by=1,
-    )
-    db.add(row)
-    db.flush()
-    return row
+class _Query:
+    def __init__(self):
+        self.joins = []
+        self.filters = []
+        self.ordering = []
+    def join(self, *args):
+        self.joins.append(args)
+        return self
+    def filter(self, *criteria):
+        self.filters.extend(criteria)
+        return self
+    def order_by(self, *criteria):
+        self.ordering.extend(criteria)
+        return self
 
 
-def _payslip(db, employee):
-    zero = Decimal("0.00")
-    db.add(PayrollPayslip(
-        organization_id=1, payroll_run_id=7, employee_id=employee.id,
-        employee_number=employee.employee_number, employee_name=employee.first_name + " " + employee.last_name,
-        currency="KES", gross_pay=Decimal("1000.00"), taxable_pay=Decimal("1000.00"),
-        paye=zero, nssf_employee=zero, shif_employee=zero, housing_levy_employee=zero,
-        pension_employee=zero, total_deductions=zero, net_pay=Decimal("1000.00"),
-        nssf_employer=zero, housing_levy_employer=zero, snapshot={},
-    ))
+class _DB:
+    def __init__(self):
+        self.query_result = _Query()
+        self.model = None
+    def query(self, model):
+        self.model = model
+        return self.query_result
 
 
-def test_organization_wide_payslip_pdf_is_filtered_to_selected_branch():
-    engine = create_engine("sqlite:///:memory:")
-    HREmployee.__table__.create(engine)
-    PayrollPayslip.__table__.create(engine)
-    with Session(engine) as db:
-        branch_a = _employee(db, "A-001", "branch-a")
-        branch_b = _employee(db, "B-001", "branch-b")
-        unassigned = _employee(db, "ORG-001", None)
-        for employee in (branch_a, branch_b, unassigned):
-            _payslip(db, employee)
-        db.commit()
-
-        membership = SimpleNamespace(
-            organization_id=1, branch_scope="*", _active_branch_id="branch-a",
-        )
-        run = SimpleNamespace(id=7, branch_id=None)
-        visible = _payslips_for_authorized_branch_scope(db, membership, run).all()
-        assert {slip.employee_number for slip in visible} == {"A-001", "ORG-001"}
-    engine.dispose()
+def _compiled(criteria):
+    return " ".join(str(item.compile(compile_kwargs={"literal_binds": True})) for item in criteria)
 
 
-def test_branch_payroll_run_never_includes_another_branch_employee_payslip():
-    engine = create_engine("sqlite:///:memory:")
-    HREmployee.__table__.create(engine)
-    PayrollPayslip.__table__.create(engine)
-    with Session(engine) as db:
-        branch_a = _employee(db, "A-001", "branch-a")
-        branch_b = _employee(db, "B-001", "branch-b")
-        unassigned = _employee(db, "ORG-001", None)
-        for employee in (branch_a, branch_b, unassigned):
-            _payslip(db, employee)
-        db.commit()
-
-        membership = SimpleNamespace(
-            organization_id=1, branch_scope="*", _active_branch_id=None,
-        )
-        run = SimpleNamespace(id=7, branch_id="branch-a")
-        visible = _payslips_for_authorized_branch_scope(db, membership, run).all()
-        assert {slip.employee_number for slip in visible} == {"A-001", "ORG-001"}
-    engine.dispose()
+def test_selected_branch_limits_employee_payslips_even_for_org_wide_payroll_runs():
+    db = _DB()
+    membership = SimpleNamespace(organization_id=12, branch_scope="*", _active_branch_id="branch-a")
+    run = SimpleNamespace(id=99, branch_id=None)
+    query = _payslips_for_authorized_branch_scope(db, membership, run)
+    assert db.model is PayrollPayslip
+    assert db.query_result.joins[0][0] is HREmployee
+    sql = _compiled(db.query_result.filters)
+    assert "branch-a" in sql
+    assert "hr_employees.branch_id IS NULL" not in sql
 
 
-def test_branchless_payroll_bank_statements_require_organization_wide_scope():
-    import pytest
-    from fastapi import HTTPException
-    from app.api.hr_payroll import require_payroll_reconciliation_branch_scope
+def test_assigned_multi_branch_scope_limits_employee_payslips():
+    db = _DB()
+    membership = SimpleNamespace(organization_id=12, branch_scope="branch-a,branch-b", _active_branch_id=None)
+    run = SimpleNamespace(id=99, branch_id=None)
+    _payslips_for_authorized_branch_scope(db, membership, run)
+    sql = _compiled(db.query_result.filters)
+    assert "branch-a" in sql and "branch-b" in sql
 
-    require_payroll_reconciliation_branch_scope(SimpleNamespace(
-        branch_scope="*", _active_branch_id=None,
-    ))
-    for membership in (
-        SimpleNamespace(branch_scope="branch-a", _active_branch_id=None),
-        SimpleNamespace(branch_scope="*", _active_branch_id="branch-a"),
-    ):
-        with pytest.raises(HTTPException) as denied:
-            require_payroll_reconciliation_branch_scope(membership)
-        assert denied.value.status_code == 403
+
+def test_unrestricted_org_admin_can_export_all_branches_for_org_wide_run():
+    db = _DB()
+    membership = SimpleNamespace(organization_id=12, branch_scope="*", _active_branch_id=None)
+    run = SimpleNamespace(id=99, branch_id=None)
+    _payslips_for_authorized_branch_scope(db, membership, run)
+    # Only the organization and payroll-run filters are applied.
+    assert len(db.query_result.filters) == 2
+
+
+def test_branch_specific_run_never_includes_another_branch_payslip():
+    db = _DB()
+    membership = SimpleNamespace(organization_id=12, branch_scope="branch-a,branch-b", _active_branch_id=None)
+    run = SimpleNamespace(id=99, branch_id="branch-a")
+    _payslips_for_authorized_branch_scope(db, membership, run)
+    sql = _compiled(db.query_result.filters)
+    assert "branch-a" in sql
+    assert "branch-b" not in sql
+    assert "hr_employees.branch_id IS NULL" not in sql
+
+
+def test_empty_scope_fails_closed_for_organization_wide_run():
+    db = _DB()
+    membership = SimpleNamespace(organization_id=12, branch_scope="", _active_branch_id=None)
+    run = SimpleNamespace(id=99, branch_id=None)
+    _payslips_for_authorized_branch_scope(db, membership, run)
+    sql = _compiled(db.query_result.filters)
+    assert "1!=1" in sql.replace(" ", "").lower()

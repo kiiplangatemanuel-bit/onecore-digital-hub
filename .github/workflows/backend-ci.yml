@@ -25,6 +25,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -50,8 +51,36 @@ jobs:
       # Ephemeral test-only key; never used by Render or production deployments.
       MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
-      - name: Verify piped command failures are propagated
+      - name: Capture hosted runner diagnostics
+        if: always()
+        working-directory: ${{ github.workspace }}
         run: |
+          mkdir -p "$RUNNER_TEMP/onecore-runner-diagnostics"
+          {
+            echo "UTC timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Runner OS: $RUNNER_OS"
+            echo "Runner architecture: $RUNNER_ARCH"
+            echo "GitHub runner image: ${{ runner.image }}"
+            echo "GitHub runner name: ${{ runner.name }}"
+            uname -a
+            cat /etc/os-release
+            df -h
+            free -h || true
+            nproc
+            git --version
+          } 2>&1 | tee "$RUNNER_TEMP/onecore-runner-diagnostics/runner.txt"
+      - name: Upload hosted runner diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onecore-hosted-runner-diagnostics-backend
+          path: ${{ runner.temp }}/onecore-runner-diagnostics/runner.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Verify piped command failures are propagated
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -o pipefail
           set +e
           false | tee /tmp/onecore-pipefail-probe.log
           status=$?
