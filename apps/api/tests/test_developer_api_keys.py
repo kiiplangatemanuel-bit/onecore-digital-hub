@@ -1,6 +1,7 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
+from pydantic import ValidationError
 from starlette.requests import Request
 import pytest
 
