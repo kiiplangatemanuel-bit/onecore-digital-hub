@@ -335,6 +335,10 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 "branch_id": other_branch_id,
             })
             assert cross_branch_edit.status_code == 404
+            unscoped_branch_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
+                "branch_id": None,
+            })
+            assert unscoped_branch_edit.status_code == 422
 
             empty_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={})
             assert empty_edit.status_code == 422
