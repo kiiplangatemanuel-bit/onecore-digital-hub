@@ -464,6 +464,8 @@ def execute_card_terminal_refund(refund_id: int, payload: TerminalRefundIn,
     require_permission(membership, "manage")
     _require_pos_entitlement(db, membership)
     refund, pos_return, sale = _card_refund_scope(db, membership, refund_id)
+    if user.id == pos_return.created_by:
+        raise HTTPException(403, "The refund initiator cannot independently execute a card-terminal refund")
     if refund.status == "recorded":
         return {"refund_id": refund.id, "status": "recorded", "provider_reference": refund.provider_reference, "idempotent": True}
     if refund.status != "pending":
