@@ -2,7 +2,7 @@ import pytest
 
 from app.main import app
 from app.core.hr_workforce_models import HRWorkforceRecord
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, ContractSignatureIn
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist
 
 
 def test_workforce_model_is_tenant_scoped_and_indexed():
@@ -22,7 +22,6 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/workforce/contracts/{record_id}/signature",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews",
       "/api/v1/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome",
-      "/api/v1/hr/workforce/contracts/{record_id}/signature",
       "/api/v1/hr/workforce/onboarding/{record_id}/checklist",
       "/api/v1/hr/workforce/onboarding/{record_id}/checklist/{item_id}",
       "/api/v1/hr/self-service/me",
