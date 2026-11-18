@@ -481,10 +481,13 @@ def create_organization_notice(
     recipient_ids = sorted(set(payload.user_ids))
     if recipient_ids:
         matched = {
-            row.user_id for row in db.query(Membership).filter(
+            row.user_id for row in db.query(Membership).join(
+                User, User.id == Membership.user_id
+            ).filter(
                 Membership.organization_id == membership.organization_id,
                 Membership.user_id.in_(recipient_ids),
                 Membership.is_active.is_(True),
+                User.is_active.is_(True),
             ).all()
         }
         if matched != set(recipient_ids):
