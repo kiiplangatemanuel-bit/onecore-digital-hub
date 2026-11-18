@@ -17,8 +17,10 @@ def run_one_ai_agent_job():
 
     api_url = os.getenv("ONECORE_AI_WORKER_API_URL", "").strip().rstrip("/")
     parsed = urlsplit(api_url)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None
-            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+    local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+            or (parsed.scheme != "https" and not local_http)):
         raise RuntimeError("ONECORE_AI_WORKER_API_URL must be a valid HTTPS API origin")
 
     endpoint = api_url + "/api/v1/ai-platform/internal/agent-worker/tick"
