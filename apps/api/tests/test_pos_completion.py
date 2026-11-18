@@ -356,3 +356,21 @@ def test_card_terminal_refund_adapter_uses_provider_configured_signed_contract(m
     assert captured["payload"]["original_transaction_id"] == "sale-123"
     assert captured["idempotency_key"] == "refund-idempotency-001"
 
+def test_bank_payment_and_refund_settlement_require_imported_statement_lines():
+    from app.api.pos_completion import SettlementIn, POSRefundSettlementIn
+
+    with pytest.raises(ValidationError):
+        SettlementIn(provider_reference="BANK-REF-001", evidence_note="Checked against statement")
+    payment = SettlementIn(
+        provider_reference="BANK-REF-001", bank_statement_line_id=10,
+        evidence_note="Matched imported bank statement line",
+    )
+    assert payment.bank_statement_line_id == 10
+    with pytest.raises(ValidationError):
+        POSRefundSettlementIn(provider_reference="BANK-REF-REFUND", evidence_note="Checked against statement")
+    refund = POSRefundSettlementIn(
+        provider_reference="BANK-REF-REFUND", bank_statement_line_id=11,
+        evidence_note="Matched imported bank statement line",
+    )
+    assert refund.bank_statement_line_id == 11
+
