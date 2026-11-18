@@ -5,7 +5,7 @@ from uuid import uuid4
 from decimal import Decimal
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from app.core.database import get_db
