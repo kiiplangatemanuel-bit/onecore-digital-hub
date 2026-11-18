@@ -62,7 +62,7 @@ def test_provider_request_rejects_mixed_public_and_private_dns(monkeypatch):
         (2, 1, 6, "", ("10.0.0.8", 443)),
     ])
     with pytest.raises(worker.ProviderDeliveryError, match="public IP"):
-        worker._provider_post("https://gateway.example/messages")
+        worker.safe_provider_post("https://gateway.example/messages")
 
 
 @pytest.mark.parametrize("url", [
@@ -76,7 +76,7 @@ def test_provider_request_rejects_unsafe_endpoint_shape(monkeypatch, url):
         (2, 1, 6, "", ("93.184.216.34", 443)),
     ])
     with pytest.raises(worker.ProviderDeliveryError, match="HTTPS public origin"):
-        worker._provider_post(url)
+        worker.safe_provider_post(url)
 
 
 def test_provider_request_caps_response_body(monkeypatch):
@@ -113,4 +113,4 @@ def test_provider_request_caps_response_body(monkeypatch):
 
     monkeypatch.setattr(worker.httpx, "Client", Client)
     with pytest.raises(worker.ProviderDeliveryError, match="256 KB"):
-        worker._provider_post("https://gateway.example/messages")
+        worker.safe_provider_post("https://gateway.example/messages")
