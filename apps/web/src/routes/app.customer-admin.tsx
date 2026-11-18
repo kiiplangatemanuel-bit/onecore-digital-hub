@@ -6,6 +6,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
+import { toggleAllBranches, toggleBranchScope } from "@/lib/branch-scope";
 import { toast } from "sonner";
 
 type Branch = { id: string; name: string; code: string; is_active?: boolean };
@@ -59,20 +60,17 @@ function OrganizationAdministration() {
   function setMemberBranch(m: Member, branchId: string, checked: boolean) {
     const current = edits[m.id] ?? { role: m.role, branch_scope: m.branch_scope };
     if (current.branch_scope === "*") return;
-    const ids = new Set(current.branch_scope.split(",").map(x => x.trim()).filter(Boolean));
-    if (checked) ids.add(branchId); else ids.delete(branchId);
-    if (ids.size) setEdits(value => ({ ...value, [m.id]: { ...current, branch_scope: [...ids].sort().join(",") } }));
+    const nextScope = toggleBranchScope(current.branch_scope, branchId, checked);
+    if (nextScope !== current.branch_scope) setEdits(value => ({ ...value, [m.id]: { ...current, branch_scope: nextScope } }));
   }
   function setMemberAllBranches(m: Member, checked: boolean) {
     const current = edits[m.id] ?? { role: m.role, branch_scope: m.branch_scope };
     const activeIds = (branches.data ?? []).filter(b => b.is_active !== false).map(b => b.id);
-    setEdits(value => ({ ...value, [m.id]: { ...current, branch_scope: checked || activeIds.length === 0 ? "*" : activeIds[0] } }));
+    setEdits(value => ({ ...value, [m.id]: { ...current, branch_scope: toggleAllBranches(checked, activeIds) } }));
   }
   function setInviteBranch(branchId: string, checked: boolean) {
     if (inviteScope === "*") return;
-    const ids = new Set(inviteScope.split(",").map(x => x.trim()).filter(Boolean));
-    if (checked) ids.add(branchId); else ids.delete(branchId);
-    if (ids.size) setInviteScope([...ids].sort().join(","));
+    setInviteScope(current => toggleBranchScope(current, branchId, checked));
   }
 
   const activeBranches = (branches.data ?? []).filter(branch => branch.is_active !== false);
@@ -115,7 +113,7 @@ function OrganizationAdministration() {
         <label className="text-sm font-medium">Staff email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3" placeholder="staff@example.com" /></label>
         <label className="text-sm font-medium">Invitation role<select value={inviteRole} onChange={e => setInviteRole(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{INVITATION_ROLES.map(role => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}</select></label>
         <fieldset className="space-y-2 md:col-span-2"><legend className="text-sm font-medium">Initial branch access</legend>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inviteScope === "*"} onChange={e => setInviteScope(e.target.checked || activeBranches.length === 0 ? "*" : activeBranches[0].id)} /> All active branches</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inviteScope === "*"} onChange={e => setInviteScope(toggleAllBranches(e.target.checked, activeBranches.map(branch => branch.id)))} /> All active branches</label>
           <div className="grid gap-1 sm:grid-cols-2">{activeBranches.map(branch => <label key={branch.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inviteScope === "*" || inviteScope.split(",").includes(branch.id)} disabled={inviteScope === "*"} onChange={e => setInviteBranch(branch.id, e.target.checked)} /> {branch.name}</label>)}</div>
         </fieldset>
         <div className="md:col-span-2"><Button type="submit" disabled={invite.isPending || !organizationId}>{invite.isPending ? "Sending invitation…" : "Send invitation"}</Button></div>
