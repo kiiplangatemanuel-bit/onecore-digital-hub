@@ -447,7 +447,7 @@ def list_candidate_interviewers(
     db: Session=Depends(get_db),
 ):
     require_hr_read(membership)
-    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager", "manager"}
+    eligible_roles = {"org_admin", "branch_admin", "hr_admin", "hr_manager"}
     rows = (
         db.query(Membership, User)
         .join(User, User.id == Membership.user_id)
