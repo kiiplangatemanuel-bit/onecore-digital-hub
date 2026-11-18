@@ -503,7 +503,7 @@ def post_accounting_journal(payload: AccountingJournalIn,
     for line in payload.lines:
         db.add(AccountingJournalLine(
             organization_id=membership.organization_id, journal_id=journal.id,
-            account_id=line.account_id, branch_id=line.branch_id or payload.branch_id,
+            account_id=line.account_id, branch_id=line.branch_id or journal_branch_id,
             description=line.description, debit=line.debit, credit=line.credit
         ))
     try:
