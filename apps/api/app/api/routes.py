@@ -463,8 +463,19 @@ def post_accounting_journal(payload: AccountingJournalIn,
     branch_ids = {line.branch_id for line in payload.lines if line.branch_id}
     if payload.branch_id:
         branch_ids.add(payload.branch_id)
-    if allowed is not None and (not allowed or any(b not in allowed for b in branch_ids)):
-        raise HTTPException(403, "Journal contains a branch outside your membership scope")
+    journal_branch_id = payload.branch_id
+    if allowed is not None:
+        if not allowed:
+            raise HTTPException(403, "No active branch is assigned to your membership")
+        if len(branch_ids) > 1:
+            raise HTTPException(403, "A branch-scoped journal cannot span multiple branches")
+        if journal_branch_id and any(branch_id != journal_branch_id for branch_id in branch_ids):
+            raise HTTPException(403, "Journal lines must belong to the journal branch")
+        if journal_branch_id is None:
+            journal_branch_id = next(iter(branch_ids), None)
+        if journal_branch_id is None or journal_branch_id not in allowed:
+            raise HTTPException(403, "A branch-scoped journal must be assigned to an authorized branch")
+        branch_ids.add(journal_branch_id)
     if branch_ids:
         valid = {b.id for b in db.query(Branch).filter(
             Branch.organization_id == membership.organization_id,
@@ -481,7 +492,7 @@ def post_accounting_journal(payload: AccountingJournalIn,
     if {a.id for a in accounts} != account_ids:
         raise HTTPException(404, "Journal account not found")
     journal = AccountingJournal(
-        organization_id=membership.organization_id, branch_id=payload.branch_id,
+        organization_id=membership.organization_id, branch_id=journal_branch_id,
         journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
         reference=payload.reference, memo=payload.memo, status="posted",
         entry_date=datetime.combine(payload.entry_date, time.min, tzinfo=timezone.utc),
@@ -518,8 +529,16 @@ def list_accounting_journals(membership=Depends(active_membership), db: Session 
     if allowed is not None:
         if not allowed:
             return []
-        query = query.filter((AccountingJournal.branch_id == None) |
-                             (AccountingJournal.branch_id.in_(allowed)))
+        outside_branch_lines = db.query(AccountingJournalLine.id).filter(
+            AccountingJournalLine.organization_id == membership.organization_id,
+            AccountingJournalLine.journal_id == AccountingJournal.id,
+            AccountingJournalLine.branch_id.isnot(None),
+            ~AccountingJournalLine.branch_id.in_(allowed),
+        ).exists()
+        query = query.filter(
+            or_(AccountingJournal.branch_id.is_(None), AccountingJournal.branch_id.in_(allowed)),
+            ~outside_branch_lines,
+        )
     rows = query.order_by(AccountingJournal.id.desc()).limit(limit).all()
     return [{"id": j.id, "journal_number": j.journal_number, "reference": j.reference,
              "memo": j.memo, "entry_date": j.entry_date.date().isoformat(),
