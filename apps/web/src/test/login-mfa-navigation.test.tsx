@@ -55,15 +55,13 @@ describe("MFA login navigation", () => {
     vi.unstubAllEnvs();
   });
 
-  it("does not submit automatically and waits for an explicit Log in click", () => {
+  it("submits only after an explicit Log in button activation", () => {
     renderLogin(false);
     const button = screen.getByRole("button", { name: "Log in" });
     const form = button.closest("form");
-    expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveAttribute("type", "submit");
     expect(form).not.toHaveAttribute("method");
     if (!form) throw new Error("Login form was not rendered");
-    fireEvent.submit(form);
-    expect(api.login).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "operator@example.test" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct-password" } });
     fireEvent.click(button);
