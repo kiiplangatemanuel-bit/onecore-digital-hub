@@ -100,6 +100,12 @@ def require_payroll_action(membership, action):
         raise HTTPException(403,"Your role is not authorized for this payroll action")
 
 
+def require_payroll_reconciliation_branch_scope(membership):
+    """Bank statement lines have no branch key, so only org-wide members may reconcile them."""
+    if branch_scope_ids(membership) is not None:
+        raise HTTPException(403, "Payroll bank statement reconciliation requires organization-wide branch access")
+
+
 def branch_or_404(db, membership, branch_id):
     if not can_access_branch(membership, branch_id):
         raise HTTPException(404, "Branch not found")
@@ -1788,6 +1794,7 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     mapping = db.query(PayrollAccountingMapping).filter_by(
         organization_id=membership.organization_id
     ).first()
@@ -1857,6 +1864,7 @@ def import_payroll_bank_statement(payload: PayrollStatementImportIn,
 def list_payroll_bank_statement_lines(status: str | None = None,
         membership=Depends(active_membership), db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     if status and status not in {"matched", "unmatched", "exception"}:
         raise HTTPException(422, "Invalid statement reconciliation status")
     q = db.query(PayrollBankStatementLine).filter_by(organization_id=membership.organization_id)
@@ -1874,6 +1882,7 @@ def resolve_payroll_bank_statement_line(line_id: int, payload: PayrollStatementR
         membership=Depends(active_membership), user: User=Depends(current_user),
         db: Session=Depends(get_db)):
     require_payroll_action(membership, "accounting")
+    require_payroll_reconciliation_branch_scope(membership)
     line = db.query(PayrollBankStatementLine).filter_by(
         id=line_id, organization_id=membership.organization_id
     ).with_for_update().first()
