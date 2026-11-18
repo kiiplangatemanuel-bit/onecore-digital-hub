@@ -17,11 +17,37 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
         working-directory: apps/web
     steps:
+      - name: Capture hosted runner diagnostics
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/onecore-runner-diagnostics"
+          {
+            echo "UTC timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Runner OS: $RUNNER_OS"
+            echo "Runner architecture: $RUNNER_ARCH"
+            echo "GitHub runner image: ${{ runner.image }}"
+            echo "GitHub runner name: ${{ runner.name }}"
+            uname -a
+            cat /etc/os-release
+            df -h
+            free -h || true
+            nproc
+            git --version
+          } 2>&1 | tee "$RUNNER_TEMP/onecore-runner-diagnostics/runner.txt"
+      - name: Upload hosted runner diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onecore-hosted-runner-diagnostics-frontend
+          path: ${{ runner.temp }}/onecore-runner-diagnostics/runner.txt
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify piped command failures are propagated
         run: |
           set +e
@@ -56,7 +82,7 @@ jobs:
             echo "| Stage | Outcome |"
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_frontend.outcome }} |"
-            echo "| Prettier normalization | ${{ steps.format_frontend.outcome }} |"
+            echo "| Prettier check | ${{ steps.format_frontend.outcome }} |"
             echo "| Lint | ${{ steps.lint_frontend.outcome }} |"
             echo "| Production build and route generation | ${{ steps.build_frontend.outcome }} |"
             echo "| Frontend tests | ${{ steps.frontend_tests.outcome }} |"
