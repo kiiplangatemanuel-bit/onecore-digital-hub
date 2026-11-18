@@ -1672,6 +1672,64 @@ def cancel_platform_maintenance_window(
     return _maintenance(row)
 
 
+@router.patch("/maintenance-windows/{window_id}")
+def update_platform_maintenance_window(
+    window_id: int,
+    payload: MaintenanceWindowIn,
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    """Root Superadmin can edit or extend a maintenance window without a second approver."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(403, "Direct maintenance updates are reserved for Root Superadmin")
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Closed maintenance windows cannot be edited")
+    before = f"status={row.status};starts_at={row.starts_at.isoformat()};ends_at={row.ends_at.isoformat()}"
+    row.title = payload.title.strip()
+    row.description = payload.description
+    row.mode = payload.mode
+    row.scope = payload.scope
+    row.timezone = payload.timezone
+    row.starts_at = payload.starts_at
+    row.ends_at = payload.ends_at
+    row.reason = payload.reason.strip()
+    row.requires_approval = False
+    row.approved_by_user_id = user.id
+    now = datetime.now(timezone.utc)
+    row.status = "active" if payload.starts_at <= now < payload.ends_at else "scheduled"
+    _audit(db, user, None, "platform.maintenance_window_updated", "maintenance_window", row.id,
+           f"{before};new_status={row.status};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.post("/maintenance-windows/{window_id}/complete")
+def complete_platform_maintenance_window(
+    window_id: int,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Maintenance window is already closed")
+    now = datetime.now(timezone.utc)
+    if row.status == "pending_approval" or now < row.starts_at:
+        raise HTTPException(409, "A maintenance window cannot be completed before it is approved and starts")
+    row.status = "completed"
+    _audit(db, user, None, "platform.maintenance_window_completed", "maintenance_window", row.id,
+           reason.strip())
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
 @router.get("/incidents")
 def list_platform_incidents(
     status: str = Query(default="all", pattern="^(all|open|investigating|mitigated|resolved|closed)$"),
