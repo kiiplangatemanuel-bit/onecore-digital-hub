@@ -694,3 +694,30 @@ def test_branch_scoped_hiring_assigns_employee_to_the_only_authorized_branch(rec
         id=response.json()["contract_id"], record_type="contract",
     ).one()
     assert contract.branch_id == "branch-a"
+
+
+def test_hiring_candidate_cannot_move_employee_to_a_different_branch(recruitment_api):
+    api = recruitment_api
+    api.db.add_all([
+        Branch(id="branch-a", organization_id=api.org_a.id, code="A", name="Branch A", is_active=True),
+        Branch(id="branch-b", organization_id=api.org_a.id, code="B", name="Branch B", is_active=True),
+    ])
+    api.admin_membership.branch_scope = "branch-a,branch-b"
+    api.candidate.branch_id = "branch-a"
+    api.candidate.status = "offered"
+    api.db.commit()
+    response = api.client.post(
+        f"/api/v1/hr/workforce/candidates/{api.candidate.id}/hire",
+        json={
+            "branch_id": "branch-b", "employee_number": "EMP-WRONG-BRANCH",
+            "first_name": "Wrong", "last_name": "Branch",
+            "email": "wrong.branch@tenant-a.test", "hire_date": "2026-12-01",
+            "base_salary": "50000.00", "currency": "KES",
+        },
+    )
+    assert response.status_code == 422
+    assert api.db.query(HREmployee).filter_by(
+        organization_id=api.org_a.id, employee_number="EMP-WRONG-BRANCH",
+    ).count() == 0
+    api.db.refresh(api.candidate)
+    assert api.candidate.status == "offered"
