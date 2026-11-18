@@ -28,6 +28,11 @@ def test_ai_agent_worker_stays_disabled_without_server_secret(monkeypatch):
 def test_ai_worker_execution_uses_authenticated_api_without_database_access(monkeypatch):
     import httpx
     from app.workers import ai_agent_execution
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "workers" / "ai_agent_execution.py").read_text(encoding="utf-8")
+    assert "SessionLocal" not in source
+    assert "run_ai_agent_worker_once" not in source
 
     calls = {}
 
