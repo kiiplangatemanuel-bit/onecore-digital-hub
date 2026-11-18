@@ -50,6 +50,13 @@ jobs:
       # Ephemeral test-only key; never used by Render or production deployments.
       MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
+      - name: Verify piped command failures are propagated
+        run: |
+          set +e
+          false | tee /tmp/onecore-pipefail-probe.log
+          status=$?
+          set -e
+          test "$status" -ne 0
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
