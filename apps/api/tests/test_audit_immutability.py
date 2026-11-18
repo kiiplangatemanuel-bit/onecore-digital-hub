@@ -69,3 +69,44 @@ def test_postgres_audit_events_reject_update_and_non_root_delete():
             raise
     finally:
         engine.dispose()
+
+
+def test_audit_security_definer_migration_restricts_function_execution():
+    migration = ROOT / "migrations" / "versions" / "0100_restrict_audit_definer_execution.py"
+    source = migration.read_text(encoding="utf-8")
+    upgrade = source.split("def downgrade()", 1)[0]
+    assert 'revision = "0100_restrict_audit_definer_execution"' in source
+    assert 'down_revision = "0099_merge_current_feature_heads"' in source
+    assert "onecore_guard_audit_event_mutation() FROM PUBLIC" in upgrade
+    assert "onecore_is_root_superadmin() FROM PUBLIC" in upgrade
+    assert "onecore_is_root_superadmin() TO onecore_api" in upgrade
+    assert "FROM anon" in upgrade
+    assert "FROM authenticated" in upgrade
+    assert "TO PUBLIC" not in upgrade
+
+
+@pytest.mark.skipif(not os.getenv("SUPABASE_DB_URL"), reason="PostgreSQL integration database is not configured")
+def test_postgres_audit_security_definer_functions_are_not_publicly_executable():
+    engine = create_engine(os.environ["SUPABASE_DB_URL"])
+    try:
+        with engine.connect() as connection:
+            privileges = connection.execute(text("""
+                SELECT
+                    has_function_privilege('anon',
+                        'public.onecore_guard_audit_event_mutation()', 'EXECUTE') AS anon_can_call_trigger,
+                    has_function_privilege('authenticated',
+                        'public.onecore_guard_audit_event_mutation()', 'EXECUTE') AS authenticated_can_call_trigger,
+                    has_function_privilege('anon',
+                        'public.onecore_is_root_superadmin()', 'EXECUTE') AS anon_can_call_predicate,
+                    has_function_privilege('authenticated',
+                        'public.onecore_is_root_superadmin()', 'EXECUTE') AS authenticated_can_call_predicate,
+                    has_function_privilege('onecore_api',
+                        'public.onecore_is_root_superadmin()', 'EXECUTE') AS api_can_call_predicate
+            """)).mappings().one()
+            assert privileges["anon_can_call_trigger"] is False
+            assert privileges["authenticated_can_call_trigger"] is False
+            assert privileges["anon_can_call_predicate"] is False
+            assert privileges["authenticated_can_call_predicate"] is False
+            assert privileges["api_can_call_predicate"] is True
+    finally:
+        engine.dispose()
