@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.models import (
     AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, User,
 )
-from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn
+from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn, SupportReopenIn, SupportFeedbackIn
 from app.core.security import current_user, require_platform_admin, require_platform_permission
 from app.core.public_rate_limit import enforce_public_write_limit
 
@@ -56,6 +56,8 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "first_response_at": ticket.first_response_at.isoformat() if ticket.first_response_at else None,
         "resolved_at": ticket.resolved_at.isoformat() if ticket.resolved_at else None,
         "closed_at": ticket.closed_at.isoformat() if ticket.closed_at else None,
+        "resolution_confirmed_at": ticket.resolution_confirmed_at.isoformat() if ticket.resolution_confirmed_at else None,
+        "feedback_rating": ticket.feedback_rating, "feedback_comment": ticket.feedback_comment,
     }
     attachments = db.query(SupportAttachment).filter_by(ticket_id=ticket.id).order_by(
         SupportAttachment.created_at.asc(), SupportAttachment.id.asc()
@@ -458,6 +460,44 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
             "verification_expires_at": verification.expires_at.isoformat()}
 
 
+def _reopen_support_ticket(ticket: SupportTicket, reason: str, actor_user_id: int | None, db: Session):
+    now = datetime.now(timezone.utc)
+    if ticket.status not in {"resolved", "closed"}:
+        raise HTTPException(409, "Only resolved or closed tickets can be reopened")
+    closed_at = ticket.closed_at or ticket.resolved_at
+    if not closed_at or now > closed_at + __import__("datetime").timedelta(days=settings.support_reopen_window_days):
+        raise HTTPException(409, "The permitted ticket reopening window has expired")
+    previous = ticket.status
+    ticket.status = "reopened"
+    ticket.resolved_at = None
+    ticket.closed_at = None
+    ticket.updated_at = now
+    db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=actor_user_id,
+        event_type="status", previous_value=previous, new_value="reopened", reason=reason.strip()))
+    _audit(db, actor_user_id, ticket.organization_id, "support.ticket.reopened", ticket, reason.strip())
+    _queue_support_notifications(db, ticket, "ticket_reopened", "Support ticket reopened",
+        ticket.ticket_number + ": " + reason.strip())
+    db.commit()
+    return _ticket_out(ticket, db, include_messages=True)
+
+
+def _record_support_feedback(ticket: SupportTicket, payload: SupportFeedbackIn,
+                              actor_user_id: int | None, db: Session):
+    if ticket.status not in {"resolved", "closed"}:
+        raise HTTPException(409, "Feedback is available after a ticket is resolved")
+    ticket.feedback_rating = payload.rating
+    ticket.feedback_comment = payload.comment.strip()
+    ticket.resolution_confirmed_at = datetime.now(timezone.utc)
+    ticket.updated_at = datetime.now(timezone.utc)
+    db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=actor_user_id,
+        event_type="feedback", previous_value="", new_value=str(payload.rating),
+        reason=payload.comment.strip()))
+    _audit(db, actor_user_id, ticket.organization_id, "support.ticket.feedback_submitted",
+           ticket, f"rating={payload.rating}")
+    db.commit()
+    return _ticket_out(ticket, db, include_messages=True)
+
+
 @router.post("/public/tickets/verification/resend", status_code=202)
 def resend_public_ticket_verification(payload: PublicSupportResendIn, request: Request, db: Session = Depends(get_db)):
     enforce_public_write_limit(request, "support-ticket-verification-resend")
@@ -520,6 +560,28 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
                               new_value="open", reason="Requester email ownership verified"))
     db.commit()
     return {"ticket_number": ticket.ticket_number, "status": ticket.status, "access_token": access_token}
+
+
+@router.post("/public/tickets/{ticket_number}/reopen")
+def reopen_public_support_ticket(
+    ticket_number: str, payload: SupportReopenIn, request: Request,
+    x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
+    db: Session = Depends(get_db),
+):
+    enforce_public_write_limit(request, "support-ticket-reopen")
+    ticket = _guest_ticket(db, ticket_number, x_support_access_token)
+    return _reopen_support_ticket(ticket, payload.reason, None, db)
+
+
+@router.post("/public/tickets/{ticket_number}/feedback")
+def public_support_ticket_feedback(
+    ticket_number: str, payload: SupportFeedbackIn, request: Request,
+    x_support_access_token: str = Header(default="", alias="X-Support-Access-Token"),
+    db: Session = Depends(get_db),
+):
+    enforce_public_write_limit(request, "support-ticket-feedback")
+    ticket = _guest_ticket(db, ticket_number, x_support_access_token)
+    return _record_support_feedback(ticket, payload, None, db)
 
 
 @router.get("/public/tickets/{ticket_number}")
@@ -655,6 +717,24 @@ def download_public_ticket_attachment(
     if not attachment:
         raise HTTPException(404, "Support attachment not found")
     return _attachment_download(attachment)
+
+
+@router.post("/tickets/{ticket_number}/reopen")
+def reopen_authenticated_support_ticket(
+    ticket_number: str, payload: SupportReopenIn,
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    ticket = _user_ticket(db, ticket_number, user)
+    return _reopen_support_ticket(ticket, payload.reason, user.id, db)
+
+
+@router.post("/tickets/{ticket_number}/feedback")
+def authenticated_support_ticket_feedback(
+    ticket_number: str, payload: SupportFeedbackIn,
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    ticket = _user_ticket(db, ticket_number, user)
+    return _record_support_feedback(ticket, payload, user.id, db)
 
 
 @router.post("/tickets/{ticket_number}/attachments", status_code=201)
