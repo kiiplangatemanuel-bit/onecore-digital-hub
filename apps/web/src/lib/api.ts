@@ -278,11 +278,21 @@ export const api = {
       cache: "no-store",
     }));
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/api/v1/support/public/tickets", {
+  createSupportRequest: (body: { name: string; email: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/api/v1/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
-    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
+    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "", module_key: body.module_key ?? null,
   }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  mySupportNotifications: () => apiRequest<{unread_count:number;items:Array<Record<string,unknown>>}>("/support/tickets/notifications"),
+  markMySupportNotificationRead: (id:number) => apiRequest<Record<string,unknown>>("/support/tickets/notifications/"+id+"/read",{method:"POST"}),
+  reopenMySupportTicket: (ticket_number:string,reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
+  submitMySupportFeedback: (ticket_number:string,rating:number,comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
+  verifyPublicSupportTicket: (ticket_number:string,token:string) => publicJsonRequest<{ticket_number:string;status:string;access_token:string}>("/api/v1/support/public/tickets/verify",{ticket_number,token}),
+  resendPublicSupportVerification: (ticket_number:string,email:string) => publicJsonRequest<{status:string;message:string}>("/api/v1/support/public/tickets/resend-verification",{ticket_number,email}),
+  downloadPublicSupportAttachment: async (ticket_number:string,token:string,id:number) => {
+    const base=getApiBaseUrl(); if(!base) throw new ApiNotConfiguredError();
+    return parseResponse<{download_url:string;expires_in:number}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${id}/download`,{headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
+  },
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };
