@@ -88,7 +88,7 @@ def _send_sms(payload: dict[str, str], delivery_id: int) -> tuple[str, str]:
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     else:
-        response = httpx.post(
+        response = _post_provider(
             settings.sms_base_url,
             headers={
                 "Authorization": f"Bearer {settings.sms_api_key}",
@@ -122,7 +122,7 @@ def _send_whatsapp(payload: dict[str, str], delivery_id: int) -> tuple[str, str]
     endpoint = base if base.endswith("/messages") else (
         f"{base}/{settings.whatsapp_phone_number_id}/messages"
     )
-    response = httpx.post(
+    response = _post_provider(
         endpoint,
         headers={
             "Authorization": f"Bearer {settings.whatsapp_token}",
