@@ -34,7 +34,7 @@ describe("API sign-in readiness", () => {
     })).resolves.toMatchObject({ access_token: "session-token" });
 
     expect(fetch).toHaveBeenNthCalledWith(1, "https://api.onecore.test/ready", expect.objectContaining({
-      method: undefined,
+      headers: { Accept: "application/json" },
       cache: "no-store",
     }));
     expect(fetch).toHaveBeenCalledTimes(2);
