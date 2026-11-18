@@ -1,34 +1,43 @@
 """Restricted OneCore platform administration APIs."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import hashlib
+import secrets
 from decimal import Decimal
+from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.config import settings
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice
+from app.core.identity_models import PlatformPermissionOverride
+from app.core.platform_control_models import PlatformFeatureFlag
+from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
+from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
-from app.core.security import require_platform_admin, require_root_superadmin
+from app.core.security import (require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
 
 # Platform roles are application-level privileges, separate from tenant membership roles.
 # Only Root Superadmin can assign enabled roles. MFA is enforced by the existing security.py policy;
-# this role registry adds no database schema or migration changes.
+# permission overrides are persisted in the identity schema and are separately audited.
 PLATFORM_ROLE_CATALOG = [
     {"code": "root_superadmin", "name": "Root Superadmin", "scope": "Platform-wide governance and emergency authority; assigned only through secure bootstrap.", "assignable": False},
     {"code": "platform_admin", "name": "Platform Admin", "scope": "General platform operations, customer lifecycle and commercial administration.", "assignable": True},
     {"code": "security_admin", "name": "Security Admin", "scope": "Trust and security portal review workflows and security governance.", "assignable": True},
     {"code": "cms_admin", "name": "CMS Admin", "scope": "Platform notices, announcements and two-person publishing workflows.", "assignable": True},
-    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration; assignment is disabled until the existing support RLS policy authorizes this role.", "assignable": False},
-    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Platform-wide developer and integration governance; dedicated global admin APIs are not yet enabled.", "assignable": False},
-    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows and service operations; dedicated admin APIs are not yet enabled.", "assignable": False},
-    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination and response; dedicated admin APIs are not yet enabled.", "assignable": False},
-    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination and approvals; dedicated admin APIs are not yet enabled.", "assignable": False},
-    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Platform analytics; global data access is not enabled by the current database security policies.", "assignable": False},
+    {"code": "support_admin", "name": "Support Admin", "scope": "Support queue administration within support-specific authorization boundaries.", "assignable": True},
+    {"code": "developer_api_admin", "name": "Developer/API Admin", "scope": "Developer verification, API governance and integration administration.", "assignable": True},
+    {"code": "maintenance_admin", "name": "Maintenance Admin", "scope": "Maintenance windows and service operations.", "assignable": True},
+    {"code": "incident_commander", "name": "Incident Commander", "scope": "Incident coordination, escalation and response.", "assignable": True},
+    {"code": "release_manager", "name": "Release Manager", "scope": "Release coordination, approvals and rollout governance.", "assignable": True},
+    {"code": "analytics_admin", "name": "Analytics Admin", "scope": "Privacy-preserving platform analytics and reporting.", "assignable": True},
     {"code": "recruitment_admin", "name": "Recruitment Admin", "scope": "Careers and recruitment portal workflow administration.", "assignable": True},
 ]
 PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
@@ -36,10 +45,17 @@ PLATFORM_ROLE_CODES = tuple(role["code"] for role in PLATFORM_ROLE_CATALOG)
 
 class PlatformRoleIn(BaseModel):
     platform_role: Literal[
-        "platform_admin", "security_admin", "cms_admin", "recruitment_admin",
+        "platform_admin", "security_admin", "cms_admin", "support_admin",
+        "developer_api_admin", "maintenance_admin", "incident_commander",
+        "release_manager", "analytics_admin", "recruitment_admin",
     ]
     reason: str = Field(min_length=3, max_length=500)
 
+
+class PlatformPermissionOverrideIn(BaseModel):
+    permission: str = Field(min_length=3, max_length=120)
+    effect: Literal["grant", "revoke", "inherit"]
+    reason: str = Field(min_length=3, max_length=500)
 
 
 def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
@@ -48,22 +64,138 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
 
 
 def _org(row, members=0):
-    return {"id": row.id, "name": row.name, "slug": row.slug, "industry": row.industry,
-            "country": row.country, "currency": row.currency, "is_active": row.is_active,
+    return {"id": row.id, "name": row.name, "slug": row.slug, "owner_user_id": row.owner_user_id,
+            "industry": row.industry, "country": row.country, "currency": row.currency,
+            "timezone": row.timezone, "is_active": row.is_active,
+            "is_test_tenant": row.is_test_tenant,
             "created_at": row.created_at.isoformat(), "member_count": members}
 
 
 def _user(row, membership_count=0):
-    return {"id": row.id, "email": row.email, "full_name": row.full_name,
+    return {"id": row.id, "email": row.email, "full_name": row.full_name, "phone": row.phone,
             "platform_role": row.platform_role, "is_active": row.is_active,
             "created_at": row.created_at.isoformat(), "organization_count": membership_count}
 
 
 
 @router.get("/roles")
-def list_platform_roles(user: User = Depends(require_platform_admin)):
+def list_platform_roles(user: User = Depends(require_platform_permission("identity.roles.read"))):
     """Return the supported privileged roles without exposing tenant membership roles."""
-    return PLATFORM_ROLE_CATALOG
+    return [{**role, "permissions": sorted(platform_permissions_for_role(role["code"]))} for role in PLATFORM_ROLE_CATALOG]
+
+
+@router.get("/permissions/me")
+def get_my_platform_permissions(
+    user: User = Depends(require_platform_permission("dashboard.read")),
+    db: Session = Depends(get_db),
+):
+    """Return the authenticated administrator role and its effective allow-list."""
+    permissions = sorted(platform_permissions_for_user(user, db))
+    return {"platform_role": user.platform_role, "permissions": permissions, "root": "*" in permissions}
+
+
+@router.get("/security/overview")
+def platform_security_overview(
+    user: User = Depends(require_platform_permission("security.read")),
+):
+    """Expose safe security posture metadata; never return secrets or raw credentials."""
+    trusted_hosts = [item.strip() for item in settings.trusted_hosts.split(",") if item.strip()]
+    cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()]
+    return {
+        "environment": settings.app_env,
+        "mfa_enforced_for_platform_admins": True,
+        "mfa_encryption_key_configured": bool(settings.mfa_encryption_key.strip()),
+        "force_https": bool(settings.force_https),
+        "trusted_hosts_configured": bool(trusted_hosts) and "*" not in trusted_hosts,
+        "trusted_host_count": len(trusted_hosts),
+        "cors_origins_configured": bool(cors_origins) and "*" not in cors_origins,
+        "cors_origin_count": len(cors_origins),
+        "shared_login_rate_limiter": bool(settings.redis_url.strip()),
+        "login_rate_limit_attempts": settings.login_rate_limit_attempts,
+        "login_rate_limit_window_seconds": settings.login_rate_limit_window_seconds,
+        "session_management_enabled": True,
+        "audit_log_enabled": True,
+    }
+
+
+@router.get("/users/{user_id}/permissions")
+def get_user_platform_permissions(
+    user_id: int,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only inspection of role defaults and individual permission overrides."""
+    target = db.query(User).filter_by(id=user_id).first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    overrides = db.query(PlatformPermissionOverride).filter_by(user_id=user_id).order_by(
+        PlatformPermissionOverride.permission
+    ).all()
+    return {
+        "user_id": target.id,
+        "platform_role": target.platform_role,
+        "role_permissions": sorted(platform_permissions_for_role(target.platform_role)),
+        "effective_permissions": sorted(platform_permissions_for_user(target, db)),
+        "overrides": [
+            {"permission": item.permission, "effect": item.effect, "reason": item.reason,
+             "granted_by_user_id": item.granted_by_user_id,
+             "updated_at": item.updated_at.isoformat()}
+            for item in overrides
+        ],
+    }
+
+
+@router.put("/users/{user_id}/permissions")
+def set_user_platform_permission_override(
+    user_id: int,
+    payload: PlatformPermissionOverrideIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only grant, revoke or inherit a permission, with reason and audit evidence."""
+    permission = payload.permission.strip().lower()
+    if permission not in PLATFORM_PERMISSION_CATALOG:
+        raise HTTPException(422, "Unknown platform permission")
+    target = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(409, "You cannot override your own Root Superadmin permissions")
+    if target.platform_role == "root_superadmin":
+        raise HTTPException(409, "Root Superadmin permissions are immutable")
+    if target.platform_role not in PLATFORM_ROLE_CODES:
+        raise HTTPException(409, "Assign an approved platform administrator role before setting individual overrides")
+    override = db.query(PlatformPermissionOverride).filter_by(
+        user_id=target.id, permission=permission
+    ).with_for_update().first()
+    previous = override.effect if override else "inherit"
+    if payload.effect == "inherit":
+        if override:
+            db.delete(override)
+    elif override:
+        override.effect = payload.effect
+        override.reason = payload.reason.strip()
+        override.granted_by_user_id = user.id
+    else:
+        db.add(PlatformPermissionOverride(
+            user_id=target.id, permission=permission, effect=payload.effect,
+            reason=payload.reason.strip(), granted_by_user_id=user.id,
+        ))
+    target.auth_version = (target.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_permission_override_changed", "user", target.id,
+        f"permission={permission};from={previous};to={payload.effect};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(target)
+    return {
+        "user_id": target.id,
+        "permission": permission,
+        "effect": payload.effect,
+        "effective_permissions": sorted(platform_permissions_for_user(target, db)),
+        "auth_version": target.auth_version,
+    }
+
 
 
 @router.patch("/users/{user_id}/role")
@@ -84,11 +216,17 @@ def set_platform_user_role(
     if row.platform_role == payload.platform_role:
         return _user(row)
     previous_role = row.platform_role or "none"
+    # Permission exceptions are role-contextual. Carrying them across a role
+    # change can silently preserve grants that the new role is not meant to have.
+    # Clear every override atomically with the role change and record the count.
+    cleared_overrides = db.query(PlatformPermissionOverride).filter_by(
+        user_id=row.id
+    ).delete(synchronize_session=False)
     row.platform_role = payload.platform_role
     row.auth_version = (row.auth_version or 0) + 1
     _audit(
         db, user, None, "platform.user_role_changed", "user", row.id,
-        f"from={previous_role};to={payload.platform_role};reason={payload.reason.strip()}",
+        f"from={previous_role};to={payload.platform_role};cleared_permission_overrides={cleared_overrides};reason={payload.reason.strip()}",
     )
     db.commit()
     db.refresh(row)
@@ -96,25 +234,100 @@ def set_platform_user_role(
 
 
 @router.get("/overview")
-def platform_overview(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
-    return {
+def platform_overview(user: User = Depends(require_platform_permission("dashboard.read")), db: Session = Depends(get_db)):
+    """Return live, permission-aware platform metrics from persisted records."""
+    permissions = platform_permissions_for_user(user, db)
+    now = datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    trend_start = day_start - timedelta(days=6)
+
+    result = {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
         "organizations": db.query(func.count(Organization.id)).scalar() or 0,
         "active_organizations": db.query(func.count(Organization.id)).filter_by(is_active=True).scalar() or 0,
         "memberships": db.query(func.count(Membership.id)).filter_by(is_active=True).scalar() or 0,
-        "pending_subscription_payments": db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0,
-        "active_subscriptions": db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0,
-        "recent_audit_events": db.query(func.count(AuditEvent.id)).filter(
-            AuditEvent.created_at >= datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        ).scalar() or 0,
+        "enabled_modules": db.query(func.count(PlatformModule.id)).filter(PlatformModule.status.in_(("active", "beta"))).scalar() or 0,
+        "total_products": db.query(func.count(PlatformProduct.id)).scalar() or 0,
+        "organizations_by_industry": [
+            {"industry": str(industry or "general"), "count": int(count)}
+            for industry, count in db.query(Organization.industry, func.count(Organization.id))
+                .group_by(Organization.industry).order_by(func.count(Organization.id).desc()).limit(8).all()
+        ],
     }
+
+    organizations = db.query(Organization.created_at).filter(Organization.created_at >= trend_start).all()
+    users = db.query(User.created_at).filter(User.created_at >= trend_start).all()
+    org_counts = {}
+    user_counts = {}
+    for (created_at,) in organizations:
+        if created_at:
+            key = created_at.date().isoformat()
+            org_counts[key] = org_counts.get(key, 0) + 1
+    for (created_at,) in users:
+        if created_at:
+            key = created_at.date().isoformat()
+            user_counts[key] = user_counts.get(key, 0) + 1
+    result["registration_trend"] = [
+        {"date": (trend_start + timedelta(days=offset)).date().isoformat(),
+         "organizations": org_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0),
+         "users": user_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0)}
+        for offset in range(7)
+    ]
+
+    if "*" in permissions or "audit.read" in permissions:
+        result["recent_audit_events"] = db.query(func.count(AuditEvent.id)).filter(
+            AuditEvent.created_at >= day_start
+        ).scalar() or 0
+        result["recent_activity"] = [
+            {"id": event.id, "action": event.action, "resource_type": event.resource_type,
+             "resource_id": event.resource_id,
+             "actor": actor_name or "System", "created_at": event.created_at.isoformat() if event.created_at else None}
+            for event, actor_name in db.query(AuditEvent, User.full_name)
+                .outerjoin(User, User.id == AuditEvent.actor_user_id)
+                .order_by(AuditEvent.created_at.desc()).limit(8).all()
+        ]
+
+    # The API is serving this authenticated request and the successful database
+    # queries above confirm both services. No worker or external integration is
+    # marked healthy without a real heartbeat/connectivity probe.
+    result["system_services"] = [
+        {"service": "OneCore API", "status": "healthy", "detail": "Authenticated overview request completed"},
+        {"service": "Connected database", "status": "healthy", "detail": "Live aggregate queries completed"},
+        {"service": "AI worker", "status": "unknown", "detail": "No verified platform-wide heartbeat is exposed"},
+    ]
+
+    # Operational queue metrics are permission-scoped independently. A dashboard
+    # grant alone must not reveal incident or maintenance details to delegated roles.
+    if "*" in permissions or "incidents.read" in permissions:
+        open_incident_statuses = ("open", "investigating", "mitigated")
+        result["open_incidents"] = db.query(func.count(PlatformIncident.id)).filter(
+            PlatformIncident.status.in_(open_incident_statuses)
+        ).scalar() or 0
+        result["critical_open_incidents"] = db.query(func.count(PlatformIncident.id)).filter(
+            PlatformIncident.status.in_(open_incident_statuses),
+            PlatformIncident.severity.in_(("SEV-1", "SEV-2")),
+        ).scalar() or 0
+
+    if "*" in permissions or "maintenance.read" in permissions:
+        result["pending_maintenance_approvals"] = db.query(func.count(PlatformMaintenanceWindow.id)).filter_by(
+            status="pending_approval"
+        ).scalar() or 0
+        result["scheduled_maintenance_windows"] = db.query(func.count(PlatformMaintenanceWindow.id)).filter(
+            PlatformMaintenanceWindow.status.in_(("scheduled", "active"))
+        ).scalar() or 0
+
+    # Financial metrics are returned only to roles explicitly granted access.
+    if "*" in permissions or "subscriptions.read" in permissions or "payments.read" in permissions:
+        result["pending_subscription_payments"] = db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0
+        result["active_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0
+    return result
 
 
 @router.get("/organizations")
 def list_platform_organizations(q: str = Query(default="", max_length=120),
                                 active: bool | None = None, limit: int = Query(default=100, ge=1, le=500),
-                                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                                user: User = Depends(require_platform_permission("organizations.read")), db: Session = Depends(get_db)):
     query = db.query(Organization)
     if q.strip():
         term = f"%{q.strip()}%"
@@ -128,6 +341,611 @@ def list_platform_organizations(q: str = Query(default="", max_length=120),
     return [_org(x, counts.get(x.id, 0)) for x in rows]
 
 
+class PlatformOrganizationProfileUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    industry: str | None = Field(default=None, min_length=2, max_length=100)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("name", "industry", "country", "currency", "timezone", "reason", mode="before")
+    @classmethod
+    def normalize_profile_values(cls, value):
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("Organization profile values must be strings")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_profile(self):
+        changes = self.model_dump(exclude={"reason"}, exclude_unset=True)
+        if not changes or any(
+            value is None or (isinstance(value, str) and not value)
+            for value in changes.values()
+        ):
+            raise ValueError("Provide at least one non-blank organization profile field")
+        if not self.reason:
+            raise ValueError("A non-blank administrative reason is required")
+        if self.timezone is not None:
+            try:
+                ZoneInfo(self.timezone)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError("Timezone must be a valid IANA timezone") from exc
+        return self
+
+
+@router.patch("/organizations/{organization_id}")
+def update_platform_organization(
+    organization_id: int,
+    payload: PlatformOrganizationProfileUpdateIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Update tenant profile metadata without changing its immutable slug or subscription."""
+    org = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if org is None:
+        raise HTTPException(404, "Organization not found")
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True, exclude={"reason"})
+    before = {key: getattr(org, key) for key in changes}
+    for key, value in changes.items():
+        setattr(org, key, value)
+    changed = {key: {"from": before[key], "to": getattr(org, key)}
+               for key in changes if before[key] != getattr(org, key)}
+    if changed:
+        _audit(db, user, org.id, "platform.organization_profile_updated", "organization", org.id,
+               f"changes={changed};reason={payload.reason}")
+    db.commit()
+    db.refresh(org)
+    return _org(org)
+
+
+@router.get("/organizations/{organization_id}")
+def get_platform_organization(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    """Return a read-only organization profile and its tenant-scoped administrative summary."""
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    owner = db.get(User, org.owner_user_id) if org.owner_user_id else None
+    memberships = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == org.id).order_by(
+        Membership.is_active.desc(), User.full_name.asc()
+    ).limit(100).all()
+    total_active_members = db.query(func.count(Membership.id)).filter_by(
+        organization_id=org.id, is_active=True
+    ).scalar() or 0
+    branches = db.query(Branch).filter_by(
+        organization_id=org.id
+    ).order_by(Branch.created_at.desc()).all()
+    admin_memberships = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == org.id, Membership.is_active.is_(True),
+             Membership.role.in_(("org_admin", "owner", "organization_admin"))).order_by(User.full_name.asc()).all()
+    subscriptions = db.query(OrganizationSubscription).filter_by(
+        organization_id=org.id
+    ).order_by(OrganizationSubscription.created_at.desc()).limit(20).all()
+    plan_ids = list({item.plan_id for item in subscriptions})
+    plans = {item.id: item for item in db.query(SubscriptionPlan).filter(SubscriptionPlan.id.in_(plan_ids)).all()} if plan_ids else {}
+    payments = db.query(SubscriptionPayment).filter_by(
+        organization_id=org.id
+    ).order_by(SubscriptionPayment.created_at.desc()).limit(50).all()
+    entitlements = db.query(TenantEntitlement).filter_by(
+        organization_id=org.id
+    ).order_by(TenantEntitlement.entitlement_key.asc()).all()
+    audit_events = db.query(AuditEvent).filter(
+        AuditEvent.organization_id == org.id
+    ).order_by(AuditEvent.created_at.desc()).limit(100).all()
+    products = db.query(PlatformProduct).order_by(PlatformProduct.name.asc()).all()
+    modules = db.query(PlatformModule).order_by(PlatformModule.name.asc()).all()
+    product_catalog = {item.id: item for item in products}
+    latest_subscription = subscriptions[0] if subscriptions else None
+    plan = plans.get(latest_subscription.plan_id) if latest_subscription else None
+    plan_entitlements = dict(plan.entitlements or {}) if plan else {}
+    entitlement_keys = set(plan_entitlements)
+    entitlement_keys.update(item.entitlement_key for item in entitlements)
+    entitlement_keys.update(item.module_key for item in modules)
+    effective_map = {key: tenant_entitlement_state(db, org.id, key) for key in sorted(entitlement_keys)}
+    effective_entitlements = [
+        {"key": key, "enabled": state["enabled"], "limit": state.get("limit"),
+         "source": state["source"]}
+        for key, state in effective_map.items()
+    ]
+    module_rows = []
+    for item in modules:
+        product = product_catalog.get(item.product_id)
+        state = effective_map.get(item.module_key) or tenant_entitlement_state(db, org.id, item.module_key)
+        module_rows.append({
+            "module_key": item.module_key, "name": item.name,
+            "product_key": product.product_key if product else None,
+            "product_name": product.name if product else None,
+            "catalog_status": item.status,
+            "enabled": bool(state["enabled"]) and item.status in ("active", "beta"),
+            "source": state["source"],
+        })
+    return {
+        **_org(org, total_active_members),
+        "owner": (
+            {"id": owner.id, "full_name": owner.full_name, "email": owner.email,
+             "is_active": owner.is_active} if owner else None
+        ),
+        "branches": [
+            {"id": branch.id, "code": branch.code, "name": branch.name,
+             "address": branch.address, "is_active": branch.is_active,
+             "created_at": branch.created_at.isoformat()}
+            for branch in branches
+        ],
+        "members": [
+            {"id": membership.id, "user_id": member.id, "full_name": member.full_name,
+             "email": member.email, "role": membership.role,
+             "branch_scope": membership.branch_scope, "is_active": membership.is_active}
+            for membership, member in memberships
+        ],
+        "member_count_truncated": len(memberships) == 100,
+        "administrators": [
+            {"user_id": member.id, "full_name": member.full_name, "email": member.email,
+             "role": membership.role, "is_active": membership.is_active}
+            for membership, member in admin_memberships
+        ],
+        "subscription": ({
+            "id": latest_subscription.id, "status": latest_subscription.status,
+            "plan_id": latest_subscription.plan_id, "plan_name": plan.name if plan else None,
+            "amount": str(latest_subscription.amount), "currency": latest_subscription.currency,
+            "billing_interval": latest_subscription.billing_interval,
+            "starts_at": latest_subscription.starts_at.isoformat() if latest_subscription.starts_at else None,
+            "ends_at": latest_subscription.ends_at.isoformat() if latest_subscription.ends_at else None,
+            "auto_renew": latest_subscription.auto_renew,
+            "created_at": latest_subscription.created_at.isoformat(),
+            "plan_entitlements": plan_entitlements,
+        } if latest_subscription else None),
+        "payments": [
+            {"id": payment.id, "subscription_id": payment.subscription_id,
+             "amount": str(payment.amount), "currency": payment.currency,
+             "method": payment.method, "reference": payment.external_reference,
+             "status": payment.status, "verified_at": payment.verified_at.isoformat() if payment.verified_at else None,
+             "created_at": payment.created_at.isoformat()}
+            for payment in payments
+        ],
+        "modules": module_rows,
+        "entitlements": [
+            {"key": item.entitlement_key, "enabled": item.enabled,
+             "limit": item.limit_value, "source": item.source, "reason": item.reason,
+             "starts_at": item.starts_at.isoformat() if item.starts_at else None,
+             "expires_at": item.expires_at.isoformat() if item.expires_at else None}
+            for item in entitlements
+        ],
+        "effective_entitlements": effective_entitlements,
+        "activity": [
+            {"id": event.id, "actor_user_id": event.actor_user_id, "action": event.action,
+             "resource_type": event.resource_type, "resource_id": event.resource_id,
+             "detail": event.detail, "created_at": event.created_at.isoformat()}
+            for event in audit_events
+        ],
+    }
+
+
+class OrganizationProvisionIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    owner_email: EmailStr
+    industry: str = Field(default="general", min_length=2, max_length=100)
+    country: str = Field(default="KE", pattern=r"^[A-Z]{2}$")
+    currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
+    timezone: str = Field(default="Africa/Nairobi", min_length=1, max_length=80)
+    initial_branch_code: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_-]*$")
+    initial_branch_name: str = Field(default="", max_length=180)
+    initial_branch_address: str = Field(default="", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_initial_branch(self):
+        if bool(self.initial_branch_code.strip()) != bool(self.initial_branch_name.strip()):
+            raise ValueError("Initial branch code and name must be supplied together")
+        return self
+
+
+@router.post("/organizations", status_code=201)
+def provision_platform_organization(
+    payload: OrganizationProvisionIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Root-only tenant onboarding; existing owners are assigned, new owners receive a single-use invite."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        ZoneInfo(payload.timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(422, "Unknown organization timezone") from exc
+    if db.query(Organization).filter_by(slug=payload.slug).first():
+        raise HTTPException(409, "Organization slug already exists")
+    owner_email = str(payload.owner_email).strip().lower()
+    owner_account = db.query(User).filter(func.lower(User.email) == owner_email).first()
+    if owner_account and not owner_account.is_active:
+        raise HTTPException(409, "The proposed owner account is inactive; reactivate or verify it before onboarding")
+    if owner_account and owner_account.platform_role == "root_superadmin":
+        raise HTTPException(409, "The Root Superadmin account cannot be assigned as a tenant owner")
+    owner = owner_account
+    now = datetime.now(timezone.utc)
+    org = Organization(
+        name=payload.name.strip(), slug=payload.slug, owner_user_id=owner.id if owner else None,
+        industry=payload.industry.strip(), country=payload.country, currency=payload.currency,
+        timezone=payload.timezone, is_active=True,
+    )
+    db.add(org)
+    db.flush()
+    if owner:
+        db.add(Membership(
+            user_id=owner.id, organization_id=org.id, role="org_admin",
+            branch_scope="*", is_active=True,
+        ))
+    invitation_token = None
+    if not owner:
+        invitation_token = secrets.token_urlsafe(32)
+        db.add(OrganizationInvitation(
+            organization_id=org.id, email=owner_email, role="org_admin", branch_scope="*",
+            token_hash=hashlib.sha256(invitation_token.encode("utf-8")).hexdigest(),
+            expires_at=now + timedelta(days=7), created_by=user.id,
+        ))
+    branch = None
+    if payload.initial_branch_code.strip():
+        branch = Branch(
+            id=str(uuid4()), organization_id=org.id,
+            code=payload.initial_branch_code.strip(), name=payload.initial_branch_name.strip(),
+            address=payload.initial_branch_address.strip(), is_active=True,
+        )
+        db.add(branch)
+    _audit(
+        db, user, org.id, "platform.organization_provisioned", "organization", org.id,
+        f"owner_email={owner_email};owner_status={'assigned' if owner else 'invitation_pending'};"
+        f"initial_branch={branch.code if branch else 'none'};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(org)
+    return {
+        **_org(org, 1 if owner else 0),
+        "owner_email": owner_email,
+        "owner_status": "assigned" if owner else "invitation_pending",
+        "invitation_token": invitation_token,
+        "initial_branch": (
+            {"id": branch.id, "code": branch.code, "name": branch.name} if branch else None
+        ),
+    }
+
+
+class UserSessionRevokeIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/users/{user_id}/sessions/revoke-all")
+def revoke_all_user_sessions(
+    user_id: int,
+    payload: UserSessionRevokeIn,
+    user: User = Depends(require_platform_permission("security.manage")),
+    db: Session = Depends(get_db),
+):
+    """Invalidate every outstanding token by advancing auth_version; never bypass session-table owner RLS."""
+    target = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(409, "Use Account Security to manage your own devices")
+    if target.platform_role == "root_superadmin":
+        raise HTTPException(403, "Root Superadmin sessions must be managed by the account owner")
+    target.auth_version = (target.auth_version or 0) + 1
+    _audit(
+        db, user, None, "platform.user_sessions_invalidated", "user", target.id,
+        f"method=auth_version_invalidation;reason={payload.reason.strip()}",
+    )
+    db.commit()
+    return {"user_id": target.id, "sessions_invalidated": True, "auth_version": target.auth_version}
+
+
+
+class PlatformBranchIn(BaseModel):
+    code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=2, max_length=180)
+    address: str = Field(default="", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PlatformBranchStatusIn(BaseModel):
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PlatformInvitationIn(BaseModel):
+    email: EmailStr
+    role: Literal[
+        "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
+        "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+        "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+        "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+        "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+    ] = "staff"
+    branch_scope: str = Field(default="*", max_length=500)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
+
+
+def _platform_branch_scope(db: Session, organization_id: int, scope: str) -> str:
+    normalized = scope.strip()
+    if normalized == "*":
+        return "*"
+    ids = [part.strip() for part in normalized.split(",")]
+    if not ids or any(not part or len(part) > 100 for part in ids) or len(ids) != len(set(ids)):
+        raise HTTPException(422, "Branch scope must contain unique branch IDs")
+    found = {
+        row.id for row in db.query(Branch).filter(
+            Branch.organization_id == organization_id,
+            Branch.is_active.is_(True),
+            Branch.id.in_(ids),
+        ).all()
+    }
+    if found != set(ids):
+        raise HTTPException(422, "Branch scope must reference active branches in this organization")
+    return ",".join(ids)
+
+
+class PlatformOrganizationMemberUpdateIn(BaseModel):
+    role: str = Field(min_length=2, max_length=40)
+    branch_scope: str = Field(min_length=1, max_length=500)
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def organization_admin_requires_all_branches(self):
+        if self.role == "org_admin" and self.branch_scope.strip() != "*":
+            raise ValueError("Organization administrators must have organization-wide branch scope")
+        return self
+
+    @field_validator("role", "branch_scope", "reason", mode="before")
+    @classmethod
+    def normalize_member_fields(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Member role, branch scope and reason must be non-blank strings")
+        return value.strip()
+
+
+@router.get("/organizations/{organization_id}/members")
+def list_platform_organization_members(
+    organization_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    search: str | None = Query(default=None, max_length=100),
+    role: str | None = Query(default=None, max_length=40),
+    is_active: bool | None = None,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.query(Organization.id).filter_by(id=organization_id).first():
+        raise HTTPException(404, "Organization not found")
+    query = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(Membership.organization_id == organization_id)
+    if search and search.strip():
+        pattern = "%" + search.strip().replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.filter(or_(
+            User.full_name.ilike(pattern, escape="\\"),
+            User.email.ilike(pattern, escape="\\"),
+        ))
+    if role:
+        query = query.filter(Membership.role == role.strip())
+    if is_active is not None:
+        query = query.filter(Membership.is_active.is_(is_active))
+    total = query.count()
+    rows = query.order_by(User.full_name.asc(), Membership.id.asc()).offset(offset).limit(limit).all()
+    items = [
+        {"id": membership.id, "user_id": member.id, "full_name": member.full_name,
+         "email": member.email, "role": membership.role,
+         "branch_scope": membership.branch_scope, "is_active": membership.is_active}
+        for membership, member in rows
+    ]
+    return {"items": items, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(items) < total}
+
+
+@router.patch("/organizations/{organization_id}/members/{membership_id}")
+def update_platform_organization_member(
+    organization_id: int,
+    membership_id: int,
+    payload: PlatformOrganizationMemberUpdateIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    """Manage one tenant membership with tenant-bound branch validation and last-admin protection."""
+    from app.core.authorization import ROLE_PERMISSIONS
+
+    if payload.role not in ROLE_PERMISSIONS and payload.role != "developer":
+        raise HTTPException(422, "Unsupported organization role")
+    organization = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if organization is None:
+        raise HTTPException(404, "Organization not found")
+    target = db.query(Membership).filter_by(
+        id=membership_id, organization_id=organization_id
+    ).with_for_update().first()
+    if target is None:
+        raise HTTPException(404, "Organization member not found")
+    scope = _platform_branch_scope(db, organization_id, payload.branch_scope)
+    if target.role == "org_admin" and target.is_active and (payload.role != "org_admin" or not payload.is_active):
+        other_admin = db.query(Membership).filter(
+            Membership.organization_id == organization_id,
+            Membership.role == "org_admin", Membership.is_active.is_(True),
+            Membership.id != target.id,
+        ).first()
+        if other_admin is None:
+            raise HTTPException(409, "The organization must retain at least one active administrator")
+    previous = {"role": target.role, "branch_scope": target.branch_scope, "is_active": target.is_active}
+    target.role = payload.role
+    target.branch_scope = scope
+    target.is_active = payload.is_active
+    _audit(db, user, organization_id, "platform.organization_member_access_updated",
+           "membership", target.id,
+           f"before={previous};after={{'role': '{target.role}', 'branch_scope': '{scope}', 'is_active': {target.is_active}}};reason={payload.reason}")
+    db.commit()
+    db.refresh(target)
+    return {"id": target.id, "user_id": target.user_id, "role": target.role,
+            "branch_scope": target.branch_scope, "is_active": target.is_active}
+
+
+@router.get("/organizations/{organization_id}/branches")
+def list_platform_organization_branches(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.get(Organization, organization_id):
+        raise HTTPException(404, "Organization not found")
+    rows = db.query(Branch).filter_by(organization_id=organization_id).order_by(
+        Branch.created_at.desc()
+    ).all()
+    return [
+        {"id": row.id, "code": row.code, "name": row.name, "address": row.address,
+         "is_active": row.is_active, "created_at": row.created_at.isoformat()}
+        for row in rows
+    ]
+
+
+@router.post("/organizations/{organization_id}/branches", status_code=201)
+def create_platform_organization_branch(
+    organization_id: int,
+    payload: PlatformBranchIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
+    if not org:
+        raise HTTPException(404, "Active organization not found")
+    if db.query(Branch).filter_by(organization_id=organization_id, code=payload.code).first():
+        raise HTTPException(409, "Branch code already exists in this organization")
+    row = Branch(
+        id=str(uuid4()), organization_id=organization_id, code=payload.code,
+        name=payload.name.strip(), address=payload.address.strip(), is_active=True,
+    )
+    db.add(row)
+    _audit(db, user, organization_id, "platform.branch_created", "branch", row.id,
+           f"code={row.code};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name, "address": row.address, "is_active": row.is_active}
+
+
+@router.patch("/organizations/{organization_id}/branches/{branch_id}/status")
+def set_platform_branch_status(
+    organization_id: int,
+    branch_id: str,
+    payload: PlatformBranchStatusIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(Branch).filter_by(id=branch_id, organization_id=organization_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Branch not found")
+    if row.is_active != payload.is_active:
+        row.is_active = payload.is_active
+        _audit(db, user, organization_id, "platform.branch_status_changed", "branch", row.id,
+               f"is_active={payload.is_active};reason={payload.reason.strip()}")
+        db.commit()
+        db.refresh(row)
+    return {"id": row.id, "code": row.code, "name": row.name, "is_active": row.is_active}
+
+
+@router.get("/organizations/{organization_id}/invitations")
+def list_platform_organization_invitations(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    if not db.get(Organization, organization_id):
+        raise HTTPException(404, "Organization not found")
+    rows = db.query(OrganizationInvitation).filter_by(organization_id=organization_id).order_by(
+        OrganizationInvitation.id.desc()
+    ).all()
+    return [
+        {"id": row.id, "email": row.email, "role": row.role, "branch_scope": row.branch_scope,
+         "expires_at": row.expires_at.isoformat(),
+         "accepted_at": row.accepted_at.isoformat() if row.accepted_at else None,
+         "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None}
+        for row in rows
+    ]
+
+
+@router.post("/organizations/{organization_id}/invitations", status_code=201)
+def create_platform_organization_invitation(
+    organization_id: int,
+    payload: PlatformInvitationIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
+    if not org:
+        raise HTTPException(404, "Active organization not found")
+    email = str(payload.email).strip().lower()
+    invited_account = db.query(User).filter(func.lower(User.email) == email).first()
+    if invited_account and invited_account.platform_role == "root_superadmin":
+        raise HTTPException(409, "The Root Superadmin account cannot be invited into a tenant role")
+    if invited_account and not invited_account.is_active:
+        raise HTTPException(409, "The invited account is inactive; reactivate or verify it before inviting")
+    if invited_account and db.query(Membership).filter_by(
+        organization_id=organization_id, user_id=invited_account.id, is_active=True
+    ).first():
+        raise HTTPException(409, "This account is already an active member of the organization")
+    scope = _platform_branch_scope(db, organization_id, payload.branch_scope)
+    pending = db.query(OrganizationInvitation).filter_by(
+        organization_id=organization_id, email=email, accepted_at=None, revoked_at=None
+    ).first()
+    if pending:
+        expiry = pending.expires_at.replace(tzinfo=timezone.utc) if pending.expires_at.tzinfo is None else pending.expires_at
+        if expiry > datetime.now(timezone.utc):
+            raise HTTPException(409, "An active invitation already exists for this email")
+        pending.revoked_at = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(32)
+    row = OrganizationInvitation(
+        organization_id=organization_id, email=email, role=payload.role, branch_scope=scope,
+        token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7), created_by=user.id,
+    )
+    db.add(row)
+    _audit(db, user, organization_id, "platform.organization_invitation_created",
+           "organization_invitation", email, f"role={payload.role};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "email": email, "role": row.role, "expires_at": row.expires_at.isoformat(),
+            "invitation_token": token, "delivery": "Token shown once; send through the configured secure email service."}
+
+
+@router.delete("/organizations/{organization_id}/invitations/{invitation_id}", status_code=204)
+def revoke_platform_organization_invitation(
+    organization_id: int,
+    invitation_id: int,
+    payload: UserSessionRevokeIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(OrganizationInvitation).filter_by(
+        id=invitation_id, organization_id=organization_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Invitation not found")
+    if row.accepted_at:
+        raise HTTPException(409, "Accepted invitations cannot be revoked")
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(timezone.utc)
+        _audit(db, user, organization_id, "platform.organization_invitation_revoked",
+               "organization_invitation", row.id, payload.reason.strip())
+        db.commit()
+    return None
+
+
 class OrganizationStatusIn(BaseModel):
     is_active: bool
     reason: str = Field(min_length=3, max_length=500)
@@ -135,7 +953,7 @@ class OrganizationStatusIn(BaseModel):
 
 @router.patch("/organizations/{organization_id}/status")
 def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
-                             user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                             user: User = Depends(require_platform_permission("organizations.manage")), db: Session = Depends(get_db)):
     row = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Organization not found")
@@ -151,7 +969,7 @@ def set_organization_status(organization_id: int, payload: OrganizationStatusIn,
 @router.get("/users")
 def list_platform_users(q: str = Query(default="", max_length=120),
                         active: bool | None = None, limit: int = Query(default=100, ge=1, le=500),
-                        user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                        user: User = Depends(require_platform_permission("identity.users.read")), db: Session = Depends(get_db)):
     query = db.query(User)
     if q.strip():
         term = f"%{q.strip()}%"
@@ -169,10 +987,39 @@ class UserStatusIn(BaseModel):
     is_active: bool
     reason: str = Field(min_length=3, max_length=500)
 
+class UserProfileIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=180)
+    phone: str = Field(default="", max_length=32)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.patch("/users/{user_id}/profile")
+def update_platform_user_profile(
+    user_id: int,
+    payload: UserProfileIn,
+    user: User = Depends(require_platform_permission("identity.users.manage")),
+    db: Session = Depends(get_db),
+):
+    """Edit basic profile details without changing credentials, email, or privileges."""
+    row = db.query(User).filter_by(id=user_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "User not found")
+    row.full_name = payload.full_name.strip()
+    row.phone = payload.phone.strip()
+    _audit(
+        db, user, None, "platform.user_profile_updated", "user", row.id,
+        f"profile fields=full_name,phone;reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return _user(row)
+
+
+
 
 @router.patch("/users/{user_id}/status")
 def set_user_status(user_id: int, payload: UserStatusIn,
-                    user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                    user: User = Depends(require_platform_permission("identity.users.manage")), db: Session = Depends(get_db)):
     row = db.query(User).filter_by(id=user_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "User not found")
@@ -193,9 +1040,12 @@ def set_user_status(user_id: int, payload: UserStatusIn,
 
 @router.get("/audit")
 def platform_audit(q: str = Query(default="", max_length=120),
+                   organization_id: int | None = Query(default=None, ge=1),
                    limit: int = Query(default=200, ge=1, le=500),
-                   user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                   user: User = Depends(require_platform_permission("audit.read")), db: Session = Depends(get_db)):
     query = db.query(AuditEvent)
+    if organization_id is not None:
+        query = query.filter(AuditEvent.organization_id == organization_id)
     if q.strip():
         term = f"%{q.strip()}%"
         query = query.filter(or_(AuditEvent.action.ilike(term), AuditEvent.resource_type.ilike(term),
@@ -206,9 +1056,41 @@ def platform_audit(q: str = Query(default="", max_length=120),
              "detail": x.detail, "created_at": x.created_at.isoformat()} for x in rows]
 
 
+class AuditEventDeleteIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@router.delete("/audit/{event_id}")
+def delete_audit_event(event_id: int, payload: AuditEventDeleteIn,
+                       user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    """Exceptional Root-only deletion; the deletion itself is retained as a new audit event."""
+    event = db.query(AuditEvent).filter(AuditEvent.id == event_id).with_for_update().first()
+    if event is None:
+        raise HTTPException(404, "Audit event not found")
+    original = {
+        "organization_id": event.organization_id,
+        "actor_user_id": event.actor_user_id,
+        "action": event.action,
+        "resource_type": event.resource_type,
+        "resource_id": event.resource_id,
+        "created_at": event.created_at.isoformat(),
+    }
+    db.execute(text("SELECT set_config('app.audit_admin_delete', 'on', true)"))
+    db.delete(event)
+    db.flush()
+    _audit(
+        db, user, original["organization_id"], "platform.audit_event.deleted",
+        "audit_event", event_id,
+        f"Root Superadmin exceptional deletion. Reason: {payload.reason.strip()}. "
+        f"Original event: {original}",
+    )
+    db.commit()
+    return {"deleted": True, "event_id": event_id, "audit_recorded": True}
+
+
 @router.get("/subscriptions")
 def list_platform_subscriptions(status: str = Query(default="all"),
-                                user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                                user: User = Depends(require_platform_permission("subscriptions.read")), db: Session = Depends(get_db)):
     query = db.query(OrganizationSubscription)
     if status != "all":
         query = query.filter_by(status=status)
@@ -225,6 +1107,91 @@ def list_platform_subscriptions(status: str = Query(default="all"),
              "created_at": x.created_at.isoformat()} for x in rows]
 
 
+class PlatformSubscriptionLifecycleIn(BaseModel):
+    action: Literal["suspend", "reactivate", "cancel"]
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("A meaningful subscription lifecycle reason is required")
+        return normalized
+
+
+@router.post("/subscriptions/{subscription_id}/lifecycle")
+def change_platform_subscription_lifecycle(
+    subscription_id: int,
+    payload: PlatformSubscriptionLifecycleIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Apply an audited platform-level subscription lifecycle transition."""
+    row = db.query(OrganizationSubscription).filter_by(
+        id=subscription_id
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Subscription not found")
+    previous = row.status
+    now = datetime.now(timezone.utc)
+
+    if payload.action == "suspend":
+        if previous not in {"pending_payment", "active", "trialing", "past_due"}:
+            raise HTTPException(409, "Subscription cannot be suspended from its current state")
+        row.status = "suspended"
+    elif payload.action == "reactivate":
+        if previous != "suspended":
+            raise HTTPException(409, "Only suspended subscriptions can be reactivated")
+        organization = db.query(Organization).filter_by(
+            id=row.organization_id, is_active=True
+        ).first()
+        plan = db.get(SubscriptionPlan, row.plan_id)
+        starts, ends = row.starts_at, row.ends_at
+        if starts and starts.tzinfo is None:
+            starts = starts.replace(tzinfo=timezone.utc)
+        if ends and ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        if not organization:
+            raise HTTPException(409, "An inactive or missing organization cannot be reactivated")
+        if not plan or not plan.is_active:
+            raise HTTPException(409, "An inactive or missing plan cannot be reactivated")
+        if (starts and starts > now) or (ends and ends <= now):
+            raise HTTPException(409, "The subscription term has expired or has not started; record a verified renewal first")
+        suspension = db.query(AuditEvent).filter_by(
+            organization_id=row.organization_id,
+            action="platform.subscription_suspend",
+            resource_type="subscription",
+            resource_id=str(row.id),
+        ).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).first()
+        if suspension is None:
+            raise HTTPException(409, "The prior subscription state cannot be verified; review the audit history before reactivation")
+        marker = "previous_status="
+        prior_status = (suspension.detail or "").split(marker, 1)[1].split(";", 1)[0] if marker in (suspension.detail or "") else ""
+        if prior_status not in {"active", "trialing", "past_due", "pending_payment"}:
+            raise HTTPException(409, "The prior subscription state is invalid; reconcile payment and audit history before reactivation")
+        # Preserve trial and unpaid states; only a previously active subscription returns to active.
+        row.status = prior_status
+    else:
+        if previous not in {"pending_payment", "active", "trialing", "past_due", "suspended", "payment_rejected"}:
+            raise HTTPException(409, "Subscription cannot be cancelled from its current state")
+        row.status = "canceled"
+        row.auto_renew = False
+
+    _audit(
+        db, user, row.organization_id, f"platform.subscription_{payload.action}",
+        "subscription", row.id,
+        f"previous_status={previous};new_status={row.status};reason={payload.reason.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "organization_id": row.organization_id,
+        "status": row.status, "previous_status": previous,
+        "auto_renew": row.auto_renew,
+    }
+
+
 class PlanIn(BaseModel):
     code: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9_-]*$")
     name: str = Field(min_length=2, max_length=160)
@@ -235,6 +1202,22 @@ class PlanIn(BaseModel):
     entitlements: dict = Field(default_factory=dict)
     is_active: bool = True
 
+    @model_validator(mode="after")
+    def validate_entitlements(self):
+        for key, value in self.entitlements.items():
+            if not isinstance(key, str) or not key.strip() or len(key) > 140:
+                raise ValueError("Invalid entitlement key")
+            if isinstance(value, dict):
+                if set(value) - {"enabled", "limit"}:
+                    raise ValueError("Unsupported entitlement property")
+                if "enabled" in value and not isinstance(value["enabled"], bool):
+                    raise ValueError("Entitlement enabled must be boolean")
+                if "limit" in value and (not isinstance(value["limit"], int) or isinstance(value["limit"], bool) or value["limit"] < 0):
+                    raise ValueError("Entitlement limit must be a non-negative integer")
+            elif not isinstance(value, bool):
+                raise ValueError("Entitlements must be booleans or enabled/limit objects")
+        return self
+
 
 def _plan(row):
     return {"id": row.id, "code": row.code, "name": row.name, "description": row.description,
@@ -242,13 +1225,55 @@ def _plan(row):
             "entitlements": row.entitlements or {}, "is_active": row.is_active}
 
 
+class PlatformSubscriptionCancelIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("A non-blank cancellation reason is required")
+        return value.strip()
+
+
+@router.post("/subscriptions/{subscription_id}/cancel")
+def cancel_platform_subscription(
+    subscription_id: int,
+    payload: PlatformSubscriptionCancelIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Cancel a tenant subscription without deleting its billing or payment history."""
+    row = db.query(OrganizationSubscription).filter_by(
+        id=subscription_id
+    ).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Subscription not found")
+    if row.status not in {"pending_payment", "active", "trialing", "past_due"}:
+        raise HTTPException(409, "Only pending, active, trialing or past-due subscriptions can be canceled")
+    previous_status = row.status
+    row.status = "canceled"
+    row.auto_renew = False
+    _audit(
+        db, user, row.organization_id, "platform.subscription_canceled",
+        "subscription", row.id,
+        f"previous_status={previous_status};auto_renew=false;reason={payload.reason}",
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "organization_id": row.organization_id,
+        "status": row.status, "auto_renew": row.auto_renew,
+    }
+
+
 @router.get("/subscription-plans")
-def admin_list_plans(user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def admin_list_plans(user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     return [_plan(x) for x in db.query(SubscriptionPlan).order_by(SubscriptionPlan.created_at.desc()).all()]
 
 
 @router.post("/subscription-plans", status_code=201)
-def create_plan(payload: PlanIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def create_plan(payload: PlanIn, user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     if db.query(SubscriptionPlan).filter_by(code=payload.code).first():
         raise HTTPException(409, "A plan with this code already exists")
     row = SubscriptionPlan(**payload.model_dump())
@@ -259,7 +1284,7 @@ def create_plan(payload: PlanIn, user: User = Depends(require_platform_admin), d
 
 
 @router.patch("/subscription-plans/{plan_id}")
-def update_plan(plan_id: int, payload: PlanIn, user: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+def update_plan(plan_id: int, payload: PlanIn, user: User = Depends(require_platform_permission("subscriptions.manage")), db: Session = Depends(get_db)):
     row = db.query(SubscriptionPlan).filter_by(id=plan_id).with_for_update().first()
     if not row:
         raise HTTPException(404, "Subscription plan not found")
@@ -270,3 +1295,1060 @@ def update_plan(plan_id: int, payload: PlanIn, user: User = Depends(require_plat
     _audit(db, user, None, "platform.subscription_plan_updated", "subscription_plan", row.id, row.code)
     db.commit(); db.refresh(row)
     return _plan(row)
+
+
+class PlatformFeatureFlagIn(BaseModel):
+    flag_key: str = Field(min_length=3, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=1000)
+    scope_type: Literal["global", "product", "module", "tenant", "user", "developer"] = "global"
+    scope_id: str = Field(default="", max_length=120)
+    is_enabled: bool = False
+    rollout_percentage: int = Field(default=100, ge=0, le=100)
+    conditions: dict = Field(default_factory=dict)
+    starts_at: datetime | None = None
+    expires_at: datetime | None = None
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_scope_and_conditions(self):
+        if self.scope_type == "global" and self.scope_id:
+            raise ValueError("Global flags must have an empty scope_id")
+        if self.scope_type != "global" and not self.scope_id.strip():
+            raise ValueError("Scoped flags require a scope_id")
+        if self.starts_at and self.starts_at.tzinfo is None:
+            raise ValueError("starts_at must include a timezone offset")
+        if self.expires_at and self.expires_at.tzinfo is None:
+            raise ValueError("expires_at must include a timezone offset")
+        if self.starts_at and self.expires_at and self.expires_at <= self.starts_at:
+            raise ValueError("expires_at must be later than starts_at")
+        unknown = set(self.conditions) - {"countries", "plans"}
+        if unknown:
+            raise ValueError("Only country and subscription-plan conditions are supported")
+        for key in ("countries", "plans"):
+            values = self.conditions.get(key, [])
+            if not isinstance(values, list) or any(not isinstance(value, str) or not value.strip() for value in values):
+                raise ValueError(f"{key} must be a list of non-empty strings")
+        return self
+
+
+def _feature_flag(row):
+    return {
+        "id": row.id, "flag_key": row.flag_key, "name": row.name,
+        "description": row.description, "scope_type": row.scope_type,
+        "scope_id": row.scope_id, "is_enabled": row.is_enabled,
+        "rollout_percentage": row.rollout_percentage, "conditions": row.conditions or {},
+        "starts_at": row.starts_at.isoformat() if row.starts_at else None,
+        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        "reason": row.reason, "updated_by_user_id": row.updated_by_user_id,
+        "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
+    }
+
+
+@router.get("/feature-flags")
+def list_platform_feature_flags(
+    user: User = Depends(require_platform_permission("feature_flags.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformFeatureFlag).order_by(
+        PlatformFeatureFlag.flag_key, PlatformFeatureFlag.scope_type, PlatformFeatureFlag.scope_id
+    ).limit(1000).all()
+    return [_feature_flag(row) for row in rows]
+
+
+@router.post("/feature-flags", status_code=201)
+def create_platform_feature_flag(
+    payload: PlatformFeatureFlagIn,
+    user: User = Depends(require_platform_permission("feature_flags.manage")),
+    db: Session = Depends(get_db),
+):
+    values = payload.model_dump()
+    values["flag_key"] = values["flag_key"].strip().lower()
+    values["scope_id"] = values["scope_id"].strip()
+    if db.query(PlatformFeatureFlag).filter_by(
+        flag_key=values["flag_key"], scope_type=values["scope_type"], scope_id=values["scope_id"]
+    ).first():
+        raise HTTPException(409, "A feature flag already exists for this key and scope")
+    row = PlatformFeatureFlag(**values, updated_by_user_id=user.id)
+    db.add(row)
+    _audit(db, user, None, "platform.feature_flag_created", "feature_flag", values["flag_key"],
+           f"scope={values['scope_type']}:{values['scope_id']};enabled={values['is_enabled']};rollout={values['rollout_percentage']};reason={values['reason']}")
+    db.commit()
+    db.refresh(row)
+    return _feature_flag(row)
+
+
+@router.patch("/feature-flags/{flag_id}")
+def update_platform_feature_flag(
+    flag_id: int,
+    payload: PlatformFeatureFlagIn,
+    user: User = Depends(require_platform_permission("feature_flags.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformFeatureFlag).filter_by(id=flag_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Feature flag not found")
+    values = payload.model_dump()
+    values["flag_key"] = values["flag_key"].strip().lower()
+    values["scope_id"] = values["scope_id"].strip()
+    duplicate = db.query(PlatformFeatureFlag).filter(
+        PlatformFeatureFlag.id != flag_id,
+        PlatformFeatureFlag.flag_key == values["flag_key"],
+        PlatformFeatureFlag.scope_type == values["scope_type"],
+        PlatformFeatureFlag.scope_id == values["scope_id"],
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "A feature flag already exists for this key and scope")
+    previous = f"{row.flag_key}:{row.scope_type}:{row.scope_id}:enabled={row.is_enabled}:rollout={row.rollout_percentage}"
+    for key, value in values.items():
+        setattr(row, key, value)
+    row.updated_by_user_id = user.id
+    _audit(db, user, None, "platform.feature_flag_updated", "feature_flag", row.id,
+           f"from={previous};to={row.flag_key}:{row.scope_type}:{row.scope_id}:enabled={row.is_enabled}:rollout={row.rollout_percentage};reason={row.reason}")
+    db.commit()
+    db.refresh(row)
+    return _feature_flag(row)
+
+
+class MaintenanceWindowIn(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    description: str = Field(default="", max_length=10000)
+    mode: Literal["announcement_only", "partial_restriction", "read_only", "api_maintenance", "worker_maintenance", "database_maintenance", "full_restriction"] = "announcement_only"
+    scope: dict = Field(default_factory=dict)
+    timezone: str = Field(default="Africa/Nairobi", min_length=3, max_length=80)
+    starts_at: datetime
+    ends_at: datetime
+    reason: str = Field(min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.starts_at.tzinfo is None or self.ends_at.tzinfo is None:
+            raise ValueError("Maintenance timestamps must include timezone offsets")
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Maintenance end must be later than its start")
+        try:
+            ZoneInfo(self.timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("timezone must be a valid IANA timezone") from exc
+        allowed_scope = {"services", "modules", "tenants", "branches", "environments", "user_groups"}
+        if set(self.scope) - allowed_scope:
+            raise ValueError("Unsupported maintenance scope field")
+        for key, values in self.scope.items():
+            if not isinstance(values, list) or any(not isinstance(value, int) and (not isinstance(value, str) or not value.strip()) for value in values):
+                raise ValueError(f"{key} must be a list of non-empty identifiers")
+        if self.mode != "announcement_only" and not any(self.scope.values()):
+            raise ValueError("Restrictive maintenance requires an explicit non-empty scope")
+        return self
+
+
+class IncidentCreateIn(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    summary: str = Field(min_length=3, max_length=10000)
+    severity: Literal["SEV-1", "SEV-2", "SEV-3", "SEV-4"] = "SEV-3"
+    impact: str = Field(default="", max_length=10000)
+    affected_services: list[str] = Field(default_factory=list, max_length=50)
+    event_note: str = Field(min_length=3, max_length=2000)
+
+
+class IncidentUpdateIn(BaseModel):
+    status: Literal["open", "investigating", "mitigated", "resolved", "closed"] | None = None
+    severity: Literal["SEV-1", "SEV-2", "SEV-3", "SEV-4"] | None = None
+    impact: str | None = Field(default=None, max_length=10000)
+    incident_commander_id: int | None = None
+    technical_owner_id: int | None = None
+    communications_owner_id: int | None = None
+    root_cause: str | None = Field(default=None, max_length=10000)
+    resolution: str | None = Field(default=None, max_length=10000)
+    corrective_actions: list[str] | None = Field(default=None, max_length=100)
+    event_note: str = Field(min_length=3, max_length=2000)
+
+
+def _maintenance(row):
+    return {
+        "id": row.id, "title": row.title, "description": row.description,
+        "mode": row.mode, "status": row.status, "scope": row.scope or {},
+        "timezone": row.timezone, "starts_at": row.starts_at.isoformat(),
+        "ends_at": row.ends_at.isoformat(), "requires_approval": row.requires_approval,
+        "approved_by_user_id": row.approved_by_user_id,
+        "created_by_user_id": row.created_by_user_id, "reason": row.reason,
+        "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
+    }
+
+
+def _incident(row):
+    return {
+        "id": row.id, "incident_key": row.incident_key, "title": row.title,
+        "summary": row.summary, "severity": row.severity, "status": row.status,
+        "impact": row.impact, "affected_services": row.affected_services or [],
+        "incident_commander_id": row.incident_commander_id,
+        "technical_owner_id": row.technical_owner_id,
+        "communications_owner_id": row.communications_owner_id,
+        "timeline": row.timeline or [], "root_cause": row.root_cause,
+        "resolution": row.resolution, "corrective_actions": row.corrective_actions or [],
+        "created_by_user_id": row.created_by_user_id,
+        "opened_at": row.opened_at.isoformat(),
+        "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None,
+        "updated_at": row.updated_at.isoformat(),
+    }
+
+
+@router.get("/public-maintenance-notices")
+def list_public_maintenance_notices(db: Session = Depends(get_db)):
+    """Public-safe notices for scheduled or active, approved maintenance windows."""
+    now = datetime.now(timezone.utc)
+    rows = (
+        db.query(PlatformMaintenanceWindow)
+        .filter(
+            PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
+            PlatformMaintenanceWindow.ends_at > now,
+        )
+        .order_by(PlatformMaintenanceWindow.starts_at.asc())
+        .limit(50)
+        .all()
+    )
+    notices = []
+    for row in rows:
+        scope = row.scope if isinstance(row.scope, dict) else {}
+        services = scope.get("services", [])
+        notices.append({
+            "id": row.id,
+            "title": row.title,
+            "description": row.description,
+            "mode": row.mode,
+            "status": row.status,
+            "services": [str(value)[:120] for value in services[:30]] if isinstance(services, list) else [],
+            "timezone": row.timezone,
+            "starts_at": row.starts_at.isoformat(),
+            "ends_at": row.ends_at.isoformat(),
+        })
+    return notices
+
+
+@router.get("/maintenance-windows")
+def list_platform_maintenance_windows(
+    user: User = Depends(require_platform_permission("maintenance.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformMaintenanceWindow).order_by(PlatformMaintenanceWindow.starts_at.desc()).limit(500).all()
+    return [_maintenance(row) for row in rows]
+
+
+@router.post("/maintenance-windows", status_code=201)
+def create_platform_maintenance_window(
+    payload: MaintenanceWindowIn,
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    high_impact = payload.mode != "announcement_only"
+    row = PlatformMaintenanceWindow(
+        title=payload.title.strip(), description=payload.description,
+        mode=payload.mode, status="pending_approval" if high_impact else "scheduled",
+        scope=payload.scope, timezone=payload.timezone,
+        starts_at=payload.starts_at, ends_at=payload.ends_at,
+        requires_approval=high_impact, created_by_user_id=user.id,
+        reason=payload.reason.strip(),
+    )
+    db.add(row)
+    _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", "pending",
+           f"mode={payload.mode};scope={payload.scope};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.post("/maintenance-windows/{window_id}/approve")
+def approve_platform_maintenance_window(
+    window_id: int,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status != "pending_approval":
+        raise HTTPException(409, "Maintenance window is not awaiting approval")
+    if row.created_by_user_id == user.id:
+        raise HTTPException(403, "A different authorized administrator must approve this maintenance action")
+    row.status = "scheduled"
+    row.approved_by_user_id = user.id
+    _audit(db, user, None, "platform.maintenance_window_approved", "maintenance_window", row.id,
+           f"creator={row.created_by_user_id};mode={row.mode};reason={reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.post("/maintenance-windows/{window_id}/cancel")
+def cancel_platform_maintenance_window(
+    window_id: int,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Maintenance window is already closed")
+    row.status = "cancelled"
+    _audit(db, user, None, "platform.maintenance_window_cancelled", "maintenance_window", row.id, reason.strip())
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.get("/incidents")
+def list_platform_incidents(
+    status: str = Query(default="all", pattern="^(all|open|investigating|mitigated|resolved|closed)$"),
+    user: User = Depends(require_platform_permission("incidents.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(PlatformIncident)
+    if status != "all":
+        query = query.filter_by(status=status)
+    rows = query.order_by(PlatformIncident.opened_at.desc()).limit(500).all()
+    return [_incident(row) for row in rows]
+
+
+@router.post("/incidents", status_code=201)
+def create_platform_incident(
+    payload: IncidentCreateIn,
+    user: User = Depends(require_platform_permission("incidents.manage")),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    incident_key = f"INC-{now:%Y%m%d}-{uuid4().hex[:8].upper()}"
+    row = PlatformIncident(
+        incident_key=incident_key, title=payload.title.strip(), summary=payload.summary.strip(),
+        severity=payload.severity, status="open", impact=payload.impact,
+        affected_services=payload.affected_services,
+        timeline=[{"at": now.isoformat(), "actor_user_id": user.id, "note": payload.event_note.strip()}],
+        created_by_user_id=user.id, opened_at=now,
+    )
+    db.add(row)
+    _audit(db, user, None, "platform.incident_created", "incident", incident_key,
+           f"severity={payload.severity};services={payload.affected_services}")
+    db.commit()
+    db.refresh(row)
+    return _incident(row)
+
+
+@router.patch("/incidents/{incident_id}")
+def update_platform_incident(
+    incident_id: int,
+    payload: IncidentUpdateIn,
+    user: User = Depends(require_platform_permission("incidents.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformIncident).filter_by(id=incident_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Incident not found")
+    changes = payload.model_dump(exclude={"event_note"}, exclude_unset=True)
+    for owner_field in ("incident_commander_id", "technical_owner_id", "communications_owner_id"):
+        owner_id = changes.get(owner_field)
+        if owner_id is not None:
+            owner = db.query(User).filter_by(id=owner_id, is_active=True).first()
+            if not owner or owner.platform_role not in PLATFORM_ROLE_CODES:
+                raise HTTPException(422, f"{owner_field} must reference an active platform administrator")
+            if owner_field == "incident_commander_id" and owner.platform_role not in {"root_superadmin", "platform_admin", "incident_commander"}:
+                raise HTTPException(422, "Incident commander must have an incident command role")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    if payload.status in {"resolved", "closed"}:
+        if not row.resolution:
+            row.resolution = payload.resolution or payload.event_note.strip()
+        if row.resolved_at is None:
+            row.resolved_at = datetime.now(timezone.utc)
+    if payload.status in {"open", "investigating", "mitigated"}:
+        row.resolved_at = None
+    timeline = list(row.timeline or [])
+    timeline.append({"at": datetime.now(timezone.utc).isoformat(), "actor_user_id": user.id,
+                     "note": payload.event_note.strip(), "changes": changes})
+    row.timeline = timeline
+    _audit(db, user, None, "platform.incident_updated", "incident", row.incident_key,
+           f"status={row.status};severity={row.severity};event={payload.event_note.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _incident(row)
+
+
+# Product catalogue, versioned global configuration and tenant entitlements.
+CATALOG_STATUSES = {"draft", "active", "beta", "deprecated", "disabled"}
+
+
+class ProductIn(BaseModel):
+    product_key: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=5000)
+    category: str = Field(default="business", min_length=2, max_length=80)
+    status: Literal["draft", "active", "beta", "deprecated", "disabled"] = "draft"
+    current_version: str = Field(default="1.0.0", min_length=1, max_length=40)
+    metadata: dict = Field(default_factory=dict)
+
+
+class ModuleIn(BaseModel):
+    product_id: int = Field(gt=0)
+    module_key: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=5000)
+    status: Literal["draft", "development", "active", "beta", "deprecated", "disabled"] = "draft"
+    version: str = Field(default="1.0.0", min_length=1, max_length=40)
+    dependencies: list[str] = Field(default_factory=list, max_length=50)
+    metadata: dict = Field(default_factory=dict)
+
+
+class PublicationRequestIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+class PublicationDecisionIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class GlobalConfigIn(BaseModel):
+    value: dict
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class TenantEntitlementIn(BaseModel):
+    entitlement_key: str = Field(min_length=2, max_length=140, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    enabled: bool
+    limit_value: int | None = Field(default=None, ge=0)
+    source: Literal["manual", "contract"] = "manual"
+    reason: str = Field(min_length=3, max_length=500)
+    starts_at: datetime | None = None
+    expires_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.starts_at and self.starts_at.tzinfo is None:
+            raise ValueError("starts_at must include a timezone offset")
+        if self.expires_at and self.expires_at.tzinfo is None:
+            raise ValueError("expires_at must include a timezone offset")
+        if self.starts_at and self.expires_at and self.expires_at <= self.starts_at:
+            raise ValueError("expires_at must be later than starts_at")
+        return self
+
+
+def _product(row):
+    return {"id": row.id, "product_key": row.product_key, "name": row.name,
+            "description": row.description, "category": row.category, "status": row.status,
+            "current_version": row.current_version, "metadata": row.metadata_json or {},
+            "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat()}
+
+
+def _module(row):
+    return {"id": row.id, "product_id": row.product_id, "module_key": row.module_key,
+            "name": row.name, "description": row.description, "status": row.status,
+            "version": row.version, "dependencies": row.dependencies or [],
+            "metadata": row.metadata_json or {}, "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat()}
+
+
+def _entitlement(row):
+    return {"id": row.id, "organization_id": row.organization_id,
+            "entitlement_key": row.entitlement_key, "enabled": row.enabled,
+            "limit_value": row.limit_value, "source": row.source, "reason": row.reason,
+            "starts_at": row.starts_at.isoformat() if row.starts_at else None,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None}
+
+
+@router.get("/products")
+def list_products(user: User = Depends(require_platform_permission("products.read")), db: Session = Depends(get_db)):
+    return [_product(row) for row in db.query(PlatformProduct).order_by(PlatformProduct.name).all()]
+
+
+@router.post("/products", status_code=201)
+def create_product(payload: ProductIn, user: User = Depends(require_platform_permission("products.create")), db: Session = Depends(get_db)):
+    if db.query(PlatformProduct).filter_by(product_key=payload.product_key).first():
+        raise HTTPException(409, "Product key already exists")
+    row = PlatformProduct(product_key=payload.product_key, name=payload.name, description=payload.description,
+                          category=payload.category, status="draft", current_version=payload.current_version,
+                          metadata_json={**payload.metadata, "public_listing": False})
+    db.add(row)
+    _audit(db, user, None, "platform.product_created", "product", payload.product_key, "Created as draft; publication requires separate approval.")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.patch("/products/{product_id}")
+def update_product(product_id: int, payload: ProductIn, user: User = Depends(require_platform_permission("products.edit")), db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    if row.product_key != payload.product_key:
+        raise HTTPException(409, "Product keys are immutable because subscriptions and tenant entitlements reference them")
+    if payload.status != row.status:
+        raise HTTPException(409, "Product status is controlled by the separate publish and approval workflow")
+    approval = (row.metadata_json or {}).get("publication_approval", {})
+    if approval.get("status") == "pending":
+        raise HTTPException(409, "This product has a pending publication request; resolve it before editing")
+    for key, value in payload.model_dump(exclude={"metadata", "product_key", "status"}).items():
+        setattr(row, key, value)
+    row.metadata_json = {**payload.metadata, "public_listing": bool((row.metadata_json or {}).get("public_listing", False))}
+    _audit(db, user, None, "platform.product_updated", "product", row.id, payload.product_key)
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/publish-request", status_code=202)
+def request_product_publication(product_id: int, payload: PublicationRequestIn,
+                                user: User = Depends(require_platform_permission("products.publish")),
+                                db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    current = metadata.get("publication_approval", {})
+    if current.get("status") == "pending":
+        raise HTTPException(409, "A publication request is already pending")
+    if row.status == "active" and metadata.get("public_listing") is True:
+        raise HTTPException(409, "Product is already published")
+    metadata["publication_approval"] = {"status": "pending", "requested_by": user.id,
+        "requested_at": datetime.now(timezone.utc).isoformat(), "reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_requested", "product", row.id, payload.reason.strip())
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/publish-approval")
+def approve_product_publication(product_id: int,
+                                user: User = Depends(require_platform_permission("products.approve")),
+                                db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending product publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot approve their own publication")
+    row.status = "active"
+    metadata["public_listing"] = True
+    metadata["publication_approval"] = {**request, "status": "approved",
+        "approved_by": user.id, "approved_at": datetime.now(timezone.utc).isoformat()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_approved", "product", row.id,
+           f"requested_by={request.get('requested_by')};reason={request.get('reason','')}")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/publish-rejection")
+def reject_product_publication(product_id: int, payload: PublicationDecisionIn,
+                               user: User = Depends(require_platform_permission("products.approve")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending product publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot reject their own publication")
+    metadata["publication_approval"] = {**request, "status": "rejected",
+        "rejected_by": user.id, "rejected_at": datetime.now(timezone.utc).isoformat(),
+        "rejection_reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.product_publication_rejected", "product", row.id,
+           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.post("/products/{product_id}/unpublish")
+def unpublish_product(product_id: int,
+                      user: User = Depends(require_platform_permission("products.publish")),
+                      db: Session = Depends(get_db)):
+    row = db.query(PlatformProduct).filter_by(id=product_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Product not found")
+    metadata = dict(row.metadata_json or {})
+    metadata["public_listing"] = False
+    metadata["publication_approval"] = {"status": "not_requested"}
+    row.metadata_json = metadata
+    row.status = "draft"
+    _audit(db, user, None, "platform.product_unpublished", "product", row.id)
+    db.commit(); db.refresh(row)
+    return _product(row)
+
+
+@router.get("/modules")
+def list_modules(product_id: int | None = None, user: User = Depends(require_platform_permission("modules.read")), db: Session = Depends(get_db)):
+    query = db.query(PlatformModule)
+    if product_id is not None:
+        query = query.filter_by(product_id=product_id)
+    return [_module(row) for row in query.order_by(PlatformModule.name).all()]
+
+
+@router.post("/modules", status_code=201)
+def create_module(payload: ModuleIn, user: User = Depends(require_platform_permission("modules.create")), db: Session = Depends(get_db)):
+    product = db.query(PlatformProduct).filter_by(id=payload.product_id).first()
+    if not product:
+        raise HTTPException(404, "Parent product not found")
+    if db.query(PlatformModule).filter_by(module_key=payload.module_key).first():
+        raise HTTPException(409, "Module key already exists")
+    if payload.module_key in payload.dependencies:
+        raise HTTPException(422, "A module cannot depend on itself")
+    missing = set(payload.dependencies) - {row.module_key for row in db.query(PlatformModule).filter(PlatformModule.module_key.in_(payload.dependencies)).all()}
+    if missing:
+        raise HTTPException(422, "Unknown module dependencies: " + ", ".join(sorted(missing)))
+    row = PlatformModule(product_id=payload.product_id, module_key=payload.module_key, name=payload.name,
+                         description=payload.description, status="draft", version=payload.version,
+                         dependencies=payload.dependencies, metadata_json={**payload.metadata,
+                         "publication_approval": {"status": "not_requested"}})
+    db.add(row)
+    _audit(db, user, None, "platform.module_created", "module", payload.module_key,
+           "Created as draft; publication requires separate approval.")
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.patch("/modules/{module_id}")
+def update_module(module_id: int, payload: ModuleIn, user: User = Depends(require_platform_permission("modules.edit")), db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if not db.query(PlatformProduct).filter_by(id=payload.product_id).first():
+        raise HTTPException(404, "Parent product not found")
+    if row.module_key != payload.module_key:
+        raise HTTPException(409, "Module keys are immutable because business API routes and tenant entitlements reference them")
+    if payload.status != row.status:
+        raise HTTPException(409, "Module status is controlled by the separate publish and approval workflow")
+    approval = (row.metadata_json or {}).get("publication_approval", {})
+    if approval.get("status") == "pending":
+        raise HTTPException(409, "This module has a pending publication request; resolve it before editing")
+    duplicate = db.query(PlatformModule).filter(PlatformModule.module_key == payload.module_key, PlatformModule.id != module_id).first()
+    if duplicate:
+        raise HTTPException(409, "Module key already exists")
+    if payload.module_key in payload.dependencies:
+        raise HTTPException(422, "A module cannot depend on itself")
+    known = {item.module_key for item in db.query(PlatformModule).filter(PlatformModule.module_key.in_(payload.dependencies), PlatformModule.id != module_id).all()}
+    if set(payload.dependencies) - known:
+        raise HTTPException(422, "Every dependency must reference an existing module")
+    for key, value in payload.model_dump(exclude={"metadata", "status"}).items():
+        setattr(row, key, value)
+    row.metadata_json = {**payload.metadata, "publication_approval": approval or {"status": "not_requested"}}
+    _audit(db, user, None, "platform.module_updated", "module", row.id, payload.module_key)
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/development", status_code=200)
+def mark_module_in_development(
+    module_id: int,
+    user: User = Depends(require_platform_permission("modules.publish")),
+    db: Session = Depends(get_db),
+):
+    """Mark a catalogue module as in development and notify every authenticated user."""
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    if row.status == "development":
+        raise HTTPException(409, "Module is already marked as in development")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft modules can be moved into development")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product:
+        raise HTTPException(404, "Parent product not found")
+    now = datetime.now(timezone.utc)
+    row.status = "development"
+    metadata = dict(row.metadata_json or {})
+    metadata["development_announcement"] = {
+        "created_by": user.id, "created_at": now.isoformat(),
+        "notice": "published_to_all_users",
+    }
+    row.metadata_json = metadata
+    notice = SystemNotice(
+        organization_id=None,
+        title=f"{row.name} is in development",
+        message=(f"OneCore is developing {row.name}. {row.description}".strip()
+                 or f"OneCore is developing {row.name}."),
+        severity="info",
+        audience={},
+        status="published",
+        starts_at=now,
+        created_by=user.id,
+    )
+    db.add(notice)
+    _audit(db, user, None, "platform.module_marked_in_development", "module", row.id,
+           f"module_key={row.module_key};global_notice_created")
+    db.flush()
+    _audit(db, user, None, "platform.module_development_notice_published", "system_notice", notice.id,
+           f"module_id={row.id};audience=all_authenticated_users")
+    db.commit()
+    db.refresh(row)
+    return {"module": _module(row), "notice_id": notice.id, "notice_status": notice.status,
+            "audience": "all_authenticated_users"}
+
+
+@router.post("/modules/{module_id}/publish-request", status_code=202)
+def request_module_publication(module_id: int, payload: PublicationRequestIn,
+                               user: User = Depends(require_platform_permission("modules.publish")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    current = metadata.get("publication_approval", {})
+    if current.get("status") == "pending":
+        raise HTTPException(409, "A publication request is already pending")
+    if row.status == "active":
+        raise HTTPException(409, "Module is already published")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status != "active":
+        raise HTTPException(409, "Publish the parent product before publishing this module")
+    pricing = metadata.get("registration_pricing", {})
+    if pricing.get("enabled") and (not str(pricing.get("monthly_amount","")).isdigit()
+            or int(pricing["monthly_amount"]) <= 0 or not str(pricing.get("annual_amount","")).isdigit()
+            or int(pricing["annual_amount"]) <= 0 or pricing.get("currency","KES") != "KES"):
+        raise HTTPException(422, "Valid monthly and annual KES prices are required before publication")
+    metadata["publication_approval"] = {"status": "pending", "requested_by": user.id,
+        "requested_at": datetime.now(timezone.utc).isoformat(), "reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_requested", "module", row.id, payload.reason.strip())
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/publish-approval")
+def approve_module_publication(module_id: int,
+                               user: User = Depends(require_platform_permission("modules.approve")),
+                               db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending module publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot approve their own publication")
+    product = db.query(PlatformProduct).filter_by(id=row.product_id).first()
+    if not product or product.status != "active":
+        raise HTTPException(409, "The parent product is no longer published")
+    row.status = "active"
+    metadata["publication_approval"] = {**request, "status": "approved",
+        "approved_by": user.id, "approved_at": datetime.now(timezone.utc).isoformat()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_approved", "module", row.id,
+           f"requested_by={request.get('requested_by')};reason={request.get('reason','')}")
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/publish-rejection")
+def reject_module_publication(module_id: int, payload: PublicationDecisionIn,
+                              user: User = Depends(require_platform_permission("modules.approve")),
+                              db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    request = metadata.get("publication_approval", {})
+    if request.get("status") != "pending":
+        raise HTTPException(409, "No pending module publication request")
+    if int(request.get("requested_by", 0)) == user.id:
+        raise HTTPException(409, "The requester cannot reject their own publication")
+    metadata["publication_approval"] = {**request, "status": "rejected",
+        "rejected_by": user.id, "rejected_at": datetime.now(timezone.utc).isoformat(),
+        "rejection_reason": payload.reason.strip()}
+    row.metadata_json = metadata
+    _audit(db, user, None, "platform.module_publication_rejected", "module", row.id,
+           f"requested_by={request.get('requested_by')};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.post("/modules/{module_id}/unpublish")
+def unpublish_module(module_id: int,
+                     user: User = Depends(require_platform_permission("modules.publish")),
+                     db: Session = Depends(get_db)):
+    row = db.query(PlatformModule).filter_by(id=module_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Module not found")
+    metadata = dict(row.metadata_json or {})
+    metadata["publication_approval"] = {"status": "not_requested"}
+    row.metadata_json = metadata
+    row.status = "draft"
+    _audit(db, user, None, "platform.module_unpublished", "module", row.id)
+    db.commit(); db.refresh(row)
+    return _module(row)
+
+
+@router.get("/catalog-publication-approvals")
+def list_catalog_publication_approvals(
+    user: User = Depends(require_any_platform_permission("products.approve", "modules.approve")),
+    db: Session = Depends(get_db),
+):
+    grants = platform_permissions_for_user(user, db)
+    can_approve_products = "*" in grants or "products.approve" in grants
+    can_approve_modules = "*" in grants or "modules.approve" in grants
+    pending = []
+    if can_approve_products:
+        products = db.query(PlatformProduct).order_by(PlatformProduct.updated_at.desc()).all()
+        for row in products:
+            request = (row.metadata_json or {}).get("publication_approval", {})
+            if request.get("status") == "pending":
+                pending.append({"kind":"product","id":row.id,"key":row.product_key,"name":row.name,
+                    "status":row.status,"requested_by":request.get("requested_by"),
+                    "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    if can_approve_modules:
+        modules = db.query(PlatformModule).order_by(PlatformModule.updated_at.desc()).all()
+        for row in modules:
+            request = (row.metadata_json or {}).get("publication_approval", {})
+            if request.get("status") == "pending":
+                pending.append({"kind":"module","id":row.id,"key":row.module_key,"name":row.name,
+                    "status":row.status,"requested_by":request.get("requested_by"),
+                    "requested_at":request.get("requested_at"),"reason":request.get("reason")})
+    requester_ids = {int(item["requested_by"]) for item in pending if item.get("requested_by")}
+    requesters = {row.id: row for row in db.query(User).filter(User.id.in_(requester_ids)).all()} if requester_ids else {}
+    for item in pending:
+        requester = requesters.get(item.get("requested_by"))
+        item["requested_by_name"] = requester.full_name if requester else "Unknown user"
+        item["requested_by_email"] = requester.email if requester else ""
+    return pending
+
+def _safe_config_value(value: dict):
+    forbidden = ("password", "secret", "token", "private_key", "api_key", "credential")
+    def walk(item):
+        if isinstance(item, dict):
+            for key, nested in item.items():
+                if any(term in str(key).lower() for term in forbidden):
+                    raise HTTPException(422, "Secrets and credentials must be stored in the secrets manager, not global configuration")
+                walk(nested)
+        elif isinstance(item, list):
+            for nested in item:
+                walk(nested)
+    walk(value)
+
+
+@router.get("/global-config")
+def list_global_config(user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
+    rows = db.query(PlatformGlobalConfig).filter_by(is_current=True).order_by(PlatformGlobalConfig.config_key).all()
+    return [{"config_key": row.config_key, "version": row.version, "value": row.value,
+             "reason": row.reason, "created_at": row.created_at.isoformat()} for row in rows]
+
+
+@router.get("/global-config/{config_key}/history")
+def global_config_history(config_key: str, user: User = Depends(require_platform_permission("global_config.read")), db: Session = Depends(get_db)):
+    rows = db.query(PlatformGlobalConfig).filter_by(config_key=config_key).order_by(PlatformGlobalConfig.version.desc()).all()
+    return [{"id": row.id, "config_key": row.config_key, "version": row.version, "value": row.value,
+             "reason": row.reason, "is_current": row.is_current, "created_at": row.created_at.isoformat()} for row in rows]
+
+
+@router.put("/global-config/{config_key}")
+def set_global_config(config_key: str, payload: GlobalConfigIn, user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
+    if not config_key or len(config_key) > 120 or not all(ch.isalnum() or ch in "._-" for ch in config_key):
+        raise HTTPException(422, "Invalid configuration key")
+    _safe_config_value(payload.value)
+    latest = db.query(func.max(PlatformGlobalConfig.version)).filter_by(config_key=config_key).scalar() or 0
+    db.query(PlatformGlobalConfig).filter_by(config_key=config_key, is_current=True).update({"is_current": False})
+    row = PlatformGlobalConfig(config_key=config_key, version=latest + 1, value=payload.value,
+                               reason=payload.reason.strip(), is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    _audit(db, user, None, "platform.global_config_version_created", "global_config", config_key,
+           f"version={latest + 1};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return {"config_key": row.config_key, "version": row.version, "value": row.value, "is_current": row.is_current}
+
+
+@router.post("/global-config/{config_key}/rollback/{version}")
+def rollback_global_config(config_key: str, version: int, payload: GlobalConfigIn,
+                           user: User = Depends(require_platform_permission("global_config.manage")), db: Session = Depends(get_db)):
+    source = db.query(PlatformGlobalConfig).filter_by(config_key=config_key, version=version).first()
+    if not source:
+        raise HTTPException(404, "Configuration version not found")
+    _safe_config_value(source.value)
+    latest = db.query(func.max(PlatformGlobalConfig.version)).filter_by(config_key=config_key).scalar() or 0
+    db.query(PlatformGlobalConfig).filter_by(config_key=config_key, is_current=True).update({"is_current": False})
+    row = PlatformGlobalConfig(config_key=config_key, version=latest + 1, value=source.value,
+                               reason=f"Rollback to v{version}: {payload.reason.strip()}",
+                               is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    _audit(db, user, None, "platform.global_config_rolled_back", "global_config", config_key,
+           f"source_version={version};new_version={latest + 1};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return {"config_key": row.config_key, "version": row.version, "value": row.value, "source_version": version}
+
+
+@router.get("/organizations/{organization_id}/entitlements")
+def list_tenant_entitlements(organization_id: int, user: User = Depends(require_platform_permission("tenant_entitlements.read")), db: Session = Depends(get_db)):
+    org = db.query(Organization).filter_by(id=organization_id).first()
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    overrides = db.query(TenantEntitlement).filter_by(organization_id=organization_id).order_by(TenantEntitlement.entitlement_key).all()
+    subscription = db.query(OrganizationSubscription).filter(
+        OrganizationSubscription.organization_id == organization_id,
+        OrganizationSubscription.status.in_(("active", "trialing")),
+    ).order_by(OrganizationSubscription.created_at.desc()).first()
+    plan = db.get(SubscriptionPlan, subscription.plan_id) if subscription else None
+    raw_plan_values = plan.entitlements if plan and plan.is_active else {}
+    plan_values = {key: value for key, value in raw_plan_values.items() if key not in {"modules", "module_keys"}}
+    module_values = raw_plan_values.get("modules", raw_plan_values.get("module_keys", []))
+    if module_values == "*":
+        from app.core.authorization import ALL_TENANT_MODULES
+        plan_values.update({key: True for key in ALL_TENANT_MODULES})
+    elif isinstance(module_values, list):
+        plan_values.update({key: True for key in module_values if isinstance(key, str)})
+    elif isinstance(module_values, dict):
+        plan_values.update({str(key): value for key, value in module_values.items()})
+    product_values = raw_plan_values.get("products", raw_plan_values.get("product_keys", []))
+    if product_values == "*":
+        for product_row in db.query(PlatformProduct).all():
+            plan_values[product_row.product_key] = True
+            for module_row in db.query(PlatformModule).filter_by(product_id=product_row.id).all():
+                plan_values[module_row.module_key] = True
+    elif isinstance(product_values, list):
+        for product_key in product_values:
+            product_row = db.query(PlatformProduct).filter_by(product_key=product_key).first()
+            if product_row:
+                plan_values[product_row.product_key] = True
+                for module_row in db.query(PlatformModule).filter_by(product_id=product_row.id).all():
+                    plan_values[module_row.module_key] = True
+    elif isinstance(product_values, dict):
+        for product_key, enabled in product_values.items():
+            if enabled is True or (isinstance(enabled, dict) and bool(enabled.get("enabled", True))):
+                product_row = db.query(PlatformProduct).filter_by(product_key=product_key).first()
+                if product_row:
+                    plan_values[product_row.product_key] = True
+                    for module_row in db.query(PlatformModule).filter_by(product_id=product_row.id).all():
+                        plan_values[module_row.module_key] = True
+    keys = set(plan_values) | {row.entitlement_key for row in overrides}
+    result = []
+    for key in sorted(keys):
+        override = next((row for row in overrides if row.entitlement_key == key), None)
+        state = tenant_entitlement_state(db, organization_id, key)
+        catalog_module = db.query(PlatformModule).filter_by(module_key=key).first()
+        if catalog_module is not None:
+            # Match the exact runtime decision used by business API authorization,
+            # including parent-product contract grants and product/module kill switches.
+            from app.core.tenancy import _has_active_module_entitlement
+            state["enabled"] = _has_active_module_entitlement(db, organization_id, key)
+            module_override = next((item for item in overrides if item.entitlement_key == key), None)
+            product = db.get(PlatformProduct, catalog_module.product_id)
+            product_override = next((item for item in overrides if product and item.entitlement_key == product.product_key), None)
+            if module_override:
+                state["source"] = module_override.source
+            elif product_override:
+                state["source"] = f"product:{product_override.source}"
+        result.append({"entitlement_key": key, "enabled": state["enabled"],
+                       "limit_value": override.limit_value if override else state.get("limit"),
+                       "source": state["source"],
+                       "override": _entitlement(override) if override else None})
+    return {"organization_id": organization_id, "subscription_id": subscription.id if subscription else None,
+            "plan_id": plan.id if plan else None, "entitlements": result}
+
+
+@router.put("/organizations/{organization_id}/entitlements")
+def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
+                           user: User = Depends(require_platform_permission("tenant_entitlements.manage")), db: Session = Depends(get_db)):
+    org = db.query(Organization).filter_by(id=organization_id).with_for_update().first()
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    module_exists = db.query(PlatformModule).filter_by(module_key=payload.entitlement_key).first()
+    product_exists = db.query(PlatformProduct).filter_by(product_key=payload.entitlement_key).first()
+    if not module_exists and not product_exists:
+        raise HTTPException(422, "Entitlement key must reference an existing OneCore product or module")
+    if payload.enabled and module_exists:
+        parent_product = db.get(PlatformProduct, module_exists.product_id)
+        if module_exists.status not in {"active", "beta", "deprecated"}:
+            raise HTTPException(409, "Publish this module before assigning it to an organisation")
+        if not parent_product or parent_product.status not in {"active", "beta", "deprecated"}:
+            raise HTTPException(409, "Publish the parent product before assigning this module")
+    if payload.enabled and product_exists and product_exists.status not in {"active", "beta", "deprecated"}:
+        raise HTTPException(409, "Publish this product before assigning it to an organisation")
+    row = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=payload.entitlement_key).with_for_update().first()
+    previous = {"enabled": row.enabled, "limit": row.limit_value} if row else None
+    values = payload.model_dump()
+    if row:
+        for key, value in values.items():
+            setattr(row, key, value)
+        row.created_by_user_id = user.id
+    else:
+        row = TenantEntitlement(organization_id=organization_id, created_by_user_id=user.id, **values)
+        db.add(row)
+    _audit(db, user, organization_id, "platform.tenant_entitlement_changed", "tenant_entitlement", payload.entitlement_key,
+           f"previous={previous};enabled={payload.enabled};limit={payload.limit_value};source={payload.source};reason={payload.reason.strip()}")
+    db.commit(); db.refresh(row)
+    return _entitlement(row)
+
+
+def tenant_entitlement_state(db: Session, organization_id: int, entitlement_key: str) -> dict:
+    """Resolve the effective entitlement for backend authorization; manual/contract overrides beat plan values."""
+    org = db.query(Organization).filter_by(id=organization_id, is_active=True).first()
+    if not org:
+        return {"enabled": False, "limit": None, "source": "inactive_or_missing_tenant"}
+    now = datetime.now(timezone.utc)
+    override = db.query(TenantEntitlement).filter_by(organization_id=organization_id, entitlement_key=entitlement_key).first()
+    if override:
+        starts = override.starts_at.replace(tzinfo=timezone.utc) if override.starts_at and override.starts_at.tzinfo is None else override.starts_at
+        ends = override.expires_at.replace(tzinfo=timezone.utc) if override.expires_at and override.expires_at.tzinfo is None else override.expires_at
+        if starts and starts.tzinfo is None:
+            starts = starts.replace(tzinfo=timezone.utc)
+        if ends and ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        if (starts and starts > now) or (ends and ends <= now):
+            return {"enabled": False, "limit": override.limit_value, "source": "expired_override"}
+        return {"enabled": bool(override.enabled), "limit": override.limit_value, "source": override.source}
+    subscription = db.query(OrganizationSubscription).filter(
+        OrganizationSubscription.organization_id == organization_id,
+        OrganizationSubscription.status.in_(("active", "trialing")),
+    ).order_by(OrganizationSubscription.created_at.desc()).first()
+    if not subscription:
+        return {"enabled": False, "limit": None, "source": "no_active_subscription"}
+    starts = subscription.starts_at
+    ends = subscription.ends_at
+    if starts and starts.tzinfo is None:
+        starts = starts.replace(tzinfo=timezone.utc)
+    if ends and ends.tzinfo is None:
+        ends = ends.replace(tzinfo=timezone.utc)
+    if (starts and starts > now) or (ends and ends <= now):
+        return {"enabled": False, "limit": None, "source": "subscription_outside_term"}
+    plan = db.get(SubscriptionPlan, subscription.plan_id)
+    if not plan or not plan.is_active:
+        return {"enabled": False, "limit": None, "source": "inactive_plan"}
+    entitlements = plan.entitlements or {}
+    raw = entitlements.get(entitlement_key, False)
+    module_values = entitlements.get("modules", entitlements.get("module_keys", []))
+    if isinstance(module_values, list) and entitlement_key in module_values:
+        raw = True
+    if isinstance(module_values, dict):
+        raw = module_values.get(entitlement_key, raw)
+    if module_values == "*":
+        from app.core.authorization import ALL_TENANT_MODULES
+        raw = entitlement_key in ALL_TENANT_MODULES
+    product_values = entitlements.get("products", entitlements.get("product_keys", []))
+    catalog_module = db.query(PlatformModule).filter_by(module_key=entitlement_key).first()
+    parent_product = db.get(PlatformProduct, catalog_module.product_id) if catalog_module else None
+    if parent_product:
+        if product_values == "*" or (isinstance(product_values, list) and parent_product.product_key in product_values):
+            raw = True
+        elif isinstance(product_values, dict):
+            product_value = product_values.get(parent_product.product_key, False)
+            if product_value is True or (isinstance(product_value, dict) and bool(product_value.get("enabled", True))):
+                raw = True
+    if isinstance(raw, bool):
+        return {"enabled": raw, "limit": None, "source": "plan"}
+    if isinstance(raw, dict):
+        return {"enabled": bool(raw.get("enabled", True)), "limit": raw.get("limit"), "source": "plan"}
+    return {"enabled": False, "limit": None, "source": "plan_invalid_value"}
+
+
+def require_tenant_entitlement(entitlement_key: str):
+    """Reusable FastAPI dependency factory; caller supplies the verified tenant ID."""
+    from fastapi import Request
+    def dependency(request: Request, db: Session = Depends(get_db)):
+        raw_org_id = request.path_params.get("organization_id") or request.path_params.get("org_id")
+        try:
+            organization_id = int(raw_org_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Route must provide a verified organization_id or org_id path parameter")
+        state = tenant_entitlement_state(db, organization_id, entitlement_key)
+        if not state["enabled"]:
+            raise HTTPException(403, detail={"code": "ENTITLEMENT_REQUIRED", "entitlement": entitlement_key, "source": state["source"]})
+        return state
+    return dependency

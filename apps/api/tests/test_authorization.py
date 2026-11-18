@@ -1,7 +1,10 @@
 from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
-from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
+from app.core.authorization import (
+    require_permission, branch_scope_ids, can_access_branch,
+    module_for_request_path, request_module_action,
+)
 
 def member(role="staff", scope="*"):
     return SimpleNamespace(role=role, branch_scope=scope)
@@ -34,3 +37,128 @@ def test_empty_branch_scope_denies_all_branches():
     m = member("staff", "")
     assert branch_scope_ids(m) == []
     assert not can_access_branch(m, "branch-a")
+
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "expected"),
+    [
+        ("/api/v1/industry/property/leases", "POST", ("industry", "create")),
+        ("/api/v1/industry/property/leases/10", "PATCH", ("industry", "update")),
+        ("/api/v1/industry/property/leases/10/transition", "POST", ("industry", "update")),
+        ("/api/v1/workflows/definitions", "POST", ("workflows", "manage")),
+        ("/api/v1/workflows/instances", "POST", ("workflows", "create")),
+        ("/api/v1/workflows/instances/10/decision", "POST", ("workflows", "update")),
+        ("/api/v1/accounting/invoices", "GET", ("billing", "read")),
+        ("/api/v1/pharmacy-lab/claims", "POST", ("billing", "create")),
+        ("/api/v1/integrations/mpesa/settlements/10", "POST", ("finance", "create")),
+    ],
+)
+def test_operational_api_paths_resolve_to_expected_module_actions(path, method, expected):
+    assert request_module_action(path, method) == expected
+
+
+def test_branch_selection_narrows_wildcard_membership_to_selected_branch():
+    m = member("org_admin", "*")
+    m._active_branch_id = "branch-a"
+    assert branch_scope_ids(m) == ["branch-a"]
+    assert can_access_branch(m, "branch-a")
+    assert can_access_branch(m, None)
+    assert not can_access_branch(m, "branch-b")
+
+
+def test_unselected_wildcard_membership_retains_all_branch_access():
+    m = member("org_admin", "*")
+    assert branch_scope_ids(m) is None
+    assert can_access_branch(m, "branch-a")
+    assert can_access_branch(m, "branch-b")
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_module"),
+    [
+        ("/api/v1/school/students", "school"),
+        ("/api/v1/hospital/admissions", "hospital"),
+        ("/api/v1/healthcare/patients", "hospital"),
+        ("/api/v1/pharmacy/dispenses", "pharmacy"),
+        ("/api/v1/pharmacy-lab/stock", "pharmacy"),
+        ("/api/v1/laboratory/orders", "laboratory"),
+        ("/api/v1/lab/orders", "laboratory"),
+        ("/api/v1/sacco/loans", "sacco"),
+        ("/api/v1/property/leases", "property"),
+        ("/api/v1/hotel/reservations", "hotel"),
+        ("/api/v1/restaurant/orders", "restaurant"),
+        ("/api/v1/industry/services/jobs", "industry"),
+        ("/api/v1/developer/credentials", "developer"),
+        ("/api/v1/integrations/webhooks", "developer"),
+        ("/api/v1/branches", "customer-admin"),
+    ],
+)
+def test_business_api_route_families_are_mapped_to_entitlements(path, expected_module):
+    assert module_for_request_path(path) == expected_module
+
+
+def test_unknown_or_public_auth_paths_are_not_misclassified_as_tenant_modules():
+    assert module_for_request_path("/api/v1/auth/login") is None
+    assert module_for_request_path("/api/v1/auth/mfa/challenge") is None
+    assert module_for_request_path("/api/v1/provider/callback") is None
+
+
+def test_branch_scope_validation_rejects_duplicate_and_malformed_ids():
+    from app.core.security import set_verified_branch_scope
+
+    db = SimpleNamespace(info={}, bind=None)
+    with pytest.raises(ValueError, match="Invalid verified branch scope"):
+        set_verified_branch_scope(db, "branch-a,branch-a")
+    with pytest.raises(ValueError, match="Invalid verified branch scope"):
+        set_verified_branch_scope(db, "branch-a,,branch-b")
+    with pytest.raises(ValueError, match="Invalid verified branch scope"):
+        set_verified_branch_scope(db, "branch/a")
+
+
+def test_branch_scope_validation_normalizes_verified_ids():
+    from app.core.security import set_verified_branch_scope
+
+    db = SimpleNamespace(info={}, bind=None)
+    set_verified_branch_scope(db, " branch-a , branch_b-2 ")
+    assert db.info["onecore_branch_scope"] == "branch-a,branch_b-2"
+
+
+def test_selected_branch_keeps_organization_wide_rows_but_denies_other_branches():
+    m = member("org_admin", "branch-a,branch-b")
+    m._active_branch_id = "branch-a"
+    assert can_access_branch(m, None)
+    assert can_access_branch(m, "branch-a")
+    assert not can_access_branch(m, "branch-b")
+    assert branch_scope_ids(m) == ["branch-a"]
+
+
+def _dependency_calls(dependant):
+    calls = {dependant.call}
+    for child in dependant.dependencies:
+        calls.update(_dependency_calls(child))
+    return calls
+
+
+def test_all_mapped_tenant_api_routes_require_verified_membership_context():
+    from fastapi.routing import APIRoute
+    from app.main import app
+    from app.core.tenancy import active_membership
+
+    uncovered = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith("/api/v1/"):
+            continue
+        if module_for_request_path(route.path) is None:
+            continue
+        calls = _dependency_calls(route.dependant)
+        if active_membership not in calls:
+            uncovered.append(f"{','.join(sorted(route.methods or []))} {route.path}")
+
+    assert not uncovered, (
+        "Tenant module routes must pass through active_membership for server-side "
+        "entitlement, effective permission, tenant and branch context checks. "
+        "Move public callbacks/platform-only routes outside tenant module prefixes "
+        "or add an explicit, separately tested authentication boundary: "
+        + "; ".join(sorted(uncovered))
+    )

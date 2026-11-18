@@ -115,19 +115,11 @@ def test_webhook_delivery_signs_exact_body_and_marks_success(monkeypatch):
     class Response:
         status_code = 204
 
-    class Client:
-        def __init__(self, **kwargs):
-            assert kwargs["follow_redirects"] is False
-            assert kwargs["trust_env"] is False
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
-        def post(self, url, content, headers):
-            sent.update(url=url, content=content, headers=headers)
-            return Response()
+    def safe_post(url, content, headers):
+        sent.update(url=url, content=content, headers=headers)
+        return Response()
 
-    monkeypatch.setattr(webhooks.httpx, "Client", Client)
+    monkeypatch.setattr(webhooks, "safe_provider_post", safe_post)
     with Session(engine) as db:
         org = Organization(name="Tenant", slug="tenant")
         db.add(org)
@@ -164,17 +156,7 @@ def test_webhook_delivery_retries_with_bounded_backoff(monkeypatch):
     class Response:
         status_code = 503
 
-    class Client:
-        def __init__(self, **kwargs):
-            pass
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
-        def post(self, *args, **kwargs):
-            return Response()
-
-    monkeypatch.setattr(webhooks.httpx, "Client", Client)
+    monkeypatch.setattr(webhooks, "safe_provider_post", lambda *args, **kwargs: Response())
     with Session(engine) as db:
         org = Organization(name="Tenant", slug="tenant")
         db.add(org)
@@ -226,6 +208,7 @@ def test_webhook_test_event_is_endpoint_scoped_and_rate_limited():
         assert queued["queued_deliveries"] == 1
         delivery = db.query(DeveloperWebhookDelivery).one()
         assert delivery.payload["data"]["test"] is True
+        assert db.query(AuditEvent).filter_by(action="developer.webhook.test_queued").count() == 1
         with pytest.raises(HTTPException) as limited:
             webhooks.send_webhook_test(record.id, user, db)
         assert limited.value.status_code == 429
@@ -286,6 +269,7 @@ def test_failed_webhook_delivery_can_be_retried_by_active_developer():
         assert result["status"] == "pending"
         assert delivery.attempts == 0
         assert delivery.next_attempt_at is not None
+        assert db.query(AuditEvent).filter_by(action="developer.webhook.delivery_retried").count() == 1
     engine.dispose()
 
 
@@ -385,4 +369,35 @@ def test_worker_claims_and_persists_one_delivery_per_transaction(monkeypatch):
         assert len(results) == 3
         assert all(item["status"] == "delivered" for item in results)
         assert db.query(DeveloperWebhookDelivery).filter_by(status="pending").count() == 0
+    engine.dispose()
+
+
+def test_webhook_delivery_errors_do_not_persist_destination_query_secrets(monkeypatch):
+    engine = _db()
+    monkeypatch.setattr(webhooks, "_validate_endpoint", lambda url: "hooks.example.com")
+
+    def fail_request(*args, **kwargs):
+        raise webhooks.httpx.ConnectError(
+            "connection failed for https://hooks.example.com/callback?token=super-secret"
+        )
+
+    monkeypatch.setattr(webhooks, "safe_provider_post", fail_request)
+    with Session(engine) as db:
+        org = Organization(name="Tenant", slug="tenant")
+        db.add(org)
+        db.flush()
+        user = _developer(db, org)
+        record = _webhook(db, org, user)
+        endpoint = _endpoint(db, record)
+        endpoint.endpoint_url = "https://hooks.example.com/callback?token=super-secret"
+        delivery = DeveloperWebhookDelivery(
+            endpoint_id=endpoint.id, organization_id=org.id,
+            event_id="evt_secret_123", event_type="organization.updated",
+            payload={"id": "evt_secret_123"}, status="pending", attempts=0,
+        )
+        db.add(delivery)
+        db.flush()
+        webhooks._deliver_one(db, delivery)
+        assert delivery.last_error == "ConnectError"
+        assert "super-secret" not in delivery.last_error
     engine.dispose()

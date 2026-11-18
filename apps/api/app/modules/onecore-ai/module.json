@@ -1,17 +1,40 @@
 {
   "category_number": 16,
-  "name": "OneCore AI",
-  "scope_from_master_specification": "Individual/business/institution/enterprise access; standalone/integrated use; hybrid billing; multi-provider gateway, routing/failover, private deployment, policies, usage/cost controls; chat, documents, summarization, data/spreadsheet analysis, visualization, BI, coding/SQL, voice/STT/TTS, image generation/understanding, file/PDF analysis, reports, forecasting, predictive insights, anomaly detection, automation, support, knowledge, extraction, decision support, search, agents and tool/API calls; English, Kiswahili, French, Arabic and extensible African languages; permission/tenant-aware governance, human approval, logs and retention.",
-  "status": "scaffold",
-  "required_before_production": [
-    "domain schema and migrations",
-    "service layer and API contracts",
-    "tenant and branch authorization",
-    "validation and approval rules",
-    "audit events",
-    "frontend workflows",
-    "automated tests and UAT",
-    "monitoring, backup and recovery",
-    "operator and user documentation"
+  "name": "AI integration layer",
+  "kind": "shared_platform_capability",
+  "assignable_as_module": false,
+  "standalone_product": false,
+  "subscription_module_key": null,
+  "product_key": null,
+  "capabilities": [
+    "ai_assistant",
+    "ai_business_intelligence",
+    "ai_agents",
+    "ai_customer_support",
+    "ai_document_intelligence",
+    "ai_superadmin",
+    "ai_api_integrations"
+  ],
+  "integration_points": [
+    "OneCore Technologies Ltd platform operations",
+    "eligible organisation business modules",
+    "shared support and workflow services"
+  ],
+  "status": "integrated",
+  "governance": {
+    "organisation_scoped": true,
+    "branch_scope_enforced": true,
+    "module_entitlements_required": true,
+    "organisation_admin_feature_controls": true,
+    "provider_credentials_server_side_only": true,
+    "agent_proposals_require_human_approval": true,
+    "audit_events": true,
+    "no_standalone_ai_entitlement": true
+  },
+  "production_boundaries": [
+    "AI requests inherit the caller's existing organisation, branch, module entitlements and permissions; AI never grants access to underlying module data.",
+    "Approved agent actions execute only through the durable worker and allow-listed adapters with execution-time permission revalidation.",
+    "Business Intelligence analyses data supplied by an authorised caller and does not run arbitrary SQL.",
+    "Provider keys are configured server-side and are never exposed to the browser."
   ]
 }

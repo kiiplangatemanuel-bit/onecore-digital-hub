@@ -19,7 +19,7 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
           <div className="mt-8 text-sm text-muted-foreground">{footer}</div>
         </main>
         <p className="text-xs text-muted-foreground">
-          <Link to="/" className="hover:text-foreground">← Back to onecore.co.ke</Link>
+          <Link to="/" className="hover:text-foreground">← Back to OneCore</Link>
         </p>
       </div>
       <div className="surface-ink relative hidden overflow-hidden lg:block">

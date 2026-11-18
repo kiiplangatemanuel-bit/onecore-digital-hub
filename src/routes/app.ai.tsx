@@ -9,6 +9,7 @@ import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { aiUpload } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
+import { OneCoreAiPlatformPanel } from "@/components/workspace/OneCoreAiPlatformPanel";
 
 type CapabilityMap = Record<string, boolean>;
 type AiStatus = { configured: boolean; primary_model: string | null; fallback_available: boolean; capabilities: CapabilityMap; languages: string[]; notice?: string | null };
@@ -28,7 +29,7 @@ const capabilityLabels: Array<[string, string]> = [
 ];
 
 export const Route = createFileRoute("/app/ai")({
-  head: () => pageHead({ title: "OneCore AI", description: "Organization-aware AI assistant for analysis, writing and document understanding.", path: "/app/ai", noindex: true }),
+  head: () => pageHead({ title: "AI tools", description: "Shared AI assistance embedded across eligible OneCore modules.", path: "/app/ai", noindex: true }),
   component: AiWorkspace,
 });
 
@@ -104,9 +105,10 @@ function AiWorkspace() {
   const supportedLanguages = status.data?.languages?.length ? status.data.languages : languages.map(([code]) => code);
 
   return <SiteLayout>
-    <PageHero eyebrow="OneCore Intelligence" title="OneCore AI" intro="Your organization-aware assistant for analysis, writing, explanations, coding support and document analysis.">
+    <PageHero eyebrow="Shared platform capability" title="AI tools" intro="OneCore AI is integrated across eligible business modules and OneCore Technologies Ltd operations. This workspace provides a shared assistant; it is not a separately subscribed product or module.">
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4" /> Back to workspace</Link>
     </PageHero>
+    <Section><OneCoreAiPlatformPanel /></Section>
     <Section>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -149,7 +151,7 @@ function AiWorkspace() {
               {sessionId !== null && conversation.isPending ? <p className="text-sm text-muted-foreground">Loading conversation…</p> :
                 conversation.isError ? <p role="alert" className="text-sm text-destructive">{describeApiError(conversation.error)}</p> :
                 messages.length ? messages.map((message, index) => <article key={message.id ?? index} className={"max-w-[92%] whitespace-pre-wrap break-words rounded-xl p-4 text-sm leading-relaxed " + (message.role === "user" ? "ml-auto bg-primary/10" : "bg-muted/70")}>
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{message.role === "user" ? "You" : "OneCore AI"}</p>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{message.role === "user" ? "You" : "AI tools"}</p>
                   {message.content}
                   {message.model && <p className="mt-2 text-xs text-muted-foreground">{message.model} · {message.usage?.total_tokens ?? 0} tokens</p>}
                 </article>) :

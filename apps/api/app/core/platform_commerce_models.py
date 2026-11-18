@@ -1,7 +1,7 @@
 """Platform subscriptions, private document metadata and controlled payment records."""
 from datetime import datetime, timezone
 from decimal import Decimal
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -116,4 +116,35 @@ class ManagedFileVersion(Base):
     __table_args__ = (
         UniqueConstraint("file_id", "version_number", name="uq_managed_file_version_number"),
         Index("ix_managed_file_version_org_file", "organization_id", "file_id"),
+    )
+
+
+class OrganizationRegistrationOrder(Base):
+    """Pending organization signup and its provider-confirmed first subscription payment."""
+    __tablename__ = "organization_registration_orders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    subscription_id: Mapped[int] = mapped_column(ForeignKey("organization_subscriptions.id", ondelete="RESTRICT"), unique=True)
+    module_keys: Mapped[list] = mapped_column(JSON, default=list)
+    billing_interval: Mapped[str] = mapped_column(String(16), default="monthly")
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="KES")
+    pricing_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    payment_token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    callback_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    phone_number: Mapped[str] = mapped_column(String(16), default="")
+    checkout_request_id: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
+    merchant_request_id: Mapped[str] = mapped_column(String(100), default="")
+    payment_status: Mapped[str] = mapped_column(String(24), default="pending")
+    result_description: Mapped[str] = mapped_column(String(500), default="")
+    mpesa_receipt_number: Mapped[str | None] = mapped_column(String(40), unique=True, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("billing_interval IN ('monthly','annual')", name="ck_registration_order_interval"),
+        CheckConstraint("payment_status IN ('pending','initiating','pending_provider','paid','failed','exception','expired')", name="ck_registration_order_payment_status"),
+        Index("ix_registration_order_payment_status", "payment_status", "expires_at"),
     )

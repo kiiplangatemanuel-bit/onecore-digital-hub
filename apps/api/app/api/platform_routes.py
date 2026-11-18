@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin, require_platform_roles
+from app.core.security import current_user, require_platform_admin, require_platform_roles, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -15,6 +15,26 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
     db.add(AuditEvent(actor_user_id=actor, organization_id=org_id, action=action,
                       resource_type=kind, resource_id=str(resource_id), detail=detail))
     db.commit()
+
+def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
+    """Normalize and validate a member's branch scope against active tenant branches."""
+    scope = (raw_scope or "").strip()
+    if scope == "*":
+        return scope
+    branch_ids = [part.strip() for part in scope.split(",")]
+    if (not branch_ids
+            or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", branch_id) for branch_id in branch_ids)
+            or len(branch_ids) != len(set(branch_ids))):
+        raise HTTPException(422, "Branch scope must contain unique valid branch IDs")
+    valid = {row.id for row in db.query(Branch).filter(
+        Branch.organization_id == organization_id,
+        Branch.is_active.is_(True),
+        Branch.id.in_(branch_ids),
+    ).all()}
+    if valid != set(branch_ids):
+        raise HTTPException(422, "Branch scope must reference active branches in this organization")
+    return ",".join(branch_ids)
+
 
 def _hostname(value: str) -> str:
     host = value.strip().lower().rstrip(".")
@@ -44,8 +64,9 @@ def request_domain(payload: DomainIn, membership=Depends(active_membership), use
         raise HTTPException(409, "Hostname is already registered")
     token = secrets.token_urlsafe(24)
     row = CustomDomain(organization_id=membership.organization_id, hostname=host, verification_token=token)
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row); db.flush()
     _audit(db,user.id,membership.organization_id,"domain.requested","custom_domain",row.id,host)
+    db.refresh(row)
     return {"id":row.id,"hostname":host,"status":row.status,"tls_status":row.tls_status,
             "dns_record":{"type":"TXT","name":f"_onecore-verification.{host}","value":token}}
 
@@ -70,7 +91,6 @@ def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=
     if not found:
         raise HTTPException(409,"DNS TXT verification record not found. Allow DNS propagation and retry.")
     row.status="verified"; row.verified_at=datetime.now(timezone.utc)
-    db.commit()
     _audit(db,user.id,membership.organization_id,"domain.verified","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"status":row.status,"tls_status":row.tls_status,
             "next_step":"Configure the verified hostname in the hosting ingress and provision TLS before activation."}
@@ -88,7 +108,7 @@ def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:S
                     raise ssl.SSLError("No peer certificate")
     except Exception:
         raise HTTPException(409,"A valid HTTPS certificate for this hostname is not available")
-    row.status="active";row.tls_status="active";db.commit()
+    row.status="active";row.tls_status="active"
     _audit(db,user.id,row.organization_id,"domain.activated","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"status":row.status,"tls_status":row.tls_status}
 
@@ -98,7 +118,7 @@ def set_primary_domain(domain_id:int,membership=Depends(active_membership),user:
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id,status="active",tls_status="active").first()
     if not row: raise HTTPException(409,"Only active HTTPS domains can be primary")
     db.query(CustomDomain).filter_by(organization_id=membership.organization_id).update({"is_primary":False})
-    row.is_primary=True; db.commit()
+    row.is_primary=True
     _audit(db,user.id,membership.organization_id,"domain.primary_changed","custom_domain",row.id,row.hostname)
     return {"id":row.id,"hostname":row.hostname,"is_primary":True}
 
@@ -107,7 +127,7 @@ def remove_domain(domain_id:int,membership=Depends(active_membership),user:User=
     require_permission(membership,"manage")
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Domain not found")
-    host=row.hostname; db.delete(row); db.commit()
+    host=row.hostname; db.delete(row)
     _audit(db,user.id,membership.organization_id,"domain.removed","custom_domain",domain_id,host)
 
 @router.get("/admin/notices")
@@ -133,8 +153,9 @@ def create_notice(payload:NoticeIn,user:User=Depends(require_platform_roles("cms
     row=SystemNotice(title=payload.title,message=payload.message,severity=payload.severity,
         audience=payload.audience,organization_id=payload.organization_id,status="draft",
         starts_at=starts,expires_at=expires,created_by=user.id)
-    db.add(row);db.commit();db.refresh(row)
+    db.add(row);db.flush()
     _audit(db,user.id,payload.organization_id,"notice.created","system_notice",row.id)
+    db.refresh(row)
     return {"id":row.id,"status":row.status,"starts_at":row.starts_at.isoformat()}
 
 @router.put("/admin/notices/{notice_id}")
@@ -152,7 +173,6 @@ def edit_notice(notice_id:int,payload:NoticeIn,user:User=Depends(require_platfor
     row.title=payload.title;row.message=payload.message;row.severity=payload.severity
     row.audience=payload.audience;row.organization_id=payload.organization_id
     row.starts_at=starts;row.expires_at=expires;row.updated_at=datetime.now(timezone.utc)
-    db.commit()
     _audit(db,user.id,row.organization_id,"notice.edited","system_notice",row.id)
     return {"id":row.id,"status":row.status}
 
@@ -162,7 +182,7 @@ def publish_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_a
     if not row or row.status!="draft": raise HTTPException(404,"Draft notice not found")
     if row.created_by==user.id:
         raise HTTPException(403,"A different platform administrator must approve and publish this notice")
-    row.status="published";row.approved_by=user.id;db.commit()
+    row.status="published";row.approved_by=user.id
     _audit(db,user.id,row.organization_id,"notice.published","system_notice",row.id)
     return {"id":row.id,"status":row.status,"approved_by":user.id}
 
@@ -203,14 +223,14 @@ def dismiss_notice(notice_id:int,user:User=Depends(current_user),db:Session=Depe
 def withdraw_notice(notice_id:int,user:User=Depends(require_platform_roles("cms_admin")),db:Session=Depends(get_db)):
     row=db.get(SystemNotice,notice_id)
     if not row: raise HTTPException(404,"Notice not found")
-    row.status="withdrawn";db.commit()
+    row.status="withdrawn"
     _audit(db,user.id,row.organization_id,"notice.withdrawn","system_notice",row.id)
     return {"id":row.id,"status":row.status}
 
 
 class InvitationIn(BaseModel):
     email: EmailStr
-    role: str = Field(pattern="^(org_admin|branch_admin|manager|accountant|staff|viewer|hr_admin|hr_manager|payroll_manager|payroll_approver|payroll_payment|payroll_accounting|sacco_officer|sacco_manager|sacco_kyc_approver|sacco_treasurer|sacco_auditor)$")
+    role: str = Field(pattern="^(branch_admin|manager|accountant|staff|viewer|hr_admin|hr_manager|payroll_manager|payroll_approver|payroll_payment|payroll_accounting|sacco_officer|sacco_manager|sacco_kyc_approver|sacco_treasurer|sacco_auditor|sacco_credit_officer|sacco_credit_approver|sacco_guarantor_verifier)$")
     branch_scope: str = Field(default="*", max_length=500)
 
 class AcceptInvitationIn(BaseModel):
@@ -237,6 +257,8 @@ def _validated_branch_scope(db, organization_id: int, scope: str, status_code: i
 
 @router.post("/invitations", status_code=201)
 def create_invitation(payload:InvitationIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403,"Only an organization administrator can invite staff")
     require_permission(membership,"manage")
     email=str(payload.email).lower()
     scope=_validated_branch_scope(db,membership.organization_id,payload.branch_scope)
@@ -244,16 +266,34 @@ def create_invitation(payload:InvitationIn,membership=Depends(active_membership)
     if pending:
         raise HTTPException(409,"An active invitation already exists for this email")
     token=secrets.token_urlsafe(32)
+    token_hash=hashlib.sha256(token.encode()).hexdigest()
+    expires_at=datetime.now(timezone.utc)+timedelta(days=7)
+    organization=db.get(Organization,membership.organization_id)
     row=OrganizationInvitation(organization_id=membership.organization_id,email=email,role=payload.role,
-        branch_scope=scope,token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        expires_at=datetime.now(timezone.utc)+timedelta(days=7),created_by=user.id)
-    db.add(row);db.commit();db.refresh(row)
-    _audit(db,user.id,membership.organization_id,"invitation.created","organization_invitation",row.id,email)
+        branch_scope=scope,token_hash=token_hash,expires_at=expires_at,created_by=user.id)
+    try:
+        db.add(row)
+        db.flush()
+        from app.services.identity_email import queue_organization_invitation_email
+        queue_organization_invitation_email(
+            db,user_id=user.id,email=email,full_name="",organization_name=organization.name if organization else "your organization",
+            token=token,token_hash=token_hash,expires_at=expires_at,
+        )
+        _audit(db,user.id,membership.organization_id,"invitation.created","organization_invitation",row.id,email)
+        db.refresh(row)
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503,"Invitation email delivery is not configured. Configure Resend and retry.") from exc
+    except Exception:
+        db.rollback()
+        raise
     return {"id":row.id,"email":email,"role":row.role,"expires_at":row.expires_at.isoformat(),
-            "invitation_token":token,"delivery":"Token returned once; deliver it using the configured secure email service."}
+            "delivery":"queued"}
 
 @router.get("/invitations")
 def list_invitations(membership=Depends(active_membership),db:Session=Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403,"Only an organization administrator can view staff invitations")
     require_permission(membership,"manage")
     rows=db.query(OrganizationInvitation).filter_by(organization_id=membership.organization_id).order_by(OrganizationInvitation.id.desc()).all()
     return [{"id":x.id,"email":x.email,"role":x.role,"branch_scope":x.branch_scope,
@@ -263,41 +303,76 @@ def list_invitations(membership=Depends(active_membership),db:Session=Depends(ge
 @router.post("/invitations/accept")
 def accept_invitation(payload:AcceptInvitationIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     digest=hashlib.sha256(payload.token.encode()).hexdigest()
-    row=db.query(OrganizationInvitation).filter_by(token_hash=digest).first()
-    if not row or row.accepted_at or row.revoked_at:
+    # The invitation token is the only public selector. RLS exposes only this
+    # exact invitation row; tenant reads/writes use the recorded inviter context.
+    from sqlalchemy import text
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.invitation_token_hash', :token_hash, true)"), {"token_hash":digest})
+    row=db.query(OrganizationInvitation).filter_by(token_hash=digest).with_for_update().first()
+    if not row or row.revoked_at:
         raise HTTPException(404,"Invitation is invalid or no longer active")
-    expiry=row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
-    if expiry<=datetime.now(timezone.utc):
-        raise HTTPException(410,"Invitation has expired")
     if user.email.lower()!=row.email.lower():
         raise HTTPException(403,"Sign in with the email address that received this invitation")
+    inviter_id=row.created_by
+    set_verified_user_context(db,inviter_id)
     org=db.get(Organization,row.organization_id)
     if not org or not org.is_active:
         raise HTTPException(404,"Organization not found")
+    # Invited self-registration provisions the tenant membership before email
+    # verification but leaves the invitation pending. The verified user confirms
+    # the matching membership here, which atomically consumes the invitation.
+    if row.accepted_at:
+        existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id,is_active=True).first()
+        if not existing:
+            raise HTTPException(404,"Invitation is no longer active")
+        return {"organization_id":row.organization_id,"organization_name":org.name,"role":existing.role}
+    expiry=row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expiry<=datetime.now(timezone.utc):
+        raise HTTPException(410,"Invitation has expired")
+    if row.role == "org_admin":
+        raise HTTPException(403,"Organization administrator access must be provisioned by an authorized platform administrator.")
     validated_scope=_validated_branch_scope(db,row.organization_id,row.branch_scope,status_code=409)
     existing=db.query(Membership).filter_by(user_id=user.id,organization_id=row.organization_id).first()
     if existing and existing.is_active:
-        raise HTTPException(409,"You already have active access to this organization")
-    if existing:
+        if existing.role != row.role or existing.branch_scope != validated_scope:
+            raise HTTPException(409,"You already have organization access with a different role. Ask an administrator to update your membership.")
+    elif existing:
         existing.role=row.role;existing.branch_scope=validated_scope;existing.is_active=True
     else:
-        db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope))
-    row.accepted_at=datetime.now(timezone.utc);db.commit()
+        db.add(Membership(user_id=user.id,organization_id=row.organization_id,role=row.role,branch_scope=validated_scope,is_active=True))
+    row.accepted_at=datetime.now(timezone.utc)
+    db.flush()
+    set_verified_user_context(db,user.id)
+    # Persist the membership, invitation consumption and audit record in the
+    # same transaction. Committing the invitation first would leave a partial
+    # state change if the subsequent immutable audit insert failed.
     _audit(db,user.id,row.organization_id,"invitation.accepted","organization_invitation",row.id,row.email)
+    db.commit()
     return {"organization_id":row.organization_id,"organization_name":org.name,"role":row.role}
 
 @router.delete("/invitations/{invitation_id}",status_code=204)
 def revoke_invitation(invitation_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403,"Only an organization administrator can revoke staff invitations")
     require_permission(membership,"manage")
     row=db.query(OrganizationInvitation).filter_by(id=invitation_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Invitation not found")
     if row.accepted_at: raise HTTPException(409,"Accepted invitations cannot be revoked")
-    row.revoked_at=datetime.now(timezone.utc);db.commit()
+    row.revoked_at=datetime.now(timezone.utc)
+    # Keep revocation and its immutable audit event atomic.
     _audit(db,user.id,membership.organization_id,"invitation.revoked","organization_invitation",row.id,row.email)
+    db.commit()
 
 @router.get("/branding/footer")
 def mandatory_footer():
     return {"text":"Powered by OneCore Technologies Ltd","mandatory":True}
+
+
+def _require_org_admin_permission(membership, action: str) -> None:
+    """Keep the organization-admin role gate and enforce its effective permission."""
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organization administrator can manage organization members")
+    require_permission(membership, action)
 
 
 class OrganizationMemberUpdateIn(BaseModel):
@@ -306,10 +381,49 @@ class OrganizationMemberUpdateIn(BaseModel):
     is_active: bool = True
 
 
+@router.get("/audit-history")
+def organization_audit_history(
+    limit: int = Query(default=50, ge=1, le=100),
+    before_id: int | None = Query(default=None, ge=1),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Read-only, tenant-scoped audit history for organization administrators."""
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Only an organization administrator can view audit history")
+    require_permission(membership, "manage")
+    query = db.query(AuditEvent, User).outerjoin(
+        User, User.id == AuditEvent.actor_user_id
+    ).filter(AuditEvent.organization_id == membership.organization_id)
+    if before_id is not None:
+        query = query.filter(AuditEvent.id < before_id)
+    rows = query.order_by(AuditEvent.id.desc()).limit(limit + 1).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    items = [
+        {
+            "id": event.id,
+            "actor_user_id": event.actor_user_id,
+            "actor_name": actor.full_name if actor else None,
+            "actor_email": actor.email if actor else None,
+            "action": event.action,
+            "resource_type": event.resource_type,
+            "resource_id": event.resource_id,
+            "detail": event.detail,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+        }
+        for event, actor in rows
+    ]
+    return {
+        "items": items,
+        "has_more": has_more,
+        "next_before_id": items[-1]["id"] if has_more and items else None,
+    }
+
+
 @router.get("/members")
 def list_organization_members(membership=Depends(active_membership), db: Session = Depends(get_db)):
-    if membership.role != "org_admin":
-        raise HTTPException(403, "Only an organization administrator can list all members")
+    _require_org_admin_permission(membership, "read")
     rows = db.query(Membership, User).join(User, User.id == Membership.user_id).filter(
         Membership.organization_id == membership.organization_id
     ).order_by(User.full_name, User.email).all()
@@ -322,10 +436,17 @@ def list_organization_members(membership=Depends(active_membership), db: Session
 def update_organization_member(membership_id: int, payload: OrganizationMemberUpdateIn,
                                membership=Depends(active_membership), user: User=Depends(current_user),
                                db: Session=Depends(get_db)):
-    if membership.role != "org_admin":
-        raise HTTPException(403, "Only an organization administrator can change member access")
+    _require_org_admin_permission(membership, "manage")
     if payload.role not in ROLE_PERMISSIONS and payload.role != "developer":
         raise HTTPException(422, "Unsupported organization role")
+    # Serialize membership administration per tenant. Without this lock, two
+    # concurrent requests can each observe the other's active admin and remove
+    # both, leaving the organization without an administrator.
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id
+    ).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
     target = db.query(Membership).filter_by(
         id=membership_id, organization_id=membership.organization_id
     ).with_for_update().first()
@@ -341,16 +462,7 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
         ).first()
         if not other_admin:
             raise HTTPException(409, "The organization must retain at least one active administrator")
-    scope = payload.branch_scope.strip()
-    if scope != "*":
-        branch_ids = [x.strip() for x in scope.split(",") if x.strip()]
-        if not branch_ids:
-            raise HTTPException(422, "Select at least one branch or use * for all branches")
-        valid = {x.id for x in db.query(Branch).filter(
-            Branch.organization_id == membership.organization_id, Branch.id.in_(branch_ids)
-        ).all()}
-        if valid != set(branch_ids):
-            raise HTTPException(422, "Branch scope contains a branch outside this organization")
+    scope = _validated_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope
     target.is_active = payload.is_active

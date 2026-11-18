@@ -106,7 +106,7 @@ def test_production_requires_supabase_managed_postgresql():
         trusted_hosts="api.example.com",
         force_https=True,
     )
-    with pytest.raises(ValidationError, match="Supabase"):
+    with pytest.raises(ValidationError, match="Supabase|configured Render PostgreSQL"):
         Settings(_env_file=None, **safe)
 
 
@@ -376,3 +376,327 @@ def test_production_readiness_assumes_onecore_api_runtime_role(monkeypatch):
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
         _verify_rls_database_boundary(connection)
+
+
+def test_email_worker_does_not_require_or_receive_mfa_encryption_key(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("ONECORE_PROCESS_ROLE", "identity_email_worker")
+    safe = dict(
+        app_env="production",
+        debug=False,
+        secret_key="w" * 48,
+        database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        alembic_database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        cors_origins="https://onecore.co.ke",
+        portal_redirect_origins="https://onecore.co.ke",
+        trusted_hosts="worker.onrender.com",
+        force_https=True,
+        mfa_encryption_key="",
+    )
+    Settings(_env_file=None, **safe)
+
+
+def test_api_process_still_requires_a_valid_mfa_encryption_key(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    monkeypatch.delenv("ONECORE_PROCESS_ROLE", raising=False)
+    safe = dict(
+        app_env="production",
+        debug=False,
+        secret_key="a" * 48,
+        database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        alembic_database_url="postgresql://login:pass@db.project-ref.supabase.co:5432/postgres",
+        cors_origins="https://onecore.co.ke",
+        portal_redirect_origins="https://onecore.co.ke",
+        trusted_hosts="api.onrender.com",
+        force_https=True,
+        mfa_encryption_key="",
+    )
+    with pytest.raises(ValidationError, match="MFA_ENCRYPTION_KEY"):
+        Settings(_env_file=None, **safe)
+
+
+
+def test_render_staging_accepts_isolated_render_postgresql_and_requires_secure_values(monkeypatch):
+    from app.core.config import Settings
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RENDER", "true")
+    Settings(
+        _env_file=None,
+        app_env="staging",
+        debug=False,
+        secret_key="s" * 48,
+        database_url="postgresql+psycopg://onecore_login:secret@dpg-staging.internal:5432/onecore_staging",
+        alembic_database_url="postgresql+psycopg://owner:secret@dpg-staging.internal:5432/onecore_staging",
+        cors_origins="https://onecore-digital-hub.vercel.app",
+        portal_redirect_origins="https://onecore-digital-hub.vercel.app",
+        trusted_hosts="onecore-staging-api.onrender.com",
+        force_https=True,
+        mfa_encryption_key=Fernet.generate_key().decode(),
+    )
+
+
+def test_render_staging_rejects_untrusted_external_database_host(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="Render-managed PostgreSQL hostname"):
+        Settings(
+            _env_file=None,
+            app_env="staging",
+            debug=False,
+            secret_key="s" * 48,
+            database_url="postgresql+psycopg://onecore_login:secret@attacker.example:5432/onecore_staging",
+            alembic_database_url="postgresql+psycopg://owner:secret@attacker.example:5432/onecore_staging",
+            cors_origins="https://onecore-digital-hub.vercel.app",
+            portal_redirect_origins="https://onecore-digital-hub.vercel.app",
+            trusted_hosts="onecore-staging-api.onrender.com",
+            force_https=True,
+            mfa_encryption_key=Fernet.generate_key().decode(),
+        )
+
+
+def test_render_staging_rejects_database_url_pointing_at_a_different_database(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="same PostgreSQL database"):
+        Settings(
+            _env_file=None,
+            app_env="staging",
+            debug=False,
+            secret_key="s" * 48,
+            database_url="postgresql+psycopg://onecore_login:secret@dpg-staging.internal:5432/onecore_staging",
+            alembic_database_url="postgresql+psycopg://owner:secret@dpg-other.internal:5432/onecore_staging",
+            cors_origins="https://onecore-digital-hub.vercel.app",
+            portal_redirect_origins="https://onecore-digital-hub.vercel.app",
+            trusted_hosts="onecore-staging-api.onrender.com",
+            force_https=True,
+            mfa_encryption_key=Fernet.generate_key().decode(),
+        )
+
+
+def test_render_hosted_app_env_accepts_staging_and_rejects_development(monkeypatch):
+    from pydantic import ValidationError
+    from app.core.config import Settings
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(ValidationError, match="APP_ENV must be production or staging"):
+        Settings(_env_file=None, app_env="development")
+
+
+class _FakeRedisRateLimitClient:
+    def __init__(self):
+        self.values = {}
+        self.deleted = []
+
+    def eval(self, script, numkeys, key, window_seconds):
+        assert numkeys == 1
+        assert "INCR" in script and "EXPIRE" in script
+        assert int(window_seconds) > 0
+        self.values[key] = self.values.get(key, 0) + 1
+        return self.values[key]
+
+    def delete(self, key):
+        self.deleted.append(key)
+        self.values.pop(key, None)
+
+
+def test_redis_login_limiter_shares_attempts_and_resets_client_bucket():
+    from app.core.platform_security import RedisLoginRateLimiter
+
+    client = _FakeRedisRateLimitClient()
+    limiter = RedisLoginRateLimiter(
+        "redis://unused", max_attempts=2, window_seconds=60,
+        key_prefix="onecore:test-login", client=client,
+    )
+    assert limiter.allow("198.51.100.8")
+    assert limiter.allow("198.51.100.8")
+    assert not limiter.allow("198.51.100.8")
+    assert limiter.allow("198.51.100.9")
+    limiter.reset("198.51.100.8")
+    assert limiter.allow("198.51.100.8")
+    assert all("198.51.100.8" not in key for key in client.values)
+
+
+def test_redis_login_limiter_fails_closed_when_store_is_unavailable():
+    from app.core.platform_security import RedisLoginRateLimiter
+
+    class UnavailableRedis:
+        def eval(self, *args, **kwargs):
+            raise OSError("redis unavailable")
+
+        def delete(self, *args, **kwargs):
+            raise OSError("redis unavailable")
+
+    limiter = RedisLoginRateLimiter(
+        "redis://unused", client=UnavailableRedis()
+    )
+    assert limiter.allow("client") is False
+    limiter.reset("client")  # Reset errors must not crash the request middleware.
+
+
+def test_redis_login_limiter_requires_store_configuration():
+    from app.core.platform_security import RedisLoginRateLimiter
+
+    with pytest.raises(ValueError, match="REDIS_URL"):
+        RedisLoginRateLimiter("")
+
+def test_configured_bootstrap_repairs_existing_root_account_and_invalidates_sessions(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.models import User, AuditEvent
+    from app.core.config import settings
+    from app.main import _bootstrap_root_superadmin
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    original_password_hash = "existing-password-hash"
+    user = User(
+        email="emanuelkirui1@gmail.com",
+        full_name="Existing administrator",
+        password_hash=original_password_hash,
+        platform_role="customer",
+        auth_version=7,
+    )
+    db.add(user)
+    db.commit()
+
+    monkeypatch.setattr(settings, "bootstrap_admin_email", " EmanuelKirui1@gmail.com ")
+    monkeypatch.setattr(settings, "bootstrap_admin_password", "temporary-bootstrap-secret")
+
+    try:
+        _bootstrap_root_superadmin(db)
+        db.refresh(user)
+        assert user.platform_role == "root_superadmin"
+        assert user.auth_version == 8
+        assert user.password_hash == original_password_hash
+        event = db.query(AuditEvent).filter_by(
+            action="platform.root_superadmin.role_repaired",
+            resource_id=str(user.id),
+        ).one()
+        assert "sessions invalidated" in event.detail
+    finally:
+        db.close()
+        engine.dispose()
+
+
+
+def test_platform_security_overview_exposes_only_safe_configuration(monkeypatch):
+    from app.api.platform_admin import platform_security_overview
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "mfa_encryption_key", "configured-secret")
+    monkeypatch.setattr(settings, "force_https", True)
+    monkeypatch.setattr(settings, "trusted_hosts", "api.onecore.co.ke,onecore.co.ke")
+    monkeypatch.setattr(settings, "cors_origins", "https://onecore-digital-hub.vercel.app")
+    monkeypatch.setattr(settings, "redis_url", "redis://private.example")
+    monkeypatch.setattr(settings, "login_rate_limit_attempts", 5)
+    monkeypatch.setattr(settings, "login_rate_limit_window_seconds", 60)
+
+    result = platform_security_overview(user=None)
+
+    assert result["environment"] == "production"
+    assert result["mfa_enforced_for_platform_admins"] is True
+    assert result["mfa_encryption_key_configured"] is True
+    assert result["force_https"] is True
+    assert result["trusted_hosts_configured"] is True
+    assert result["trusted_host_count"] == 2
+    assert result["cors_origins_configured"] is True
+    assert result["cors_origin_count"] == 1
+    assert result["shared_login_rate_limiter"] is True
+    assert result["login_rate_limit_attempts"] == 5
+    assert result["login_rate_limit_window_seconds"] == 60
+    assert "configured-secret" not in str(result)
+    assert "redis://private.example" not in str(result)
+
+
+def test_designated_root_account_is_repaired_without_bootstrap_password(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.core.models import Base, User, AuditEvent
+    from app.core.config import settings
+    from app.main import _bootstrap_root_superadmin
+
+    engine = create_engine("sqlite://")
+    User.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    original_password_hash = "preserve-this-existing-password-hash"
+    user = User(
+        email="emanuelkirui1@gmail.com",
+        full_name="Existing account",
+        password_hash=original_password_hash,
+        platform_role="platform_admin",
+        auth_version=12,
+    )
+    db.add(user)
+    db.commit()
+
+    monkeypatch.setattr(settings, "root_superadmin_email", " EmanuelKirui1@gmail.com ")
+    monkeypatch.setattr(settings, "bootstrap_admin_email", "")
+    monkeypatch.setattr(settings, "bootstrap_admin_password", "")
+
+    try:
+        _bootstrap_root_superadmin(db)
+        db.refresh(user)
+        assert user.platform_role == "root_superadmin"
+        assert user.auth_version == 13
+        assert user.password_hash == original_password_hash
+        event = db.query(AuditEvent).filter_by(
+            action="platform.root_superadmin.role_repaired",
+            resource_id=str(user.id),
+        ).one()
+        assert "prior sessions invalidated" in event.detail
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_catalogue_permissions_are_split_by_action_and_maker_checker_role():
+    from app.core.security import PLATFORM_PERMISSION_CATALOG, platform_permissions_for_role
+
+    product_actions = {
+        "products.create", "products.edit", "products.publish", "products.approve",
+    }
+    module_actions = {
+        "modules.create", "modules.edit", "modules.publish", "modules.approve",
+    }
+    assert product_actions | module_actions <= PLATFORM_PERMISSION_CATALOG
+
+    platform_admin = platform_permissions_for_role("platform_admin")
+    release_manager = platform_permissions_for_role("release_manager")
+    root = platform_permissions_for_role("root_superadmin")
+
+    assert {"products.create", "products.edit", "products.publish",
+            "modules.create", "modules.edit", "modules.publish"} <= platform_admin
+    assert not ({"products.approve", "modules.approve"} & platform_admin)
+    assert {"products.approve", "modules.approve"} <= release_manager
+    assert "*" in root
+
+
+def test_catalogue_publication_routes_require_independent_approval_and_rejection():
+    from app.api.platform_admin import router
+
+    routes = {
+        route.path: route for route in router.routes
+        if getattr(route, "methods", None)
+    }
+    assert "/api/v1/admin/platform/products/{product_id}/publish-request" in routes
+    assert "/api/v1/admin/platform/products/{product_id}/publish-approval" in routes
+    assert "/api/v1/admin/platform/products/{product_id}/publish-rejection" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-request" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-approval" in routes
+    assert "/api/v1/admin/platform/modules/{module_id}/publish-rejection" in routes

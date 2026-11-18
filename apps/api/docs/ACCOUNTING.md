@@ -340,3 +340,56 @@ Draft receivable invoices created from CRM sales orders can be cancelled before 
 The FX extension adds tenant-owned dated exchange-rate records, foreign-currency transaction metadata, base-currency double-entry journals, strict idempotency and period-end monetary asset/liability revaluation. The rate convention is foreign currency units per one base-currency unit. Revaluation posts balanced unrealized FX gain/loss journals and preserves the submitted position snapshot. Finance must reconcile each supplied foreign balance to its source subledger; this increment does not yet automatically derive open-item balances from every AR/AP/bank/loan subsystem, nor does it provide provider-fed rates or automatic foreign-currency settlement for all subledgers. Apply migration 0063_fx_statutory_remittances and run the finance integration tests before enabling the workflow.
 
 - Realized FX settlements can now clear a foreign-currency receivable/payable at its base-currency carrying value, post the actual settlement cash amount, and book the realized gain or loss in a balanced journal. The API retains the settlement rate, foreign amount, carrying amount and idempotency fingerprint. As with revaluation, finance supplies the open-item carrying value; the endpoint does not automatically match every AR/AP document.
+
+
+## M-Pesa settlement accounting bridge (controlled posting)
+
+The M-Pesa accounting bridge consumes only settlement batches already reconciled
+against successful provider-confirmed collections, refunds or supplier payouts.
+A statement import or a successful callback alone does not create a general-ledger
+journal. The batch must have every line matched, zero exceptions, and totals that
+agree with the persisted statement lines.
+
+### Account mapping
+
+Configure six distinct, active, organization-owned accounts through
+`PUT /api/v1/integrations/mpesa/accounting/mapping`:
+
+- Collection clearing (asset) and collection counter-account (asset or revenue).
+- Supplier payout clearing (asset) and supplier payable counter-account (liability).
+- Refund clearing (asset) and refund debit account (expense or revenue/contra-revenue).
+
+Mapping changes require organization-wide access, `manage` permission and an
+organization administrator or accountant. Account ownership, active status and
+account types are validated. No accounts are created automatically.
+
+### Maker-checker posting
+
+- `POST /api/v1/integrations/mpesa/accounting/batches/{batch_id}/submit`
+  records a pending posting request. The submitter cannot approve it.
+- `POST /api/v1/integrations/mpesa/accounting/batches/{batch_id}/approve`
+  requires an organization administrator or accountant different from the maker.
+- Approval re-locks and revalidates the reconciled batch, its matched lines,
+  account mapping and fiscal-period status before creating one posted journal.
+- Each receipt produces equal debit and credit lines using the configured mapping.
+  A tenant-unique batch bridge prevents a second journal for the same batch.
+- Posting and approval are recorded in the audit log. Organization-wide access is
+  required because imported statement lines do not currently carry branch IDs.
+
+### Reversals
+
+`POST /api/v1/integrations/mpesa/accounting/batches/{batch_id}/reverse` creates a
+new journal with every original debit and credit swapped. The original journal
+remains immutable and is linked to the reversal. Reversal requires a reason, an
+open accounting period, and a finance user different from both the original maker
+and approver. A posting can be reversed only once.
+
+The configured counter-accounts represent the organization's accounting policy.
+Finance must validate their business meaning and account selection before enabling
+this integration. This bridge does not initiate payments, move funds, reconcile a
+bank account, or change provider transaction states. PostgreSQL migration/RLS,
+full database-backed maker-checker regression, and finance UAT remain release gates.
+
+## Budget actuals and branch approval controls
+
+Approved budget performance counts posted general-ledger journals only; draft, pending and rejected journals are excluded. Journal headers and lines are both tenant-filtered. Branch-scoped approvers cannot approve budgets containing organisation-wide or out-of-scope branch lines. A budget may contain multiple lines, but the same account/branch pair may appear only once to prevent duplicated actuals and ambiguous variances.

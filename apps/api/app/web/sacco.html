@@ -360,6 +360,20 @@ async function refreshLoanSchedule(applicationId){
     $('loanDisbursementVerify').scrollIntoView({behavior:'smooth',block:'center'});
    });
    action.append(button);
+  }else if(item.status==='verified'){
+   const button=document.createElement('button');button.type='button';button.textContent='Reconcile ledger';
+   button.addEventListener('click',async()=>{
+    button.disabled=true;
+    try{
+     const result=await api('/sacco/loan-disbursements/'+item.id+'/general-ledger-reconciliation');
+     status(result.reconciled
+      ?'Disbursement '+item.id+' reconciled: posted general-ledger journal '+result.journal_number+' matches the approved principal.'
+      :'Disbursement '+item.id+' ledger reconciliation '+result.status+': '+(result.reason||'Review expected and actual account totals.'));
+     if(!result.reconciled)$('loanBalance').textContent=JSON.stringify(result,null,2);
+    }catch(error){status(error.message);}
+    finally{button.disabled=false;}
+   });
+   action.append(button);
   }
  });
  const repaymentBody=$('loanRepayments');repaymentBody.replaceChildren();

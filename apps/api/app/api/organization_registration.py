@@ -1,0 +1,235 @@
+"""Public payment-link flow for first-time OneCore organization subscriptions."""
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+
+from app.core.database import get_db, SessionLocal
+from app.core.config import settings
+from app.core.models import AuditEvent, EmailVerification, Organization, User, MpesaPaymentIntent
+from app.core.platform_commerce_models import (
+    OrganizationRegistrationOrder, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
+)
+from app.core.security import set_verified_user_context
+from app.api.mpesa import _enabled, _post, _callback_url, _timestamp, stk_password, normalize_phone
+
+router = APIRouter(prefix="/api/v1/organization-registration", tags=["organization registration payments"])
+CENT = Decimal("0.01")
+
+
+class RegistrationSTKPushIn(BaseModel):
+    phone_number: str = Field(min_length=9, max_length=20)
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _order_for_token(db: Session, token: str, lock: bool = False):
+    digest = _hash(token)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.registration_payment_hash', :token_hash, true)"), {"token_hash": digest})
+    query = db.query(OrganizationRegistrationOrder).filter_by(payment_token_hash=digest)
+    if lock:
+        query = query.with_for_update()
+    row = query.first()
+    if not row or (_aware(row.expires_at) <= datetime.now(timezone.utc) and row.payment_status != "paid"):
+        raise HTTPException(404, "This payment link is invalid or has expired. Contact OneCore support.")
+    set_verified_user_context(db, row.user_id)
+    return row
+
+
+def _order_out(db: Session, row: OrganizationRegistrationOrder):
+    organization = db.get(Organization, row.organization_id)
+    user = db.get(User, row.user_id)
+    if row.payment_status == "paid" and organization and organization.is_active and user and user.is_active:
+        message = "Payment and email verification are complete. Your OneCore business account is active; you can sign in."
+    elif row.payment_status == "paid":
+        message = "Payment confirmed. Verify your email to activate your business account."
+    else:
+        message = row.result_description
+    return {
+        "status": row.payment_status,
+        "organization_name": organization.name if organization else "OneCore organization",
+        "amount": str(row.amount), "currency": row.currency,
+        "billing_interval": row.billing_interval,
+        "modules": list((row.pricing_snapshot or {}).values()),
+        "expires_at": row.expires_at.isoformat(),
+        "checkout_request_id": row.checkout_request_id,
+        "message": message,
+    }
+
+
+@router.get("/{token}")
+def registration_payment_details(token: str, db: Session = Depends(get_db)):
+    return _order_out(db, _order_for_token(db, token))
+
+
+@router.post("/{token}/stk-push", status_code=202)
+def initiate_registration_stk_push(token: str, payload: RegistrationSTKPushIn, db: Session = Depends(get_db)):
+    _enabled()
+    order = _order_for_token(db, token, lock=True)
+    if order.payment_status == "paid":
+        return {"status": "paid", "message": "This registration has already been paid."}
+    if order.payment_status in {"initiating", "pending_provider", "exception"}:
+        raise HTTPException(409, "An M-Pesa request is already active or needs reconciliation. Check payment status before retrying.")
+    try:
+        phone = normalize_phone(payload.phone_number)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    amount = Decimal(str(order.amount)).quantize(CENT)
+    if amount <= 0 or amount != amount.quantize(Decimal("1")):
+        raise HTTPException(422, "The registration total must be a whole KES amount for M-Pesa.")
+    callback_token = secrets.token_urlsafe(32)
+    order.callback_token_hash = _hash(callback_token)
+    order.phone_number = phone
+    order.checkout_request_id = None
+    order.merchant_request_id = ""
+    order.payment_status = "initiating"
+    order.result_description = ""
+    db.commit()
+    shortcode = settings.mpesa_shortcode
+    timestamp = _timestamp()
+    try:
+        response = _post("mpesa/stkpush/v1/processrequest", {
+            "BusinessShortCode": shortcode,
+            "Password": stk_password(shortcode, settings.mpesa_passkey, timestamp),
+            "Timestamp": timestamp, "TransactionType": settings.mpesa_transaction_type,
+            "Amount": int(amount), "PartyA": phone, "PartyB": shortcode,
+            "PhoneNumber": phone,
+            "CallBackURL": _callback_url("registration", callback_token),
+            "AccountReference": f"OC-REG{order.id}"[:12],
+            "TransactionDesc": f"OneCore registration {order.id}"[:13],
+        })
+    except HTTPException as exc:
+        order.payment_status = "pending_provider" if exc.status_code == 503 else "failed"
+        order.result_description = str(exc.detail)[:500]
+        db.commit()
+        raise
+    checkout_id = str(response.get("CheckoutRequestID") or "")
+    if response.get("ResponseCode") != "0" or not checkout_id:
+        order.payment_status = "failed"
+        order.result_description = str(response.get("ResponseDescription") or "Daraja did not accept the STK request")[:500]
+        db.commit()
+        raise HTTPException(502, order.result_description)
+    db.refresh(order)
+    if order.payment_status in {"paid", "failed", "exception"}:
+        return {"status": order.payment_status, "message": order.result_description or "Provider callback already settled this attempt."}
+    order.checkout_request_id = checkout_id[:100]
+    order.merchant_request_id = str(response.get("MerchantRequestID") or "")[:100]
+    order.payment_status = "pending_provider"
+    db.commit()
+    return {"status": order.payment_status, "checkout_request_id": order.checkout_request_id,
+            "customer_message": response.get("CustomerMessage", "Check your phone and enter your M-Pesa PIN.")}
+
+
+def _settle_registration_callback(db: Session, token: str, body: dict) -> bool:
+    digest = _hash(token)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.registration_callback_hash', :token_hash, true)"), {"token_hash": digest})
+    order = db.query(OrganizationRegistrationOrder).filter_by(callback_token_hash=digest).with_for_update().first()
+    if not order:
+        return False
+    set_verified_user_context(db, order.user_id)
+    callback = (body.get("Body") or {}).get("stkCallback") or {}
+    checkout_id = str(callback.get("CheckoutRequestID") or "")
+    merchant_id = str(callback.get("MerchantRequestID") or "")
+    if not checkout_id:
+        return False
+    if order.checkout_request_id and checkout_id != order.checkout_request_id:
+        return False
+    if order.merchant_request_id and merchant_id and merchant_id != order.merchant_request_id:
+        return False
+    if order.payment_status == "paid":
+        return True
+    if order.payment_status in {"failed", "exception", "expired"}:
+        return True
+    if not order.checkout_request_id:
+        order.checkout_request_id = checkout_id[:100]
+    if not order.merchant_request_id and merchant_id:
+        order.merchant_request_id = merchant_id[:100]
+    code = callback.get("ResultCode")
+    order.result_description = str(callback.get("ResultDesc") or "")[:500]
+    if str(code) != "0":
+        order.payment_status = "failed"
+        db.commit()
+        return True
+    items = ((callback.get("CallbackMetadata") or {}).get("Item") or [])
+    metadata = {str(item.get("Name")): item.get("Value") for item in items if isinstance(item, dict)}
+    try:
+        paid_amount = Decimal(str(metadata.get("Amount"))).quantize(CENT)
+        paid_phone = normalize_phone(str(metadata.get("PhoneNumber") or ""))
+        receipt = str(metadata.get("MpesaReceiptNumber") or "").strip()
+        if paid_amount != Decimal(str(order.amount)).quantize(CENT) or paid_phone != order.phone_number:
+            raise ValueError("amount or payer does not match")
+        if not receipt or len(receipt) > 40:
+            raise ValueError("receipt missing")
+        duplicate = db.query(OrganizationRegistrationOrder).filter(
+            OrganizationRegistrationOrder.mpesa_receipt_number == receipt,
+            OrganizationRegistrationOrder.id != order.id,
+        ).first()
+        existing_provider_receipt = db.query(MpesaPaymentIntent).filter_by(mpesa_receipt_number=receipt).first()
+        if duplicate or existing_provider_receipt:
+            raise ValueError("receipt already used")
+    except Exception:
+        order.payment_status = "exception"
+        order.result_description = "Successful M-Pesa callback failed amount, phone or receipt validation."
+        db.commit()
+        return True
+
+    user = db.get(User, order.user_id)
+    organization = db.get(Organization, order.organization_id)
+    subscription = db.get(OrganizationSubscription, order.subscription_id)
+    if not user or not organization or not subscription:
+        order.payment_status = "exception"
+        order.result_description = "Registration records could not be reconciled."
+        db.commit()
+        return True
+    set_verified_user_context(db, user.id)
+    now = datetime.now(timezone.utc)
+    order.payment_status = "paid"
+    order.mpesa_receipt_number = receipt
+    order.paid_at = now
+    order.result_description = "M-Pesa payment confirmed."
+    subscription.status = "active"
+    subscription.starts_at = now
+    if subscription.billing_interval == "annual":
+        try:
+            subscription.ends_at = now.replace(year=now.year + 1)
+        except ValueError:
+            subscription.ends_at = now.replace(year=now.year + 1, day=28)
+    else:
+        month_index = now.month
+        year = now.year + month_index // 12
+        month = month_index % 12 + 1
+        import calendar
+        subscription.ends_at = now.replace(year=year, month=month, day=min(now.day, calendar.monthrange(year, month)[1]))
+    verification = db.query(EmailVerification).filter_by(user_id=user.id).order_by(EmailVerification.id.desc()).first()
+    email_verified = bool(verification and verification.consumed_at is not None)
+    if email_verified:
+        user.is_active = True
+        organization.is_active = True
+    request_hash = _hash(f"registration:{order.id}:{receipt}:{order.amount}")
+    db.add(SubscriptionPayment(
+        organization_id=organization.id, subscription_id=subscription.id,
+        amount=order.amount, currency=order.currency, method="mpesa",
+        external_reference=receipt, idempotency_key=f"registration-{order.id}",
+        request_hash=request_hash, status="verified", verified_at=now,
+        review_note="Provider-confirmed M-Pesa registration payment.", created_by=user.id,
+    ))
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=organization.id,
+        action="organization.registration.payment_confirmed", resource_type="organization_registration_order",
+        resource_id=str(order.id), detail=f"receipt={receipt};amount={order.amount};currency={order.currency}"))
+    db.commit()
+    return True
+
+

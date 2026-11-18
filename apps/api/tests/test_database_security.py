@@ -1,10 +1,22 @@
 import pytest
+from types import SimpleNamespace
+
+
+@pytest.fixture(autouse=True)
+def _runtime_role_settings(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", "onecore_api")
 
 
 class _Result:
-    def __init__(self, row=None, rows=None):
+    def __init__(self, row=None, rows=None, scalar=None):
         self.row = row
         self.rows = rows or []
+        self.scalar = scalar
+
+    def scalar_one(self):
+        return self.scalar
 
     def mappings(self):
         return self
@@ -17,13 +29,29 @@ class _Result:
 
 
 class _Connection:
-    def __init__(self, role, tables):
+    def __init__(self, role, tables, audit_insert_policy=True, audit_immutability_trigger=True,
+                 audit_trigger_mode="O"):
         self.role = role
         self.tables = tables
+        self.audit_insert_policy = audit_insert_policy
+        self.audit_immutability_trigger = audit_immutability_trigger
+        self.audit_trigger_mode = audit_trigger_mode
+        self.dialect = SimpleNamespace(name="postgresql")
 
     def execute(self, statement):
-        if "FROM pg_roles" in str(statement):
+        sql = str(statement)
+        if "SET LOCAL ROLE" in sql:
+            return _Result()
+        if "SELECT current_user" in sql and "FROM pg_roles" not in sql:
+            return _Result(scalar="onecore_api")
+        if "audit_event_insert" in sql:
+            return _Result(scalar=self.audit_insert_policy)
+        if "trg_audit_events_immutable" in sql:
+            return _Result(scalar=(self.audit_immutability_trigger and self.audit_trigger_mode in {"O", "A"}))
+        if "FROM pg_roles" in sql:
             return _Result(row=self.role)
+        if "onecore_branch_scope_restrictive" in sql:
+            return _Result(rows=[])
         return _Result(rows=self.tables)
 
 
@@ -45,7 +73,9 @@ def _tables():
         "sacco_loan_installments", "sacco_loan_repayments",
         "sacco_loan_repayment_allocations", "sacco_loan_repayment_journal_lines",
         "status_alert_deliveries",
-        "hr_employees", "hr_leave_requests", "hr_attendance_records",
+        "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_workforce_records",
+        "hr_interviews", "hr_interview_panelists", "hr_interview_evaluations",
+        "hr_interview_evaluation_scores", "hr_onboarding_tasks", "hr_offers",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
         "payroll_accounting_mappings", "payroll_accounting_links",
         "payroll_adjustments", "payroll_payment_batches",
@@ -53,7 +83,11 @@ def _tables():
         "accounting_fx_rates", "accounting_fx_postings",
         "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
+        "organization_role_permissions", "membership_permission_overrides",
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
     return [
         {"relname": name, "rls_enabled": True, "rls_forced": True, "has_policy": True}
@@ -72,6 +106,33 @@ def test_production_database_boundary_accepts_nobypassrls_role_and_forced_polici
     {"role_name": "postgres", "is_superuser": True, "bypasses_rls": True},
     {"role_name": "unsafe_runtime", "is_superuser": False, "bypasses_rls": True},
 ])
+def test_production_readiness_rejects_missing_audit_insert_policy():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="audit_events INSERT RLS policy"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_insert_policy=False,
+        ))
+
+
+def test_production_readiness_rejects_missing_audit_immutability_trigger():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="immutability trigger"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_immutability_trigger=False,
+        ))
+
+
+def test_production_readiness_rejects_replica_only_audit_immutability_trigger():
+    from app.main import _verify_rls_database_boundary
+    with pytest.raises(RuntimeError, match="immutability trigger"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False},
+            _tables(), audit_trigger_mode="R",
+        ))
+
+
 def test_production_database_boundary_rejects_privileged_roles(role):
     from app.main import _verify_rls_database_boundary
     with pytest.raises(RuntimeError, match="NOBYPASSRLS"):
@@ -113,6 +174,20 @@ def test_production_database_boundary_rejects_missing_critical_rls_table():
     "sacco_loan_repayment_allocations", "sacco_loan_repayment_journal_lines",
 ])
 def test_production_readiness_rejects_each_missing_critical_tenant_rls_table(table_name):
+    from app.main import _verify_rls_database_boundary
+    tables = [row for row in _tables() if row["relname"] != table_name]
+    with pytest.raises(RuntimeError, match="RLS schema"):
+        _verify_rls_database_boundary(_Connection(
+            {"role_name": "onecore_api", "is_superuser": False, "bypasses_rls": False}, tables
+        ))
+
+
+@pytest.mark.parametrize("table_name", [
+    "users", "organizations", "notice_dismissals", "email_verifications",
+    "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+    "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
+])
+def test_production_readiness_rejects_missing_identity_or_mfa_rls(table_name):
     from app.main import _verify_rls_database_boundary
     tables = [row for row in _tables() if row["relname"] != table_name]
     with pytest.raises(RuntimeError, match="RLS schema"):

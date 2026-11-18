@@ -2,18 +2,14 @@
 
 Master specification category: **52**
 
-## Source scope
-admin.onecore.co.ke/incidents: incident IDs, SEV-1 to SEV-4, ownership/escalation/timeline, internal/public communication, evidence, resolution, RCA, corrective/preventive actions, reviews, analytics, security evidence and audit.
+## Implemented in the Superadmin increment
+- Incident registration with unique incident IDs and SEV-1 to SEV-4 severity.
+- Open, investigating, mitigated, resolved and closed states.
+- Affected service records, impact notes, timeline events and ownership fields.
+- Incident updates are audited; resolution captures evidence.
+- Active-user and incident-commander role checks for owner assignments.
+- PostgreSQL constraints, indexes and role-scoped row-level security.
+- Superadmin UI for registering incidents and progressing their status.
 
-## Implementation status
-Scaffold only. This folder reserves the domain boundary; it is not a claim of production implementation.
-
-## Required implementation
-- Define domain entities, constraints, indexes and migrations.
-- Add domain services and versioned API routes.
-- Enforce tenant, branch and role authorization at the service layer.
-- Add validation, approval workflows, audit events and idempotency where needed.
-- Build responsive user/admin workflows and accessible states.
-- Add unit, integration, security and end-to-end tests.
-- Add monitoring, retention, backup/restore and operational documentation.
-- Complete sandbox/UAT and release approval for external dependencies.
+## Remaining scope
+Automated alert ingestion, escalation policies, customer/public communications, evidence attachments, post-incident reviews, root-cause and corrective-action approval, incident analytics, notification delivery, status-page synchronization and end-to-end response simulations.

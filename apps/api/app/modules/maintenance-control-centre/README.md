@@ -2,18 +2,16 @@
 
 Master specification category: **51**
 
-## Source scope
-admin.onecore.co.ke/maintenance: schedule/emergency/recurring maintenance; service/module/API/infrastructure/tenant/branch/environment scope; announcement/partial/read-only/full/API/worker/DB modes; approvals, notices, ticker/countdown, staff visibility, scoped temporary exemptions, backups/health/migration checks, auto/manual reopen, rollback and reports. Offline POS must continue locally.
+## Implemented in the Superadmin increment
+- Durable maintenance window records with explicit time range, timezone, mode and target scope.
+- Announcement-only scheduling and high-impact pending-approval workflow.
+- Independent second-administrator approval for restrictive maintenance modes.
+- Cancellation with an audit event and reason.
+- PostgreSQL constraints, indexes and role-scoped row-level security.
+- Superadmin UI for scheduling, reviewing, approving and cancelling windows.
 
-## Implementation status
-Scaffold only. This folder reserves the domain boundary; it is not a claim of production implementation.
+## Important operational boundary
+These APIs record and govern maintenance windows; they do **not** yet apply traffic restrictions, switch APIs to read-only, stop workers, pause database services, or automatically reopen services. Do not represent restrictive modes as active until an execution controller, health checks, rollback and recovery verification are implemented. Offline POS must remain locally operational.
 
-## Required implementation
-- Define domain entities, constraints, indexes and migrations.
-- Add domain services and versioned API routes.
-- Enforce tenant, branch and role authorization at the service layer.
-- Add validation, approval workflows, audit events and idempotency where needed.
-- Build responsive user/admin workflows and accessible states.
-- Add unit, integration, security and end-to-end tests.
-- Add monitoring, retention, backup/restore and operational documentation.
-- Complete sandbox/UAT and release approval for external dependencies.
+## Remaining scope
+Recurring schedules, affected module/tenant/branch/environment selectors in the UI, countdown/targeted notices, temporary exemptions, maintenance execution controller, backup/migration checks, automatic reopening, rollback, operational reports and end-to-end tests.

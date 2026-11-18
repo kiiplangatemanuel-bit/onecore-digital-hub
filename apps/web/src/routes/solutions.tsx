@@ -17,7 +17,7 @@ function Solutions() {
   return (
     <SiteLayout>
       <PageHero eyebrow="Solutions" title="Start from the problem, not the product." intro="Common challenges we solve, and the services that come together to solve them." />
-      <Section>
+      <Section eyebrow="Business outcomes" title="Start with the outcome you need" intro="Each solution combines the relevant OneCore capabilities around a practical business challenge. Select a capability to explore the service behind it.">
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {solutions.map((s) => (
             <article key={s.title} className="flex flex-col rounded-xl border bg-card p-6 shadow-elevated">

@@ -1,6 +1,6 @@
-# OneCore AI workspace
+# Shared AI assistant workspace
 
-The customer-facing AI workspace is available at `/app/ai` and uses the existing tenant-scoped FastAPI gateway. It does not call an AI provider directly from the browser.
+OneCore AI is a shared platform capability embedded in eligible OneCore modules and OneCore Technologies Ltd operations. `/app/ai` is a convenience assistant surface, not a product, subscription or assignable module. Contextual AI entry points must inherit the active module, organisation, branch and member permissions. All requests use the existing tenant-scoped FastAPI gateway; the browser never calls a provider directly.
 
 ## Verified API contract
 

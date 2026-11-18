@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, JSON, Text, Index, Numeric, Integer, BigInteger, text
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, JSON, Text, Index, Numeric, Integer, BigInteger, UniqueConstraint, CheckConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -31,6 +31,7 @@ class Organization(Base):
     currency: Mapped[str] = mapped_column(String(3), default="KES")
     timezone: Mapped[str] = mapped_column(String(80), default="Africa/Nairobi")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_test_tenant: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 class Membership(Base):
@@ -41,6 +42,12 @@ class Membership(Base):
     role: Mapped[str] = mapped_column(String(50), default="org_admin")
     branch_scope: Mapped[str] = mapped_column(String(500), default="*")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    notification_preferences: Mapped[dict] = mapped_column(
+        JSON,
+        default=lambda: {"email": True, "sms": False, "whatsapp": False},
+        server_default=text("""'{"email": true, "sms": false, "whatsapp": false}'"""),
+        nullable=False,
+    )
 
 class Record(Base):
     __tablename__ = "records"
@@ -54,6 +61,24 @@ class Record(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (Index("ix_record_tenant_module_type", "organization_id", "module_key", "record_type"),)
+
+class OneCoreAIAgentJob(Base):
+    """Durable, tenant-labelled queue for approved OneCore AI agent actions."""
+    __tablename__ = "onecore_ai_agent_jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    agent_run_id: Mapped[int] = mapped_column(Integer, index=True)
+    actor_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    actions: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
@@ -1224,7 +1249,10 @@ class MpesaPaymentIntent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"), index=True)
-    payment_id: Mapped[int] = mapped_column(ForeignKey("pos_payments.id"), unique=True)
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("pos_payments.id"), unique=True, nullable=True)
+    healthcare_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), nullable=True, index=True)
+    sacco_loan_application_id: Mapped[int | None] = mapped_column(ForeignKey("sacco_loan_applications.id", ondelete="RESTRICT"), nullable=True, index=True)
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     phone_number: Mapped[str] = mapped_column(String(16))
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     checkout_request_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
@@ -1236,6 +1264,18 @@ class MpesaPaymentIntent(Base):
     mpesa_receipt_number: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        CheckConstraint("((CASE WHEN payment_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN healthcare_invoice_id IS NOT NULL THEN 1 ELSE 0 END) + (CASE WHEN sacco_loan_application_id IS NOT NULL THEN 1 ELSE 0 END)) = 1",
+                        name="ck_mpesa_payment_intent_one_source"),
+        Index("ix_mpesa_healthcare_invoice_status", "healthcare_invoice_id", "status"),
+        Index("ix_mpesa_sacco_application_status", "sacco_loan_application_id", "status"),
+        Index("uq_mpesa_sacco_active_intent", "organization_id", "sacco_loan_application_id", unique=True,
+              postgresql_where=text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')"),
+              sqlite_where=text("sacco_loan_application_id IS NOT NULL AND status IN ('initiating', 'pending', 'unknown')")),
+        Index("uq_mpesa_payment_receipt_nonempty", "mpesa_receipt_number", unique=True,
+              postgresql_where=text("mpesa_receipt_number <> ''"),
+              sqlite_where=text("mpesa_receipt_number <> ''")),
+    )
 
 
 class MpesaRefundIntent(Base):
@@ -1526,6 +1566,35 @@ class HealthcareResource(Base):
     )
 
 
+class HealthcareAccountingMapping(Base):
+    """Tenant-owned chart-of-accounts mapping for hospital, pharmacy and laboratory billing."""
+    __tablename__ = "healthcare_accounting_mappings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
+    currency: Mapped[str] = mapped_column(String(3))
+    receivables_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    cash_clearing_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    clinical_revenue_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    pharmacy_revenue_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    laboratory_revenue_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    pharmacy_inventory_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    pharmacy_cogs_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id", ondelete="RESTRICT"))
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class HealthcareAccountingPosting(Base):
+    """Immutable link from a healthcare source resource to its shared GL journal."""
+    __tablename__ = "healthcare_accounting_postings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    source_resource_id: Mapped[int] = mapped_column(ForeignKey("healthcare_resources.id", ondelete="RESTRICT"), unique=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey("accounting_journals.id", ondelete="RESTRICT"), unique=True)
+    posting_type: Mapped[str] = mapped_column(String(32))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class HealthcareEvent(Base):
     """Append-only clinical and patient-movement event ledger."""
     __tablename__ = "healthcare_events"
@@ -1752,3 +1821,73 @@ class DeveloperWebhookDelivery(Base):
 
 # Re-export the Status outbox model for existing model import conventions.
 from app.core.models_status_alerts import StatusAlertDelivery  # noqa: E402,F401
+
+
+class OrganizationRolePermission(Base):
+    """Tenant-owned permission matrix entry for one organization role."""
+    __tablename__ = "organization_role_permissions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    role_code: Mapped[str] = mapped_column(String(50))
+    permission_key: Mapped[str] = mapped_column(String(140))
+    allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("uq_org_role_permission_key", "organization_id", "role_code", "permission_key", unique=True),
+    )
+
+
+class MembershipPermissionOverride(Base):
+    """Explicit per-member allow/deny, taking precedence over role defaults."""
+    __tablename__ = "membership_permission_overrides"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    membership_id: Mapped[int] = mapped_column(ForeignKey("memberships.id"), index=True)
+    permission_key: Mapped[str] = mapped_column(String(140))
+    allowed: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("uq_membership_permission_override", "organization_id", "membership_id", "permission_key", unique=True),
+    )
+
+
+class WorkflowNotificationDelivery(Base):
+    """Encrypted tenant-scoped SMS/WhatsApp delivery and provider receipt state."""
+    __tablename__ = "workflow_notification_deliveries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    callback_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    payload_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    provider_message_id: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    provider_status: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "recipient_user_id", "channel", "event_key",
+            name="uq_workflow_delivery_org_recipient_channel_event",
+        ),
+        CheckConstraint("channel IN ('sms', 'whatsapp')", name="ck_workflow_delivery_channel"),
+        CheckConstraint(
+            "status IN ('pending', 'sending', 'accepted', 'delivered', 'failed', 'cancelled')",
+            name="ck_workflow_delivery_status",
+        ),
+        Index("ix_workflow_delivery_due", "status", "next_attempt_at", "id"),
+        Index("ix_workflow_delivery_org_status", "organization_id", "status"),
+    )

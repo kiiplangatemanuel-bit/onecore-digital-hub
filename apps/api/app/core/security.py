@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import User, UserMFAFactor
-from app.core.identity_models import UserSession
+from app.core.identity_models import UserSession, PlatformPermissionOverride
 
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -65,6 +65,7 @@ def _apply_database_identity_context(session, transaction, connection):
     """Set transaction-local identity for PostgreSQL RLS policies."""
     user_id = session.info.get("onecore_user_id")
     organization_id = session.info.get("onecore_organization_id")
+    branch_scope = session.info.get("onecore_branch_scope")
     if connection.dialect.name == "postgresql":
         if user_id is not None:
             connection.execute(
@@ -75,6 +76,11 @@ def _apply_database_identity_context(session, transaction, connection):
             connection.execute(
                 text("SELECT set_config('app.organization_id', :organization_id, true)"),
                 {"organization_id": str(organization_id)},
+            )
+        if branch_scope is not None:
+            connection.execute(
+                text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+                {"branch_scope": str(branch_scope)},
             )
 
 
@@ -109,11 +115,46 @@ def set_verified_organization_context(db: Session, organization_id: int) -> None
     value = int(organization_id)
     if value <= 0:
         raise ValueError("A positive organization ID is required")
+    if not hasattr(db, "info"):
+        db.info = {}
     db.info["onecore_organization_id"] = value
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
+    # Never broaden branch scope when a handler changes tenant context. A
+    # verified interactive membership or trusted worker must set it explicitly.
+    branch_scope = db.info.setdefault("onecore_branch_scope", "")
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
         db.execute(
             text("SELECT set_config('app.organization_id', :organization_id, true)"),
             {"organization_id": str(value)},
+        )
+        db.execute(
+            text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+            {"branch_scope": str(branch_scope)},
+        )
+
+
+def set_verified_branch_scope(db: Session, branch_scope: str) -> None:
+    """Set transaction-local branch scope derived from a verified membership."""
+    normalized = str(branch_scope or "").strip()
+    if normalized != "*":
+        parts = normalized.split(",") if normalized else []
+        if any(not part.strip() for part in parts):
+            raise ValueError("Invalid verified branch scope")
+        values = [part.strip() for part in parts]
+        if len(values) != len(set(values)) or any(
+            len(value) > 100 or not all(ch.isalnum() or ch in "_-" for ch in value)
+            for value in values
+        ):
+            raise ValueError("Invalid verified branch scope")
+        normalized = ",".join(values)
+    if not hasattr(db, "info"):
+        db.info = {}
+    db.info["onecore_branch_scope"] = normalized
+    bind = getattr(db, "bind", None)
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT set_config('app.branch_scope', :branch_scope, true)"),
+            {"branch_scope": normalized},
         )
 
 
@@ -261,6 +302,102 @@ def require_platform_roles(*additional_roles: str):
     def dependency(user: User = Depends(current_user)) -> User:
         if str(user.platform_role or "").strip().lower() not in allowed:
             raise HTTPException(status_code=403, detail="Insufficient platform role permissions")
+        return user
+
+    return dependency
+
+
+# Platform permissions are independent from organization membership permissions.
+# The map is deliberately allow-list based: unknown permissions and roles deny by default.
+PLATFORM_ROLE_PERMISSIONS = {
+    "root_superadmin": {"*"},
+    "platform_admin": {
+        "dashboard.read", "identity.users.read", "identity.users.manage",
+        "identity.roles.read", "organizations.read", "organizations.manage",
+        "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
+        "notices.read", "notices.create", "notices.publish", "audit.read",
+        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
+    },
+    "security_admin": {
+        "dashboard.read", "identity.users.read", "identity.roles.read",
+        "identity.users.manage", "security.read", "security.manage", "audit.read",
+    },
+    "cms_admin": {
+        "dashboard.read", "notices.read", "notices.create", "notices.publish",
+    },
+    "support_admin": {"dashboard.read", "support.read", "support.manage"},
+    "developer_api_admin": {
+        "dashboard.read", "developers.read", "developers.manage",
+        "integrations.read", "integrations.manage",
+    },
+    "maintenance_admin": {
+        "dashboard.read", "maintenance.read", "maintenance.manage", "services.read",
+    },
+    "incident_commander": {
+        "dashboard.read", "incidents.read", "incidents.manage", "status.read",
+    },
+    "release_manager": {
+        "dashboard.read", "releases.read", "releases.manage", "services.read", "feature_flags.read", "feature_flags.manage", "products.read", "modules.read", "products.approve", "modules.approve",
+    },
+    "analytics_admin": {"dashboard.read", "analytics.read", "audit.read"},
+    "recruitment_admin": {"dashboard.read", "careers.read", "careers.manage"},
+}
+
+
+PLATFORM_PERMISSION_CATALOG = frozenset(
+    permission
+    for grants in PLATFORM_ROLE_PERMISSIONS.values()
+    for permission in grants
+    if permission != "*"
+)
+
+
+def platform_permissions_for_role(platform_role: str) -> set[str]:
+    """Return the explicit allow-list for a platform role; unknown roles get no access."""
+    return set(PLATFORM_ROLE_PERMISSIONS.get(str(platform_role or "").strip().lower(), set()))
+
+
+def platform_permissions_for_user(user: User, db: Session) -> set[str]:
+    """Resolve role defaults plus durable per-user overrides; Root remains immutable."""
+    grants = platform_permissions_for_role(user.platform_role)
+    if "*" in grants:
+        return grants
+    overrides = db.query(PlatformPermissionOverride).filter_by(user_id=user.id).all()
+    for override in overrides:
+        if override.effect == "grant":
+            grants.add(override.permission)
+        elif override.effect == "revoke":
+            grants.discard(override.permission)
+    return grants
+
+
+def require_platform_permission(permission: str):
+    """Backend permission guard using live role grants and persisted per-user overrides."""
+    required = str(permission or "").strip().lower()
+
+    def dependency(
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        grants = platform_permissions_for_user(user, db)
+        if "*" not in grants and required not in grants:
+            raise HTTPException(status_code=403, detail="Insufficient platform permission")
+        return user
+
+    return dependency
+
+
+def require_any_platform_permission(*permissions: str):
+    """Allow access when at least one named platform permission is granted."""
+    required = {str(permission or "").strip().lower() for permission in permissions if str(permission or "").strip()}
+
+    def dependency(
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        grants = platform_permissions_for_user(user, db)
+        if "*" not in grants and not (required & grants):
+            raise HTTPException(status_code=403, detail="Insufficient platform permission")
         return user
 
     return dependency

@@ -18,7 +18,7 @@ from app.core.models import (
     AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
-from app.core.security import current_user, require_platform_admin
+from app.core.security import current_user, require_platform_admin, require_platform_permission
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
@@ -46,6 +46,8 @@ def _ticket_out(ticket: SupportTicket, db: Session, include_messages: bool = Fal
         "category": ticket.category, "status": ticket.status, "priority": ticket.priority,
         "contact_name": ticket.contact_name, "contact_email": ticket.contact_email,
         "organization_id": ticket.organization_id,
+        "created_by_user_id": ticket.created_by_user_id,
+        "source": "public" if ticket.created_by_user_id is None else ("organization" if ticket.organization_id is not None else "authenticated"),
         "created_at": ticket.created_at.isoformat(), "updated_at": ticket.updated_at.isoformat(),
     }
     attachments = db.query(SupportAttachment).filter_by(ticket_id=ticket.id).order_by(
@@ -389,22 +391,31 @@ def create_authenticated_ticket(
 @router.get("/tickets")
 def list_my_tickets(
     limit: int = Query(default=50, ge=1, le=100),
+    x_organization_id: int | None = Header(default=None, alias="X-Organization-ID"),
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
-    active_org_ids = [row.organization_id for row in db.query(Membership).filter_by(
-        user_id=user.id, is_active=True
-    ).all()]
-    admin_org_ids = [row.organization_id for row in db.query(Membership).filter_by(
-        user_id=user.id, role="org_admin", is_active=True
-    ).all()]
-    visibility = [and_(
-        SupportTicket.created_by_user_id == user.id,
-        or_(SupportTicket.organization_id.is_(None),
-            SupportTicket.organization_id.in_(active_org_ids) if active_org_ids else SupportTicket.organization_id.is_(None)),
-    )]
-    if admin_org_ids:
-        visibility.append(SupportTicket.organization_id.in_(admin_org_ids))
-    rows = db.query(SupportTicket).filter(or_(*visibility)).order_by(
+    # The authenticated workspace sends its selected tenant in X-Organization-ID.
+    # Validate membership before querying so a caller cannot enumerate another
+    # tenant's support queue by changing the header.
+    if x_organization_id is not None:
+        membership = db.query(Membership).filter_by(
+            user_id=user.id, organization_id=x_organization_id, is_active=True
+        ).first()
+        if not membership:
+            raise HTTPException(403, "You do not have access to this organization")
+        visibility = SupportTicket.organization_id == x_organization_id
+        if membership.role != "org_admin":
+            visibility = and_(
+                visibility,
+                SupportTicket.created_by_user_id == user.id,
+            )
+    else:
+        # Without an active organization, expose only the user's personal tickets.
+        visibility = and_(
+            SupportTicket.organization_id.is_(None),
+            SupportTicket.created_by_user_id == user.id,
+        )
+    rows = db.query(SupportTicket).filter(visibility).order_by(
         SupportTicket.updated_at.desc()
     ).limit(limit).all()
     return [_ticket_out(row, db) for row in rows]
@@ -541,9 +552,16 @@ def download_support_attachment_admin(
 def list_support_queue(
     status: str | None = Query(default=None, pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$"),
     limit: int = Query(default=100, ge=1, le=250),
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    source: str | None = Query(default=None, pattern=r"^(organization|authenticated|public)$"),
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
 ):
     query = db.query(SupportTicket)
+    if source == "organization":
+        query = query.filter(SupportTicket.organization_id.is_not(None))
+    elif source == "authenticated":
+        query = query.filter(SupportTicket.created_by_user_id.is_not(None), SupportTicket.organization_id.is_(None))
+    elif source == "public":
+        query = query.filter(SupportTicket.created_by_user_id.is_(None))
     if status:
         query = query.filter_by(status=status)
     rows = query.order_by(SupportTicket.updated_at.asc()).limit(limit).all()
@@ -553,7 +571,7 @@ def list_support_queue(
 @router.get("/admin/tickets/{ticket_number}")
 def read_support_ticket_admin(
     ticket_number: str,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -564,7 +582,7 @@ def read_support_ticket_admin(
 @router.post("/admin/tickets/{ticket_number}/messages", status_code=201)
 def reply_as_support(
     ticket_number: str, payload: SupportMessageIn,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -582,7 +600,7 @@ def reply_as_support(
 @router.patch("/admin/tickets/{ticket_number}")
 def update_support_ticket(
     ticket_number: str, payload: SupportStatusIn,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:

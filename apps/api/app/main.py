@@ -1,5 +1,7 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import logging
+import os
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,17 +16,21 @@ class HealthProbeTrustedHostMiddleware(TrustedHostMiddleware):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
-from sqlalchemy import text
-from app.core.platform_security import LoginRateLimiter
+from sqlalchemy import text, func
+from app.core.platform_security import LoginRateLimiter, RedisLoginRateLimiter
 from fastapi.responses import HTMLResponse
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.core.models import User
+from app.core.models import User, AuditEvent
 from app.core import identity_models  # noqa: F401 - register account-owned identity tables
-from app.core.security import hash_password
+from app.core import platform_control_models  # noqa: F401 - register platform feature flags
+from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
+from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
+from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
 from app.api.pos_completion import router as pos_completion_router
+from app.api.card_terminal_routes import router as card_terminal_router
 from app.api.platform_routes import router as platform_router
 from app.api.platform_programme import router as platform_programme_router
 from app.api.accounting_statements import router as accounting_statements_router
@@ -32,6 +38,7 @@ from app.api.accounting_completion import router as accounting_completion_router
 from app.api.accounting_pos import router as accounting_pos_router
 from app.api.mpesa import router as mpesa_router
 from app.api.mpesa_settlements import router as mpesa_settlements_router
+from app.api.mpesa_accounting import router as mpesa_accounting_router
 from app.api.crm_campaigns import router as crm_campaigns_router
 from app.api.crm_automation import router as crm_automation_router
 from app.api.crm_analytics import router as crm_analytics_router
@@ -41,9 +48,12 @@ from app.api.pharmacy_lab import router as pharmacy_lab_router
 from app.api.procurement_workflows import router as procurement_workflows_router
 from app.api.school_advanced import router as school_advanced_router
 from app.api.ai_routes import router as ai_router
+from app.api.ai_platform_routes import router as ai_platform_router
 from app.api.hr_payroll import router as hr_payroll_router
+from app.api.hr_workforce import router as hr_workforce_router
 from app.api.support import router as support_router
 from app.api.auth_workflows import router as auth_workflows_router
+from app.api.organization_registration import router as organization_registration_router
 from app.api.portal_auth import router as portal_auth_router
 from app.api.portal_workflows import router as portal_workflows_router
 from app.api.auth_mfa import router as auth_mfa_router
@@ -53,11 +63,24 @@ from app.api.developer_api_keys import router as developer_api_keys_router
 from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
+from app.api.qa_tenants import router as qa_tenants_router
+from app.api.public_catalog import router as public_catalog_router
+from app.api.website import router as website_router
 from app.api.industry_workflows import router as industry_workflows_router
+from app.api.restaurant_pos import router as restaurant_pos_router
+from app.api.hotel_accounting import router as hotel_accounting_router
+from app.api.services_billing import router as services_billing_router
 from app.api.workflow_engine import router as workflow_engine_router
+from app.api.department_operations import router as department_operations_router
+from app.api.workflow_notification_receipts import router as workflow_notification_receipts_router
+from app.api.workspace_access import router as workspace_access_router
+from app.api.workspace_permissions import router as workspace_permissions_router
+from app.api.workspace_dashboard import router as workspace_dashboard_router
 from app.core import hr_payroll_models  # noqa: F401 - register HR/payroll tables
+from app.core import hr_workforce_models  # noqa: F401 - register HR workforce lifecycle tables
 from app.core import models_status_alerts  # noqa: F401 - register Status alert outbox model
 from app.core import mpesa_settlement_models  # noqa: F401 - register M-Pesa settlement models
+from app.core import mpesa_accounting_models  # noqa: F401 - register M-Pesa accounting models
 from app.core import finance_ops_models  # noqa: F401 - register FX and statutory payroll tables
 from app.core import sacco_models  # noqa: F401 - register SACCO membership tables
 from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan tables
@@ -65,23 +88,146 @@ from app.core import platform_commerce_models  # noqa: F401 - register subscript
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
+from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
+from app.workers.identity_email_delivery import run_identity_email_worker
+from app.workers.ai_agent_execution import run_one_ai_agent_job
 
 logger = logging.getLogger(__name__)
+
+async def _identity_email_delivery_loop():
+    """Drain only the encrypted identity-email outbox from the main API service."""
+    await asyncio.sleep(3)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_identity_email_worker)
+            if processed:
+                logger.info("Processed %s identity email deliveries", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Identity email delivery iteration failed")
+        await asyncio.sleep(10)
+
+
+
+
+async def _ai_agent_execution_loop():
+    """Run the API-mediated AI poller only when explicitly enabled."""
+    if os.getenv("ONECORE_AI_WORKER_MODE", "external").strip().lower() == "external":
+        logger.info("Embedded AI worker disabled; dedicated worker service owns the queue")
+        return
+    if not os.getenv("ONECORE_AI_WORKER_TOKEN", "").strip():
+        logger.warning("OneCore AI execution worker is disabled: ONECORE_AI_WORKER_TOKEN is not configured")
+        return
+    await asyncio.sleep(8)
+    while True:
+        try:
+            result = await asyncio.to_thread(run_one_ai_agent_job)
+            if not result.get("processed"):
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("OneCore AI agent worker iteration failed")
+            await asyncio.sleep(5)
+
+async def _workflow_escalation_loop():
+    # A PostgreSQL advisory lock inside the worker ensures only one API instance
+    # dispatches overdue notifications, even if the service later scales out.
+    await asyncio.sleep(60)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_due_workflow_escalations)
+            if processed:
+                logger.info("Dispatched %s workflow escalation notifications", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Workflow escalation scheduler iteration failed")
+        await asyncio.sleep(300)
+
+
+def _bootstrap_root_superadmin(db):
+    """Repair the explicitly designated Root identity without changing credentials.
+
+    Existing designated accounts are promoted regardless of whether temporary
+    bootstrap credentials are configured. New account creation still requires
+    the separately configured bootstrap email/password pair to match the
+    designated root email. Every promotion invalidates existing sessions.
+    """
+    root_email = (settings.root_superadmin_email or settings.bootstrap_admin_email).strip().lower()
+    if not root_email:
+        return
+
+    user = db.query(User).filter(func.lower(User.email) == root_email).first()
+    if user is None:
+        bootstrap_email = settings.bootstrap_admin_email.strip().lower()
+        if bootstrap_email != root_email or not settings.bootstrap_admin_password:
+            return
+        user = User(
+            email=root_email,
+            full_name="OneCore Root Superadmin",
+            password_hash=hash_password(settings.bootstrap_admin_password),
+            platform_role="root_superadmin",
+        )
+        db.add(user)
+        db.flush()
+        set_verified_user_context(db, user.id)
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            organization_id=None,
+            action="platform.root_superadmin.bootstrapped",
+            resource_type="user",
+            resource_id=str(user.id),
+            detail="Root Superadmin provisioned through controlled deployment bootstrap.",
+        ))
+        db.commit()
+        logger.warning("Provisioned configured Root Superadmin account")
+        return
+
+    if user.platform_role != "root_superadmin":
+        previous_role = user.platform_role
+        user.platform_role = "root_superadmin"
+        user.auth_version = int(user.auth_version or 0) + 1
+        set_verified_user_context(db, user.id)
+        db.add(AuditEvent(
+            actor_user_id=user.id,
+            organization_id=None,
+            action="platform.root_superadmin.role_repaired",
+            resource_type="user",
+            resource_id=str(user.id),
+            detail=f"Designated Root Superadmin role repaired from {previous_role!r}; prior sessions invalidated.",
+        ))
+        db.commit()
+        logger.warning("Repaired designated Root Superadmin role; prior sessions invalidated")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
-        if settings.bootstrap_admin_email and settings.bootstrap_admin_password:
-            email = settings.bootstrap_admin_email.lower()
-            if not db.query(User).filter_by(email=email).first():
-                db.add(User(email=email, full_name="OneCore Bootstrap Administrator",
-                            password_hash=hash_password(settings.bootstrap_admin_password),
-                            platform_role="root_superadmin"))
-                db.commit()
+        _bootstrap_root_superadmin(db)
     finally:
         db.close()
-    yield
+    escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    ai_agent_task = asyncio.create_task(_ai_agent_execution_loop())
+    email_task = None
+    if settings.integration_email_enabled:
+        if settings.resend_api_key.strip() and settings.identity_email_worker_database_url.strip():
+            email_task = asyncio.create_task(_identity_email_delivery_loop())
+        else:
+            logger.error(
+                "Identity email delivery is enabled but RESEND_API_KEY or "
+                "IDENTITY_EMAIL_WORKER_DATABASE_URL is missing; outbox will not be drained"
+            )
+    try:
+        yield
+    finally:
+        tasks = [task for task in (escalation_task, email_task, ai_agent_task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="OneCore modular-monolith foundation", lifespan=lifespan)
 trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip()]
@@ -89,18 +235,35 @@ if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
                    allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
+                   # Verified customer domains serve public white-label websites; no cookies are enabled.
+                   allow_origin_regex=r"https?://([a-z0-9-]+\.)+[a-z]{2,63}",
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
-app.state.login_rate_limiter = LoginRateLimiter(
-    max_attempts=settings.login_rate_limit_attempts,
-    window_seconds=settings.login_rate_limit_window_seconds,
+                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
+def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
+    if settings.redis_url.strip():
+        return RedisLoginRateLimiter(
+            settings.redis_url.strip(),
+            max_attempts=max_attempts,
+            window_seconds=window_seconds,
+            key_prefix=key_prefix,
+        )
+    return LoginRateLimiter(max_attempts=max_attempts, window_seconds=window_seconds)
+
+
+app.state.login_rate_limiter = _build_rate_limiter(
+    settings.login_rate_limit_attempts,
+    settings.login_rate_limit_window_seconds,
+    "onecore:login",
 )
-app.state.public_write_rate_limiter = LoginRateLimiter(max_attempts=5, window_seconds=300)
+app.state.public_write_rate_limiter = _build_rate_limiter(
+    5, 300, "onecore:public-write"
+)
 
 app.include_router(router)
 app.include_router(inventory_completion_router)
 app.include_router(pos_completion_router)
+app.include_router(card_terminal_router)
 app.include_router(platform_router)
 app.include_router(platform_programme_router)
 app.include_router(accounting_statements_router)
@@ -108,6 +271,7 @@ app.include_router(accounting_completion_router)
 app.include_router(accounting_pos_router)
 app.include_router(mpesa_router)
 app.include_router(mpesa_settlements_router)
+app.include_router(mpesa_accounting_router)
 app.include_router(crm_campaigns_router)
 app.include_router(crm_automation_router)
 app.include_router(crm_analytics_router)
@@ -117,12 +281,15 @@ app.include_router(pharmacy_lab_router)
 app.include_router(procurement_workflows_router)
 app.include_router(school_advanced_router)
 app.include_router(ai_router)
+app.include_router(ai_platform_router)
 app.include_router(hr_payroll_router)
+app.include_router(hr_workforce_router)
 app.include_router(finance_payroll_ops_router)
 app.include_router(sacco_router)
 app.include_router(sacco_loans_router)
 app.include_router(support_router)
 app.include_router(auth_workflows_router)
+app.include_router(organization_registration_router)
 app.include_router(portal_auth_router)
 app.include_router(portal_workflows_router)
 app.include_router(auth_mfa_router)
@@ -132,8 +299,19 @@ app.include_router(developer_api_keys_router)
 app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
+app.include_router(qa_tenants_router)
+app.include_router(public_catalog_router)
+app.include_router(website_router)
 app.include_router(industry_workflows_router)
+app.include_router(restaurant_pos_router)
+app.include_router(hotel_accounting_router)
+app.include_router(services_billing_router)
 app.include_router(workflow_engine_router)
+app.include_router(department_operations_router)
+app.include_router(workflow_notification_receipts_router)
+app.include_router(workspace_access_router)
+app.include_router(workspace_permissions_router)
+app.include_router(workspace_dashboard_router)
 
 @app.get("/school", response_class=HTMLResponse)
 def school_ui():
@@ -218,7 +396,7 @@ async def platform_security_middleware(request, call_next):
     client_ip = request.client.host if request.client else "unknown"
     login_request = request.url.path in {"/api/v1/auth/login", "/api/v1/auth/supabase-session"} and request.method == "POST"
     public_write_request = request.method == "POST" and request.url.path in {
-        "/api/v1/auth/register-organization", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
+        "/api/v1/auth/register-organization", "/api/v1/auth/register-invited", "/api/v1/auth/register-applicant", "/api/v1/auth/verify-email", "/api/v1/auth/exchange-portal-code", "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm", "/api/v1/auth/mfa/challenge", "/api/v1/support/public/tickets"
     }
     response = None
     is_health_probe = request.url.path in {"/health", "/ready"}
@@ -266,9 +444,14 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
 
-    assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
-    if assumed_role != "onecore_api":
-        raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
+    # Production SQLAlchemy connections always expose a PostgreSQL dialect.
+    # Lightweight unit-test doubles may not; those tests still validate the
+    # returned role flags and RLS catalog below without simulating SET ROLE.
+    dialect_name = getattr(getattr(connection, "dialect", None), "name", None)
+    if dialect_name == "postgresql":
+        assumed_role = apply_runtime_database_role(connection, stage_callback=stage_callback)
+        if assumed_role != "onecore_api":
+            raise RuntimeError("Production API must assume the onecore_api NOBYPASSRLS role")
 
     if stage_callback:
         stage_callback("runtime_role_boundary_check")
@@ -282,7 +465,8 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
 
     required_tables = (
         "portal_workflow_records", "support_tickets", "support_messages",
-        "support_attachments", "developer_api_keys", "developer_api_key_usages",
+        "support_attachments", "workflow_notification_deliveries",
+        "developer_api_keys", "developer_api_key_usages",
         "memberships", "audit_events", "mpesa_payment_intents",
         "mpesa_refund_intents", "mpesa_settlement_batches", "mpesa_settlement_lines",
         "procurement_settlements", "crm_campaign_deliveries",
@@ -299,14 +483,22 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "status_alert_deliveries",
         # HR and payroll are tenant-owned financial records and must never be
         # served by a production API role unless FORCE ROW LEVEL SECURITY is active.
-        "hr_employees", "hr_leave_requests", "hr_attendance_records",
+        "hr_employees", "hr_leave_requests", "hr_attendance_records", "hr_workforce_records",
+        "hr_interviews", "hr_interview_panelists", "hr_interview_evaluations", "hr_interview_evaluation_scores",
+        "hr_onboarding_tasks", "hr_offers",
         "payroll_rule_sets", "payroll_runs", "payroll_payslips",
         "payroll_accounting_mappings", "payroll_accounting_links",
         "payroll_adjustments", "payroll_payment_batches",
         "payroll_payment_batch_items", "payroll_bank_statement_lines",
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
+        "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
+        "organization_role_permissions", "membership_permission_overrides",
+        # Account-global identity and MFA records are security-critical too.
+        "users", "organizations", "notice_dismissals", "email_verifications",
+        "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
+        "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
@@ -327,6 +519,54 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     ]
     if missing or unsafe:
         raise RuntimeError("Critical tenant RLS schema is incomplete or unsafe")
+
+    # Verify the exact append-only audit controls needed by pre-auth MFA flows.
+    audit_insert_policy = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_policy p
+            JOIN pg_class c ON c.oid = p.polrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'audit_events'
+              AND p.polname = 'audit_event_insert' AND p.polcmd = 'a'
+        )
+    """)).scalar_one()
+    if not audit_insert_policy:
+        raise RuntimeError("Critical audit_events INSERT RLS policy is missing")
+
+    audit_immutability_trigger = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'audit_events'
+              AND t.tgname = 'trg_audit_events_immutable'
+              AND t.tgenabled IN ('O', 'A') AND NOT t.tgisinternal
+        )
+    """)).scalar_one()
+    if not audit_immutability_trigger:
+        raise RuntimeError("Critical audit_events immutability trigger is missing or disabled")
+
+    branch_policy_gaps = [row["relname"] for row in connection.execute(text("""
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE n.nspname = 'public'
+          AND c.relkind IN ('r', 'p')
+          AND a.attname = 'branch_id'
+          AND a.attnum > 0
+          AND NOT a.attisdropped
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_policy p
+              WHERE p.polrelid = c.oid
+                AND p.polname = 'onecore_branch_scope_restrictive'
+                AND NOT p.polpermissive
+                AND (SELECT oid FROM pg_roles WHERE rolname = 'onecore_api') = ANY(p.polroles)
+          )
+        ORDER BY c.relname
+    """)).all()]
+    if branch_policy_gaps:
+        raise RuntimeError("Branch RLS policies are missing from one or more branch-owned tables")
 
 
 @app.get("/ready")

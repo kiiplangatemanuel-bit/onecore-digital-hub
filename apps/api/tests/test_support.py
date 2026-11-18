@@ -49,6 +49,8 @@ def test_public_ticket_persists_hashed_guest_token_and_rejects_wrong_token():
         ticket = _create_ticket(payload, db, guest_token_hash=hashlib.sha256(raw_token.encode()).hexdigest())
         assert ticket.ticket_number.startswith("OCS-")
         assert ticket.guest_token_hash != raw_token
+        from app.api.support import _ticket_out
+        assert _ticket_out(ticket, db)["source"] == "public"
         assert _guest_ticket(db, ticket.ticket_number, raw_token).id == ticket.id
         from fastapi import HTTPException
         with pytest.raises(HTTPException) as denied:
@@ -63,6 +65,8 @@ def test_support_routes_are_registered():
     assert "/api/v1/support/public/tickets" in paths
     assert "/api/v1/support/tickets" in paths
     assert "/api/v1/support/admin/tickets" in paths
+    ticket_list = app.openapi()["paths"]["/api/v1/support/admin/tickets"]["get"]
+    assert any(parameter["name"] == "source" for parameter in ticket_list["parameters"])
     assert "/api/v1/support/tickets/{ticket_number}/attachments" in paths
     assert "/api/v1/support/tickets/{ticket_number}/attachments/{attachment_id}/complete" in paths
     assert "/api/v1/support/tickets/{ticket_number}/attachments/{attachment_id}/download" in paths
@@ -240,3 +244,112 @@ def test_clamav_response_parser_fails_closed_on_errors():
         parse_clamav_response(b"stream: ERROR" + bytes([0]))
     with pytest.raises(ValueError):
         parse_clamav_response(b"unexpected response")
+
+
+def test_authenticated_ticket_submission_is_bound_to_active_tenant_membership():
+    from fastapi import HTTPException
+    from app.api.support import create_authenticated_ticket
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportAttachment.__table__, AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Support Tenant", slug="support-tenant")
+            other = Organization(name="Other Support Tenant", slug="other-support-tenant")
+            user = User(email="support-user@example.test", full_name="Support User", password_hash="unused")
+            db.add_all([org, other, user])
+            db.flush()
+            membership = Membership(user_id=user.id, organization_id=org.id, role="staff", is_active=True)
+            db.add(membership)
+            db.commit()
+
+            payload = SupportTicketCreateIn(
+                subject="Workspace access issue", category="technical",
+                message="The authenticated workspace does not load after sign in.",
+                contact_name=user.full_name, contact_email=user.email,
+                organization_id=org.id,
+            )
+            created = create_authenticated_ticket(payload, user=user, db=db)
+            assert created["organization_id"] == org.id
+            assert created["created_by_user_id"] == user.id
+
+            foreign_payload = SupportTicketCreateIn(
+                subject="Foreign tenant issue", category="account",
+                message="This request must not be attached to another organization.",
+                contact_name=user.full_name, contact_email=user.email,
+                organization_id=other.id,
+            )
+            with pytest.raises(HTTPException) as denied:
+                create_authenticated_ticket(foreign_payload, user=user, db=db)
+            assert denied.value.status_code == 403
+
+            membership.is_active = False
+            db.commit()
+            with pytest.raises(HTTPException) as revoked:
+                create_authenticated_ticket(payload, user=user, db=db)
+            assert revoked.value.status_code == 403
+    finally:
+        engine.dispose()
+
+
+def test_authenticated_support_ticket_list_is_scoped_to_selected_organization():
+    from fastapi import HTTPException
+    from app.api.support import list_my_tickets
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportAttachment.__table__, AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            org_a = Organization(name="Tenant A", slug="tenant-a")
+            org_b = Organization(name="Tenant B", slug="tenant-b")
+            staff = User(email="staff@a.test", full_name="Staff", password_hash="unused")
+            colleague = User(email="colleague@a.test", full_name="Colleague", password_hash="unused")
+            admin = User(email="admin@a.test", full_name="Admin", password_hash="unused")
+            db.add_all([org_a, org_b, staff, colleague, admin])
+            db.flush()
+            db.add_all([
+                Membership(user_id=staff.id, organization_id=org_a.id, role="staff", is_active=True),
+                Membership(user_id=colleague.id, organization_id=org_a.id, role="staff", is_active=True),
+                Membership(user_id=admin.id, organization_id=org_a.id, role="org_admin", is_active=True),
+                Membership(user_id=staff.id, organization_id=org_b.id, role="staff", is_active=True),
+            ])
+            db.flush()
+            own_a = SupportTicket(
+                ticket_number="OCS-OWNTENANTA", subject="My Tenant A issue", category="technical",
+                contact_name="Staff", contact_email=staff.email, organization_id=org_a.id,
+                created_by_user_id=staff.id,
+            )
+            colleague_a = SupportTicket(
+                ticket_number="OCS-COLLEAGUEA", subject="Colleague Tenant A issue", category="technical",
+                contact_name="Colleague", contact_email=colleague.email, organization_id=org_a.id,
+                created_by_user_id=colleague.id,
+            )
+            own_b = SupportTicket(
+                ticket_number="OCS-OWNTENANTB", subject="My Tenant B issue", category="technical",
+                contact_name="Staff", contact_email=staff.email, organization_id=org_b.id,
+                created_by_user_id=staff.id,
+            )
+            db.add_all([own_a, colleague_a, own_b])
+            db.commit()
+
+            staff_a = list_my_tickets(x_organization_id=org_a.id, user=staff, db=db)
+            assert [item["ticket_number"] for item in staff_a] == [own_a.ticket_number]
+            admin_a = list_my_tickets(x_organization_id=org_a.id, user=admin, db=db)
+            assert {item["ticket_number"] for item in admin_a} == {
+                own_a.ticket_number, colleague_a.ticket_number,
+            }
+            staff_b = list_my_tickets(x_organization_id=org_b.id, user=staff, db=db)
+            assert [item["ticket_number"] for item in staff_b] == [own_b.ticket_number]
+            personal = list_my_tickets(x_organization_id=None, user=staff, db=db)
+            assert personal == []
+            with pytest.raises(HTTPException) as denied:
+                list_my_tickets(x_organization_id=99999, user=staff, db=db)
+            assert denied.value.status_code == 403
+    finally:
+        engine.dispose()

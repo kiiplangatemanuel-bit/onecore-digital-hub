@@ -28,7 +28,7 @@ from app.core.procurement_workflow_models import (
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
     ProcurementSupplierStatement, ProcurementSupplierStatementLine,
 )
-from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context
+from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
@@ -433,6 +433,10 @@ def _supplier_b2c_callback(db: Session, token: str, body: dict, timeout: bool = 
     if not settlement:
         return False
     set_verified_organization_context(db, settlement.organization_id)
+    # The settlement record is organization-scoped (it has no branch_id) and
+    # may allocate to invoices in multiple branches. The callback token binds
+    # this transaction to that single settlement before using tenant-wide scope.
+    set_verified_branch_scope(db, "*")
     result = body.get("Result") or body
     conversation = str(result.get("ConversationID") or "")
     if not conversation:

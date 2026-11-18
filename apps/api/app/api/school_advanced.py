@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -37,11 +38,14 @@ def _visible_rows(db: Session, m, kind: str):
     return [x for x in _rows(db,m,kind) if can_access_branch(m,x.branch_id)]
 
 
-def _get(db: Session, m, kind: str, record_id: int, branch_field: str = "branch_id"):
-    row = db.query(Record).filter_by(
+def _get(db: Session, m, kind: str, record_id: int, branch_field: str = "branch_id", *, for_update: bool = False):
+    query = db.query(Record).filter_by(
         id=record_id, organization_id=m.organization_id,
         module_key=MODULE, record_type=kind
-    ).first()
+    )
+    if for_update:
+        query = query.with_for_update()
+    row = query.first()
     branch_id = ((row.data or {}).get(branch_field) or row.branch_id) if row else None
     if row and branch_id is None and (row.data or {}).get("learner_id"):
         learner = db.query(SchoolLearner).filter_by(
@@ -205,6 +209,31 @@ class FeePaymentIn(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=100)
 
 
+def _fee_payment_fingerprint(data: dict) -> str:
+    """Bind a receipt idempotency key to the complete financial instruction."""
+    canonical = {
+        "learner_id": int(data["learner_id"]),
+        "amount": format(Decimal(str(data["amount"])).quantize(Decimal("0.01")), ".2f"),
+        "payment_date": str(data["payment_date"]),
+        "method": str(data["method"]),
+        "reference": str(data["reference"]).strip(),
+    }
+    return hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+def _fee_payment_lock_key(organization_id: int, value: str, purpose: str = "idempotency") -> int:
+    material = f"school-fee-payment:{purpose}:{organization_id}:{value}".encode("utf-8")
+    return int.from_bytes(hashlib.sha256(material).digest()[:8], "big", signed=True)
+
+
+def _lock_fee_payment_key(db: Session, organization_id: int, value: str, purpose: str) -> None:
+    # PostgreSQL transaction-scoped lock closes cross-request duplicate-key races.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                   {"lock_key": _fee_payment_lock_key(organization_id, value, purpose)})
+
+
 class FeeAllocationIn(BaseModel):
     allocations: list[dict[str, Any]] = Field(min_length=1, max_length=200)
 
@@ -226,10 +255,13 @@ class StaffProfileIn(BaseModel):
     subject_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
-def _learner(db, m, learner_id):
-    learner = db.query(SchoolLearner).filter_by(
+def _learner(db, m, learner_id, *, for_update: bool = False):
+    query = db.query(SchoolLearner).filter_by(
         id=learner_id, organization_id=m.organization_id
-    ).first()
+    )
+    if for_update:
+        query = query.with_for_update()
+    learner = query.first()
     if not learner:
         raise HTTPException(404, "Learner not found")
     if learner.branch_id and not can_access_branch(m, learner.branch_id):
@@ -518,16 +550,27 @@ def create_fee_charge(payload:FeeChargeIn,m=Depends(active_membership),
 def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
                        u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"create")
-    _learner(db,m,payload.learner_id)
+    _lock_fee_payment_key(db,m.organization_id,payload.idempotency_key,"idempotency")
+    _lock_fee_payment_key(db,m.organization_id,payload.reference,"reference")
+    _learner(db,m,payload.learner_id,for_update=True)
+    data=payload.model_dump(mode="json")
+    fingerprint=_fee_payment_fingerprint(data)
     existing=next((x for x in _rows(db,m,"fee_payment") if x.data.get("idempotency_key")==payload.idempotency_key),None)
     if existing:
-        if int(existing.data.get("learner_id",0))!=payload.learner_id:
-            raise HTTPException(409,"Payment idempotency key is already used for another learner")
+        existing_fingerprint=existing.data.get("request_fingerprint")
+        if not existing_fingerprint:
+            existing_fingerprint=_fee_payment_fingerprint(existing.data)
+        if existing_fingerprint!=fingerprint:
+            raise HTTPException(409,"Payment idempotency key was already used for a different receipt")
         if existing.branch_id is not None and not can_access_branch(m,existing.branch_id):
             raise HTTPException(404,"Payment not found")
         return _data(existing)
-    data=payload.model_dump(mode="json")
-    data.update({"amount":str(payload.amount),"unallocated":str(payload.amount),"allocations":[]})
+    duplicate_reference=next((x for x in _rows(db,m,"fee_payment")
+                              if x.data.get("reference")==payload.reference),None)
+    if duplicate_reference:
+        raise HTTPException(409,"Payment reference has already been recorded")
+    data.update({"amount":str(payload.amount),"unallocated":str(payload.amount),"allocations":[],
+                 "request_fingerprint":fingerprint})
     row=_create(db,m,u,"fee_payment",data)
     _audit(db,m,u,"school.fee.payment_received","fee_payment",row.id,payload.reference)
     _commit(db)
@@ -538,11 +581,16 @@ def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
 def allocate_fee_payment(payment_id:int,payload:FeeAllocationIn,m=Depends(active_membership),
                          u:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(m,"manage")
-    payment=_get(db,m,"fee_payment",payment_id)
+    payment=_get(db,m,"fee_payment",payment_id,for_update=True)
     if payment.data.get("allocations"): raise HTTPException(409,"Payment has already been allocated")
     try: available=Decimal(payment.data["unallocated"])
     except (InvalidOperation,KeyError): raise HTTPException(409,"Payment balance is invalid")
-    charges={x.id:x for x in _rows(db,m,"fee_charge") if x.data.get("learner_id")==payment.data.get("learner_id")}
+    charge_rows=db.query(Record).filter_by(
+        organization_id=m.organization_id,module_key=MODULE,record_type="fee_charge"
+    ).with_for_update().all()
+    charges={x.id:x for x in charge_rows
+             if x.data.get("learner_id")==payment.data.get("learner_id")
+             and can_access_branch(m,x.branch_id)}
     allocations=[]; total=Decimal("0")
     requested={}
     for item in payload.allocations:

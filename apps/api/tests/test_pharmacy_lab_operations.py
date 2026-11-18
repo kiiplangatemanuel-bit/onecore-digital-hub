@@ -50,6 +50,8 @@ def test_pharmacy_and_laboratory_routes_are_registered():
         "/api/v1/pharmacy-lab/claims/{claim_id}/decision",
         "/api/v1/pharmacy-lab/claims/{claim_id}/settle",
         "/api/v1/pharmacy/reports/stock",
+        "/api/v1/pharmacy/reports/stock-reconciliation",
+        "/api/v1/lab/reports/billing-reconciliation",
         "/api/v1/lab/reports/operations",
         "/api/v1/pharmacy-lab/traceability",
     }
@@ -75,3 +77,36 @@ def test_lab_critical_result_thresholds():
     assert not _critical_result(line, "5.0")
     assert not _critical_result(line, "not numeric")
     assert _critical_result({}, "normal", requested=True)
+
+
+def test_dispense_verifier_uses_verifiers_own_branch_membership(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.healthcare_hospital as hospital
+    import app.api.pharmacy_lab as pharmacy_lab
+
+    verifier_membership = SimpleNamespace(organization_id=7, branch_scope="branch-b")
+    target = SimpleNamespace(id=22)
+    observed = {}
+
+    monkeypatch.setattr(pharmacy_lab, "can_access_branch", lambda membership, branch_id: (
+        membership is verifier_membership and branch_id == "branch-b"
+    ))
+
+    def roles(db, membership, user, branch_id):
+        observed.update(membership=membership, user=user, branch_id=branch_id)
+        return {"pharmacist"}
+
+    monkeypatch.setattr(hospital, "_roles", roles)
+    assert pharmacy_lab._verifier_roles(object(), verifier_membership, target, "branch-b") == {"pharmacist"}
+    assert observed == {"membership": verifier_membership, "user": target, "branch_id": "branch-b"}
+
+
+def test_dispense_verifier_cannot_verify_outside_own_branch_scope(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.pharmacy_lab as pharmacy_lab
+
+    verifier_membership = SimpleNamespace(organization_id=7, branch_scope="branch-a")
+    monkeypatch.setattr(pharmacy_lab, "can_access_branch", lambda membership, branch_id: False)
+    with pytest.raises(HTTPException) as denied:
+        pharmacy_lab._verifier_roles(object(), verifier_membership, SimpleNamespace(id=22), "branch-b")
+    assert denied.value.status_code == 403
