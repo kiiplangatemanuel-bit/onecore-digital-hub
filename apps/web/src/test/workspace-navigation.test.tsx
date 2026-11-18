@@ -13,35 +13,34 @@ vi.mock("@tanstack/react-router", () => ({
 
 function renderHeader() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <SiteHeader />
-    </QueryClientProvider>,
-  );
+  return render(<QueryClientProvider client={client}><SiteHeader /></QueryClientProvider>);
 }
 
-describe("workspace navigation keeps feature catalogues out of side menus", () => {
+function renderSidebar() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><WorkspaceSidebar /></QueryClientProvider>);
+}
+
+describe("workspace navigation", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     window.sessionStorage.clear();
   });
 
-  it("does not show Superadmin feature links in the administrator menu", async () => {
+  it("does not show Superadmin feature catalogues in the administrator menu", async () => {
     window.sessionStorage.setItem("onecore_access_token", "verified-admin-token");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 1, email: "root@example.test", full_name: "Root", platform_role: "root_superadmin",
     });
     vi.spyOn(api, "organizations").mockResolvedValue([]);
-
     renderHeader();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
-
     await screen.findByRole("link", { name: "Superadmin console" });
     expect(screen.queryByText(/Superadmin features/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
   });
 
-  it("does not show organization features or connected modules in the customer menu", async () => {
+  it("does not show organization feature catalogues in the customer menu", async () => {
     window.sessionStorage.setItem("onecore_access_token", "customer-token");
     vi.spyOn(api, "me").mockResolvedValue({
       id: 2, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
@@ -49,20 +48,22 @@ describe("workspace navigation keeps feature catalogues out of side menus", () =
     vi.spyOn(api, "organizations").mockResolvedValue([
       { id: 10, name: "Example Organization", slug: "example", role: "org_admin" },
     ]);
-
     renderHeader();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
-
     await screen.findByRole("link", { name: "Dashboard" });
     expect(screen.queryByText(/Organization features/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Connected modules/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Your modules/i)).not.toBeInTheDocument();
   });
 
-  it("keeps the in-page workspace sidebar to a single overview link", () => {
-    render(<WorkspaceSidebar />);
-    expect(screen.getByRole("navigation", { name: "Workspace navigation" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Workspace overview" })).toHaveAttribute("href", "/app");
-    expect(screen.queryByText(/Your modules/i)).not.toBeInTheDocument();
+  it("shows only modules returned by the authenticated workspace access API", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "customer-token");
+    window.sessionStorage.setItem("onecore_active_organization_id", "10");
+    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
+      modules: ["finance", "hr"], role: "org_admin", organization_id: 10,
+    } as Awaited<ReturnType<typeof api.workspaceAccess>>);
+    renderSidebar();
+    expect(await screen.findByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
+    expect(screen.getByRole("link", { name: "HR & Payroll" })).toHaveAttribute("href", "/app/hr");
+    expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
   });
 });
