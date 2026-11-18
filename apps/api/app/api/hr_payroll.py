@@ -1672,12 +1672,23 @@ def _confirm_payroll_batch_item_from_statement(db, membership, user, item, state
         is_active=True,account_type="liability").first()
     if not bank or not payable:
         raise HTTPException(409, "The mapped bank or net-payable account is no longer active")
+    if not can_access_branch(membership,item.branch_id):
+        raise HTTPException(404,"Payroll payment instruction not found")
     run=db.query(PayrollRun).filter_by(
         id=item.payroll_run_id,organization_id=membership.organization_id).with_for_update().first()
     link=db.query(PayrollAccountingLink).filter_by(
         organization_id=membership.organization_id,payroll_run_id=item.payroll_run_id).with_for_update().first()
     if not run or run.status!="approved" or not link or link.reversal_journal_id or link.settlement_journal_id:
         raise HTTPException(409, "Payroll run is no longer eligible for settlement")
+    batch=db.query(PayrollPaymentBatch).filter_by(
+        id=item.batch_id,organization_id=membership.organization_id).with_for_update().first()
+    if not batch:
+        raise HTTPException(404,"Payroll payment batch not found")
+    sole_admin=can_use_single_admin_override(db,membership,user.id,batch.created_by)
+    if user.id in {batch.created_by,batch.submitted_by,batch.approved_by} and not sole_admin:
+        raise HTTPException(409,"Batch creator, submitter and approver cannot confirm its settlement")
+    if user.id==link.created_by and not sole_admin:
+        raise HTTPException(409,"The payroll accounting poster cannot confirm its settlement")
     settlement_date=statement_line.transaction_date.date()
     _assert_accounting_date_open(db,membership.organization_id,settlement_date)
     lines=[
