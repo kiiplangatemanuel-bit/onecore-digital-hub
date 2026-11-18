@@ -144,6 +144,29 @@ def test_developer_api_key_rejects_unsupported_scopes():
     engine.dispose()
 
 
+def test_sandbox_key_cannot_access_live_scoped_module_records():
+    from app.api.developer_api_keys import _developer_scope_membership
+
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Sandbox tenant", slug="sandbox-tenant")
+        db.add(org)
+        db.flush()
+        developer = _user(db, org, "sandbox-scope@example.com")
+        db.commit()
+        created = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="Sandbox inventory",
+                environment="sandbox", scopes=["inventory:read"],
+            ), developer, db,
+        )
+        key = db.query(DeveloperApiKey).filter_by(id=created["id"]).one()
+        with pytest.raises(HTTPException) as denied:
+            _developer_scope_membership(db, key, "inventory:read", "inventory")
+        assert denied.value.status_code == 403
+    engine.dispose()
+
+
 def test_developer_api_key_supports_least_privilege_read_scopes():
     from app.api.developer_api_keys import ALLOWED_SCOPES, DeveloperApiKeyCreate
 
