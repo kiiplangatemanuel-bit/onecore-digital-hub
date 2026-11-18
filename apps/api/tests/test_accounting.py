@@ -148,6 +148,16 @@ def test_posted_journal_flows_into_tenant_trial_balance_and_rejects_cross_tenant
         assert denied.value.status_code == 404
         assert db.query(AccountingJournal).filter_by(organization_id=org_a.id).count() == 1
 
+        rejected_submission=accounting_routes.post_accounting_journal(payload,membership,user,db)
+        rejected=accounting_routes.reject_accounting_journal(
+            rejected_submission["id"],
+            accounting_routes.AccountingJournalRejectIn(reason="Incorrect account mapping"),
+            reviewer_membership,reviewer,db)
+        assert rejected["status"]=="rejected"
+        assert db.query(AuditEvent).filter_by(
+            organization_id=org_a.id,action="accounting.journal.rejected"
+        ).count()==1
+
     engine.dispose()
 
 
