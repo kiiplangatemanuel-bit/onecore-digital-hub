@@ -446,6 +446,7 @@ export function Superadmin() {
             <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
 
             {can("organizations.manage")&&organizationProfile.data&&<OrganizationProfileEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
+            {can("organizations.manage")&&organizationProfile.data&&<OrganizationModuleActivationEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
             {can("tenant_entitlements.read")&&<section className="space-y-3 border-t pt-4"><h3 className="font-semibold">Products & modules for this organization</h3><p className="text-sm text-muted-foreground">Review the organization's effective plan and enable or disable individual licensed products and modules. Backend entitlements remain enforced on business APIs.</p><CatalogControls tab="entitlements" can={can} initialOrgId={selectedOrgId}/></section>}
             {can("organizations.manage")&&<form onSubmit={createPlatformBranch} className="grid gap-2 sm:grid-cols-4"><input required placeholder="Branch code" value={branchForm.code} onChange={e=>setBranchForm({...branchForm,code:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input required placeholder="Branch name" value={branchForm.name} onChange={e=>setBranchForm({...branchForm,name:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input placeholder="Address" value={branchForm.address} onChange={e=>setBranchForm({...branchForm,address:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Add branch</Button></form>}
             {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationBranches.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationBranches.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{rowsFrom(organizationBranches.data).map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code??"—")} · {String(row.name??"Unnamed branch")} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}{rowsFrom(organizationBranches.data).length===0&&<p className="text-sm text-muted-foreground">No branches have been created for this organization.</p>}</div>}
@@ -693,6 +694,47 @@ function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>vo
     </div>
     <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={form.reason} onChange={event=>setForm(current=>({...current,reason:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
     <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={saving}>{saving?"Saving…":"Save organization profile"}</Button><span className="text-xs text-muted-foreground">The URL slug and subscription are read-only here. Changes are audit logged.</span></div>
+  </form>;
+}
+
+function OrganizationModuleActivationEditor({profile,onSaved}:{profile:Row;onSaved:()=>void}) {
+  const moduleRows=rowsFrom(profile.modules);
+  const entitled=moduleRows.filter(item=>item.entitled===true);
+  const [enabledModules,setEnabledModules]=useState<string[]>(()=>entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
+  const [reason,setReason]=useState("Approved organization module access change");
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>{
+    setEnabledModules(entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
+  },[profile.id,JSON.stringify(moduleRows)]);
+  async function submit(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(reason.trim().length<3){toast.error("Enter a reason for the module access change.");return;}
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}/modules`,{
+        method:"PUT",body:{modules:enabledModules,reason:reason.trim()},
+      });
+      toast.success("Organization module access updated and audit logged");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
+  return <form onSubmit={submit} className="space-y-4 rounded-xl border bg-card p-4">
+    <div><h3 className="font-semibold">Module activation and access</h3><p className="mt-1 text-xs text-muted-foreground">Enable or disable modules for this organization. Only modules covered by its active subscription and published in the platform catalog can be enabled. Disabling access preserves existing business records.</p></div>
+    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      {moduleRows.map(item=>{
+        const key=String(item.module_key??"");
+        const eligible=item.entitled===true;
+        const checked=eligible&&enabledModules.includes(key);
+        return <label key={key} className={"flex items-center gap-3 rounded-lg border p-3 text-sm "+(!eligible?"opacity-60":"")}>
+          <input type="checkbox" checked={checked} disabled={!eligible||saving} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,key])].sort():current.filter(value=>value!==key))} className="size-4"/>
+          <span className="min-w-0 flex-1"><span className="block font-medium">{String(item.name??key)}</span><span className="block text-xs text-muted-foreground">{key} · {eligible?(checked?"Enabled":"Disabled"):"Not entitled / unavailable"}</span></span>
+        </label>;
+      })}
+      {!moduleRows.length&&<p className="text-sm text-muted-foreground">No platform modules are configured in the catalog yet.</p>}
+    </div>
+    <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{enabledModules.length} of {entitled.length} entitled modules enabled · Subscription entitlements are unchanged</p><Button type="submit" disabled={saving||!entitled.length}>{saving?"Saving…":"Save module access"}</Button></div>
   </form>;
 }
 
