@@ -167,6 +167,33 @@ def test_member_api_role_branch_scope_last_admin_and_tenant_isolation(admin_api)
     assert last_admin.status_code == 409
 
 
+def test_member_branch_scope_rejects_inactive_duplicate_and_malformed_ids_without_mutation(admin_api):
+    api = admin_api
+    inactive = Branch(
+        id="tenant-a-inactive", organization_id=api.org_a.id,
+        code="A2", name="Inactive Branch", is_active=False,
+    )
+    api.db.add(inactive)
+    api.db.commit()
+    original_role = api.invited_membership.role
+    original_scope = api.invited_membership.branch_scope
+
+    for invalid_scope in (
+        inactive.id,
+        f"{api.branch_a.id},{api.branch_a.id}",
+        f"{api.branch_a.id},bad;scope",
+        "",
+    ):
+        response = api.client.patch(
+            f"/api/v1/members/{api.invited_membership.id}",
+            json={"role": "manager", "branch_scope": invalid_scope, "is_active": True},
+        )
+        assert response.status_code == 422, (invalid_scope, response.text)
+        api.db.refresh(api.invited_membership)
+        assert api.invited_membership.role == original_role
+        assert api.invited_membership.branch_scope == original_scope
+
+
 def test_member_override_api_and_unauthorized_role_denial(admin_api):
     api = admin_api
     membership_id = api.invited_membership.id
