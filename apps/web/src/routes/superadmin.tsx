@@ -157,6 +157,7 @@ export function Superadmin() {
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles")&&can("identity.users.read"),retry:false});
   const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles"&&can("identity.roles.read"),retry:false});
   const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions"&&can("subscriptions.read"),retry:false});
+  const subscriptionChangeRequests=useQuery({queryKey:["superadmin-subscription-change-requests"],queryFn:()=>apiRequest<{items:Row[];total:number}>("/admin/platform/subscription-change-requests?status=pending_review&limit=100"),enabled:!!token&&tab==="subscriptions"&&can("subscriptions.read"),retry:false});
   const payments=useQuery({queryKey:["superadmin-payments"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-payments?status=pending_verification"),enabled:!!token&&tab==="payments"&&can("payments.read"),retry:false});
   const plans=useQuery({queryKey:["superadmin-plans"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscription-plans"),enabled:!!token&&tab==="plans"&&can("subscriptions.manage"),retry:false});
   const notices=useQuery({queryKey:["superadmin-notices"],queryFn:()=>apiRequest<Row[]>("/admin/notices"),enabled:!!token&&tab==="notices"&&can("notices.read"),retry:false});
@@ -169,8 +170,8 @@ export function Superadmin() {
   const globalConfig=useQuery({queryKey:["superadmin-global-config"],queryFn:()=>apiRequest<Row[]>("/admin/platform/global-config"),enabled:!!token&&tab==="globalConfig"&&can("global_config.read"),retry:false});
   const [tenantOrgId,setTenantOrgId]=useState("");
   const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId&&can("tenant_entitlements.read"),retry:false});
-  const busy=overview.isFetching||access.isFetching||securityOverview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  const busy=overview.isFetching||access.isFetching||securityOverview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||subscriptionChangeRequests.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-subscription-change-requests","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
 
   async function provisionOrganization(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -265,6 +266,23 @@ export function Superadmin() {
       toast.success(effect==="inherit"?"Permission now follows the assigned role":`Permission ${effect==="grant"?"granted":"revoked"}`);
       await refresh();
       await qc.invalidateQueries({queryKey:["superadmin-user-permissions",id]});
+    }catch(error){toast.error(describeApiError(error));}
+  }
+
+  async function reviewSubscriptionChange(id:number,decision:"approve"|"reject",changeType:string){
+    let paymentReference:string|undefined;
+    if(decision==="approve"&&changeType==="upgrade"){
+      const reference=window.prompt("Enter the external settlement reference only after independently verifying the upgrade payment:");
+      if(!reference||reference.trim().length<4)return;
+      paymentReference=reference.trim();
+    }
+    const note=window.prompt("Enter the review decision note:",reason.trim());
+    if(!note||note.trim().length<3)return;
+    try{
+      await apiRequest("/admin/platform/subscription-change-requests/"+id+"/review",{method:"POST",body:{decision,note:note.trim(),...(decision==="approve"&&changeType==="upgrade"?{payment_method:"bank_transfer",payment_reference:paymentReference}:{})}});
+      toast.success(decision==="approve"?"Plan change approved and applied":"Plan change request rejected");
+      await refresh();
+      await qc.invalidateQueries({queryKey:["superadmin-subscription-change-requests"]});
     }catch(error){toast.error(describeApiError(error));}
   }
 
@@ -531,6 +549,10 @@ export function Superadmin() {
           {me.data?.platform_role==="root_superadmin"&&<UserPermissionManager users={users.data??[]} roles={roles.data??[]} onSave={changeUserPermission}/>}
           {me.data?.platform_role!=="root_superadmin"&&<p className="text-sm text-muted-foreground">Role assignment is restricted to Root Superadmin. Your current platform role is read-only here.</p>}
         </div>}
+        {tab==="subscriptions"&&<section className="space-y-3 rounded-lg border bg-card p-4">
+          <div><h2 className="font-semibold">Subscription upgrade and downgrade review</h2><p className="text-sm text-muted-foreground">Review requests from organisation administrators. Upgrade approval requires a settlement reference verified against provider or bank evidence.</p></div>
+          {subscriptionChangeRequests.isLoading?<p>Loading plan change requests…</p>:subscriptionChangeRequests.isError?<p role="alert">Unable to load requests: {describeApiError(subscriptionChangeRequests.error)}</p>:!subscriptionChangeRequests.data?.items?.length?<p className="text-sm text-muted-foreground">No pending plan change requests.</p>:<div className="space-y-3">{subscriptionChangeRequests.data.items.map(row=><article key={String(row.id)} className="rounded-lg border p-3"><p className="font-semibold">{String(row.organization_name??"Organization #"+row.organization_id)}</p><p className="text-sm">{String(row.current_plan_name??"Current plan")} → {String(row.requested_plan_name??"Requested plan")} · {String(row.change_type)}</p><p className="mt-1 text-sm text-muted-foreground">{String(row.request_reason??"")}</p>{can("subscriptions.manage")&&<div className="mt-3 flex gap-2"><Button size="sm" onClick={()=>reviewSubscriptionChange(Number(row.id),"approve",String(row.change_type))}>Approve</Button><Button size="sm" variant="destructive" onClick={()=>reviewSubscriptionChange(Number(row.id),"reject",String(row.change_type))}>Reject</Button></div>}</article>)}</div>}
+        </section>}
         {tab==="subscriptions"&&<section className="space-y-3 rounded-lg border bg-card p-4">
           <div><h2 className="font-semibold">Customer subscriptions</h2><p className="text-sm text-muted-foreground">Lifecycle changes require a reason and are recorded in the organisation audit history.</p></div>
           {can("subscriptions.manage")&&<label className="block text-sm">Reason for lifecycle action<input required minLength={3} maxLength={500} className="mt-1 w-full rounded-md border bg-background p-2" value={subscriptionReason} onChange={e=>setSubscriptionReason(e.target.value)}/></label>}
