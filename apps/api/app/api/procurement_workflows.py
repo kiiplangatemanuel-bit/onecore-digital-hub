@@ -409,7 +409,14 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
             raise HTTPException(409, "Bank evidence transaction falls outside its statement date range")
         if transaction_day != settlement.payment_date.date():
             raise HTTPException(409, "Bank evidence date does not match the supplier settlement date")
-        if bank_statement.branch_id != invoices[0].branch_id:
+        payable_branch_ids = {invoice.branch_id for invoice in invoices}
+        if len(payable_branch_ids) != 1:
+            raise HTTPException(409, "A single supplier settlement cannot span multiple payable branches")
+        payable_branch_id = next(iter(payable_branch_ids))
+        if any(invoice.branch_id and not can_access_branch(membership, invoice.branch_id)
+               for invoice in invoices):
+            raise HTTPException(404, "Supplier payable invoice not found")
+        if bank_statement.branch_id != payable_branch_id:
             raise HTTPException(409, "Bank evidence branch does not match the supplier payable branch")
     _accounting_assert_period_open(db, membership.organization_id, settlement.payment_date.date())
     lines = []
