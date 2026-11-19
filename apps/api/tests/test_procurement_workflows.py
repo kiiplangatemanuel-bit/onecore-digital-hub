@@ -503,3 +503,38 @@ def test_delivery_receipt_confirmation_rechecks_active_branch_access():
     schedule_start = source.index('def create_delivery_milestones(')
     schedule_end = source.index('@router.get("/delivery-milestones")', schedule_start)
     assert "_procurement_branch_check(db, membership, order.branch_id)" in source[schedule_start:schedule_end]
+
+
+
+def test_procurement_csv_exports_are_registered_and_spreadsheet_safe():
+    from app.api.procurement_workflows import _procurement_csv_cell, router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/suppliers/export.csv" in paths
+    assert "/api/v1/procurement/orders/export.csv" in paths
+    assert _procurement_csv_cell("=HYPERLINK(\"https://example.invalid\")").startswith("'")
+    assert _procurement_csv_cell("+SUM(A1:A2)").startswith("'")
+    assert _procurement_csv_cell("Supplier Ltd") == "Supplier Ltd"
+    assert _procurement_csv_cell(None) == ""
+
+
+def test_procurement_order_csv_export_enforces_branch_scope_and_bounded_rows():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def export_procurement_purchase_orders(')
+    end = source.index('\n\n', source.index('return Response(', start))
+    handler = source[start:end]
+    assert "branch_scope_ids(membership)" in handler
+    assert "ProcurementPurchaseOrder.branch_id.in_(allowed)" in handler
+    assert ".limit(10001)" in handler
+    assert "len(rows) > 10000" in handler
+
+
+def test_supplier_csv_export_is_tenant_scoped_and_bounded():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def export_procurement_suppliers(')
+    end = source.index('\n\n', source.index('return Response(', start))
+    handler = source[start:end]
+    assert "ProcurementSupplier.organization_id == membership.organization_id" in handler
+    assert ".limit(10001)" in handler
+    assert "len(rows) > 10000" in handler
