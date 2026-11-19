@@ -15,6 +15,10 @@ def test_indexer_excludes_secret_files_and_redacts_secret_values():
     assert not indexer._allowed(Path("/repo/.env.production"), Path("/repo"))
     text = indexer._redact('AI_API_KEY="sk_test_1234567890abcdef"')
     assert "sk_test_1234567890abcdef" not in text
+    service_key = indexer._redact("SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiJ9.payload.signature")
+    assert "eyJhbGciOiJIUzI1NiJ9.payload.signature" not in service_key
+    bearer = indexer._redact("Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345")
+    assert "abcdefghijklmnopqrstuvwxyz012345" not in bearer
 
 
 def test_python_chunker_extracts_named_symbols_with_line_ranges():
