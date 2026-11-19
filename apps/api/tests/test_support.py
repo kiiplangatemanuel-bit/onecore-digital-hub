@@ -97,6 +97,46 @@ def test_support_routes_are_registered():
     assert "post" in app.openapi()["paths"][scan_path]
 
 
+
+def test_authenticated_organization_ticket_creation_requires_active_membership():
+    from fastapi import HTTPException
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportNotification.__table__,
+        AuditEvent.__table__,
+    ])
+    with Session(engine) as db:
+        org = Organization(name="Tenant A", slug="tenant-a")
+        other_org = Organization(name="Tenant B", slug="tenant-b")
+        user = User(email="org-admin@example.com", full_name="Organization Admin", password_hash="unused")
+        db.add_all([org, other_org, user])
+        db.flush()
+        db.add(Membership(user_id=user.id, organization_id=org.id, role="org_admin", is_active=True))
+        db.commit()
+
+        payload = SupportTicketCreateIn(
+            subject="Organization cannot process payments",
+            category="technical",
+            priority="high",
+            message="The organization payment workflow fails after confirmation.",
+            contact_name="Organization Admin",
+            contact_email=user.email,
+            organization_id=org.id,
+        )
+        ticket = _create_ticket(payload, db, user=user)
+        assert ticket.organization_id == org.id
+        assert ticket.created_by_user_id == user.id
+        assert ticket.priority == "high"
+        assert ticket.status == "open"
+
+        unauthorized_payload = payload.model_copy(update={"organization_id": other_org.id})
+        with pytest.raises(HTTPException) as denied:
+            _create_ticket(unauthorized_payload, db, user=user)
+        assert denied.value.status_code == 403
+    engine.dispose()
+
 def test_support_organization_ticket_owner_loses_access_when_membership_is_revoked():
     from fastapi import HTTPException
 
