@@ -195,7 +195,7 @@ def get_knowledge_article(article_id: int, membership=Depends(active_membership)
 @router.post("/organization/articles", status_code=201)
 def create_organization_article(payload: ArticleIn, membership=Depends(active_membership),
                                 user: User = Depends(current_user), db: Session = Depends(get_db)):
-    if membership.role not in {"org_admin", "hr_admin"}:
+    if membership.role != "org_admin":
         raise HTTPException(403, "Organisation administrator permission required")
     row = KnowledgeBaseArticle(
         organization_id=membership.organization_id, audience="organization",
@@ -322,10 +322,15 @@ def archive_platform_article(article_id: int, user: User = Depends(require_root_
 @router.get("/organization/articles")
 def list_organization_articles(membership=Depends(active_membership),
                                user: User = Depends(current_user), db: Session = Depends(get_db)):
-    rows = db.query(KnowledgeBaseArticle).filter(
+    query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.organization_id == membership.organization_id,
         KnowledgeBaseArticle.audience == "organization",
-    ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
+    )
+    # Drafts are an authoring surface, not part of the ordinary employee library.
+    # Keep this application filter even though PostgreSQL RLS independently enforces it.
+    if membership.role != "org_admin":
+        query = query.filter(KnowledgeBaseArticle.status == "published")
+    rows = query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
     return [_article_dict(row, include_content=True) for row in rows]
 
 
