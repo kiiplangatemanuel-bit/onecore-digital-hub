@@ -49,6 +49,7 @@ from app.api.procurement_workflows import router as procurement_workflows_router
 from app.api.school_advanced import router as school_advanced_router
 from app.api.ai_routes import router as ai_router
 from app.api.ai_platform_routes import router as ai_platform_router
+from app.api.ai_usage_admin_routes import router as ai_usage_admin_router
 from app.api.hr_payroll import router as hr_payroll_router
 from app.api.hr_workforce import router as hr_workforce_router
 from app.api.support import router as support_router
@@ -280,7 +281,7 @@ app.add_middleware(CORSMiddleware,
                    allow_origin_regex=r"https?://([a-z0-9-]+\.)+[a-z]{2,63}",
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
+                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key", "X-OneCore-Visitor"])
 def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
     if settings.redis_url.strip():
         return RedisLoginRateLimiter(
@@ -323,6 +324,7 @@ app.include_router(procurement_workflows_router)
 app.include_router(school_advanced_router)
 app.include_router(ai_router)
 app.include_router(ai_platform_router)
+app.include_router(ai_usage_admin_router)
 app.include_router(hr_payroll_router)
 app.include_router(hr_workforce_router)
 app.include_router(finance_payroll_ops_router)

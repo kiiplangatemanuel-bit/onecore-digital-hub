@@ -74,6 +74,18 @@ export async function publicApiRequest<T>(
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
   const headers: Record<string, string> = { Accept: "application/json" };
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  // The anonymous AI allowance is represented by a signed, opaque token in
+  // localStorage. It survives refreshes and browser restarts but carries no
+  // authentication, organisation, or branch authority.
+  if (requestPath.startsWith("/api/v1/ai/public/") && typeof window !== "undefined") {
+    try {
+      const visitorToken = window.localStorage.getItem("onecore_public_ai_visitor");
+      if (visitorToken) headers["X-OneCore-Visitor"] = visitorToken;
+    } catch {
+      // Storage may be disabled; the API will issue a new anonymous allowance.
+    }
+  }
   const request: RequestInit = {
     method: init.method ?? "GET",
     headers,
@@ -85,8 +97,14 @@ export async function publicApiRequest<T>(
     headers["Content-Type"] = "application/json";
     request.body = JSON.stringify(init.body);
   }
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+  const result = await parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+  if (requestPath === "/api/v1/ai/public/chat" && result && typeof result === "object") {
+    const visitorToken = (result as { visitor_token?: unknown }).visitor_token;
+    if (typeof visitorToken === "string" && visitorToken.length <= 256 && typeof window !== "undefined") {
+      try { window.localStorage.setItem("onecore_public_ai_visitor", visitorToken); } catch { /* best-effort persistence */ }
+    }
+  }
+  return result;
 }
 
 export async function apiRequest<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
