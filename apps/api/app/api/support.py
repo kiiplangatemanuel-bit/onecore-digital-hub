@@ -289,25 +289,20 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         )
     else:
         _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
-    # Preserve scalar values before COMMIT expires ORM attributes. Guest RLS
-    # requires both the credential hash and exact ticket number to re-load the row.
+    # Guest ticket rows are intentionally hidden by RLS unless the exact
+    # guest credential is present in transaction-local settings. SQLAlchemy
+    # expires ORM objects on commit; a refresh after COMMIT can therefore turn
+    # a successfully saved ticket into ObjectDeletedError. Keep this request's
+    # already-authorized in-memory object alive instead of widening RLS.
     ticket_number = ticket.ticket_number
     ticket_subject = ticket.subject
+    if guest_token_hash:
+        db.expire_on_commit = False
     # Commit the customer's ticket, first message, and audit record before
-    # attempting notification delivery. Notification RLS/provider failures
-    # must never roll back a valid support request.
+    # attempting notification delivery. Notification failures must never
+    # roll back a valid support request.
     db.commit()
     try:
-        if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
-            db.execute(
-                text("""
-                    SELECT
-                        set_config('app.support_guest_token_hash', :token_hash, true),
-                        set_config('app.support_guest_ticket_number', :ticket_number, true)
-                """),
-                {"token_hash": guest_token_hash, "ticket_number": ticket_number},
-            )
-            db.refresh(ticket)
         _queue_support_notifications(
             db, ticket, "ticket_created", "New support ticket",
             ticket_number + ": " + ticket_subject, requester=True,
@@ -319,18 +314,10 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
             "Support ticket %s was saved, but notification enqueue failed",
             ticket_number,
         )
-    # COMMIT clears transaction-local guest scope. Reapply both narrowly scoped
-    # values before the response refresh; never relax the table's RLS policies.
-    if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
-        db.execute(
-            text("""
-                SELECT
-                    set_config('app.support_guest_token_hash', :token_hash, true),
-                    set_config('app.support_guest_ticket_number', :ticket_number, true)
-            """),
-            {"token_hash": guest_token_hash, "ticket_number": ticket_number},
-        )
-    db.refresh(ticket)
+    # Do not refresh guest rows here: their post-commit visibility is deliberately
+    # restricted by RLS. The in-memory object retains the committed scalar data.
+    if not guest_token_hash:
+        db.refresh(ticket)
     return ticket
 
 
