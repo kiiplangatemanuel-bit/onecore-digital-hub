@@ -178,7 +178,7 @@ def request_subscription_change(
     if current_plan.currency != requested_plan.currency:
         raise HTTPException(422, "Plan changes across currencies require a separately reviewed billing conversion")
     def monthly_price(plan):
-        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "annual" else Decimal(str(plan.amount))
+        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "yearly" else Decimal(str(plan.amount))
     current_value = monthly_price(current_plan)
     requested_value = monthly_price(requested_plan)
     if current_value == requested_value:
