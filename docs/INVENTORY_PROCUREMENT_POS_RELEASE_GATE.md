@@ -61,3 +61,41 @@ The frontend repository documents that the FastAPI backend is deployed and manag
 A live verification run requires the actual deployed HTTPS API origin, the Render service/deployment identity, two test-tenant credentials, branch/resource fixture IDs, and sandbox provider configuration. These are deployment secrets/operational inputs and must be supplied through the approved secret store, not committed to this repository or exposed in `VITE_*` variables.
 
 Until those inputs are available and the live tests pass, mark API integration, concurrency, tenant-isolation, supplier payout and provider refund acceptance as **not yet verified**.
+
+
+### Procurement variance and partial-flow acceptance matrix
+
+Run this matrix using an isolated PostgreSQL database and disposable organization/branch fixtures. These cases are release-blocking; SQLite contract tests are not substitutes for PostgreSQL row-lock acceptance.
+
+| Scenario | Fixture / action | Required result |
+|---|---|---|
+| Exact three-way match | PO 10 units at KES 125.00; inspected GRN accepts 10; invoice bills 10 at KES 125.00 | Match succeeds; subtotal KES 1,250.00; AP integration creates one payable |
+| Price variance below, at and above tolerance | Submit invoice unit price below, equal to, and above PO price | Current policy is strict zero tolerance: only exact unit-price equality succeeds; below/above are 409 conflicts. Any future tolerance must be explicit, approved, currency-rounded and audited—not implicit |
+| Delivered quantity variance | Deliver 12 against PO 10 | GRN creation must reject over-receipt or require an approved PO amendment before accepting the excess |
+| Accepted/rejected variance | Receive 10; inspect 8 accepted and 2 rejected with reason | Only 8 enter inventory and invoice-eligible quantity; rejected 2 cannot be invoiced |
+| Partial delivery | PO 10; receive/inspect 4, then receive/inspect 6 on a second GRN | Both receipts are independently auditable; accepted aggregate becomes 10; no duplicate stock posting |
+| Partial invoicing | Accepted 10; invoice 4, then invoice 3, then invoice 3 | All three invoices may match; cumulative matched/accounted quantity is 10 |
+| Over-invoice | Accepted 10; prior invoice 4; attempt invoice 7 | Reject atomically; existing invoices and accepted stock remain unchanged |
+| Return before invoicing | Accepted 10; return 2; invoice 9 | Reject; maximum invoice-eligible quantity is 8 |
+| Price variance plus partial | Accepted 4 of 10; invoice 2 at exact PO price, then invoice 2 at a different price | First matches; second is rejected even though quantity remains |
+| Concurrent invoice match | Two independent PostgreSQL transactions invoice overlapping quantities against the same PO/GRN | PO/PO-line locks serialize both; total committed invoice quantity never exceeds accepted less returned quantity; loser receives conflict |
+| Inspection versus invoice race | One transaction inspects a pending GRN while another invoices the same PO | Shared PO-first lock order prevents invoice from observing a partially updated inspection |
+| Return versus invoice race | Concurrent supplier return and invoice against same accepted GRN quantity | Shared PO-first lock order ensures committed return + invoice quantities never exceed accepted quantity |
+| Duplicate invoice | Replay same supplier invoice number or idempotency payload | Unique tenant-scoped invoice identity / conflict; no duplicate AP integration |
+| Positive bank evidence | Import draft statement debit for exact bank account, exact provider reference, exact amount, exact payment date and same branch; verify settlement | Settlement posts once; AP payment and cash journal are created atomically; statement debit is linked to the posted cash journal line |
+| Negative bank evidence | Try missing evidence, wrong account, wrong reference, wrong sign, wrong amount, already-matched line, closed statement, out-of-period date or branch mismatch | Reject with 409; settlement remains pending, AP balance unchanged, no journal/payment created |
+| Independent supplier statement | Import supplier statement; match invoice/payment/credit note/settlement; reconcile opening + movements to closing | Every line matched exactly once; supplier statement balance agrees with AP subledger and credits/payments; unexplained difference blocks reconciliation |
+| Independent bank reconciliation | Reconcile supplier settlement to imported bank debit and posted cash journal line | Supplier settlement, AP payment allocation, journal cash credit and bank debit agree by amount/reference/date/account; no client-supplied reference is treated as proof |
+
+Required PostgreSQL evidence to attach to the PR:
+- Test database engine/version and migration head; run migrations from an empty database and from the previous supported head.
+- Transaction IDs/thread barrier used for each concurrent test, committed/rejected outcomes, and before/after accepted, returned, invoiced and stock quantities.
+- Proof that exactly one journal/payment/stock movement exists after retry and concurrent replay.
+- Two-tenant and branch-crossing negative cases proving a foreign tenant cannot inspect, invoice, return, settle or reconcile another tenant's records.
+- Seed and teardown instructions; no production database or live supplier payout is permitted.
+
+Current implementation policy and known boundary:
+- Invoice unit price must exactly equal the approved PO line unit cost (zero variance tolerance).
+- Partial invoice quantity is cumulative across inspected GRNs and prior pending-match/matched/accounted invoices, less posted supplier returns.
+- Supplier bank-transfer/manual verification requires a matching unmatched debit line imported into the same organization's bank statement; M-Pesa requires a successful verified Daraja B2C callback.
+- Positive SQLite evidence-path coverage is useful for business logic regression, but only PostgreSQL integration runs prove row-lock/concurrency behavior.
