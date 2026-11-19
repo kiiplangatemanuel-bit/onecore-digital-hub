@@ -360,10 +360,8 @@ def test_login_audience_separates_customer_and_platform_administrator_sign_in(pl
     engine.dispose()
 
 
-def test_organization_mfa_policy_requires_enrollment_and_then_challenge():
-    monkeypatch_key = mfa.Fernet.generate_key().decode()
-    original_key = settings.mfa_encryption_key
-    settings.mfa_encryption_key = monkeypatch_key
+def test_organization_mfa_policy_requires_enrollment_and_then_challenge(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
     engine = _engine()
     try:
         with Session(engine) as db:
@@ -389,7 +387,6 @@ def test_organization_mfa_policy_requires_enrollment_and_then_challenge():
             assert "challenge_token" in second
             assert db.query(UserSession).filter_by(user_id=user.id).count() == 0
     finally:
-        settings.mfa_encryption_key = original_key
         engine.dispose()
 
 
