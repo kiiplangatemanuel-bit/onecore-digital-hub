@@ -25,16 +25,19 @@ def upgrade() -> None:
         return
 
     op.execute("""
-        GRANT SELECT ON TABLE public.users TO onecore_identity_email_worker;
         GRANT SELECT ON TABLE public.support_tickets TO onecore_identity_email_worker;
         GRANT UPDATE (status, updated_at, response_sla_warning_at,
                       response_sla_breached_at, resolution_sla_warning_at,
                       resolution_sla_breached_at)
             ON TABLE public.support_tickets TO onecore_identity_email_worker;
-        GRANT SELECT, UPDATE ON TABLE public.support_ticket_verifications
+        GRANT SELECT ON TABLE public.support_ticket_verifications
             TO onecore_identity_email_worker;
-        GRANT SELECT, UPDATE ON TABLE public.support_email_outbox
+        GRANT UPDATE (last_sent_at, last_error) ON TABLE public.support_ticket_verifications
             TO onecore_identity_email_worker;
+        GRANT SELECT ON TABLE public.support_email_outbox
+            TO onecore_identity_email_worker;
+        GRANT UPDATE (status, attempts, next_attempt_at, last_error, provider_message_id, sent_at)
+            ON TABLE public.support_email_outbox TO onecore_identity_email_worker;
         GRANT INSERT ON TABLE public.support_ticket_events
             TO onecore_identity_email_worker;
         GRANT INSERT ON TABLE public.support_notifications
@@ -81,14 +84,18 @@ def downgrade() -> None:
     op.execute("""
         REVOKE INSERT ON TABLE public.support_notifications FROM onecore_identity_email_worker;
         REVOKE INSERT ON TABLE public.support_ticket_events FROM onecore_identity_email_worker;
-        REVOKE SELECT, UPDATE ON TABLE public.support_email_outbox FROM onecore_identity_email_worker;
-        REVOKE SELECT, UPDATE ON TABLE public.support_ticket_verifications FROM onecore_identity_email_worker;
+        REVOKE UPDATE (status, attempts, next_attempt_at, last_error, provider_message_id, sent_at)
+            ON TABLE public.support_email_outbox FROM onecore_identity_email_worker;
+        REVOKE SELECT ON TABLE public.support_email_outbox FROM onecore_identity_email_worker;
+        REVOKE UPDATE (last_sent_at, last_error) ON TABLE public.support_ticket_verifications
+            FROM onecore_identity_email_worker;
+        REVOKE SELECT ON TABLE public.support_ticket_verifications FROM onecore_identity_email_worker;
         REVOKE UPDATE (status, updated_at, response_sla_warning_at,
                        response_sla_breached_at, resolution_sla_warning_at,
                        resolution_sla_breached_at)
             ON TABLE public.support_tickets FROM onecore_identity_email_worker;
         REVOKE SELECT ON TABLE public.support_tickets FROM onecore_identity_email_worker;
-        REVOKE SELECT ON TABLE public.users FROM onecore_identity_email_worker;
+        REVOKE SELECT (id, is_active, platform_role) ON TABLE public.users FROM onecore_identity_email_worker;
         REVOKE USAGE, SELECT ON SEQUENCE public.support_ticket_events_id_seq
             FROM onecore_identity_email_worker;
         REVOKE USAGE, SELECT ON SEQUENCE public.support_notifications_id_seq
