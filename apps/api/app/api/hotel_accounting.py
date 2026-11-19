@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import AccountingAccount, AuditEvent, Record, User
+from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
@@ -221,6 +221,88 @@ def get_hotel_folio_statement(folio_id: int, membership=Depends(active_membershi
         "balance_due": str(_money(data.get("balance_due", "0"))),
         "deposit_balance": str(_money(data.get("deposit_balance", "0"))),
     }
+
+
+def _reconcile_hotel_folio(db, membership, folio):
+    """Recompute folio balances and verify every immutable source-to-posted-journal link."""
+    data = folio.data or {}
+    entries = data.get("entries") or []
+    issues = []
+    seen_keys = set()
+    seen_journals = set()
+    expected_due = Decimal("0.00")
+    expected_deposit = Decimal("0.00")
+    expected_posted_total = Decimal("0.00")
+    for index, entry in enumerate(entries):
+        key = str(entry.get("idempotency_key") or "")
+        journal_id = entry.get("journal_id")
+        try:
+            amount = _money(entry.get("amount"))
+        except Exception:
+            issues.append({"entry": index, "reason": "invalid_amount"})
+            continue
+        if not key or key in seen_keys:
+            issues.append({"entry": index, "reason": "missing_or_duplicate_idempotency_key"})
+        seen_keys.add(key)
+        if not journal_id or journal_id in seen_journals:
+            issues.append({"entry": index, "reason": "missing_or_duplicate_journal_link"})
+            continue
+        seen_journals.add(journal_id)
+        journal = db.query(AccountingJournal).filter_by(
+            id=journal_id, organization_id=membership.organization_id,
+        ).first()
+        if (not journal or journal.status != "posted"
+                or journal.branch_id != folio.branch_id
+                or journal.reference != f"HF-{folio.id}-{key[:80]}"):
+            issues.append({"entry": index, "reason": "source_journal_link_invalid"})
+        else:
+            lines = db.query(AccountingJournalLine).filter_by(
+                journal_id=journal.id, organization_id=membership.organization_id,
+            ).all()
+            debit = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
+            credit = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
+            if len(lines) != 2 or debit != amount or credit != amount:
+                issues.append({"entry": index, "reason": "journal_amount_or_balance_mismatch"})
+        kind = entry.get("entry_type")
+        if kind == "charge":
+            expected_due += amount
+        elif kind in {"apply_deposit", "payment"}:
+            expected_due -= amount
+        if kind == "deposit":
+            expected_deposit += amount
+        elif kind in {"apply_deposit", "refund_deposit"}:
+            expected_deposit -= amount
+        expected_posted_total += amount
+    stored_due = _money(data.get("balance_due", "0"))
+    stored_deposit = _money(data.get("deposit_balance", "0"))
+    if stored_due != expected_due:
+        issues.append({"reason": "folio_receivable_balance_mismatch"})
+    if stored_deposit != expected_deposit:
+        issues.append({"reason": "guest_deposit_balance_mismatch"})
+    return {
+        "folio_id": folio.id,
+        "status": "reconciled" if not issues else "exception",
+        "entry_count": len(entries),
+        "verified_journal_count": len(seen_journals) - sum(
+            1 for issue in issues if issue.get("reason") in {
+                "source_journal_link_invalid", "journal_amount_or_balance_mismatch",
+            }
+        ),
+        "expected_posted_total": str(expected_posted_total),
+        "stored_balance_due": str(stored_due),
+        "recomputed_balance_due": str(expected_due),
+        "stored_deposit_balance": str(stored_deposit),
+        "recomputed_deposit_balance": str(expected_deposit),
+        "issues": issues,
+    }
+
+
+@router.get("/folios/{folio_id}/reconciliation")
+def reconcile_hotel_folio(folio_id: int, membership=Depends(active_membership),
+                           db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    folio = _folio_record(db, membership, folio_id)
+    return _reconcile_hotel_folio(db, membership, folio)
 
 
 @router.post("/folios/{folio_id}/entries", status_code=201)
