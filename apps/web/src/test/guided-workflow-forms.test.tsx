@@ -149,3 +149,40 @@ describe("procurement landed-cost action paths", () => {
     )).toBe("/procurement/landed-costs/93/capitalize");
   });
 });
+
+
+describe("workflow action path resolution for domain-specific IDs", () => {
+  it("resolves employee, leave, attendance and payroll identifiers", () => {
+    expect(resolveWorkflowActionPath("/hr/employees/{employee_id}/leave", "21"))
+      .toBe("/hr/employees/21/leave");
+    expect(resolveWorkflowActionPath("/hr/leave-requests/{request_id}/decision", "22"))
+      .toBe("/hr/leave-requests/22/decision");
+    expect(resolveWorkflowActionPath("/hr/attendance/{attendance_id}/decision", "23"))
+      .toBe("/hr/attendance/23/decision");
+    expect(resolveWorkflowActionPath("/payroll/runs/{run_id}/approve", "24"))
+      .toBe("/payroll/runs/24/approve");
+  });
+
+  it("resolves POS payment, refund, device and conflict identifiers", () => {
+    expect(resolveWorkflowActionPath("/pos/payments/{payment_id}/terminal/status", "31"))
+      .toBe("/pos/payments/31/terminal/status");
+    expect(resolveWorkflowActionPath("/pos/refunds/{refund_id}/terminal/execute", "32"))
+      .toBe("/pos/refunds/32/terminal/execute");
+    expect(resolveWorkflowActionPath("/pos/devices/{device_id}/approve", "33"))
+      .toBe("/pos/devices/33/approve");
+    expect(resolveWorkflowActionPath("/pos/conflicts/{conflict_id}/resolve", "34"))
+      .toBe("/pos/conflicts/34/resolve");
+  });
+
+  it("keeps parent and child identifiers distinct", () => {
+    expect(resolveWorkflowActionPath("/hr/workforce/candidates/{candidate_id}/interviews/{interview_id}/outcome", "41,42"))
+      .toBe("/hr/workforce/candidates/41/interviews/42/outcome");
+    expect(resolveWorkflowActionPath("/procurement/supplier-statements/{id}/lines/{line_id}/match", "51,52"))
+      .toBe("/procurement/supplier-statements/51/lines/52/match");
+  });
+
+  it("requires all path identifiers before issuing a request", () => {
+    expect(() => resolveWorkflowActionPath("/hr/employees/{employee_id}/leave", "")).toThrow();
+    expect(() => resolveWorkflowActionPath("/hr/workforce/candidates/{candidate_id}/interviews/{interview_id}/outcome", "41")).toThrow();
+  });
+});
