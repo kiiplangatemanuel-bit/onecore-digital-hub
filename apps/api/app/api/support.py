@@ -552,6 +552,20 @@ def _queue_support_verification_email(ticket: SupportTicket, raw_token: str,
 def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[SupportTicketVerification, str, bool]:
     now = datetime.now(timezone.utc)
     raw_token = secrets.token_urlsafe(40)
+    # _create_ticket commits before issuing the email verification. PostgreSQL
+    # transaction-local guest settings are cleared by that commit, so restore
+    # the exact guest credential on this new transaction before the INSERT.
+    # The INSERT policy checks guest_token_hash against this setting; RLS stays
+    # enabled and the value is scoped to this ticket's verification transaction.
+    if ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("""
+                SELECT
+                    set_config('app.support_guest_token_hash', :token_hash, true),
+                    set_config('app.support_guest_ticket_number', :ticket_number, true)
+            """),
+            {"token_hash": ticket.guest_token_hash, "ticket_number": ticket.ticket_number},
+        )
     verification = SupportTicketVerification(
         ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash or "", branch_id=ticket.branch_id,
         email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
