@@ -165,7 +165,8 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     }
     const requestedNext = new URLSearchParams(window.location.search).get("next");
     const safeNext = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/app";
-    if (safeNext === "/app") void navigate({ to: "/app" });
+    if (safeNext === "/app" && isTenantDomain) window.location.assign("/app");
+    else if (safeNext === "/app") void navigate({ to: "/app" });
     else window.location.assign(safeNext);
   },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate,isTenantDomain,tenantHostContext.isPending,tenantHostContext.isError,tenantHostContext.data]);
 
