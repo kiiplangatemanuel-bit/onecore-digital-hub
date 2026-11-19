@@ -2411,3 +2411,122 @@ def export_procurement_purchase_orders(
         content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="procurement-purchase-orders.csv"'},
     )
+
+
+
+@router.get("/supplier-invoices/export.csv")
+def export_procurement_supplier_invoices(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export supplier invoice headers and line details within the caller's branch scope."""
+    require_permission(membership, "read")
+    query = db.query(
+        ProcurementSupplierInvoice, ProcurementSupplier, ProcurementPurchaseOrder,
+        ProcurementSupplierInvoiceLine,
+    ).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementSupplierInvoice.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementSupplierInvoice.organization_id),
+    ).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementSupplierInvoice.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementSupplierInvoice.organization_id),
+    ).outerjoin(
+        ProcurementSupplierInvoiceLine,
+        (ProcurementSupplierInvoiceLine.invoice_id == ProcurementSupplierInvoice.id) &
+        (ProcurementSupplierInvoiceLine.organization_id == ProcurementSupplierInvoice.organization_id),
+    ).filter(ProcurementSupplierInvoice.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementPurchaseOrder.id == -1
+        )
+    rows = query.order_by(
+        ProcurementSupplierInvoice.created_at.desc(), ProcurementSupplierInvoice.id.desc(),
+        ProcurementSupplierInvoiceLine.id.asc(),
+    ).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Supplier-invoice export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "supplier_invoice_id", "invoice_number", "supplier_id", "supplier_name",
+        "purchase_order_id", "order_number", "branch_id", "invoice_date", "currency",
+        "status", "subtotal", "tax_total", "invoice_line_id", "purchase_order_line_id",
+        "quantity", "unit_cost",
+    ])
+    for invoice, supplier, order, line in rows:
+        writer.writerow([
+            invoice.id, _procurement_csv_cell(invoice.invoice_number), supplier.id,
+            _procurement_csv_cell(supplier.name), order.id,
+            _procurement_csv_cell(order.order_number), order.branch_id or "",
+            invoice.invoice_date.isoformat() if invoice.invoice_date else "", invoice.currency,
+            invoice.status, str(invoice.subtotal), str(invoice.tax_total),
+            line.id if line else "", line.purchase_order_line_id if line else "",
+            str(line.quantity) if line else "", str(line.unit_cost) if line else "",
+        ])
+    return Response(
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-supplier-invoices.csv"'},
+    )
+
+
+@router.get("/goods-receipts/export.csv")
+def export_procurement_goods_receipts(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export GRN inspection quantities with organization and branch isolation."""
+    require_permission(membership, "read")
+    query = db.query(
+        ProcurementGoodsReceipt, ProcurementPurchaseOrder, ProcurementSupplier,
+        ProcurementGoodsReceiptLine,
+    ).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementGoodsReceipt.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementGoodsReceipt.organization_id),
+    ).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementPurchaseOrder.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementGoodsReceipt.organization_id),
+    ).outerjoin(
+        ProcurementGoodsReceiptLine,
+        (ProcurementGoodsReceiptLine.goods_receipt_id == ProcurementGoodsReceipt.id) &
+        (ProcurementGoodsReceiptLine.organization_id == ProcurementGoodsReceipt.organization_id),
+    ).filter(ProcurementGoodsReceipt.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementGoodsReceipt.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementGoodsReceipt.id == -1
+        )
+    rows = query.order_by(
+        ProcurementGoodsReceipt.created_at.desc(), ProcurementGoodsReceipt.id.desc(),
+        ProcurementGoodsReceiptLine.id.asc(),
+    ).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Goods-receipt export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "goods_receipt_id", "receipt_number", "purchase_order_id", "order_number",
+        "supplier_id", "supplier_name", "branch_id", "status", "received_at",
+        "inspected_at", "receipt_line_id", "purchase_order_line_id", "product_id",
+        "quantity_received", "quantity_accepted", "quantity_rejected", "rejection_reason",
+    ])
+    for receipt, order, supplier, line in rows:
+        writer.writerow([
+            receipt.id, _procurement_csv_cell(receipt.receipt_number), order.id,
+            _procurement_csv_cell(order.order_number), supplier.id,
+            _procurement_csv_cell(supplier.name), receipt.branch_id or "", receipt.status,
+            receipt.created_at.isoformat() if receipt.created_at else "",
+            receipt.inspected_at.isoformat() if receipt.inspected_at else "",
+            line.id if line else "", line.purchase_order_line_id if line else "",
+            line.product_id if line else "", str(line.quantity_received) if line else "",
+            str(line.quantity_accepted) if line else "", str(line.quantity_rejected) if line else "",
+            _procurement_csv_cell(line.rejection_reason) if line else "",
+        ])
+    return Response(
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-goods-receipts.csv"'},
+    )
