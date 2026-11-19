@@ -280,7 +280,7 @@ app.add_middleware(CORSMiddleware,
                    allow_origin_regex=r"https?://([a-z0-9-]+\.)+[a-z]{2,63}",
                    allow_credentials=False,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key"])
+                   allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key", "X-Organization-ID", "X-Branch-ID", "X-POS-Device-Token", "X-Support-Access-Token", "X-OneCore-API-Key", "X-OneCore-Visitor"])
 def _build_rate_limiter(max_attempts: int, window_seconds: int, key_prefix: str):
     if settings.redis_url.strip():
         return RedisLoginRateLimiter(
