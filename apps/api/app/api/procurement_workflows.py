@@ -7,7 +7,7 @@ import hashlib
 import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, field_validator
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -815,6 +815,14 @@ class SupplierPortalQuoteIn(BaseModel):
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
     delivery_days: int = Field(ge=0, le=3650)
     lines: list[SupplierPortalQuoteLineIn] = Field(min_length=1, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value):
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("Amendment reason must contain at least five non-space characters")
+        return value
 
     @model_validator(mode="after")
     def unique_lines(self):
@@ -1766,8 +1774,8 @@ def procurement_accounting_reconciliation(start_date: date | None = None, end_da
 
 class PurchaseOrderAmendmentLineIn(BaseModel):
     line_id: int = Field(gt=0)
-    quantity_ordered: Decimal | None = Field(default=None, gt=0, le=Decimal("999999999999"))
-    unit_cost: Decimal | None = Field(default=None, gt=0, le=Decimal("9999999999999999"))
+    quantity_ordered: Decimal | None = Field(default=None, gt=0, le=Decimal("999999999999"), multiple_of=Decimal("0.001"))
+    unit_cost: Decimal | None = Field(default=None, gt=0, le=Decimal("9999999999999999"), multiple_of=CENT)
 
     @model_validator(mode="after")
     def require_change(self):
