@@ -215,7 +215,6 @@ const modules: Record<string, ModuleConfig> = {
     resource("audit","Audit History","/operations/audit?limit=200"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
     resource("aging","Invoice Aging","/accounting/aging"),
-    resource("cashflow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
     resource("inventory","Inventory Valuation","/inventory/valuation"),
     resource("pos","POS Operations","/pos/operations/report"),
     resource("campaign-roi","Campaign ROI","/crm/campaigns/roi"),
