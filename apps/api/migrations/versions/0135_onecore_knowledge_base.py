@@ -36,7 +36,9 @@ def upgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         op.execute("ALTER TABLE knowledge_base_articles ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE knowledge_base_articles FORCE ROW LEVEL SECURITY")
-        op.execute("""DO $ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_base_articles TO onecore_api; GRANT USAGE, SELECT ON SEQUENCE knowledge_base_articles_id_seq TO onecore_api; END IF; END $""")
+        if op.get_bind().execute(sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api'")).first():
+            op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_base_articles TO onecore_api")
+            op.execute("GRANT USAGE, SELECT ON SEQUENCE knowledge_base_articles_id_seq TO onecore_api")
         op.execute("""
             CREATE POLICY kb_article_select ON knowledge_base_articles FOR SELECT USING (
                 (audience IN ('platform_internal','platform_public') AND EXISTS (
