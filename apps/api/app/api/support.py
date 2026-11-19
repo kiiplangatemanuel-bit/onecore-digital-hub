@@ -262,9 +262,18 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
     # audit_events RLS policy query support_tickets (which can deadlock against
     # concurrent ticket transactions during a rolling deployment).
     if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Reassert both guest-scoped settings on the same transaction and
+        # connection that will write the audit row. Earlier request-level
+        # settings may have been cleared by transaction boundaries or pool
+        # lifecycle hooks; never rely on context established before this
+        # ticket transaction began.
         db.execute(
-            text("SELECT set_config('app.support_guest_ticket_number', :ticket_number, true)"),
-            {"ticket_number": ticket.ticket_number},
+            text("""
+                SELECT
+                    set_config('app.support_guest_token_hash', :token_hash, true),
+                    set_config('app.support_guest_ticket_number', :ticket_number, true)
+            """),
+            {"token_hash": guest_token_hash, "ticket_number": ticket.ticket_number},
         )
     db.add(SupportMessage(
         ticket_id=ticket.id, author_user_id=user.id if user else None,
