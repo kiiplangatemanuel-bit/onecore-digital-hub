@@ -122,4 +122,33 @@ describe("workspace navigation", () => {
     expect(screen.queryByRole("link", { name: "Support" })).not.toBeInTheDocument();
   });
 
+  it("exposes the same organization workspace destinations in the desktop Workspace menu", async () => {
+    window.sessionStorage.setItem("onecore_access_token", "tenant-token");
+    window.sessionStorage.setItem("onecore_active_organization_id", "42");
+    vi.spyOn(api, "me").mockResolvedValue({
+      id: 42, email: "owner@example.test", full_name: "Owner", platform_role: "customer",
+    });
+    vi.spyOn(api, "organizations").mockResolvedValue([
+      { id: 42, name: "Example Organization", slug: "example", role: "org_admin" },
+    ]);
+    vi.spyOn(api, "workspaceAccess").mockResolvedValue({
+      organization_id: 42, role: "org_admin", platform_role: "customer",
+      subscription: { status: "active", plan_code: "enterprise", ends_at: null },
+      modules: ["finance", "reports"], module_count: 2,
+      branch_scope: "*", branches: [], actions: [],
+    });
+
+    renderHeader();
+    fireEvent.click(await screen.findByRole("button", { name: /Workspace/i }));
+
+    expect(await screen.findByRole("link", { name: "Tasks & approvals" })).toHaveAttribute("href", "/app/workflows");
+    expect(screen.getByRole("link", { name: "Users, roles & permissions" })).toHaveAttribute("href", "/app/customer-admin");
+    expect(screen.getByRole("link", { name: "Permissions matrix" })).toHaveAttribute("href", "/app/permissions");
+    expect(screen.getByRole("link", { name: "Branches & departments" })).toHaveAttribute("href", "/app/customer-admin#branches");
+    expect(screen.getByRole("link", { name: "Reports & analytics" })).toHaveAttribute("href", "/app/reports");
+    expect(screen.getByRole("link", { name: "Organisation settings" })).toHaveAttribute("href", "/app/customer-admin#settings");
+    expect(screen.getByRole("link", { name: "Support centre" })).toHaveAttribute("href", "/app/support");
+    expect(screen.getByRole("link", { name: "Account security & devices" })).toHaveAttribute("href", "/account/security");
+  });
+
 });
