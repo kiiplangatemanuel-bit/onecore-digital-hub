@@ -246,6 +246,14 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
     )
     db.add(ticket)
     db.flush()
+    # Bind the one guest audit insert to this exact ticket without making the
+    # audit_events RLS policy query support_tickets (which can deadlock against
+    # concurrent ticket transactions during a rolling deployment).
+    if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT set_config('app.support_guest_ticket_number', :ticket_number, true)"),
+            {"ticket_number": ticket.ticket_number},
+        )
     db.add(SupportMessage(
         ticket_id=ticket.id, author_user_id=user.id if user else None,
         author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False,

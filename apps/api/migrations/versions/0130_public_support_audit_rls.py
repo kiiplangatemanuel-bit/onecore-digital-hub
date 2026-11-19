@@ -20,6 +20,7 @@ def upgrade() -> None:
     # and bind it to the guest ticket already authorized by the transaction-
     # local support token hash. This does not grant general guest access to
     # audit_events or allow guests to audit organization-owned tickets.
+    op.execute("DROP POLICY IF EXISTS audit_event_public_support_ticket_insert ON public.audit_events")
     op.execute("""
         CREATE POLICY audit_event_public_support_ticket_insert
         ON public.audit_events
@@ -29,15 +30,9 @@ def upgrade() -> None:
             AND actor_user_id IS NULL
             AND action = 'support.ticket.created'
             AND resource_type = 'support_ticket'
-            AND EXISTS (
-                SELECT 1
-                FROM public.support_tickets AS ticket
-                WHERE ticket.ticket_number = audit_events.resource_id
-                  AND ticket.organization_id IS NULL
-                  AND ticket.created_by_user_id IS NULL
-                  AND ticket.guest_token_hash =
-                      NULLIF(current_setting('app.support_guest_token_hash', true), '')
-            )
+            AND NULLIF(current_setting('app.support_guest_token_hash', true), '') IS NOT NULL
+            AND resource_id =
+                NULLIF(current_setting('app.support_guest_ticket_number', true), '')
         )
     """)
 
