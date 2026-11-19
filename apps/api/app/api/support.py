@@ -206,10 +206,32 @@ def _queue_support_notifications(db: Session, ticket: SupportTicket, notificatio
         ).all()
         recipient_ids.update(row[0] for row in staff)
     for recipient_id in recipient_ids:
-        db.add(SupportNotification(
-            ticket_id=ticket.id, recipient_user_id=recipient_id,
-            notification_type=notification_type, title=title[:180], message=message[:1000],
-        ))
+        if ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+            # Public guest notifications are inserted through a narrowly-scoped
+            # SECURITY DEFINER writer. It verifies the exact public ticket and
+            # active staff recipient; table RLS remains enabled for all normal access.
+            db.execute(
+                text("""
+                    SELECT public.onecore_insert_public_support_notification(
+                        :ticket_id, :ticket_number, :guest_token_hash, :recipient_user_id,
+                        :notification_type, :title, :message
+                    )
+                """),
+                {
+                    "ticket_id": ticket.id,
+                    "ticket_number": ticket.ticket_number,
+                    "guest_token_hash": ticket.guest_token_hash,
+                    "recipient_user_id": recipient_id,
+                    "notification_type": notification_type,
+                    "title": title[:180],
+                    "message": message[:1000],
+                },
+            )
+        else:
+            db.add(SupportNotification(
+                ticket_id=ticket.id, recipient_user_id=recipient_id,
+                notification_type=notification_type, title=title[:180], message=message[:1000],
+            ))
 
 
 def _create_ticket(payload: SupportTicketCreateIn, db: Session,
@@ -570,11 +592,34 @@ def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[Sup
         ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash or "", branch_id=ticket.branch_id,
         email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
     )
-    db.add(verification)
-    db.flush()
+    if ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        # The writer validates the exact public ticket/guest hash before inserting.
+        # It returns only the new row id; no broad table privilege or RLS bypass
+        # is exposed to the API role.
+        verification.id = db.execute(
+            text("""
+                SELECT public.onecore_insert_public_support_verification(
+                    :ticket_id, :ticket_number, :guest_token_hash, :branch_id,
+                    :email, :token_hash, :expires_at
+                )
+            """),
+            {
+                "ticket_id": ticket.id,
+                "ticket_number": ticket.ticket_number,
+                "guest_token_hash": ticket.guest_token_hash,
+                "branch_id": ticket.branch_id,
+                "email": ticket.contact_email.lower(),
+                "token_hash": verification.token_hash,
+                "expires_at": verification.expires_at,
+            },
+        ).scalar_one()
+    else:
+        db.add(verification)
+        db.flush()
     queued = _queue_support_verification_email(ticket, raw_token, verification, db)
     db.commit()
-    db.refresh(verification)
+    if not (ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql"):
+        db.refresh(verification)
     return verification, raw_token, queued
 
 
