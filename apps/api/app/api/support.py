@@ -600,7 +600,8 @@ def verify_public_ticket(payload: PublicSupportVerificationIn, request: Request,
     enforce_public_write_limit(request, "support-ticket-verify")
     now = datetime.now(timezone.utc)
     token_hash = _hash_token(payload.token)
-    db.execute(text("SELECT set_config('app.support_verification_token_hash', :token_hash, true)"), {"token_hash": token_hash})
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.support_verification_token_hash', :token_hash, true)"), {"token_hash": token_hash})
     verification = db.query(SupportTicketVerification).filter_by(
         token_hash=token_hash
     ).with_for_update().first()
@@ -682,9 +683,9 @@ def reply_public_ticket(
     _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
     db.add(SystemNotice(
         organization_id=None, title=f"New reply on support ticket {ticket.ticket_number}",
-        message=f"{user.full_name or user.email} replied to {ticket.subject}.",
+        message=f"{ticket.contact_name} replied to {ticket.subject}.",
         severity="info", audience={"platform_roles": ["root_superadmin", "support_admin"], "support_ticket_id": ticket.id},
-        status="published", starts_at=datetime.now(timezone.utc), created_by=user.id,
+        status="published", starts_at=datetime.now(timezone.utc), created_by=None,
     ))
     db.commit()
     _set_guest_context(db, x_support_access_token)
