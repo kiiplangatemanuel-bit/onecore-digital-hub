@@ -720,7 +720,7 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
         # Selecting a branch outside the authenticated membership is denied.
         with engine.begin() as connection:
             connection.execute(
-                __import__("sqlalchemy").update(Membership)
+                update(Membership)
                 .where(Membership.user_id == user_a, Membership.organization_id == org_a)
                 .values(branch_scope=branch_a1)
             )
