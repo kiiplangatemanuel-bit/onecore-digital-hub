@@ -179,7 +179,7 @@ export type PublicPortalRecord = { id: number; portal: string; record_type: stri
 export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
 export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
-export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
+export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; feedback_rating?:number|null; feedback_comment?:string|null; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
 const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
