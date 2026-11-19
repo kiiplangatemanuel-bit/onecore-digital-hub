@@ -201,7 +201,7 @@ export type PublicPortalRecord = { id: number; portal: string; record_type: stri
 export type PublicIncident = { id: number; payload: Record<string, unknown>; status: string; updated_at: string };
 export type PublicProduct = { slug: string; name: string; description: string; category: string; version: string; features: string[]; url: string };
 export type PublicSupportMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
-export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; messages: PublicSupportMessage[] };
+export type PublicSupportTicket = { ticket_number: string; subject: string; category: string; status: string; priority: string; contact_name: string; contact_email: string; created_at: string; updated_at: string; feedback_rating?:number|null; feedback_comment?:string|null; messages: PublicSupportMessage[]; attachments?:Array<{id:number;file_name:string;status:string}> };
 export type PlatformStatus = { overall: "operational" | "degraded" | "outage" | "maintenance"; updatedAt: string; components: { name: string; status: PlatformStatus["overall"] }[] };
 type Health = { status: string; service?: string };
 const slugify = (v: string) => { const slug = v.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0,118); return slug.length >= 3 ? slug : `org-${slug || "onecore"}`; };
@@ -300,11 +300,37 @@ export const api = {
       cache: "no-store",
     }));
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/api/v1/support/public/tickets", {
+  createSupportRequest: (body: { name: string; email: string; phone?: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; verification_delivery_status?: string; access_token?: string }>("/api/v1/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
-    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
+    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: body.phone?.trim() ?? "", module_key: body.module_key ?? null,
   }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  mySupportNotifications: () => apiRequest<{unread_count:number;items:Array<Record<string,unknown>>}>("/support/tickets/notifications"),
+  markMySupportNotificationRead: (id:number) => apiRequest<Record<string,unknown>>("/support/tickets/notifications/"+id+"/read",{method:"POST"}),
+  reopenMySupportTicket: (ticket_number:string,reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
+  submitMySupportFeedback: (ticket_number:string,rating:number,comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
+  verifyPublicSupportTicket: (ticket_number:string,token:string) => publicJsonRequest<{ticket_number:string;status:string;access_token:string}>("/api/v1/support/public/tickets/verify",{ticket_number,token}),
+  resendPublicSupportVerification: (ticket_number:string,email:string) => publicJsonRequest<{status:string;message:string}>("/api/v1/support/public/tickets/resend-verification",{ticket_number,email}),
+  reopenPublicSupportTicket: async (ticket_number:string,token:string,reason:string) => {
+    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
+    return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/reopen`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({reason}),cache:"no-store"}));
+  },
+  submitPublicSupportFeedback: async (ticket_number:string,token:string,rating:number,comment:string) => {
+    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
+    return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/feedback`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({rating,comment}),cache:"no-store"}));
+  },
+  createPublicSupportAttachment: async (ticket_number:string,token:string,file:File) => {
+    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
+    const headers={Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()};
+    const intent=parseResponse<{id:number;upload_url:string;method:"PUT";required_headers:Record<string,string>}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments`,{method:"POST",headers,body:JSON.stringify({file_name:file.name,content_type:file.type,size_bytes:file.size}),cache:"no-store"}));
+    const upload=await fetch(intent.upload_url,{method:intent.method,headers:intent.required_headers,body:file});
+    if(!upload.ok)throw new ApiError("Private attachment upload failed. Check storage configuration and try again.",upload.status);
+    return parseResponse<Record<string,unknown>>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${intent.id}/complete`,{method:"POST",headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
+  },
+  downloadPublicSupportAttachment: async (ticket_number:string,token:string,id:number) => {
+    const base=getApiBaseUrl(); if(!base) throw new ApiNotConfiguredError();
+    return parseResponse<{download_url:string;expires_in:number}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${id}/download`,{headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
+  },
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },
 };

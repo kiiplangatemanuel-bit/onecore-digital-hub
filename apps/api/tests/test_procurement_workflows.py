@@ -719,7 +719,7 @@ def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(mo
     monkeypatch.setattr(workflows, "_accounting_assert_period_open", lambda *args, **kwargs: None)
     monkeypatch.setattr(workflows, "_accounting_make_journal", post_journal)
     membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
-    user = SimpleNamespace(id=1)
+    user = SimpleNamespace(id=2)
 
     result = workflows.verify_supplier_settlement(
         41, SettlementVerifyIn(
@@ -736,6 +736,7 @@ def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(mo
     assert settlement.status == "settled"
     assert settlement.provider_reference == "BANK-TRACE-41"
     assert settlement.journal_id == 91
+    assert settlement.bank_statement_line_id == 71
     assert invoice.amount_paid == Decimal("100.00")
     assert invoice.status == "paid"
     assert evidence.matched_journal_line_id is not None
@@ -828,3 +829,19 @@ def test_supplier_statement_payment_and_settlement_matching_prevents_double_coun
     assert "Decimal(target.amount) != abs(Decimal(line.amount))" in matcher
     assert "target.payment_date.date() < statement.start_date.date()" in matcher
     assert "target.payment_date.date() > statement.end_date.date()" in matcher
+
+
+
+def test_supplier_settlement_creator_cannot_verify_own_payment():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.procurement_workflows import _require_independent_settlement_verifier
+
+    with pytest.raises(HTTPException) as exc:
+        _require_independent_settlement_verifier(
+            SimpleNamespace(created_by=9), SimpleNamespace(id=9)
+        )
+    assert exc.value.status_code == 403
+    _require_independent_settlement_verifier(
+        SimpleNamespace(created_by=9), SimpleNamespace(id=10)
+    )

@@ -66,6 +66,56 @@ def test_year_end_close_requires_explicit_confirmation_code():
         AccountingYearEndCloseIn(retained_earnings_account_id=4, confirmation_code="")
 
 
+def test_cash_flow_and_tax_workpapers_are_derived_from_posted_ledger():
+    from datetime import date, datetime, timezone
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine, Membership, Organization, User
+    from app.api.accounting_completion import accounting_cash_flow, accounting_statutory_tax_summary
+
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Workpaper Tenant",slug="workpaper-tenant",currency="KES")
+            user=User(email="workpapers@example.test",password_hash="unused")
+            db.add_all([org,user]);db.flush()
+            membership=Membership(user_id=user.id,organization_id=org.id,role="org_admin",is_active=True,branch_scope="*")
+            cash=AccountingAccount(organization_id=org.id,code="1000",name="Bank",account_type="asset",created_by=user.id,is_active=True)
+            output_tax=AccountingAccount(organization_id=org.id,code="2100",name="Output tax",account_type="liability",created_by=user.id,is_active=True)
+            input_tax=AccountingAccount(organization_id=org.id,code="1100",name="Input tax",account_type="asset",created_by=user.id,is_active=True)
+            revenue=AccountingAccount(organization_id=org.id,code="4000",name="Revenue",account_type="revenue",created_by=user.id,is_active=True)
+            expense=AccountingAccount(organization_id=org.id,code="5000",name="Expense",account_type="expense",created_by=user.id,is_active=True)
+            db.add_all([membership,cash,output_tax,input_tax,revenue,expense]);db.flush()
+            moment=datetime(2026,11,10,tzinfo=timezone.utc)
+            journals=[
+                ("JRN-WP-001",[(cash,Decimal("200.00"),Decimal("0.00")),(revenue,Decimal("0.00"),Decimal("200.00"))]),
+                ("JRN-WP-002",[(expense,Decimal("16.00"),Decimal("0.00")),(output_tax,Decimal("0.00"),Decimal("16.00"))]),
+                ("JRN-WP-003",[(input_tax,Decimal("5.00"),Decimal("0.00")),(cash,Decimal("0.00"),Decimal("5.00"))]),
+            ]
+            for number,lines in journals:
+                journal=AccountingJournal(organization_id=org.id,journal_number=number,reference=number,memo="Workpaper",
+                    status="posted",entry_date=moment,created_by=user.id,posted_by=user.id,posted_at=moment)
+                db.add(journal);db.flush()
+                for account,debit,credit in lines:
+                    db.add(AccountingJournalLine(organization_id=org.id,journal_id=journal.id,account_id=account.id,
+                        description=number,debit=debit,credit=credit))
+            db.commit()
+            cash_flow=accounting_cash_flow(start_date=date(2026,11,1),end_date=date(2026,11,30),
+                cash_account_ids=[cash.id],membership=membership,db=db)
+            assert Decimal(cash_flow["net_change"])==Decimal("195.00")
+            assert Decimal(cash_flow["closing_balance"])==Decimal("195.00")
+            tax=accounting_statutory_tax_summary(start_date=date(2026,11,1),end_date=date(2026,11,30),
+                tax_account_ids=[output_tax.id,input_tax.id],membership=membership,db=db)
+            assert Decimal(tax["output_tax"])==Decimal("16.00")
+            assert Decimal(tax["input_tax"])==Decimal("5.00")
+            assert Decimal(tax["net_tax_payable"])==Decimal("11.00")
+            assert tax["filing_status"]=="workpaper_only"
+    finally:
+        engine.dispose()
+
+
 
 def test_cross_industry_reconciliation_cannot_report_ready_without_source_adapters():
     from pathlib import Path

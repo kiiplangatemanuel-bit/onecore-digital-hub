@@ -35,7 +35,7 @@ Authenticated support:
 - Resolved and closed tickets cannot receive customer replies.
 
 Platform support administration:
-- `GET /api/v1/support/admin/tickets`, `POST /api/v1/support/admin/tickets/{ticket_number}/messages` and `PATCH /api/v1/support/admin/tickets/{ticket_number}` require the backend's `require_platform_admin` dependency.
+- `GET /api/v1/support/admin/tickets`, `GET /api/v1/support/admin/tickets/{ticket_number}`, `POST /api/v1/support/admin/tickets/{ticket_number}/messages`, `POST /api/v1/support/admin/tickets/{ticket_number}/notes` and `PATCH /api/v1/support/admin/tickets/{ticket_number}` require the corresponding `support.read` or `support.manage` platform permission. Internal notes are persisted with `is_internal=true` and are excluded from all requester-facing ticket responses; staff replies remain customer-visible.
 - Assignment is limited to active platform administrators. Organization administrator status does not grant platform support privileges.
 - Ticket creation, replies and administrative changes create audit events.
 
@@ -54,3 +54,20 @@ The API process-local public-write limiter permits five organization registratio
 ## Verified scope and known boundaries
 
 These are implemented database-backed workflows, not static cards. Email delivery requires the SMTP environment above and a working provider. Live Supabase operation requires a configured Supabase project and applied migrations. The portal packages still use the shared API bearer-token model; cross-subdomain SSO, support attachments, email notifications on ticket replies, SLA automation and a granular support-agent role remain separate work.
+
+
+### Public support ownership and SLA controls
+
+Public tickets are created in `pending_verification`. The API stores only a SHA-256 hash of a high-entropy, single-use email-verification token with a 30-minute expiry. A successful verification exchanges that token for a separate ticket-scoped access key; ticket reference alone never grants conversation access. Verification links use a URL fragment so the token is not sent in HTTP referrer headers or ordinary access logs. Resend responses are generic and rate-limited.
+
+Public requesters can track, reply, upload attachments and download only their ticket's scanned attachments using the separate access key. Staff-only notes are excluded from all requester responses. Support messages, assignments, status changes, feedback and reopening are audited. Requesters can submit 1–5 feedback after resolution and request reopening within `SUPPORT_REOPEN_WINDOW_DAYS`.
+
+SLA targets use `SUPPORT_SLA_FIRST_RESPONSE_MINUTES` and `SUPPORT_SLA_RESOLUTION_MINUTES`, adjusted by priority (urgent 0.5x, high 0.75x, normal 1x, low 1.5x). When business-hour mode is enabled, the configured timezone, working-day window and comma-separated ISO holiday dates determine elapsed SLA minutes. Defaults are Monday–Friday, 08:00–17:00 Africa/Nairobi. These defaults are platform-wide; per-organisation calendars and per-policy overrides remain a future configuration layer.
+
+Public verification and requester email notices use the existing Resend configuration. A provider response ID means accepted by the provider, not delivered to the recipient. If the provider is not configured, the ticket remains pending verification and the user can request a resend after the deployment is configured.
+
+
+SLA alerts are evaluated by the existing API service's embedded scheduler (one-minute interval with a PostgreSQL advisory lock). First-response and resolution warning/breach timestamps prevent duplicate alerts. Alerts create persistent support notifications for the assigned agent and platform support administrators, plus immutable ticket event history. The scheduler uses the configured business-hour calendar and priority-adjusted due dates computed when the ticket is created or reprioritized. The current implementation does not pause a resolution clock while a ticket waits for customer input; that requires an explicit per-policy pause/resume accounting rule.
+
+
+Support requester emails are stored in `support_email_outbox` as Fernet-encrypted payloads using the existing `IDENTITY_EMAIL_ENCRYPTION_KEY`. The API service processes the outbox every 30 seconds, submits through the configured Resend provider, records provider acceptance IDs, and retries failures with bounded exponential backoff (up to five attempts). Support administrators can inspect delivery state at `GET /api/v1/support/admin/email-outbox` and manually requeue permanently failed deliveries at `POST /api/v1/support/admin/email-outbox/{delivery_id}/retry`. A provider acceptance ID is not a delivery receipt; actual delivery/bounce webhooks remain provider-dependent.

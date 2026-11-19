@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
@@ -59,8 +59,10 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Submit for approval",path:"/accounting/invoices/{id}/submit-for-approval"},
       {label:"Post invoice",path:"/accounting/invoices/{id}/post"},
       {label:"Cancel invoice",path:"/accounting/invoices/{id}/cancel"},
-      {label:"Record payment",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",idempotency_key:"replace-with-unique-key"})},
-      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})}
+      {label:"Record customer receipt (supplier invoices use verified settlement)",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",bank_statement_line_id:1,idempotency_key:"replace-with-unique-key"})},
+      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})},
+      {label:"View customer statement (enter customer contact ID)",method:"GET",path:"/accounting/statements/customer/{id}?start_date="+new Date().getFullYear()+"-01-01&end_date="+new Date().toISOString().slice(0,10)},
+      {label:"View supplier statement (enter supplier ID)",method:"GET",path:"/accounting/statements/supplier/{id}?start_date="+new Date().getFullYear()+"-01-01&end_date="+new Date().toISOString().slice(0,10)}
     ]),
     resource("aging","Receivables & Payables Aging","/accounting/aging"),
     resource("plans","Available Subscription Plans","/subscription-plans"),
@@ -73,16 +75,19 @@ export const modules: Record<string, ModuleConfig> = {
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
     resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[
       {label:"Approve pending journal (enter journal ID)",path:"/accounting/journals/{id}/approve"},
-      {label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Journal rejected after independent review"})}
+      {label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Journal rejected after independent review"})},
+      {label:"Reverse posted journal (enter journal ID)",path:"/accounting/journals/{id}/reverse",body:json({reason:"Correct an approved posting error",entry_date:new Date().toISOString().slice(0,10)})}
     ]),
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
-    resource("cash-flow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
+    resource("cash-flow","Cash Flow","/accounting/cash-flow"),
+    resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
     resource("fx-postings","Foreign Currency Postings","/api/v1/accounting/fx/postings","/api/v1/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
     resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Match statement line",path:"/accounting/bank-statements/{id}/match",body:json({statement_line_id:1,journal_line_id:1})},{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
+    resource("bank-evidence","Unmatched Bank Payment Evidence","/accounting/bank-statements/unmatched"),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
     resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
@@ -217,7 +222,7 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
     ]),
     resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[{label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}]),
-    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify against selected bank evidence",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:null,verification_note:""})}]),
+    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify bank/manual supplier settlement (enter evidence line ID)",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:1,verification_note:"Matched against imported bank statement"})},{label:"Verify M-Pesa settlement after successful callback",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"MPESA-RECEIPT",verification_note:"Provider callback confirmed successful B2C settlement"})}]),
     resource("supplier-statements","Supplier Statements","/procurement/supplier-statements","/procurement/supplier-statements",{supplier_id:1,statement_reference:"STMT-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Supplier statement line",reference:"STMT-LINE-001",amount:"1000.00"}]},[{label:"Match supplier statement line",path:"/procurement/supplier-statements/{id}/lines/{line_id}/match",body:json({invoice_id:1})},{label:"Reconcile supplier statement",path:"/procurement/supplier-statements/{id}/reconcile"}]),
     resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
     resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation"),
@@ -582,6 +587,53 @@ function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Pro
   </div>;
 }
 
+function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
+  const [bankAccountId,setBankAccountId]=useState("");
+  const [branchId,setBranchId]=useState("");
+  const [reference,setReference]=useState("");
+  const [startDate,setStartDate]=useState("");
+  const [endDate,setEndDate]=useState("");
+  const [opening,setOpening]=useState("0.00");
+  const [closing,setClosing]=useState("0.00");
+  const [csvText,setCsvText]=useState("transaction_date,description,reference,amount\\n2026-11-01,Opening adjustment,REF-001,100.00");
+  const [busy,setBusy]=useState(false);
+  const organizationId=getActiveOrganizationId();
+  const branches=useQuery({queryKey:["finance-bank-statement-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!organizationId,retry:false});
+  const accounts=useQuery({queryKey:["finance-bank-statement-accounts",organizationId],queryFn:()=>apiRequest<Array<{id:number;code:string;name:string;account_type:string}>>("/accounting/accounts"),enabled:!!organizationId,retry:false});
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result=await apiRequest<{id:number;statement_reference:string;line_count:number;status:string}>("/accounting/bank-statements/import-csv",{
+        method:"POST",
+        body:{bank_account_id:Number(bankAccountId),branch_id:branchId.trim()||null,
+          statement_reference:reference,start_date:startDate,end_date:endDate,
+          opening_balance:opening,closing_balance:closing,csv_text:csvText},
+      });
+      toast.success(`Imported ${result.line_count} bank statement lines`);
+      setReference("");
+      await onComplete();
+    } catch(error) { toast.error(describeApiError(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="rounded-xl border bg-card p-4">
+    <h3 className="font-semibold">Import a bank statement CSV</h3>
+    <p className="mt-1 text-xs text-muted-foreground">Use ISO dates (YYYY-MM-DD) and signed amounts: deposits are positive, withdrawals are negative. Required headers: transaction_date, description, amount. Optional header: reference.</p>
+    <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">Bank ledger account<select required value={bankAccountId} onChange={e=>setBankAccountId(e.target.value)} disabled={accounts.isPending||accounts.isError} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">{accounts.isPending?"Loading asset accounts…":"Select a bank/cash asset account"}</option>{accounts.data?.filter(account=>account.account_type==="asset").map(account=><option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select>{accounts.isError&&<span className="text-xs text-destructive">{describeApiError(accounts.error)}</span>}</label>
+      <label className="text-sm">Branch (required for branch-scoped users)<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(branch=><option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label>
+      <label className="text-sm">Statement reference<input required minLength={2} maxLength={80} value={reference} onChange={e=>setReference(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Start date<input required type="date" value={startDate} onChange={e=>setStartDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">End date<input required type="date" min={startDate} value={endDate} onChange={e=>setEndDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Opening balance<input required type="number" step="0.01" value={opening} onChange={e=>setOpening(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Closing balance<input required type="number" step="0.01" value={closing} onChange={e=>setClosing(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm sm:col-span-2">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];if(file){try{setCsvText(await file.text());}catch{toast.error("Could not read the selected CSV file.");}}}} className="mt-1 block w-full text-xs"/></label>
+      <label className="text-sm sm:col-span-2">CSV contents<textarea required rows={7} value={csvText} onChange={e=>setCsvText(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label>
+      <Button type="submit" disabled={busy||!bankAccountId||!reference.trim()||!startDate||!endDate||!csvText.trim()} className="sm:col-span-2">{busy?"Validating and importing…":"Import CSV statement"}</Button>
+    </form>
+  </section>;
+}
+
 type OrganizationModuleSettings = {
   enabled_modules: string[];
   entitled_modules: string[];
@@ -742,13 +794,39 @@ function ModulePage() {
   const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
+  const [cashFlowStartDate, setCashFlowStartDate] = useState("2026-01-01");
+  const [cashFlowEndDate, setCashFlowEndDate] = useState("2026-12-31");
+  const [cashFlowAccountIds, setCashFlowAccountIds] = useState<string[]>([]);
+  const [cashFlowRequested, setCashFlowRequested] = useState(false);
+  const [taxStartDate, setTaxStartDate] = useState("2026-01-01");
+  const [taxEndDate, setTaxEndDate] = useState("2026-12-31");
+  const [taxAccountIds, setTaxAccountIds] = useState<string[]>([]);
+  const [taxRequested, setTaxRequested] = useState(false);
+  const [statementStartDate, setStatementStartDate] = useState("2026-01-01");
+  const [statementEndDate, setStatementEndDate] = useState("2026-12-31");
+  const [statementRequested, setStatementRequested] = useState(false);
   const [viewRecord, setViewRecord] = useState<Record<string, unknown> | null>(null);
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
-  const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const baseEndpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const cashFlowAccounts = useQuery({
+    queryKey: ["cash-flow-account-options", org],
+    queryFn: () => apiRequest<Array<{id:number;code:string;name:string;account_type:string;category?:string}>>("/accounting/accounts"),
+    enabled: module === "finance" && ["cash-flow","tax-summary"].includes(current?.id ?? "") && !!token && !!org,
+    retry: false,
+  });
+  const endpoint = module === "finance" && current?.id === "cash-flow" && cashFlowRequested && cashFlowAccountIds.length
+    ? baseEndpoint + "?start_date=" + encodeURIComponent(cashFlowStartDate) + "&end_date=" + encodeURIComponent(cashFlowEndDate)
+      + cashFlowAccountIds.map(id => "&cash_account_ids=" + encodeURIComponent(id)).join("")
+    : module === "finance" && current?.id === "tax-summary" && taxRequested && taxAccountIds.length
+      ? baseEndpoint + "?start_date=" + encodeURIComponent(taxStartDate) + "&end_date=" + encodeURIComponent(taxEndDate)
+        + taxAccountIds.map(id => "&tax_account_ids=" + encodeURIComponent(id)).join("")
+      : module === "finance" && current?.id === "statements" && statementRequested
+      ? baseEndpoint + "?start_date=" + encodeURIComponent(statementStartDate) + "&end_date=" + encodeURIComponent(statementEndDate)
+      : baseEndpoint;
   const query = useQuery({
-    queryKey: ["workspace-module", module, current?.id, org, folderId],
+    queryKey: ["workspace-module", module, current?.id, org, folderId, endpoint],
     queryFn: () => apiRequest<unknown>(endpoint),
-    enabled: !!token && !!current && !!org,
+    enabled: !!token && !!current && !!org && (current.id !== "cash-flow" || cashFlowRequested && cashFlowAccountIds.length > 0) && (current.id !== "tax-summary" || taxRequested && taxAccountIds.length > 0) && (current.id !== "statements" || statementRequested),
     retry: false,
   });
   const rows = useMemo(() => rowsFrom(query.data), [query.data]);

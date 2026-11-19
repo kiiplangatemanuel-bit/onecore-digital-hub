@@ -41,6 +41,8 @@ function Support() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
+  const [moduleKey,setModuleKey] = useState("general");
+  const [submittedEmail, setSubmittedEmail] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -49,17 +51,18 @@ function Support() {
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
+    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), phone: fd.get("phone"), topic, message: fd.get("message") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
-    mutation.mutate(parsed.data);
+    setSubmittedEmail(parsed.data.email);
+    mutation.mutate({...parsed.data,module_key:moduleKey});
   };
 
   if (token && session.isPending) return <SiteLayout><div className="container-page py-16 text-sm text-muted-foreground">Opening your organization support centre…</div></SiteLayout>;
 
   return (
     <SiteLayout>
-      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Everyone else can reach us here." />
+      <PageHero eyebrow="Support" title="How can we help?" intro="Customers can raise and track tickets in their workspace. Public requests require email verification before private tracking is available." />
       <Section className="grid gap-12 lg:grid-cols-[1fr_1.3fr]">
         <div className="space-y-4">
           {helpCards.map((c) => (
@@ -76,14 +79,16 @@ function Support() {
 
         <div className="rounded-xl border bg-card p-6 shadow-elevated md:p-8">
           <h2 className="text-2xl font-semibold">Send us a request</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Already submitted a public request? <a className="font-medium text-primary underline" href="/support/track">Track a ticket with your reference and private access key</a>.</p>
           {mutation.isSuccess ? (
             <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
               <CheckCircle2 className="size-10 text-success" />
               <p className="mt-4 text-lg font-semibold">Request received</p>
-              <p className="mt-1 text-sm text-muted-foreground">Save these details. Your private access key lets you retrieve the conversation and reply without signing in.</p>
+              <p className="mt-1 text-sm text-muted-foreground">We have recorded your request. Verify your email address using the secure link sent to your inbox before accessing or replying to the ticket.</p>
               {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
                 <div><p className="text-xs font-semibold text-muted-foreground">Ticket reference</p><p className="mt-1 font-mono text-sm">{mutation.data.ticket_number}</p></div>
-                {mutation.data.access_token && <div><p className="text-xs font-semibold text-muted-foreground">Private access key (shown once)</p><p className="mt-1 break-all rounded-md bg-background p-3 font-mono text-xs">{mutation.data.access_token}</p><p className="mt-2 text-xs text-muted-foreground">Keep this key private. Anyone who has it can read and reply to your ticket.</p></div>}
+                <p className="text-xs text-muted-foreground">{mutation.data.verification_delivery_status === "queued" ? "Your verification message is queued for email delivery. Check your inbox and spam folder shortly; you can request another link if it does not arrive." : "Email verification could not be queued. Please try again later or contact OneCore support."}</p>
+                <Button type="button" variant="outline" size="sm" onClick={async () => { try { await api.resendSupportVerification(mutation.data.ticket_number, submittedEmail); toast.success("If the ticket and email match, verification instructions will be sent."); } catch (error) { toast.error(describeApiError(error)); } }}>Resend verification email</Button>
               </div>}
               <Button variant="outline" className="mt-6" onClick={() => mutation.reset()}>Send another</Button>
             </div>
@@ -93,6 +98,11 @@ function Support() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
                 <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />
+                <Field id="phone" label="Contact number (optional)" type="tel" autoComplete="tel" error={errors["phone"]} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="affected-module">Affected OneCore module</Label>
+                <select id="affected-module" value={moduleKey} onChange={e=>setModuleKey(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3">{["general","billing","subscriptions","invoices","payments","finance","accounting","payroll","pos","inventory","procurement","school","healthcare","pharmacy","laboratory","sacco","property","hotel","restaurant","services","developer"].map(x=><option key={x} value={x}>{x.replaceAll("-"," ")}</option>)}</select>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="topic">Topic</Label>
@@ -103,6 +113,7 @@ function Support() {
                 {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
               </div>
               <TextareaField id="message" label="How can we help?" rows={6} error={errors["message"]} />
+                <p className="text-xs text-muted-foreground">To protect private files, verify your email first, then upload supporting attachments from your ticket tracker.</p>
               <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                 {mutation.isPending ? "Sending…" : "Send request"}
               </Button>

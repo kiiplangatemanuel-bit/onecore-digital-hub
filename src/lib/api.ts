@@ -78,6 +78,16 @@ export async function publicApiRequest<T>(
   return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
 }
 
+async function publicTicketRequest<T>(path: string, token: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers: Record<string,string> = { Accept: "application/json", "X-Support-Access-Token": token };
+  const request: RequestInit = { method: init.method ?? "GET", headers, cache: "no-store" };
+  if (init.body !== undefined) { headers["Content-Type"] = "application/json"; request.body = JSON.stringify(init.body); }
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+}
+
 export async function apiRequest<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
@@ -215,11 +225,24 @@ export const api = {
     return { overall: ok && readyOk ? "operational" : ok ? "degraded" : "outage", updatedAt: new Date().toISOString(),
       components: [{ name: "OneCore API", status: ok ? "operational" : "outage" }, { name: "Database and security readiness", status: readyOk ? "operational" : "degraded" }] };
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string }) => publicJsonRequest<{ ticket_number: string; status: string; access_token?: string }>("/support/public/tickets", {
+  reopenPublicSupportTicket: (ticket_number:string, token:string, reason:string) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/"+encodeURIComponent(ticket_number)+"/reopen",token,{method:"POST",body:{reason}}),
+  submitPublicSupportFeedback: (ticket_number:string, token:string, rating:number, comment:string) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/"+encodeURIComponent(ticket_number)+"/feedback",token,{method:"POST",body:{rating,comment}}),
+  createPublicSupportAttachment: (ticket_number: string, token: string, file: File) => publicTicketRequest<{id:number;upload_url:string;method:string;required_headers:Record<string,string>}>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments", token, {method:"POST",body:{file_name:file.name,content_type:file.type,size_bytes:file.size}}),
+  completePublicSupportAttachment: (ticket_number: string, token: string, id: number) => publicTicketRequest<Record<string,unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/attachments/" + id + "/complete", token, {method:"POST",body:{}}),
+  getPublicSupportAttachmentDownload: (ticket_number:string, token:string, id:number) => publicTicketRequest<{download_url:string;expires_in:number}>("/support/public/tickets/"+encodeURIComponent(ticket_number)+"/attachments/"+id+"/download",token),
+  readPublicSupportTicket: (ticket_number: string, token: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number), token),
+  replyPublicSupportTicket: (ticket_number: string, token: string, body: string) => publicTicketRequest<Record<string, unknown>>("/support/public/tickets/" + encodeURIComponent(ticket_number) + "/messages", token, { method: "POST", body: { body } }),
+  verifySupportTicket: (ticket_number: string, token: string) => publicJsonRequest<{ ticket_number: string; status: string; access_token: string }>("/support/public/tickets/verify", { ticket_number, token }),
+  resendSupportVerification: (ticket_number: string, email: string) => publicJsonRequest<{ message: string }>("/support/public/tickets/verification/resend", { ticket_number, email }),
+  createSupportRequest: (body: { name: string; email: string; phone?: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_delivery_status?: "queued" | "blocked_missing_encryption_key"; verification_expires_at?: string; access_token?: string }>("/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
-    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "",
+    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: body.phone?.trim() ?? "", module_key: body.module_key ?? null,
   }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
+  mySupportNotifications: () => apiRequest<{unread_count:number;items:Array<Record<string,unknown>>}>("/support/tickets/notifications"),
+  markMySupportNotificationRead: (id:number) => apiRequest<Record<string,unknown>>("/support/tickets/notifications/"+id+"/read",{method:"POST"}),
+  reopenMySupportTicket: (ticket_number:string, reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
+  submitMySupportFeedback: (ticket_number:string, rating:number, comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
   listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
   createOrganization: (body: { name: string; slug: string }) => apiRequest<Organization>("/organizations", { method: "POST", body }),
   logout: () => { clearAccessToken(); setActiveOrganizationId(null); },

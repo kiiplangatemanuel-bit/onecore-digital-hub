@@ -85,6 +85,25 @@ class AccountingAccountIn(BaseModel):
     code: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
     name: str = Field(min_length=2, max_length=180)
     account_type: str = Field(pattern=r"^(asset|liability|equity|revenue|expense)$")
+    category: str = Field(default="other", min_length=2, max_length=60)
+    description: str = Field(default="", max_length=1000)
+    parent_account_id: int | None = Field(default=None, gt=0)
+    normal_balance: str | None = Field(default=None, pattern=r"^(debit|credit)$")
+    allow_posting: bool = True
+    is_control_account: bool = False
+
+
+class AccountingAccountUpdateIn(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    account_type: str | None = Field(default=None, pattern=r"^(asset|liability|equity|revenue|expense)$")
+    category: str | None = Field(default=None, min_length=2, max_length=60)
+    description: str | None = Field(default=None, max_length=1000)
+    parent_account_id: int | None = Field(default=None, gt=0)
+    normal_balance: str | None = Field(default=None, pattern=r"^(debit|credit)$")
+    allow_posting: bool | None = None
+    is_control_account: bool | None = None
+    is_active: bool | None = None
 
 
 class AccountingJournalLineIn(BaseModel):
@@ -334,6 +353,7 @@ class AccountingInvoicePaymentIn(BaseModel):
     payment_account_id: int = Field(gt=0)
     amount: Decimal = Field(gt=0, le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
     payment_date: date
+    bank_statement_line_id: int | None = Field(default=None, gt=0)
     reference: str = Field(default="", max_length=120)
     idempotency_key: str = Field(min_length=8, max_length=100)
 
@@ -439,6 +459,17 @@ class AccountingBankStatementIn(BaseModel):
     opening_balance: Decimal = Field(ge=Decimal("-9999999999999999"), le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
     closing_balance: Decimal = Field(ge=Decimal("-9999999999999999"), le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
     lines: list[AccountingBankStatementLineIn] = Field(min_length=0, max_length=5000)
+
+
+class AccountingBankStatementCsvIn(BaseModel):
+    bank_account_id: int = Field(gt=0)
+    branch_id: str | None = Field(default=None, max_length=36)
+    statement_reference: str = Field(min_length=2, max_length=80)
+    start_date: date
+    end_date: date
+    opening_balance: Decimal = Field(ge=Decimal("-9999999999999999"), le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
+    closing_balance: Decimal = Field(ge=Decimal("-9999999999999999"), le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
+    csv_text: str = Field(min_length=10, max_length=5_000_000)
 
 
 class AccountingBankMatchIn(BaseModel):
@@ -708,11 +739,14 @@ class CRMCampaignIn(BaseModel):
 class SupportTicketCreateIn(BaseModel):
     subject: str = Field(min_length=4, max_length=180)
     category: str = Field(default="general", pattern=r"^(general|billing|technical|account|security|integration|other)$")
+    priority: str = Field(default="normal", pattern=r"^(low|normal|high|urgent)$")
     message: str = Field(min_length=10, max_length=10000)
     contact_name: str = Field(min_length=2, max_length=180)
     contact_email: EmailStr
     contact_phone: str = Field(default="", max_length=32)
     organization_id: int | None = Field(default=None, gt=0)
+    branch_id: str | None = Field(default=None, min_length=1, max_length=36)
+    module_key: str | None = Field(default=None, min_length=2, max_length=60, pattern=r"^[a-z0-9][a-z0-9-]+$")
 
 
 class SupportMessageIn(BaseModel):
@@ -720,9 +754,29 @@ class SupportMessageIn(BaseModel):
 
 
 class SupportStatusIn(BaseModel):
-    status: str = Field(pattern=r"^(open|in_progress|waiting_on_customer|resolved|closed)$")
+    status: str = Field(pattern=r"^(open|assigned|in_progress|waiting_on_customer|waiting_on_internal|escalated|resolved|closed|reopened|rejected)$")
     priority: str | None = Field(default=None, pattern=r"^(low|normal|high|urgent)$")
     assigned_to_user_id: int | None = Field(default=None, gt=0)
+    reason: str = Field(default="", max_length=1000)
+
+
+class PublicSupportVerificationIn(BaseModel):
+    ticket_number: str = Field(min_length=8, max_length=32)
+    token: str = Field(min_length=32, max_length=256)
+
+
+class PublicSupportResendIn(BaseModel):
+    ticket_number: str = Field(min_length=8, max_length=32)
+    email: str = Field(min_length=5, max_length=320)
+
+
+class SupportReopenIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class SupportFeedbackIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=2000)
 
 
 class OrganizationRegistrationIn(BaseModel):

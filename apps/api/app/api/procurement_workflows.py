@@ -344,6 +344,11 @@ def cash_currency(db, organization_id):
     return org.currency if org else None
 
 
+def _require_independent_settlement_verifier(settlement: ProcurementSettlement, user: User) -> None:
+    if settlement.created_by == user.id:
+        raise HTTPException(403, "The supplier settlement creator cannot independently verify or post the same settlement")
+
+
 @router.post("/supplier-settlements/{settlement_id}/verify")
 def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
                                membership=Depends(active_membership), user: User = Depends(current_user),
@@ -359,9 +364,12 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         if settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "Settlement is already verified against a different provider reference")
         return {**_settlement_response(settlement), "status": "already_settled"}
+    _require_independent_settlement_verifier(settlement, user)
     if settlement.provider == "mpesa":
         if settlement.status != "provider_confirmed" or settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "M-Pesa settlement must have a verified successful B2C callback before posting")
+        if payload.bank_statement_line_id is not None:
+            raise HTTPException(422, "M-Pesa settlement evidence is supplied by the verified provider callback")
     elif settlement.status != "pending_verification":
         raise HTTPException(409, "Only pending settlements can be verified")
     allocations = db.query(ProcurementSettlementAllocation).filter_by(
@@ -464,6 +472,7 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         bank_evidence.matched_journal_line_id = cash_journal_line.id
         bank_evidence.matched_by = user.id
         bank_evidence.matched_at = datetime.now(timezone.utc)
+        settlement.bank_statement_line_id = bank_evidence.id
     for allocation in allocations:
         invoice = by_id[allocation.invoice_id]
         amount = Decimal(allocation.amount)
@@ -485,7 +494,8 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     settlement.verified_by = user.id
     settlement.verified_at = datetime.now(timezone.utc)
     audit(db, user.id, membership.organization_id, "procurement.settlement.verified",
-          "procurement_settlement", settlement.id, payload.verification_note.strip())
+          "procurement_settlement", settlement.id,
+          f"{payload.verification_note.strip()};bank_statement_line_id={settlement.bank_statement_line_id}")
     try:
         db.commit()
     except IntegrityError:
