@@ -801,6 +801,23 @@ def accounting_industry_reconciliation(
         blockers.append({"check": "procurement_ap_integration", "count": len(procurement_ap_mismatches)})
     if unmatched_bank_lines:
         blockers.append({"check": "bank_statement_matching", "count": unmatched_bank_lines})
+
+    # Do not report a green cross-industry close while any operational source
+    # family lacks an immutable source-to-ledger reconciliation adapter.
+    industry_source_families = (
+        "school_fees", "healthcare_encounters", "pharmacy_dispensing",
+        "laboratory_orders", "sacco_loans", "property_rent",
+        "hotel_folios", "restaurant_consumption", "service_work_orders",
+    )
+    industry_source_adapters = {
+        family: {"status": "not_implemented", "checked": 0, "mismatches": []}
+        for family in industry_source_families
+    }
+    blockers.append({
+        "check": "industry_source_reconciliation_adapters",
+        "count": len(industry_source_adapters),
+        "status": "incomplete",
+    })
     return {
         "organization_id": membership.organization_id,
         "period": {"start_date": start_date.isoformat() if start_date else None,
@@ -810,12 +827,13 @@ def accounting_industry_reconciliation(
             "posted_invoice_payment_subledgers": {"checked": len(invoices), "mismatches": invoice_payment_mismatches},
             "procurement_ap_integrations": {"checked": len(source_invoices), "mismatches": procurement_ap_mismatches},
             "bank_statement_lines": {"unmatched": unmatched_bank_lines},
+            "industry_source_reconciliation": industry_source_adapters,
         },
         "blockers": blockers,
         "ready": not blockers,
         "limitations": [
             "This shared control verifies the common accounting ledger, invoice/payment subledger, procurement AP links and imported bank-statement matches.",
-            "Industry-specific operational source totals (school fees, healthcare encounters, pharmacy dispensing, SACCO loans, hotel folios, restaurant consumption, property rent and service work orders) still require their own source-to-ledger acceptance checks.",
+            "Industry source reconciliation is an explicit blocking gate until every listed source family has an immutable source-to-ledger adapter and acceptance tests.",
             "A clean result is not a substitute for PostgreSQL tenant-isolation tests or provider settlement confirmation.",
         ],
     }
