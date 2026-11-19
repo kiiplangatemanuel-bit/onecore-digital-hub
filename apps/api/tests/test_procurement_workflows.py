@@ -499,3 +499,7 @@ def test_delivery_receipt_confirmation_rechecks_active_branch_access():
     end = source.index('def _supplier_delivery_analytics(', start)
     handler = source[start:end]
     assert "_procurement_branch_check(db, membership, order.branch_id)" in handler
+
+    schedule_start = source.index('def create_delivery_milestones(')
+    schedule_end = source.index('@router.get("/delivery-milestones")', schedule_start)
+    assert "_procurement_branch_check(db, membership, order.branch_id)" in source[schedule_start:schedule_end]
