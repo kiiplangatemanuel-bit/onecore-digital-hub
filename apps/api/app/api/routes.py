@@ -4472,3 +4472,87 @@ def list_school_learner_placements(learner_id: int,
             "reason": row.reason, "changed_by": row.changed_by})
     return {"learner_id": learner.id, "current_class_id": learner.class_id, "placements": results}
 
+
+
+class BranchManagerAssignmentIn(BaseModel):
+    user_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.put("/branches/{branch_id}/manager")
+def assign_branch_manager(
+    branch_id: str,
+    payload: BranchManagerAssignmentIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Assign one existing organization member as branch manager without widening tenant scope."""
+    require_permission(membership, "manage")
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if not branch:
+        raise HTTPException(404, "Active branch not found")
+    if not can_access_branch(membership, branch_id):
+        raise HTTPException(403, "Your membership cannot administer this branch")
+    target = db.query(Membership).filter_by(
+        organization_id=membership.organization_id, user_id=payload.user_id, is_active=True
+    ).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "Active organization membership not found")
+    if target.role in {"org_admin", "owner", "organization_admin"}:
+        raise HTTPException(409, "Organization administrators cannot be demoted through branch assignment")
+    if target.role not in {"manager", "branch_admin"}:
+        raise HTTPException(422, "Only a manager or branch administrator can be assigned")
+    allowed = set()
+    if target.branch_scope.strip() != "*":
+        allowed = {value.strip() for value in target.branch_scope.split(",") if value.strip()}
+        if allowed and branch_id not in allowed:
+            raise HTTPException(409, "The member must first be granted access to this branch")
+    target.role = "branch_admin"
+    target.branch_scope = branch_id
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="organization.branch_manager_assigned", resource_type="branch",
+        resource_id=branch_id,
+        detail=f"manager_user_id={target.user_id};reason={payload.reason.strip()}",
+    ))
+    db.commit()
+    return {"branch_id": branch_id, "manager_user_id": target.user_id,
+            "membership_id": target.id, "role": target.role,
+            "branch_scope": target.branch_scope, "assigned": True}
+
+
+@router.get("/branches/{branch_id}/admin-report")
+def branch_administrative_report(
+    branch_id: str,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return branch-scoped operational record volumes; never aggregate other branches."""
+    require_permission(membership, "read")
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=membership.organization_id, is_active=True
+    ).first()
+    if not branch or not can_access_branch(membership, branch_id):
+        raise HTTPException(404, "Branch not found")
+    rows = db.query(
+        Record.module_key, Record.record_type, func.count(Record.id)
+    ).filter(
+        Record.organization_id == membership.organization_id,
+        Record.branch_id == branch_id,
+    ).group_by(Record.module_key, Record.record_type).order_by(
+        Record.module_key.asc(), Record.record_type.asc()
+    ).all()
+    return {
+        "branch": {"id": branch.id, "code": branch.code, "name": branch.name},
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "record_counts": [
+            {"module": module, "record_type": record_type, "count": int(count)}
+            for module, record_type, count in rows
+        ],
+        "total_records": sum(int(count) for _, _, count in rows),
+        "scope": "organization_and_branch",
+        "note": "Counts cover records stored in the shared Records registry; module-specific financial and operational totals require each module's reconciliation report.",
+    }
