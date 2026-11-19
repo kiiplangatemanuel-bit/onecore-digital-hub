@@ -63,3 +63,13 @@ def test_crm_provider_and_unsubscribe_callbacks_are_tenant_scoped():
     assert "app.crm_delivery_provider_message_id" in source
     assert "provider_message_id = NULLIF(current_setting" in source
     assert "app.crm_unsubscribe_token_hash" in source
+
+
+def test_post_rls_purchase_order_amendment_table_has_forced_tenant_policy():
+    source = (Path(__file__).parents[1] / "migrations" / "versions" / "0106_procurement_amendments.py").read_text()
+    assert 'revision = "0106_procurement_amendments"' in source
+    assert "ALTER TABLE procurement_purchase_order_amendments ENABLE ROW LEVEL SECURITY" in source
+    assert "ALTER TABLE procurement_purchase_order_amendments FORCE ROW LEVEL SECURITY" in source
+    assert "CREATE POLICY tenant_scope_access ON procurement_purchase_order_amendments" in source
+    assert "m.is_active = true" in source
+    assert "public.onecore_is_platform_admin()" in source
