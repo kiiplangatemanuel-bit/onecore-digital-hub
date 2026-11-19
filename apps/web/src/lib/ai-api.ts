@@ -2,7 +2,7 @@ import { ApiError, ApiNotConfiguredError, getAccessToken, getActiveBranchId, get
 
 export function buildAiTenantHeaders(token: string | null, organizationId: string | null): Record<string, string> {
   if (!token) throw new ApiError("Sign in to OneCore before using OneCore AI.", 401);
-  if (!organizationId || !/^\\d+$/.test(organizationId)) {
+  if (!organizationId || !/^[1-9]\d*$/.test(organizationId)) {
     throw new ApiError("Select Nexus Digital in the workspace organization switcher before using OneCore AI. The selected organization must be an active organization you are authorized to access.", 400);
   }
   const headers: Record<string, string> = {
