@@ -3388,6 +3388,9 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
     if invoice.status not in ("posted","partially_paid"): raise HTTPException(409,"Only posted invoices can be paid")
     if invoice.invoice_type == "payable":
         raise HTTPException(409, "Supplier invoices must use the independently verified supplier settlement workflow")
+    allowed_invoice_branches = branch_scope_ids(membership)
+    if allowed_invoice_branches is not None and (invoice.branch_id is None or invoice.branch_id not in allowed_invoice_branches):
+        raise HTTPException(404, "Invoice not found")
     if invoice.branch_id and not can_access_branch(membership,invoice.branch_id): raise HTTPException(404,"Invoice not found")
     duplicate=db.query(AccountingInvoicePayment).filter_by(
         organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
