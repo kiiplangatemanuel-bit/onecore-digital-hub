@@ -140,6 +140,7 @@ class Settings(BaseSettings):
     clamav_host: str = ""
     clamav_port: int = Field(default=3310, ge=1, le=65535)
     clamav_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    inventory_expiry_job_token: str = ""  # Required by the authenticated per-tenant scheduled expiry endpoint.
     status_alert_worker_database_url: str = ""
     identity_email_encryption_key: str = ""
     identity_email_worker_database_url: str = ""
