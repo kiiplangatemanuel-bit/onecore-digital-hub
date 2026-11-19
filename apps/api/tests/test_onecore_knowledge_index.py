@@ -50,3 +50,21 @@ def test_repository_retrieval_uses_lexical_match_when_embeddings_are_unavailable
     knowledge._CACHE.update(mtime=None, payload=None)
     result = knowledge.retrieve_repository_knowledge("DNS SSL certificate", audience="platform_public")
     assert result and "HOSTING" in result[0]["path"]
+
+def test_repository_retrieval_uses_semantic_vector_similarity_when_available(tmp_path, monkeypatch):
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({
+        "version": 1, "commit": "abc123", "chunks": [
+            {"title": "OneCore API auth", "path": "apps/api/auth.py", "start_line": 1,
+             "end_line": 10, "audience": "platform_public", "content": "authentication",
+             "embedding": [1.0, 0.0]},
+            {"title": "DNS hosting", "path": "docs/dns.md", "start_line": 1,
+             "end_line": 10, "audience": "platform_public", "content": "domain",
+             "embedding": [0.0, 1.0]},
+        ]
+    }), encoding="utf-8")
+    monkeypatch.setenv("ONECORE_AI_KNOWLEDGE_INDEX_PATH", str(index))
+    monkeypatch.setattr(knowledge, "_query_embedding", lambda query, provider: [0.0, 1.0])
+    knowledge._CACHE.update(path=None, mtime=None, payload=None)
+    result = knowledge.retrieve_repository_knowledge("unmatched", audience="platform_public")
+    assert result[0]["path"] == "docs/dns.md"
