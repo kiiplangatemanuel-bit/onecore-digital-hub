@@ -78,6 +78,23 @@ def upgrade() -> None:
             )
         """)
         op.execute("""
+            CREATE POLICY support_sla_policy_support_admin
+            ON public.support_sla_policies FOR ALL TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+            WITH CHECK (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_sla_event_select_support_admin
+            ON public.support_sla_events FOR SELECT TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
             CREATE POLICY support_ticket_events_select_support_admin
             ON public.support_ticket_events FOR SELECT TO onecore_api
             USING (EXISTS (SELECT 1 FROM public.users u
@@ -219,6 +236,8 @@ def downgrade() -> None:
         ("support_email_outbox_update_support_admin", "support_email_outbox"),
         ("support_email_outbox_select_support_admin", "support_email_outbox"),
         ("support_ticket_events_select_support_admin", "support_ticket_events"),
+        ("support_sla_event_select_support_admin", "support_sla_events"),
+        ("support_sla_policy_support_admin", "support_sla_policies"),
         ("support_verification_update_support_admin", "support_ticket_verifications"),
         ("support_verification_insert_support_admin", "support_ticket_verifications"),
         ("support_verification_select_support_admin", "support_ticket_verifications"),
