@@ -200,7 +200,7 @@ def _queue_support_notifications(db: Session, ticket: SupportTicket, notificatio
     if not assigned_only:
         staff = db.query(User.id).filter(
             User.is_active.is_(True),
-            User.platform_role.in_(("root_superadmin", "platform_admin")),
+            User.platform_role.in_(("root_superadmin", "platform_admin", "support_admin")),
         ).all()
         recipient_ids.update(row[0] for row in staff)
     for recipient_id in recipient_ids:
