@@ -19,6 +19,7 @@ class IntegrationProvider(Base):
     capabilities: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(24), default="draft", index=True)
     is_available: Mapped[bool] = mapped_column(Boolean, default=False)
+    certification_reference: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
