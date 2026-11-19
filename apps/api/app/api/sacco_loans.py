@@ -1748,3 +1748,131 @@ def reconcile_loan_disbursement_general_ledger(
             for key, value in actual.items()
         },
     }
+
+@router.get("/loan-portfolio/accounting-reconciliation")
+def reconcile_loan_portfolio_accounting(
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Reconcile every visible loan's disbursement, repayment allocations and GL links."""
+    _require_permission(membership, "read")
+    applications = _application_query(db, membership).order_by(
+        SaccoLoanApplication.id.asc()
+    ).all()
+    rows = []
+    totals = {
+        "applications": len(applications),
+        "verified_disbursements": 0,
+        "verified_repayments": 0,
+        "principal_disbursed": Decimal("0.00"),
+        "principal_repaid": Decimal("0.00"),
+        "principal_outstanding": Decimal("0.00"),
+        "interest_collected": Decimal("0.00"),
+    }
+    all_reconciled = True
+
+    for application in applications:
+        disbursements = db.query(SaccoLoanDisbursement).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        ).order_by(SaccoLoanDisbursement.id.asc()).all()
+        verified_disbursements = [item for item in disbursements if item.status == "verified"]
+        repayments = db.query(SaccoLoanRepayment).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        ).order_by(SaccoLoanRepayment.id.asc()).all()
+        verified_repayments = [item for item in repayments if item.status == "verified"]
+        installments = db.query(SaccoLoanInstallment).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        ).order_by(SaccoLoanInstallment.installment_number.asc()).all()
+        allocations = db.query(SaccoLoanRepaymentAllocation).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        ).all()
+
+        issues = []
+        disbursement_results = []
+        repayment_results = []
+        disbursed = sum((item.amount for item in verified_disbursements), Decimal("0.00"))
+        principal_paid = sum((item.principal_amount for item in allocations), Decimal("0.00"))
+        interest_paid = sum((item.interest_amount for item in allocations), Decimal("0.00"))
+        if application.status in {"active", "settled"} and len(verified_disbursements) != 1:
+            issues.append("verified_disbursement_count_must_equal_one")
+        if verified_disbursements and disbursed != application.principal:
+            issues.append("verified_disbursement_does_not_match_approved_principal")
+        for item in verified_disbursements:
+            result = reconcile_loan_disbursement_general_ledger(
+                item.id, membership=membership, db=db,
+            )
+            disbursement_results.append(result)
+            if not result.get("reconciled"):
+                issues.append(f"disbursement_gl_mismatch:{item.id}")
+        for item in verified_repayments:
+            result = reconcile_loan_repayment_general_ledger(
+                item.id, membership=membership, db=db,
+            )
+            repayment_results.append(result)
+            if not result.get("reconciled"):
+                issues.append(f"repayment_gl_mismatch:{item.id}")
+        pending_repayments = [item for item in repayments if item.status == "pending_verification"]
+        if pending_repayments:
+            issues.append("repayments_pending_independent_verification")
+
+        allocated_by_installment = {}
+        for allocation in allocations:
+            principal, interest = allocated_by_installment.get(
+                allocation.installment_id, (Decimal("0.00"), Decimal("0.00")),
+            )
+            allocated_by_installment[allocation.installment_id] = (
+                principal + allocation.principal_amount,
+                interest + allocation.interest_amount,
+            )
+        schedule_principal = sum((item.principal_due for item in installments), Decimal("0.00"))
+        installment_principal_paid = sum((item.principal_paid for item in installments), Decimal("0.00"))
+        installment_interest_paid = sum((item.interest_paid for item in installments), Decimal("0.00"))
+        if installments and schedule_principal != application.principal:
+            issues.append("installment_principal_schedule_does_not_match_loan_principal")
+        if installment_principal_paid != principal_paid or installment_interest_paid != interest_paid:
+            issues.append("installment_balances_do_not_match_repayment_allocations")
+        for installment in installments:
+            allocated = allocated_by_installment.get(
+                installment.id, (Decimal("0.00"), Decimal("0.00")),
+            )
+            if allocated != (installment.principal_paid, installment.interest_paid):
+                issues.append(f"installment_allocation_mismatch:{installment.id}")
+
+        principal_outstanding = max(Decimal("0.00"), disbursed - principal_paid)
+        row_ok = not issues
+        all_reconciled = all_reconciled and row_ok
+        totals["verified_disbursements"] += len(verified_disbursements)
+        totals["verified_repayments"] += len(verified_repayments)
+        totals["principal_disbursed"] += disbursed
+        totals["principal_repaid"] += principal_paid
+        totals["principal_outstanding"] += principal_outstanding
+        totals["interest_collected"] += interest_paid
+        rows.append({
+            "application_id": application.id,
+            "branch_id": application.branch_id,
+            "loan_status": application.status,
+            "currency": (installments[0].currency if installments else None),
+            "approved_principal": format(application.principal, ".2f"),
+            "principal_disbursed": format(disbursed, ".2f"),
+            "principal_repaid": format(principal_paid, ".2f"),
+            "principal_outstanding": format(principal_outstanding, ".2f"),
+            "interest_collected": format(interest_paid, ".2f"),
+            "disbursements": disbursement_results,
+            "repayments": repayment_results,
+            "issues": issues,
+            "reconciled": row_ok,
+        })
+
+    for key in ("principal_disbursed", "principal_repaid", "principal_outstanding", "interest_collected"):
+        totals[key] = format(totals[key], ".2f")
+    return {
+        "status": "reconciled" if all_reconciled else "exception",
+        "reconciled": all_reconciled,
+        "scope": "current_membership_tenant_and_branch_scope",
+        "totals": totals,
+        "loans": rows,
+    }
