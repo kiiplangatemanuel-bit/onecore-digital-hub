@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin, require_platform_roles, set_verified_user_context
+from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -104,7 +104,7 @@ def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=
             "next_step":"Configure the verified hostname in the hosting ingress and provision TLS before activation."}
 
 @router.post("/admin/domains/{domain_id}/activate")
-def activate_domain(domain_id:int,user:User=Depends(require_platform_roles("root_superadmin")),db:Session=Depends(get_db)):
+def activate_domain(domain_id:int,user:User=Depends(require_root_superadmin),db:Session=Depends(get_db)):
     row=db.get(CustomDomain,domain_id)
     if not row or row.status!="verified":
         raise HTTPException(409,"Domain must pass DNS verification before activation")
