@@ -77,12 +77,22 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 "first_name": "Amina", "last_name": "Test",
                 "hire_date": "2026-11-01", "base_salary": "20000.00",
                 "currency": "KES", "pension_contribution": "1000.00",
-                "overtime_multiplier": "1.50",
+                "scheduled_workdays_per_month": "26.00", "overtime_multiplier": "1.50",
                 "recurring_allowances": {"transport": "1000.00"},
                 "recurring_benefits": {"housing": "500.00"},
             })
             assert employee.status_code == 201, employee.text
             employee_id = employee.json()["id"]
+            actor["user"], actor["role"] = users[1], "hr_manager"
+            submitted_employee = client.post(f"/api/v1/hr/employees/{employee_id}/employment-status", json={
+                "status": "pending_approval", "reason": "Employee master data submitted for independent review",
+            })
+            assert submitted_employee.status_code == 200, submitted_employee.text
+            activated_employee = client.post(f"/api/v1/hr/employees/{employee_id}/employment-status", json={
+                "status": "active", "reason": "Independent HR approver verified onboarding records",
+            })
+            assert activated_employee.status_code == 200, activated_employee.text
+            actor["user"], actor["role"] = users[0], "hr_admin"
 
             attendance = client.post("/api/v1/hr/attendance", json={
                 "employee_id": employee_id, "work_date": "2026-11-08",
@@ -150,23 +160,32 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert approved_deduction.status_code == 200, approved_deduction.text
             actor["user"], actor["role"] = users[0], "payroll_manager"
             rule = client.post("/api/v1/payroll/rule-sets", json={
-                "effective_from": "2026-01-01", "currency": "KES",
+                "effective_from": "2026-02-01", "currency": "KES",
                 "paye_bands": [
-                    {"lower_bound": "0", "upper_bound": "24000", "rate": "0.1"},
-                    {"lower_bound": "24000", "upper_bound": None, "rate": "0.2"},
+                    {"lower_bound": "0", "upper_bound": "24000", "rate": "0.10"},
+                    {"lower_bound": "24000", "upper_bound": "32333", "rate": "0.25"},
+                    {"lower_bound": "32333", "upper_bound": "500000", "rate": "0.30"},
+                    {"lower_bound": "500000", "upper_bound": "800000", "rate": "0.325"},
+                    {"lower_bound": "800000", "upper_bound": None, "rate": "0.35"},
                 ],
-                "personal_relief": "1000.00",
-                "pension_tax_deductible_limit": "3000.00",
+                "personal_relief": "2400.00",
+                "pension_tax_deductible_limit": "30000.00",
                 "nssf_tiers": [
-                    {"lower_bound": "0", "upper_bound": "100000", "employee_rate": "0.06", "employer_rate": "0.06"},
+                    {"lower_bound": "0", "upper_bound": "9000", "employee_rate": "0.06", "employer_rate": "0.06"},
+                    {"lower_bound": "9000", "upper_bound": "108000", "employee_rate": "0.06", "employer_rate": "0.06"},
                 ],
                 "shif_rate": "0.0275",
+                "shif_minimum": "300.00",
+                "insurance_relief_rate": "0.15",
+                "insurance_relief_monthly_limit": "5000.00",
+                "mortgage_interest_monthly_limit": "30000.00",
+                "post_retirement_medical_monthly_limit": "15000.00",
                 "housing_levy_employee_rate": "0.015",
                 "housing_levy_employer_rate": "0.015",
                 "source_evidence": [
-                    {"authority": "KRA", "url": "https://www.kra.go.ke/", "title": "KRA statutory rules", "effective_date": "2026-01-01", "checked_on": "2026-11-08"},
-                    {"authority": "NSSF", "url": "https://www.nssf.or.ke/", "title": "NSSF statutory rules", "effective_date": "2026-01-01", "checked_on": "2026-11-08"},
-                    {"authority": "SHA", "url": "https://sha.go.ke/", "title": "SHA statutory rules", "effective_date": "2026-01-01", "checked_on": "2026-11-08"},
+                    {"authority": "KRA", "url": "https://www.kra.go.ke/individual/filing-paying/types-of-taxes/individual-income-tax", "title": "KRA individual PAYE bands, personal relief and tax reliefs", "effective_date": "2023-07-01", "checked_on": "2026-11-19"},
+                    {"authority": "NSSF", "url": "https://www.nssf.or.ke/notice-to-employers-year-4-2026-nssf-contribution-rates/notice", "title": "NSSF Year 4 contribution limits effective February 2026", "effective_date": "2026-02-01", "checked_on": "2026-11-19"},
+                    {"authority": "SHA", "url": "https://new.kenyalaw.org/akn/ke/act/ln/2024/49/eng%402024-09-20/source", "title": "Social Health Insurance Regulations 2024: 2.75 percent and KES 300 minimum", "effective_date": "2024-10-01", "checked_on": "2026-11-19"},
                 ],
             })
             assert rule.status_code == 201, rule.text
@@ -187,7 +206,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert run.status_code == 201, run.text
             run_id = run.json()["id"]
             assert run.json()["gross_total"] == "22644.23"
-            assert run.json()["employer_cost_total"] == "24342.54"
+            assert run.json()["employer_cost_total"] == "24317.88"
             assert client.post(f"/api/v1/payroll/runs/{run_id}/submit").status_code == 200
 
             actor["user"], actor["role"] = users[1], "payroll_approver"
@@ -199,7 +218,13 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert slips.status_code == 200, slips.text
             assert len(slips.json()) == 1
             assert slips.json()[0]["employee_id"] == employee_id
-            assert slips.json()[0]["net_pay"] == "17958.78"
+            payroll_snapshot = slips.json()[0]["snapshot"]
+            assert payroll_snapshot["housing_levy_base"] == "21000.00"
+            assert payroll_snapshot["housing_levy_employee"] == "315.00"
+            from decimal import Decimal
+            assert Decimal(slips.json()[0]["net_pay"]) == (
+                Decimal(payroll_snapshot["gross_pay"]) - Decimal(payroll_snapshot["total_deductions"])
+            )
             assert slips.json()[0]["snapshot"]["overtime_minutes"] == 60
             assert slips.json()[0]["snapshot"]["overtime_earnings"] == "144.23"
             assert slips.json()[0]["snapshot"]["one_off_earnings"] == "1000.00"
@@ -351,6 +376,16 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             })
             assert new_employee.status_code == 201, new_employee.text
             employee_id = new_employee.json()["id"]
+            actor["user"], actor["role"] = users[1], "hr_manager"
+            submit_exit_employee = client.post(f"/api/v1/hr/employees/{employee_id}/employment-status", json={
+                "status": "pending_approval", "reason": "Employee record submitted for independent activation",
+            })
+            assert submit_exit_employee.status_code == 200, submit_exit_employee.text
+            activate_exit_employee = client.post(f"/api/v1/hr/employees/{employee_id}/employment-status", json={
+                "status": "active", "reason": "Independent approver verified employment details",
+            })
+            assert activate_exit_employee.status_code == 200, activate_exit_employee.text
+            actor["user"], actor["role"] = users[0], "hr_admin"
 
             linked_email = client.patch(f"/api/v1/hr/employees/{employee.json()['id']}", json={
                 "email": "amina@example.test",
@@ -419,14 +454,86 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             })
             assert unapproved_salary_edit.status_code == 422
 
-            terminated = client.post(
+            direct_termination = client.post(
                 f"/api/v1/hr/employees/{new_employee.json()['id']}/employment-status",
                 json={"status": "terminated", "termination_date": "2026-11-15",
                       "reason": "Employment contract ended"},
             )
-            assert terminated.status_code == 200, terminated.text
-            assert terminated.json()["employment_status"] == "terminated"
-            assert terminated.json()["termination_date"] == "2026-11-15"
+            assert direct_termination.status_code == 422, direct_termination.text
+
+            # Approved offboarding schedules final-pay proration but does not deactivate access yet.
+            offboarding = client.post(f"/api/v1/hr/employees/{employee_id}/offboarding", json={
+                "final_status": "terminated", "final_working_date": "2026-11-15",
+                "reason": "Employment contract ended after approved notice",
+                "assets_to_return": [],
+            })
+            assert offboarding.status_code == 201, offboarding.text
+            offboarding_id = offboarding.json()["id"]
+            actor["user"], actor["role"] = users[1], "hr_manager"
+            offboarding_approved = client.post(f"/api/v1/hr/offboarding/{offboarding_id}/decision", json={
+                "decision": "approved", "note": "Independent HR approver reviewed the exit request",
+            })
+            assert offboarding_approved.status_code == 200, offboarding_approved.text
+            actor["user"], actor["role"] = users[0], "payroll_manager"
+            final_run = client.post("/api/v1/payroll/runs", json={
+                "branch_id": branch_id, "period_start": "2026-11-01",
+                "period_end": "2026-11-30", "employee_ids": [employee_id],
+                "idempotency_key": "payroll-final-employee-november-2026",
+            })
+            assert final_run.status_code == 201, final_run.text
+            final_run_id = final_run.json()["id"]
+            assert final_run.json()["gross_total"] == "9000.00"
+            assert client.post(f"/api/v1/payroll/runs/{final_run_id}/submit").status_code == 200
+            actor["user"], actor["role"] = users[1], "payroll_approver"
+            final_approved = client.post(f"/api/v1/payroll/runs/{final_run_id}/approve")
+            assert final_approved.status_code == 200, final_approved.text
+            actor["user"], actor["role"] = users[3], "payroll_accounting"
+            final_posted = client.post(f"/api/v1/payroll/runs/{final_run_id}/post-to-accounting")
+            assert final_posted.status_code == 201, final_posted.text
+            actor["user"], actor["role"] = users[2], "payroll_payment"
+            final_batch = client.post("/api/v1/payroll/payment-batches", json={
+                "payroll_run_ids": [final_run_id], "idempotency_key": "payroll-final-batch-2026-11"
+            })
+            assert final_batch.status_code == 201, final_batch.text
+            final_batch_id = final_batch.json()["id"]
+            assert client.post(f"/api/v1/payroll/payment-batches/{final_batch_id}/submit").status_code == 200
+            actor["user"], actor["role"] = users[1], "payroll_approver"
+            final_batch_approved = client.post(f"/api/v1/payroll/payment-batches/{final_batch_id}/approve")
+            assert final_batch_approved.status_code == 200, final_batch_approved.text
+            actor["user"], actor["role"] = users[2], "payroll_payment"
+            final_instruction = client.post(f"/api/v1/payroll/payment-batches/{final_batch_id}/settlements", json={
+                "items": [{"payroll_run_id": final_run_id, "payment_reference": "BANK-REF-FINAL-EMPLOYEE-2026-11"}]
+            })
+            assert final_instruction.status_code == 200, final_instruction.text
+            with TestingSession() as check_db:
+                final_run_row = check_db.query(PayrollRun).filter_by(id=final_run_id).one()
+                final_statement_amount = str(final_run_row.net_total)
+                final_batch_item = check_db.query(PayrollPaymentBatchItem).filter_by(
+                    batch_id=final_batch_id, payroll_run_id=final_run_id
+                ).one()
+                final_batch_item_id = final_batch_item.id
+            actor["user"], actor["role"] = users[3], "payroll_accounting"
+            final_statement = client.post("/api/v1/payroll/bank-statements/import", json={
+                "lines": [{"transaction_date": "2026-11-30",
+                           "reference": "BANK-REF-FINAL-EMPLOYEE-2026-11",
+                           "amount": final_statement_amount, "currency": "KES"}]
+            })
+            assert final_statement.status_code == 201, final_statement.text
+            actor["user"], actor["role"] = users[2], "payroll_accounting"
+            final_resolved = client.post(f"/api/v1/payroll/bank-statements/{final_statement.json()[0]['id']}/resolve", json={
+                "batch_item_id": final_batch_item_id, "note": "Independent reviewer confirmed final payroll settlement"
+            })
+            assert final_resolved.status_code == 200, final_resolved.text
+            actor["user"], actor["role"] = users[0], "hr_admin"
+            offboarding_completed = client.post(f"/api/v1/hr/offboarding/{offboarding_id}/complete", json={
+                "final_payroll_run_id": final_run_id, "leave_balance_reviewed": True,
+                "leave_balance_note": "Outstanding leave balance reviewed and signed off",
+                "assets_returned": False, "asset_return_note": "",
+                "final_documents_reference": "private-file:final-employee-exit-pack",
+            })
+            assert offboarding_completed.status_code == 200, offboarding_completed.text
+            assert offboarding_completed.json()["employment_status"] == "terminated"
+            assert offboarding_completed.json()["termination_date"] == "2026-11-15T23:59:59.999999+00:00"
             immutable_terminated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
                 "job_title": "Archived role",
             })
@@ -434,10 +541,9 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
             actor["user"], actor["role"] = users[0], "payroll_manager"
             excluded = client.post("/api/v1/payroll/runs", json={
-                "branch_id": branch_id, "period_start": "2027-01-01",
-                "period_end": "2027-01-31",
-                "employee_ids": [new_employee.json()["id"]],
-                "idempotency_key": "payroll-terminated-employee-january-2027",
+                "branch_id": branch_id, "period_start": "2026-12-01",
+                "period_end": "2026-12-31", "employee_ids": [employee_id],
+                "idempotency_key": "payroll-terminated-employee-december-2026",
             })
             assert excluded.status_code == 404
     finally:

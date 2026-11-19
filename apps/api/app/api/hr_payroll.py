@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
-from app.core.models import AuditEvent, Branch, Organization, User, Membership, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
+from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
@@ -118,8 +118,11 @@ class EmployeeIn(BaseModel):
     email: str = Field(default="", max_length=320)
     phone: str = Field(default="", max_length=32)
     department: str = Field(default="", max_length=120)
+    department_record_id: int | None = Field(default=None, gt=0)
     job_title: str = Field(default="", max_length=120)
+    manager_employee_id: int | None = Field(default=None, gt=0)
     employment_type: str = Field(default="permanent", pattern="^(permanent|contract|casual|intern)$")
+    employment_status: str = Field(default="draft", pattern="^(draft|pending_approval)$")
     hire_date: date
     base_salary: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
     currency: str = Field(default="KES", pattern="^[A-Z]{3}$")
@@ -127,6 +130,7 @@ class EmployeeIn(BaseModel):
     recurring_benefits: dict[str, Decimal] = Field(default_factory=dict)
     pension_contribution: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
     scheduled_minutes_per_day: int = Field(default=480, ge=60, le=1440)
+    scheduled_workdays_per_month: Decimal | None = Field(default=None, ge=1, le=31, max_digits=5, decimal_places=2)
     overtime_multiplier: Decimal | None = Field(default=None, ge=1, le=5, max_digits=5, decimal_places=2)
 
     @field_validator("recurring_allowances", "recurring_benefits")
@@ -147,12 +151,15 @@ class EmployeeUpdateIn(BaseModel):
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=32)
     department: str | None = Field(default=None, max_length=120)
+    department_record_id: int | None = Field(default=None, gt=0)
     job_title: str | None = Field(default=None, max_length=120)
+    manager_employee_id: int | None = Field(default=None, gt=0)
     scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
+    scheduled_workdays_per_month: Decimal | None = Field(default=None, ge=1, le=31, max_digits=5, decimal_places=2)
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self):
-        nullable_fields = {"branch_id"}
+        nullable_fields = {"branch_id", "scheduled_workdays_per_month", "manager_employee_id", "department_record_id"}
         for field_name in self.model_fields_set:
             if getattr(self, field_name) is None and field_name not in nullable_fields:
                 raise ValueError(f"{field_name} cannot be null")
@@ -189,10 +196,14 @@ class RuleSetIn(BaseModel):
     pension_tax_deductible_limit: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
     nssf_tiers: list[dict] = Field(min_length=1, max_length=10)
     shif_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
-    shif_minimum: Decimal = Field(default=Decimal("300.00"), ge=0, max_digits=18, decimal_places=2)
+    shif_minimum: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
     housing_levy_employee_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     housing_levy_employer_rate: Decimal = Field(ge=0, le=1, decimal_places=6)
     source_evidence: list[dict] = Field(min_length=3, max_length=20)
+    insurance_relief_rate: Decimal = Field(gt=0, le=1, decimal_places=6)
+    insurance_relief_monthly_limit: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
+    mortgage_interest_monthly_limit: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
+    post_retirement_medical_monthly_limit: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
 
     @model_validator(mode="after")
     def validate_rule_structure(self):
@@ -230,7 +241,7 @@ class RuleSetIn(BaseModel):
             url = str(item.get("url", ""))
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower()
-            allowed = {"KRA": ("kra.go.ke",), "NSSF": ("nssf.or.ke", "mygov.go.ke"), "SHA": ("sha.go.ke",)}
+            allowed = {"KRA": ("kra.go.ke",), "NSSF": ("nssf.or.ke", "mygov.go.ke"), "SHA": ("sha.go.ke", "new.kenyalaw.org")}
             if authority not in allowed or parsed.scheme != "https" or not any(host == d or host.endswith("." + d) for d in allowed.get(authority, ())):
                 raise ValueError("Evidence must link to official HTTPS KRA, NSSF or SHA sources")
             if not item.get("title") or not item.get("effective_date") or not item.get("checked_on"):
@@ -293,15 +304,51 @@ def payroll_adjustment_out(row):
     }
 
 
-def employee_out(x):
-    return {"id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None, "branch_id": x.branch_id, "employee_number": x.employee_number,
-            "first_name": x.first_name, "last_name": x.last_name, "email": x.email,
-            "phone": x.phone, "department": x.department, "job_title": x.job_title,
-            "employment_type": x.employment_type, "employment_status": x.employment_status,
-            "hire_date": x.hire_date.date().isoformat(), "base_salary": str(x.base_salary),
-            "currency": x.currency, "recurring_allowances": x.recurring_allowances,
-            "recurring_benefits": x.recurring_benefits, "pension_contribution": str(x.pension_contribution), "scheduled_minutes_per_day": x.scheduled_minutes_per_day,
-            "overtime_multiplier": str(x.overtime_multiplier) if x.overtime_multiplier is not None else None}
+def can_view_employee_compensation(membership) -> bool:
+    return (membership.role or "").lower() in {
+        "org_admin", "hr_admin", "hr_manager",
+        "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+    }
+
+
+def employee_out(x, include_compensation=False):
+    data = {
+        "id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None,
+        "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None,
+        "planned_termination_status": x.planned_termination_status, "branch_id": x.branch_id,
+        "employee_number": x.employee_number, "first_name": x.first_name, "last_name": x.last_name,
+        "email": x.email, "phone": x.phone, "department": x.department,
+        "department_record_id": x.department_record_id, "job_title": x.job_title,
+        "manager_employee_id": x.manager_employee_id, "employment_type": x.employment_type,
+        "employment_status": x.employment_status, "hire_date": x.hire_date.date().isoformat(),
+        "currency": x.currency, "scheduled_minutes_per_day": x.scheduled_minutes_per_day,
+        "scheduled_workdays_per_month": str(x.scheduled_workdays_per_month) if x.scheduled_workdays_per_month is not None else None,
+    }
+    if include_compensation:
+        data.update({
+            "base_salary": str(x.base_salary), "recurring_allowances": x.recurring_allowances,
+            "recurring_benefits": x.recurring_benefits, "pension_contribution": str(x.pension_contribution),
+            "overtime_multiplier": str(x.overtime_multiplier) if x.overtime_multiplier is not None else None,
+        })
+    return data
+
+
+def _assert_complete_statutory_rules(rules, source_evidence=None):
+    required = (
+        "shif_minimum", "insurance_relief_rate", "insurance_relief_monthly_limit",
+        "mortgage_interest_monthly_limit", "post_retirement_medical_monthly_limit",
+    )
+    missing = [key for key in required if key not in (rules or {}) or dec((rules or {}).get(key, ZERO)) <= ZERO]
+    evidence = source_evidence if source_evidence is not None else (rules or {}).get("source_evidence", [])
+    authorities = {item.get("authority") for item in evidence if isinstance(item, dict)}
+    missing_authorities = {"KRA", "NSSF", "SHA"} - authorities
+    if missing or missing_authorities:
+        details = []
+        if missing:
+            details.append("statutory configuration: " + ", ".join(missing))
+        if missing_authorities:
+            details.append("official source evidence: " + ", ".join(sorted(missing_authorities)))
+        raise HTTPException(409, "Approved payroll rule set is incomplete for current statutory calculations (" + "; ".join(details) + "). Create and approve a new effective-dated rule-set version.")
 
 
 def _progressive_tax(taxable, bands):
@@ -329,7 +376,8 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
                one_off_earnings=ZERO, one_off_deductions=ZERO, one_off_items=None):
     total_days = (period_end - period_start).days + 1
     hired = employee.hire_date.date() if isinstance(employee.hire_date, datetime) else employee.hire_date
-    terminated = employee.termination_date.date() if isinstance(employee.termination_date, datetime) else employee.termination_date
+    effective_termination = employee.termination_date or employee.planned_termination_date
+    terminated = effective_termination.date() if isinstance(effective_termination, datetime) else effective_termination
     eligible_start = max(period_start, hired)
     eligible_end = min(period_end, terminated or period_end)
     eligible_days = max(0, (eligible_end - eligible_start).days + 1)
@@ -347,7 +395,10 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     if overtime_minutes:
         if employee.overtime_multiplier is None:
             raise HTTPException(409, f"Configure an approved overtime multiplier for employee {employee.employee_number}")
-        monthly_work_minutes = Decimal(26) * Decimal(employee.scheduled_minutes_per_day or 480)
+        scheduled_workdays = dec(employee.scheduled_workdays_per_month or ZERO)
+        if scheduled_workdays <= ZERO:
+            raise HTTPException(409, f"Configure contractual scheduled workdays per month for employee {employee.employee_number}")
+        monthly_work_minutes = scheduled_workdays * Decimal(employee.scheduled_minutes_per_day or 480)
         minute_rate = dec(employee.base_salary) / monthly_work_minutes
         overtime_earnings = rounded(minute_rate * Decimal(overtime_minutes) * dec(employee.overtime_multiplier))
     one_off_earnings = rounded(one_off_earnings)
@@ -359,22 +410,51 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     shif_rate_amount = rounded(gross * dec(rules["shif_rate"]))
     shif = max(dec(rules.get("shif_minimum", "300.00")) if gross > ZERO else ZERO, shif_rate_amount)
     shif = rounded(shif)
-    housing_employee = rounded(gross * dec(rules["housing_levy_employee_rate"]))
-    housing_employer = rounded(gross * dec(rules["housing_levy_employer_rate"]))
-    # KRA permits employee NSSF, SHIF and employee AHL deductions in arriving
-    # at taxable employment income. NSSF plus registered pension is capped
-    # at the statutory pension deduction limit.
+    # KRA defines AHL gross monthly salary as basic salary plus regular cash
+    # allowances. Exclude non-cash benefits, overtime and irregular one-off pay.
+    housing_levy_base = rounded(prorated_salary - unpaid_leave_deduction + sum(allowances.values(), ZERO))
+    housing_employee = rounded(housing_levy_base * dec(rules["housing_levy_employee_rate"]))
+    housing_employer = rounded(housing_levy_base * dec(rules["housing_levy_employer_rate"]))
+    # KRA allowable employment-income deductions and tax reliefs are
+    # controlled by the effective-dated approved rule set, never hardcoded.
+    # Employee declarations are separately evidence-backed in tax_profile.
+    tax_profile = employee.tax_profile or {}
     deductible_pension = min(nssf_employee + pension, dec(rules["pension_tax_deductible_limit"]))
-    taxable = max(ZERO, gross - shif - housing_employee - deductible_pension)
-    paye = max(ZERO, _progressive_tax(taxable, rules["paye_bands"]) - dec(rules["personal_relief"]))
-    paye = rounded(paye)
+    mortgage_interest = min(
+        dec(tax_profile.get("monthly_mortgage_interest", ZERO)),
+        dec(rules.get("mortgage_interest_monthly_limit", ZERO)),
+    )
+    post_retirement_medical = min(
+        dec(tax_profile.get("monthly_post_retirement_medical_fund", ZERO)),
+        dec(rules.get("post_retirement_medical_monthly_limit", ZERO)),
+    )
+    non_taxable_names = set(tax_profile.get("non_taxable_for_paye_components") or [])
+    non_taxable_earnings = rounded(
+        sum((amount for name, amount in allowances.items() if name in non_taxable_names), ZERO)
+        + sum((amount for name, amount in benefits.items() if name in non_taxable_names), ZERO)
+    )
+    taxable_earnings = max(ZERO, gross - non_taxable_earnings)
+    taxable = max(ZERO, taxable_earnings - shif - housing_employee - deductible_pension
+                  - mortgage_interest - post_retirement_medical)
+    resident = tax_profile.get("tax_residency", "resident") == "resident"
+    personal_relief = dec(rules["personal_relief"]) if resident else ZERO
+    insurance_relief = ZERO
+    if resident:
+        insurance_relief = min(
+            dec(tax_profile.get("monthly_insurance_premiums", ZERO))
+            * dec(rules.get("insurance_relief_rate", ZERO)),
+            dec(rules.get("insurance_relief_monthly_limit", ZERO)),
+        )
+    paye_before_reliefs = rounded(_progressive_tax(taxable, rules["paye_bands"]))
+    paye = rounded(max(ZERO, paye_before_reliefs - personal_relief - insurance_relief))
     deductions = rounded(paye + nssf_employee + shif + housing_employee + pension + one_off_deductions)
     net = rounded(gross - deductions)
     if net < 0:
         raise HTTPException(422, f"Payroll deductions exceed gross pay for employee {employee.employee_number}")
     return {"employee_id": employee.id, "employee_number": employee.employee_number,
             "employee_name": (employee.first_name + " " + employee.last_name).strip(),
-            "gross_pay": str(gross), "taxable_pay": str(taxable), "paye": str(paye),
+            "gross_pay": str(gross), "housing_levy_base": str(housing_levy_base), "taxable_earnings": str(taxable_earnings),
+            "non_taxable_earnings": str(non_taxable_earnings), "taxable_pay": str(taxable), "paye": str(paye),
             "overtime_minutes": int(overtime_minutes), "overtime_earnings": str(overtime_earnings),
             "one_off_earnings": str(one_off_earnings), "one_off_deductions": str(one_off_deductions),
             "one_off_adjustments": one_off_items or [],
@@ -383,6 +463,10 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
             "nssf_employee": str(nssf_employee), "nssf_employer": str(nssf_employer),
             "shif_employee": str(shif), "housing_levy_employee": str(housing_employee),
             "housing_levy_employer": str(housing_employer), "pension_employee": str(pension),
+            "mortgage_interest_deduction": str(mortgage_interest),
+            "post_retirement_medical_deduction": str(post_retirement_medical),
+            "personal_relief": str(personal_relief), "insurance_relief": str(rounded(insurance_relief)),
+            "paye_before_reliefs": str(paye_before_reliefs),
             "total_deductions": str(deductions), "net_pay": str(net),
             "allowances": {k: str(v) for k, v in allowances.items()},
             "benefits": {k: str(v) for k, v in benefits.items()},
@@ -391,27 +475,83 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
 
 @router.get("/hr/employees")
 def list_employees(membership=Depends(active_membership), db: Session=Depends(get_db),
-                   limit: int=Query(100, ge=1, le=500)):
+                   limit: int=Query(100, ge=1, le=500),
+                   manager_eligible: bool=Query(False)):
     require_permission(membership, "read")
     require_hr_read(membership)
     q = db.query(HREmployee).filter_by(organization_id=membership.organization_id)
     q = scoped(q, HREmployee, membership)
-    return [employee_out(x) for x in q.order_by(HREmployee.employee_number).limit(limit).all()]
+    if manager_eligible:
+        q = q.filter(HREmployee.employment_status.in_(("active", "on_probation")))
+    return [employee_out(x, include_compensation=can_view_employee_compensation(membership)) for x in q.order_by(HREmployee.employee_number).limit(limit).all()]
 
 
 @router.post("/hr/employees", status_code=201)
+def _validate_employee_department(db, organization_id: int, branch_id: str | None,
+                                   department_record_id: int | None):
+    if department_record_id is None:
+        return None
+    row = db.query(Record).filter_by(
+        id=department_record_id, organization_id=organization_id,
+        module_key="hr", record_type="department",
+    ).first()
+    if not row or not (row.data or {}).get("is_active", True):
+        raise HTTPException(422, "Department must be an active department in the same organization")
+    if row.branch_id not in {None, branch_id}:
+        raise HTTPException(422, "Department must be organization-wide or assigned to the employee branch")
+    return row
+
+
+def _validate_employee_manager(db, organization_id: int, branch_id: str | None,
+                                manager_employee_id: int | None, employee_id: int | None = None):
+    if manager_employee_id is None:
+        return
+    if employee_id is not None and manager_employee_id == employee_id:
+        raise HTTPException(422, "An employee cannot be their own reporting manager")
+    manager = db.query(HREmployee).filter_by(
+        id=manager_employee_id, organization_id=organization_id,
+    ).first()
+    if not manager or manager.employment_status not in {"active", "on_probation"}:
+        raise HTTPException(422, "Reporting manager must be an active employee in the same organization")
+    if manager.branch_id not in {None, branch_id}:
+        raise HTTPException(422, "Reporting manager must belong to the same branch or an organization-wide branch")
+    seen = {employee_id} if employee_id is not None else set()
+    cursor = manager
+    while cursor:
+        if cursor.id in seen:
+            raise HTTPException(409, "Reporting manager assignment would create an organizational cycle")
+        if cursor.branch_id not in {None, branch_id} or cursor.employment_status not in {"active", "on_probation"}:
+            raise HTTPException(409, "Every reporting manager in the chain must be active and within the employee branch or organization-wide scope")
+        seen.add(cursor.id)
+        if not cursor.manager_employee_id:
+            break
+        cursor = db.query(HREmployee).filter_by(
+            id=cursor.manager_employee_id, organization_id=organization_id,
+        ).first()
+        if cursor is None:
+            raise HTTPException(409, "Reporting manager chain must remain within the same organization")
+
+
 def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
                     user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
+    if not can_view_employee_compensation(membership):
+        raise HTTPException(403, "Creating an employee with compensation requires an authorized HR role")
     branch_or_404(db, membership, payload.branch_id)
+    _validate_employee_manager(db, membership.organization_id, payload.branch_id, payload.manager_employee_id)
+    department_record = _validate_employee_department(db, membership.organization_id, payload.branch_id, payload.department_record_id)
     row = HREmployee(organization_id=membership.organization_id, branch_id=payload.branch_id,
         employee_number=payload.employee_number, first_name=payload.first_name, last_name=payload.last_name,
-        email=payload.email, phone=payload.phone, department=payload.department, job_title=payload.job_title,
-        employment_type=payload.employment_type, hire_date=datetime.combine(payload.hire_date, time.min, tzinfo=timezone.utc),
+        email=payload.email, phone=payload.phone, department=(department_record.data or {}).get("name", payload.department) if department_record else payload.department,
+        department_record_id=payload.department_record_id, job_title=payload.job_title,
+        manager_employee_id=payload.manager_employee_id,
+        employment_type=payload.employment_type, employment_status=payload.employment_status,
+        hire_date=datetime.combine(payload.hire_date, time.min, tzinfo=timezone.utc),
         base_salary=payload.base_salary, currency=payload.currency,
         recurring_allowances={k: str(v) for k,v in payload.recurring_allowances.items()},
         recurring_benefits={k: str(v) for k,v in payload.recurring_benefits.items()},
         pension_contribution=payload.pension_contribution, scheduled_minutes_per_day=payload.scheduled_minutes_per_day,
+        scheduled_workdays_per_month=payload.scheduled_workdays_per_month,
         overtime_multiplier=payload.overtime_multiplier, created_by=user.id)
     db.add(row)
     try:
@@ -422,7 +562,7 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
         db.rollback()
         raise HTTPException(409, "Employee number already exists in this organization")
     db.refresh(row)
-    return employee_out(row)
+    return employee_out(row, include_compensation=can_view_employee_compensation(membership))
 
 
 @router.patch("/hr/employees/{employee_id}")
@@ -435,8 +575,8 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
     ).with_for_update().first()
     if row is None or not can_access_branch(membership, row.branch_id):
         raise HTTPException(404, "Employee not found")
-    if row.employment_status == "terminated":
-        raise HTTPException(409, "Terminated employee records cannot be changed")
+    if row.employment_status in FINAL_EMPLOYMENT_STATUSES:
+        raise HTTPException(409, "Finalized employee records cannot be changed; preserve history and use a controlled correction workflow")
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(422, "Provide at least one employee field to update")
@@ -461,6 +601,20 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
             raise HTTPException(404, "Branch not found")
         branch_or_404(db, membership, target_branch)
+    if "department" in changes and row.department_record_id and "department_record_id" not in changes:
+        raise HTTPException(422, "Choose an organization department record when changing a linked employee department")
+    if "manager_employee_id" in changes or "branch_id" in changes:
+        _validate_employee_manager(
+            db, membership.organization_id, changes.get("branch_id", row.branch_id),
+            changes.get("manager_employee_id", row.manager_employee_id), row.id,
+        )
+    if "department_record_id" in changes or "branch_id" in changes:
+        department_record = _validate_employee_department(
+            db, membership.organization_id, changes.get("branch_id", row.branch_id),
+            changes.get("department_record_id", row.department_record_id),
+        )
+        if "department_record_id" in changes:
+            changes["department"] = (department_record.data or {}).get("name", "") if department_record else ""
     for key, value in changes.items():
         setattr(row, key, value)
     try:
@@ -471,21 +625,101 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         db.rollback()
         raise HTTPException(409, "Employee number already exists in this organization")
     db.refresh(row)
-    return employee_out(row)
+    return employee_out(row, include_compensation=can_view_employee_compensation(membership))
+
+
+class EmployeeTaxProfileIn(BaseModel):
+    tax_residency: str = Field(default="resident", pattern="^(resident|non_resident)$")
+    monthly_insurance_premiums: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    monthly_mortgage_interest: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    monthly_post_retirement_medical_fund: Decimal = Field(default=ZERO, ge=0, max_digits=18, decimal_places=2)
+    insurance_evidence_reference: str = Field(default="", max_length=500)
+    mortgage_evidence_reference: str = Field(default="", max_length=500)
+    post_retirement_medical_evidence_reference: str = Field(default="", max_length=500)
+    non_taxable_for_paye_components: list[str] = Field(default_factory=list, max_length=30)
+    paye_exemption_evidence_reference: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def require_evidence_for_claimed_reliefs(self):
+        if self.monthly_insurance_premiums > ZERO and not self.insurance_evidence_reference.strip():
+            raise ValueError("Insurance premium relief requires a supporting evidence reference")
+        if self.monthly_mortgage_interest > ZERO and not self.mortgage_evidence_reference.strip():
+            raise ValueError("Mortgage interest deduction requires a supporting evidence reference")
+        if self.monthly_post_retirement_medical_fund > ZERO and not self.post_retirement_medical_evidence_reference.strip():
+            raise ValueError("Post-retirement medical fund deduction requires a supporting evidence reference")
+        if len(set(self.non_taxable_for_paye_components)) != len(self.non_taxable_for_paye_components):
+            raise ValueError("PAYE-exempt component names must be unique")
+        if any(not name.strip() or len(name) > 80 for name in self.non_taxable_for_paye_components):
+            raise ValueError("PAYE-exempt component names must be non-empty and at most 80 characters")
+        if self.non_taxable_for_paye_components and not self.paye_exemption_evidence_reference.strip():
+            raise ValueError("PAYE-exempt earnings require an approved exemption evidence reference")
+        return self
+
+
+@router.get("/hr/employees/{employee_id}/tax-profile")
+def get_employee_tax_profile(employee_id: int, membership=Depends(active_membership),
+                             db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    if (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager", "payroll_approver", "payroll_accounting"}:
+        raise HTTPException(403, "Employee tax profiles require authorized HR or payroll access")
+    row = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Employee not found")
+    return row.tax_profile or {"tax_residency": "resident"}
+
+
+@router.put("/hr/employees/{employee_id}/tax-profile")
+def put_employee_tax_profile(employee_id: int, payload: EmployeeTaxProfileIn,
+                             membership=Depends(active_membership), user: User=Depends(current_user),
+                             db: Session=Depends(get_db)):
+    require_permission(membership, "update")
+    if (membership.role or "").lower() not in {"org_admin", "hr_admin", "hr_manager", "payroll_manager"}:
+        raise HTTPException(403, "Only authorized HR or payroll managers may update employee tax profiles")
+    row = db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not row or not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Employee not found")
+    known_components = set((row.recurring_allowances or {}).keys()) | set((row.recurring_benefits or {}).keys())
+    unknown_components = set(payload.non_taxable_for_paye_components) - known_components
+    if unknown_components:
+        raise HTTPException(422, "PAYE-exempt component names must match configured employee allowances or benefits")
+    row.tax_profile = payload.model_dump(mode="json")
+    audit(db, user, membership.organization_id, "hr.employee.tax_profile_updated",
+          "hr_employee", row.id, "Tax residency and evidenced deduction declarations updated")
+    db.commit()
+    db.refresh(row)
+    return {"employee_id": row.id, **(row.tax_profile or {})}
 
 
 class EmploymentChangeIn(BaseModel):
-    status: str = Field(pattern="^(active|terminated)$")
+    status: str = Field(pattern="^(draft|pending_approval|active|on_probation|on_leave|suspended|archived)$")
     termination_date: date | None = None
     reason: str = Field(min_length=3, max_length=500)
 
     @model_validator(mode="after")
-    def termination_date_required(self):
-        if self.status == "terminated" and self.termination_date is None:
-            raise ValueError("A termination date is required when terminating employment")
-        if self.status != "terminated" and self.termination_date is not None:
-            raise ValueError("Termination date is only valid for terminated employees")
+    def final_dates_are_offboarding_only(self):
+        if self.termination_date is not None:
+            raise ValueError("Final employment dates and resignation/termination/retirement status are controlled by approved offboarding")
         return self
+
+
+FINAL_EMPLOYMENT_STATUSES = {"resigned", "terminated", "retired", "archived"}
+EMPLOYMENT_TRANSITIONS = {
+    "draft": {"pending_approval"},
+    "pending_approval": {"draft", "active"},
+    "active": {"on_probation", "on_leave", "suspended"},
+    "on_probation": {"active", "on_leave", "suspended"},
+    "on_leave": {"active", "suspended"},
+    "suspended": {"active"},
+    "resigned": {"archived"},
+    "terminated": {"archived"},
+    "retired": {"archived"},
+    "pending_onboarding": set(),
+    "archived": set(),
+}
 
 
 @router.post("/hr/employees/{employee_id}/employment-status")
@@ -493,18 +727,28 @@ def change_employment_status(employee_id: int, payload: EmploymentChangeIn,
                              membership=Depends(active_membership), user: User=Depends(current_user),
                              db: Session=Depends(get_db)):
     require_hr_write(membership)
-    row=db.query(HREmployee).filter_by(id=employee_id, organization_id=membership.organization_id).first()
+    row=db.query(HREmployee).filter_by(
+        id=employee_id, organization_id=membership.organization_id
+    ).with_for_update().first()
     if not row or not can_access_branch(membership,row.branch_id):
         raise HTTPException(404, "Employee not found")
-    if row.employment_status == "terminated":
-        raise HTTPException(409, "Terminated employment records cannot be changed")
-    if payload.termination_date and payload.termination_date < row.hire_date.date():
-        raise HTTPException(422, "Termination date cannot precede hire date")
+    current = row.employment_status or "active"
+    if payload.status == current:
+        raise HTTPException(409, "Employee already has the requested employment status")
+    if payload.status not in EMPLOYMENT_TRANSITIONS.get(current, set()):
+        raise HTTPException(409, f"Employment status transition from {current} to {payload.status} is not permitted")
+    if current == "pending_approval" and payload.status == "active" and row.created_by == user.id:
+        raise HTTPException(403, "The employee record creator cannot approve their own activation")
+    if payload.status == "archived" and current not in {"resigned", "terminated", "retired"}:
+        raise HTTPException(409, "Only an employee finalized through approved offboarding can be archived")
+    if payload.status != "archived":
+        row.termination_date=None
     row.employment_status=payload.status
-    row.termination_date=datetime.combine(payload.termination_date,time.max,tzinfo=timezone.utc) if payload.termination_date else None
-    audit(db,user,membership.organization_id,"hr.employee.status_changed","hr_employee",row.id,payload.reason)
+    audit(db,user,membership.organization_id,"hr.employee.status_changed","hr_employee",row.id,
+          f"{current}->{payload.status};{payload.reason}")
     db.commit()
-    return employee_out(row)
+    db.refresh(row)
+    return employee_out(row, include_compensation=can_view_employee_compensation(membership))
 
 
 @router.post("/hr/employees/{employee_id}/leave", status_code=201)
@@ -588,7 +832,11 @@ def create_rule_set(payload: RuleSetIn, membership=Depends(active_membership),
         "personal_relief":str(payload.personal_relief),"pension_tax_deductible_limit":str(payload.pension_tax_deductible_limit),
         "nssf_tiers":[{k:str(v) for k,v in t.items()} for t in payload.nssf_tiers],
         "shif_rate":str(payload.shif_rate),"shif_minimum":str(payload.shif_minimum),"housing_levy_employee_rate":str(payload.housing_levy_employee_rate),
-        "housing_levy_employer_rate":str(payload.housing_levy_employer_rate)}
+        "housing_levy_employer_rate":str(payload.housing_levy_employer_rate),
+        "insurance_relief_rate":str(payload.insurance_relief_rate),
+        "insurance_relief_monthly_limit":str(payload.insurance_relief_monthly_limit),
+        "mortgage_interest_monthly_limit":str(payload.mortgage_interest_monthly_limit),
+        "post_retirement_medical_monthly_limit":str(payload.post_retirement_medical_monthly_limit)}
     row=PayrollRuleSet(organization_id=membership.organization_id,version=(version[0] if version else 0)+1,
         effective_from=datetime.combine(payload.effective_from,time.min,tzinfo=timezone.utc),
         effective_to=datetime.combine(payload.effective_to,time.max,tzinfo=timezone.utc) if payload.effective_to else None,
@@ -688,9 +936,22 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
         PayrollRuleSet.status=="active",PayrollRuleSet.effective_from<=start,
         ((PayrollRuleSet.effective_to.is_(None))|(PayrollRuleSet.effective_to>=end))).order_by(PayrollRuleSet.version.desc()).first()
     if not rules: raise HTTPException(409,"No approved statutory rule set covers the complete payroll period")
+    _assert_complete_statutory_rules(rules.rules or {}, rules.source_evidence or [])
     q=db.query(HREmployee).filter(HREmployee.organization_id==membership.organization_id,
         HREmployee.id.in_(payload.employee_ids),
-        or_(HREmployee.employment_status=="active",and_(HREmployee.employment_status=="terminated",HREmployee.termination_date>=start)),
+        or_(
+            and_(
+                HREmployee.employment_status.in_(("active", "on_probation", "on_leave")),
+                or_(
+                    HREmployee.planned_termination_date.is_(None),
+                    HREmployee.planned_termination_date >= start,
+                ),
+            ),
+            and_(
+                HREmployee.employment_status.in_(("resigned", "retired", "terminated")),
+                HREmployee.termination_date >= start,
+            ),
+        ),
         HREmployee.hire_date<=end,HREmployee.currency==rules.currency)
     if payload.branch_id is not None:q=q.filter(HREmployee.branch_id==payload.branch_id)
     employees=q.all()
@@ -922,6 +1183,7 @@ def download_payroll_payslips_pdf(
             Paragraph(f"Pay period: {escape(period)}", muted_style),
             Spacer(1, 5 * mm),
         ])
+        snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
         rows = [
             ["Employee number", str(slip.employee_number or "")],
             ["Employee name", str(slip.employee_name or "")],
@@ -932,6 +1194,7 @@ def download_payroll_payslips_pdf(
             ["Employee NSSF", str(slip.nssf_employee)],
             ["Employee SHIF", str(slip.shif_employee)],
             ["Employee Housing Levy", str(slip.housing_levy_employee)],
+            ["Housing Levy assessment base", str(snapshot.get("housing_levy_base", "Not recorded"))],
             ["Employee pension", str(slip.pension_employee)],
             ["Total deductions", str(slip.total_deductions)],
             ["Net pay", str(slip.net_pay)],
@@ -954,7 +1217,6 @@ def download_payroll_payslips_pdf(
             ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
         ]))
         story.extend([table, Spacer(1, 5 * mm)])
-        snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
         details = [
             [label, str(snapshot[key])] for label, key in (
                 ("Overtime minutes", "overtime_minutes"),

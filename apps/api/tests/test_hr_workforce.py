@@ -1,7 +1,7 @@
 import pytest
 
 from app.main import app
-from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate
+from app.api.hr_workforce import KINDS, RecordIn, TransitionIn, CandidateInterviewIn, CandidateInterviewOutcomeIn, ContractSignatureIn, _default_onboarding_checklist, OfferCreateIn, OfferAcceptanceIn, HireFromAcceptedOfferIn, issue_candidate_offer, accept_candidate_offer, hire_candidate, OffboardingRequestIn, OffboardingDecisionIn, OffboardingCompletionIn, EmployeeResignationIn
 from app.core.hr_workforce_models import HRWorkforceRecord, HROffer, HROnboardingTask
 from app.core.models import Organization, User, Membership, AuditEvent
 
@@ -33,6 +33,11 @@ def test_all_requested_hr_lifecycle_routes_are_registered():
       "/api/v1/hr/self-service/payslips/{payslip_id}.pdf",
       "/api/v1/hr/self-service/leave",
       "/api/v1/hr/statutory-filings/from-payroll/{run_id}",
+      "/api/v1/hr/self-service/offboarding",
+      "/api/v1/hr/offboarding",
+      "/api/v1/hr/employees/{employee_id}/offboarding",
+      "/api/v1/hr/offboarding/{record_id}/decision",
+      "/api/v1/hr/offboarding/{record_id}/complete",
     }
     assert expected.issubset(paths)
 
@@ -545,7 +550,7 @@ def test_employment_offers_use_typed_tenant_branch_model():
 
 
 def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monkeypatch):
-    from datetime import date, timedelta
+    from datetime import date, timedelta, datetime, timezone
     import app.api.hr_workforce as workforce
     engine=create_engine("sqlite://")
     from app.core.database import Base
@@ -567,11 +572,26 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 title="Finance applicant",status="interview",
                 payload={"Candidate email":"applicant@example.test"},
                 created_by=hr_user.id,updated_by=hr_user.id)
-            db.add_all([hr_membership,applicant_membership,candidate]);db.commit();db.refresh(candidate)
+            from app.core.hr_payroll_models import HREmployee
+            from app.core.models import Record
+            manager = HREmployee(
+                organization_id=org.id, employee_number="OFFER-MGR-001",
+                first_name="HR", last_name="Manager", employment_status="active",
+                hire_date=datetime.now(timezone.utc), base_salary=Decimal("120000.00"),
+                created_by=hr_user.id,
+            )
+            department = Record(
+                organization_id=org.id, module_key="hr", record_type="department",
+                data={"name": "Finance", "code": "FIN", "is_active": True},
+                created_by=hr_user.id,
+            )
+            db.add_all([hr_membership,applicant_membership,candidate,manager,department])
+            db.commit();db.refresh(candidate);db.refresh(manager);db.refresh(department)
             offer=issue_candidate_offer(candidate.id,OfferCreateIn(position="Senior Accountant",
                 department="Finance",salary=Decimal("95000.00"),currency="KES",
                 employment_type="permanent",valid_until=date.today()+timedelta(days=10),
-                benefits={"medical":"cover"}),hr_membership,hr_user,db)
+                reporting_manager_employee_id=manager.id, benefits={"medical":"cover"}),
+                hr_membership,hr_user,db)
             assert offer["status"]=="pending_acceptance"
             assert db.query(HROffer).filter_by(candidate_record_id=candidate.id).count()==1
             accepted=accept_candidate_offer(offer["id"],OfferAcceptanceIn(
@@ -582,10 +602,11 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 employee_number="OFFER-EMP-001",first_name="Applicant",last_name="One",
                 email="employee@example.test",hire_date=date.today()),hr_membership,hr_user,db)
             assert employee["employment_status"]=="pending_onboarding"
-            from app.core.hr_payroll_models import HREmployee
             row=db.query(HREmployee).filter_by(id=employee["employee_id"],organization_id=org.id).one()
             assert row.job_title=="Senior Accountant"
             assert row.department=="Finance"
+            assert row.department_record_id==department.id
+            assert row.manager_employee_id==manager.id
             assert row.base_salary==Decimal("95000.00")
             assert row.currency=="KES"
             assert row.employment_status=="pending_onboarding"
@@ -595,3 +616,138 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 organization_id=org.id,action="hr.candidate.offer_accepted").count()==1
     finally:
         engine.dispose()
+
+def test_offboarding_requires_supported_final_status_and_complete_controls():
+    request = OffboardingRequestIn(
+        final_status="resigned", final_working_date="2026-11-30",
+        reason="Employee submitted a resignation letter",
+        assets_to_return=["Laptop", "Access card"],
+    )
+    assert request.final_status == "resigned"
+    assert len(request.assets_to_return) == 2
+    with pytest.raises(Exception):
+        OffboardingRequestIn(
+            final_status="active", final_working_date="2026-11-30",
+            reason="Invalid offboarding state",
+        )
+    with pytest.raises(Exception):
+        OffboardingRequestIn(
+            final_status="terminated", final_working_date="2026-11-30",
+            reason="Duplicate assets", assets_to_return=["Laptop", "Laptop"],
+        )
+    decision = OffboardingDecisionIn(decision="approved", note="Reviewed by independent HR approver")
+    assert decision.decision == "approved"
+    completion = OffboardingCompletionIn(
+        final_payroll_run_id=12, leave_balance_reviewed=True,
+        leave_balance_note="Leave balance checked against approved policy",
+        assets_returned=True, asset_return_note="Laptop and access card returned",
+        final_documents_reference="private-file:exit-pack-12",
+    )
+    assert completion.final_payroll_run_id == 12
+
+def test_employee_self_service_resignation_is_limited_to_final_working_date_and_reason():
+    request = EmployeeResignationIn(
+        final_working_date="2027-01-15",
+        reason="I am submitting my formal resignation",
+    )
+    assert request.final_working_date.isoformat() == "2027-01-15"
+    assert len(request.reason) >= 5
+
+@pytest.mark.parametrize("employment_status", ["on_probation", "on_leave"])
+def test_employee_self_service_resignation_supports_probation_and_leave_statuses(monkeypatch, employment_status):
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from fastapi import HTTPException
+    import app.api.hr_workforce as workforce
+    from app.core.database import Base
+    from app.core.hr_payroll_models import HREmployee
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(workforce, "require_permission", lambda *args, **kwargs: None)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Resignation Tenant", slug=f"resignation-{employment_status}", currency="KES")
+            user = User(email=f"employee-{employment_status}@example.test", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+            membership = Membership(
+                user_id=user.id, organization_id=org.id, role="employee",
+                is_active=True, branch_scope="*",
+            )
+            employee = HREmployee(
+                organization_id=org.id, employee_number=f"RES-{employment_status}",
+                first_name="Test", last_name="Employee", email=user.email,
+                employment_status=employment_status,
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=user.id,
+            )
+            db.add_all([membership, employee])
+            db.commit()
+
+            payload = EmployeeResignationIn(
+                final_working_date="2026-11-30",
+                reason="I am submitting my formal resignation",
+            )
+            result = workforce.self_service_submit_resignation(payload, membership, user, db)
+            assert result["status"] == "pending_approval"
+            row = db.query(HRWorkforceRecord).filter_by(
+                organization_id=org.id, employee_id=employee.id,
+                record_type="offboarding",
+            ).one()
+            assert row.payload["submitted_by_employee"] is True
+            assert row.payload["final_status"] == "resigned"
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id,
+                action="hr.employee.resignation_submitted",
+            ).count() == 1
+
+            with pytest.raises(HTTPException) as duplicate:
+                workforce.self_service_submit_resignation(payload, membership, user, db)
+            assert duplicate.value.status_code == 409
+    finally:
+        engine.dispose()
+
+def test_workforce_records_redact_compensation_for_general_hr_read_roles():
+    from types import SimpleNamespace
+    from app.api.hr_workforce import _can_view_compensation, _redact_compensation
+
+    source = {
+        "department": "Finance",
+        "agreed_salary": "125000.00",
+        "expected_salary": "130000.00",
+        "pension_contribution": "5000.00",
+        "benefits": {"medical": "5000.00"},
+        "contract": {"start_date": "2026-11-01", "salary_currency": "KES"},
+    }
+    masked = _redact_compensation(source)
+    assert masked["department"] == "Finance"
+    assert masked["agreed_salary"] == "[REDACTED]"
+    assert masked["expected_salary"] == "[REDACTED]"
+    assert masked["pension_contribution"] == "[REDACTED]"
+    assert masked["benefits"] == "[REDACTED]"
+    assert masked["contract"]["salary_currency"] == "[REDACTED]"
+    assert _can_view_compensation(SimpleNamespace(role="branch_admin")) is False
+    assert _can_view_compensation(SimpleNamespace(role="manager")) is False
+    assert _can_view_compensation(SimpleNamespace(role="hr_manager")) is True
+
+def test_branch_admin_cannot_read_contract_compensation_through_signature_response(monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from fastapi import HTTPException
+    import app.api.hr_workforce as workforce
+
+    monkeypatch.setattr(workforce, "require_hr_write", lambda *args, **kwargs: None)
+    membership = SimpleNamespace(role="branch_admin")
+    user = SimpleNamespace(id=10)
+    payload = workforce.ContractSignatureIn(
+        signed_contract_url="https://files.example.test/signed-contract.pdf",
+        signed_at=datetime(2026, 11, 19, tzinfo=timezone.utc),
+        signed_by="Employee",
+    )
+    with pytest.raises(HTTPException) as error:
+        workforce.record_contract_signature(1, payload, membership, user, object())
+    assert error.value.status_code == 403
+

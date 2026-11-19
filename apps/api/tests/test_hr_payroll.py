@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.hr_payroll import (
-    _require_posted_payroll_accrual, LeaveIn, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
+    _require_posted_payroll_accrual, _assert_complete_statutory_rules, LeaveIn, EmploymentChangeIn, EmployeeTaxProfileIn, EmployeeIn, EMPLOYMENT_TRANSITIONS, PayrollRunIn, RuleSetIn, PayrollPaymentBatchIn, PayrollBatchSettlementIn, PayrollStatementImportIn, _calculate, _progressive_tax, _tiered_contribution, require_payroll_action, assert_approval_actor,
 )
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, HRAttendanceRecord, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine
 from app.core.models import AccountingJournal, Organization, User
@@ -33,6 +33,11 @@ def valid_rules(**overrides):
             {"lower_bound": "1000", "upper_bound": "2000", "employee_rate": "0.06", "employer_rate": "0.06"},
         ],
         "shif_rate": "0.0275",
+        "shif_minimum": "300.00",
+        "insurance_relief_rate": "0.15",
+        "insurance_relief_monthly_limit": "5000.00",
+        "mortgage_interest_monthly_limit": "30000.00",
+        "post_retirement_medical_monthly_limit": "15000.00",
         "housing_levy_employee_rate": "0.015",
         "housing_levy_employer_rate": "0.015",
         "source_evidence": [
@@ -139,13 +144,14 @@ def test_payroll_calculation_uses_versioned_configured_rates_and_cent_rounding()
     prorated = _calculate(employee, rules, date(2026, 1, 1), date(2026, 1, 31))
     assert prorated["proration_days"] == 16
     assert prorated["gross_pay"] == "11096.77"
-    assert result["taxable_pay"] == "19466.25"
+    assert result["taxable_pay"] == "19473.75"
     assert result["nssf_employee"] == "120.00"
     assert result["nssf_employer"] == "120.00"
     assert result["shif_employee"] == "591.25"
-    assert result["housing_levy_employee"] == "322.50"
-    assert result["housing_levy_employer"] == "322.50"
-    assert result["net_pay"] == "17573.00"
+    assert result["housing_levy_base"] == "21000.00"
+    assert result["housing_levy_employee"] == "315.00"
+    assert result["housing_levy_employer"] == "315.00"
+    assert result["net_pay"] == "17579.00"
     assert _progressive_tax(Decimal("15000"), rules["paye_bands"]) == Decimal("2000.00")
     assert _tiered_contribution(Decimal("1500"), rules["nssf_tiers"], "employee_rate") == Decimal("90.00")
 
@@ -308,6 +314,8 @@ def test_payroll_applies_approved_overtime_and_unpaid_leave_adjustments():
     assert result["unpaid_leave_days"] == "2"
     assert result["unpaid_leave_deduction"] == "1290.32"
     assert result["gross_pay"] == "20353.91"
+    assert result["housing_levy_base"] == "19709.68"
+    assert result["housing_levy_employee"] == "295.65"
 
 
 def test_overtime_requires_explicit_employee_policy():
@@ -471,3 +479,375 @@ def test_payroll_bank_settlement_requires_posted_accrual_journal():
             assert _require_posted_payroll_accrual(db,org.id,link).id==journal.id
     finally:
         engine.dispose()
+
+def test_employee_lifecycle_statuses_require_final_dates_and_enforce_terminal_transitions():
+    assert EmploymentChangeIn(status="on_probation", reason="Probation started").status == "on_probation"
+    assert EmploymentChangeIn(status="on_leave", reason="Approved leave").status == "on_leave"
+    assert EmploymentChangeIn(status="suspended", reason="Investigation pending").status == "suspended"
+    for status in ("resigned", "terminated", "retired"):
+        with pytest.raises(ValidationError):
+            EmploymentChangeIn(status=status, reason="Employment ended")
+        with pytest.raises(ValidationError):
+            EmploymentChangeIn(status=status, termination_date="2026-11-19", reason="Employment ended")
+    with pytest.raises(ValidationError):
+        EmploymentChangeIn(status="active", termination_date="2026-11-19", reason="Invalid date")
+    assert EMPLOYMENT_TRANSITIONS["active"] == {"on_probation", "on_leave", "suspended"}
+    assert EMPLOYMENT_TRANSITIONS["terminated"] == {"archived"}
+    assert EMPLOYMENT_TRANSITIONS["archived"] == set()
+
+def test_employee_tax_profile_requires_evidence_for_statutory_claims():
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(monthly_insurance_premiums="1000.00")
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(monthly_mortgage_interest="10000.00")
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(monthly_post_retirement_medical_fund="5000.00")
+    profile = EmployeeTaxProfileIn(
+        tax_residency="resident",
+        monthly_insurance_premiums="2000.00",
+        monthly_mortgage_interest="20000.00",
+        monthly_post_retirement_medical_fund="10000.00",
+        insurance_evidence_reference="private-file:insurance-proof-1",
+        mortgage_evidence_reference="private-file:mortgage-proof-1",
+        post_retirement_medical_evidence_reference="private-file:medical-proof-1",
+    )
+    assert profile.monthly_insurance_premiums == Decimal("2000.00")
+    assert profile.tax_residency == "resident"
+
+
+def test_payroll_applies_configured_kra_reliefs_and_nonresident_rules():
+    employee = HREmployee(
+        id=701, organization_id=1, employee_number="KE-TAX-701",
+        first_name="Tax", last_name="Profile",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("100000.00"),
+        tax_profile={
+            "tax_residency": "resident",
+            "monthly_insurance_premiums": "2000.00",
+            "monthly_mortgage_interest": "20000.00",
+            "monthly_post_retirement_medical_fund": "10000.00",
+        },
+    )
+    rules = {
+        "paye_bands": [
+            {"lower_bound": "0", "upper_bound": "24000", "rate": "0.10"},
+            {"lower_bound": "24000", "upper_bound": "32333", "rate": "0.25"},
+            {"lower_bound": "32333", "upper_bound": "500000", "rate": "0.30"},
+            {"lower_bound": "500000", "upper_bound": "800000", "rate": "0.325"},
+            {"lower_bound": "800000", "upper_bound": None, "rate": "0.35"},
+        ],
+        "personal_relief": "2400",
+        "pension_tax_deductible_limit": "30000",
+        "nssf_tiers": [
+            {"lower_bound": "0", "upper_bound": "9000", "employee_rate": "0.06", "employer_rate": "0.06"},
+            {"lower_bound": "9000", "upper_bound": "108000", "employee_rate": "0.06", "employer_rate": "0.06"},
+        ],
+        "shif_rate": "0.0275",
+        "shif_minimum": "300",
+        "housing_levy_employee_rate": "0.015",
+        "housing_levy_employer_rate": "0.015",
+        "insurance_relief_rate": "0.15",
+        "insurance_relief_monthly_limit": "5000",
+        "mortgage_interest_monthly_limit": "30000",
+        "post_retirement_medical_monthly_limit": "15000",
+    }
+    resident = _calculate(employee, rules, date(2026, 11, 1), date(2026, 11, 30))
+    assert resident["taxable_pay"] == "59750.00"
+    assert resident["mortgage_interest_deduction"] == "20000.00"
+    assert resident["post_retirement_medical_deduction"] == "10000.00"
+    assert resident["personal_relief"] == "2400"
+    assert resident["insurance_relief"] == "300.00"
+    assert resident["paye"] == "10008.35"
+
+    employee.tax_profile = {**employee.tax_profile, "tax_residency": "non_resident"}
+    nonresident = _calculate(employee, rules, date(2026, 11, 1), date(2026, 11, 30))
+    assert nonresident["personal_relief"] == "0.00"
+    assert nonresident["insurance_relief"] == "0.00"
+    assert nonresident["paye"] == "12708.35"
+
+def test_statutory_rule_evidence_accepts_official_kenya_law_sha_regulation():
+    evidence_items = [
+        evidence("KRA", "https://www.kra.go.ke/news-center/public-notices/2307-guidance-on-employer-obligations-in-applying-tax-deductions-reliefs-and-exemptions"),
+        evidence("NSSF", "https://www.nssf.or.ke/notice-to-employers-year-4-2026-nssf-contribution-rates"),
+        evidence("SHA", "https://new.kenyalaw.org/akn/ke/act/ln/2024/49/eng%402024-09-20/source"),
+    ]
+    payload = RuleSetIn(**valid_rules(source_evidence=evidence_items))
+    assert {item["authority"] for item in payload.source_evidence} == {"KRA", "NSSF", "SHA"}
+
+def test_employee_creation_supports_draft_and_pending_approval_states():
+    base = {
+        "employee_number": "EMP-DRAFT-01", "first_name": "Draft", "last_name": "Employee",
+        "hire_date": "2026-11-01", "base_salary": "50000.00",
+    }
+    draft = EmployeeIn(**base, employment_status="draft")
+    pending = EmployeeIn(**{**base, "employee_number": "EMP-PENDING-01"}, employment_status="pending_approval")
+    default_employee = EmployeeIn(**{**base, "employee_number": "EMP-DEFAULT-01"})
+    assert draft.employment_status == "draft"
+    assert pending.employment_status == "pending_approval"
+    assert default_employee.employment_status == "draft"
+    assigned_manager = EmployeeIn(**{**base, "employee_number": "EMP-MANAGED-01"}, manager_employee_id=22)
+    assert assigned_manager.manager_employee_id == 22
+    with pytest.raises(ValidationError):
+        EmployeeIn(**{**base, "employee_number": "EMP-ACTIVE-01"}, employment_status="active")
+    assert EMPLOYMENT_TRANSITIONS["draft"] == {"pending_approval"}
+    assert EMPLOYMENT_TRANSITIONS["pending_approval"] == {"draft", "active"}
+
+def test_overtime_uses_employee_contractual_workdays_not_a_hardcoded_26_day_month():
+    employee = HREmployee(
+        id=702, organization_id=1, employee_number="EMP-OT-702",
+        first_name="Overtime", last_name="Employee",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("20000.00"),
+        scheduled_minutes_per_day=480,
+        scheduled_workdays_per_month=Decimal("20.00"),
+        overtime_multiplier=Decimal("1.50"),
+    )
+    result = _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30), overtime_minutes=60)
+    assert result["overtime_earnings"] == "187.50"
+    employee.scheduled_workdays_per_month = None
+    with pytest.raises(HTTPException) as error:
+        _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30), overtime_minutes=60)
+    assert error.value.status_code == 409
+
+
+def test_payroll_paye_exempt_components_require_evidence_and_reduce_only_paye_taxable_earnings():
+    with pytest.raises(ValidationError):
+        EmployeeTaxProfileIn(non_taxable_for_paye_components=["meal"])
+    profile = EmployeeTaxProfileIn(
+        non_taxable_for_paye_components=["meal"],
+        paye_exemption_evidence_reference="private-file:approved-exemption-1",
+    )
+    assert profile.non_taxable_for_paye_components == ["meal"]
+    employee = HREmployee(
+        id=703, organization_id=1, employee_number="EMP-EXEMPT-703",
+        first_name="Exempt", last_name="Component",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("20000.00"),
+        recurring_allowances={"transport": "1000.00", "meal": "500.00"},
+        recurring_benefits={"housing": "500.00"},
+        pension_contribution=Decimal("1000.00"),
+        tax_profile={
+            "tax_residency": "resident",
+            "non_taxable_for_paye_components": ["meal"],
+            "paye_exemption_evidence_reference": "private-file:approved-exemption-1",
+        },
+    )
+    result = _calculate(employee, valid_rules(), date(2026, 1, 1), date(2026, 1, 31))
+    assert result["gross_pay"] == "22000.00"
+    assert result["non_taxable_earnings"] == "500.00"
+    assert result["taxable_earnings"] == "21500.00"
+
+def test_approved_planned_offboarding_date_prorates_final_pay_before_account_deactivation():
+    employee = HREmployee(
+        id=704, organization_id=1, employee_number="EMP-FINAL-704",
+        first_name="Final", last_name="Pay",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        base_salary=Decimal("30000.00"),
+        employment_status="active",
+        planned_termination_date=datetime(2026, 11, 15, 23, 59, tzinfo=timezone.utc),
+        planned_termination_status="resigned",
+    )
+    result = _calculate(employee, valid_rules(), date(2026, 11, 1), date(2026, 11, 30))
+    assert result["gross_pay"] == "15000.00"
+
+def test_payroll_run_rejects_legacy_rule_sets_missing_current_statutory_relief_configuration():
+    rules = valid_rules()
+    evidence_items = rules.pop("source_evidence")
+    _assert_complete_statutory_rules(rules, evidence_items)
+    legacy = dict(rules)
+    legacy.pop("insurance_relief_rate")
+    with pytest.raises(HTTPException) as error:
+        _assert_complete_statutory_rules(legacy, evidence_items)
+    assert error.value.status_code == 409
+    incomplete_evidence = [item for item in evidence_items if item["authority"] != "SHA"]
+    with pytest.raises(HTTPException) as error:
+        _assert_complete_statutory_rules(rules, incomplete_evidence)
+    assert error.value.status_code == 409
+
+def test_employee_reporting_manager_validation_enforces_tenant_branch_and_cycle_rules():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.hr_payroll import _validate_employee_manager
+
+    engine = create_engine("sqlite://")
+    HREmployee.__table__.create(engine)
+    try:
+        with Session(engine) as db:
+            manager = HREmployee(
+                id=1, organization_id=1, branch_id="branch-a",
+                employee_number="MGR-001", first_name="Branch", last_name="Manager",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("80000.00"), created_by=1,
+            )
+            employee = HREmployee(
+                id=2, organization_id=1, branch_id="branch-a",
+                employee_number="EMP-002", first_name="Branch", last_name="Employee",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=1,
+            )
+            other_branch = HREmployee(
+                id=3, organization_id=1, branch_id="branch-b",
+                employee_number="MGR-003", first_name="Other", last_name="Branch",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("80000.00"), created_by=1,
+            )
+            other_tenant = HREmployee(
+                id=4, organization_id=2, branch_id="branch-a",
+                employee_number="MGR-004", first_name="Other", last_name="Tenant",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("80000.00"), created_by=1,
+            )
+            db.add_all([manager, employee, other_branch, other_tenant])
+            db.commit()
+
+            _validate_employee_manager(db, 1, "branch-a", manager.id, employee.id)
+            with pytest.raises(HTTPException) as self_reference:
+                _validate_employee_manager(db, 1, "branch-a", employee.id, employee.id)
+            assert self_reference.value.status_code == 422
+
+            with pytest.raises(HTTPException) as branch_mismatch:
+                _validate_employee_manager(db, 1, "branch-a", other_branch.id, employee.id)
+            assert branch_mismatch.value.status_code == 422
+
+            with pytest.raises(HTTPException) as tenant_mismatch:
+                _validate_employee_manager(db, 1, "branch-a", other_tenant.id, employee.id)
+            assert tenant_mismatch.value.status_code == 422
+
+            manager.manager_employee_id = employee.id
+            db.commit()
+            with pytest.raises(HTTPException) as cycle:
+                _validate_employee_manager(db, 1, "branch-a", manager.id, employee.id)
+            assert cycle.value.status_code == 409
+
+            manager.manager_employee_id = None
+            manager.employment_status = "terminated"
+            db.commit()
+            with pytest.raises(HTTPException) as inactive:
+                _validate_employee_manager(db, 1, "branch-a", manager.id, employee.id)
+            assert inactive.value.status_code == 422
+    finally:
+        engine.dispose()
+
+def test_employee_directory_masks_salary_and_pension_fields_from_general_read_roles():
+    from types import SimpleNamespace
+    from app.api.hr_payroll import can_view_employee_compensation, employee_out
+
+    employee = SimpleNamespace(
+        id=12, termination_date=None, planned_termination_date=None,
+        planned_termination_status=None, branch_id="branch-a", employee_number="EMP-012",
+        first_name="Private", last_name="Employee", email="private@example.test",
+        phone="+254700000000", department="Finance", job_title="Officer",
+        manager_employee_id=3, employment_type="permanent", employment_status="active",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc), base_salary=Decimal("125000.00"),
+        currency="KES", recurring_allowances={"housing": "10000.00"},
+        recurring_benefits={"medical": "5000.00"}, pension_contribution=Decimal("5000.00"),
+        scheduled_minutes_per_day=480, scheduled_workdays_per_month=Decimal("26.00"),
+        overtime_multiplier=Decimal("1.50"),
+    )
+
+    masked = employee_out(employee, include_compensation=can_view_employee_compensation(
+        SimpleNamespace(role="manager")
+    ))
+    assert masked["employee_number"] == "EMP-012"
+    assert "base_salary" not in masked
+    assert "recurring_allowances" not in masked
+    assert "recurring_benefits" not in masked
+    assert "pension_contribution" not in masked
+    assert "overtime_multiplier" not in masked
+
+    assert can_view_employee_compensation(SimpleNamespace(role="hr_manager")) is True
+    assert can_view_employee_compensation(SimpleNamespace(role="payroll_accounting")) is True
+    assert can_view_employee_compensation(SimpleNamespace(role="org_admin")) is True
+    assert can_view_employee_compensation(SimpleNamespace(role="accountant")) is False
+    assert can_view_employee_compensation(SimpleNamespace(role="branch_admin")) is False
+
+def test_employee_manager_selector_returns_only_active_employees_and_masks_salary(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    import app.api.hr_payroll as payroll
+
+    engine = create_engine("sqlite://")
+    HREmployee.__table__.create(engine)
+    monkeypatch.setattr(payroll, "require_permission", lambda *args, **kwargs: None)
+    monkeypatch.setattr(payroll, "require_hr_read", lambda *args, **kwargs: None)
+    monkeypatch.setattr(payroll, "scoped", lambda query, *args, **kwargs: query)
+    try:
+        with Session(engine) as db:
+            for index, status in enumerate(("active", "on_probation", "on_leave", "terminated"), start=1):
+                db.add(HREmployee(
+                    id=index, organization_id=1, branch_id="branch-a",
+                    employee_number=f"EMP-{index:03d}", first_name="Employee",
+                    last_name=str(index), employment_status=status,
+                    hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    base_salary=Decimal("100000.00"), created_by=1,
+                ))
+            db.commit()
+            membership = SimpleNamespace(organization_id=1, role="manager")
+            rows = payroll.list_employees(membership, db, 100, True)
+            assert [row["employment_status"] for row in rows] == ["active", "on_probation"]
+            assert all("base_salary" not in row for row in rows)
+            assert all("recurring_allowances" not in row for row in rows)
+    finally:
+        engine.dispose()
+
+def test_branch_admin_cannot_create_employee_compensation_record(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.hr_payroll as payroll
+
+    monkeypatch.setattr(payroll, "require_hr_write", lambda *args, **kwargs: None)
+    payload = payroll.EmployeeIn(
+        employee_number="BRANCH-EMP-001", first_name="Branch", last_name="Admin",
+        hire_date="2026-11-01", base_salary="50000.00", currency="KES",
+    )
+    membership = SimpleNamespace(role="branch_admin", organization_id=1)
+    user = SimpleNamespace(id=1)
+    with pytest.raises(HTTPException) as error:
+        payroll.create_employee(payload, membership, user, object())
+    assert error.value.status_code == 403
+
+def test_employee_department_record_validation_enforces_tenant_branch_and_active_status():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.models import Record
+    from app.api.hr_payroll import _validate_employee_department
+
+    engine = create_engine("sqlite://")
+    Record.__table__.create(engine)
+    try:
+        with Session(engine) as db:
+            finance = Record(
+                id=1, organization_id=1, module_key="hr", record_type="department",
+                data={"name": "Finance", "is_active": True}, branch_id="branch-a", created_by=1,
+            )
+            inactive = Record(
+                id=2, organization_id=1, module_key="hr", record_type="department",
+                data={"name": "Closed", "is_active": False}, branch_id="branch-a", created_by=1,
+            )
+            other_branch = Record(
+                id=3, organization_id=1, module_key="hr", record_type="department",
+                data={"name": "Operations", "is_active": True}, branch_id="branch-b", created_by=1,
+            )
+            other_tenant = Record(
+                id=4, organization_id=2, module_key="hr", record_type="department",
+                data={"name": "Other tenant", "is_active": True}, branch_id="branch-a", created_by=1,
+            )
+            db.add_all([finance, inactive, other_branch, other_tenant])
+            db.commit()
+
+            assert _validate_employee_department(db, 1, "branch-a", 1).data["name"] == "Finance"
+            with pytest.raises(HTTPException) as inactive_error:
+                _validate_employee_department(db, 1, "branch-a", 2)
+            assert inactive_error.value.status_code == 422
+            with pytest.raises(HTTPException) as branch_error:
+                _validate_employee_department(db, 1, "branch-a", 3)
+            assert branch_error.value.status_code == 422
+            with pytest.raises(HTTPException) as tenant_error:
+                _validate_employee_department(db, 1, "branch-a", 4)
+            assert tenant_error.value.status_code == 422
+    finally:
+        engine.dispose()
+

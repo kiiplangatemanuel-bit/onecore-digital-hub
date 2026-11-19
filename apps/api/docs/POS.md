@@ -41,8 +41,7 @@ the configured Safaricom Daraja integration and is settled only after verified c
 - Return stock is added through append-only inventory receipt movements in the
   original sale branch. Return IDs are tenant-unique and canonical request hashes
   protect safe retries; conflicting reuse returns HTTP 409.
-- Cash/card/bank refund rows remain operational records; M-Pesa refunds can be sent
-  through the Daraja B2C flow and are marked paid only after a successful result callback.
+- Cash and bank-transfer refund rows remain operational records until independently confirmed. Configured physical card-terminal refunds can be initiated against the original provider-confirmed card payment and are recorded only after the provider refund response/status is validated. M-Pesa refunds can be sent through the Daraja B2C flow and are marked paid only after a successful result callback.
 - Return valuation uses the original tax-inclusive discounted line snapshots.
   POS returns create a pending accounting bridge until every allocated payout is confirmed.
 
@@ -277,7 +276,7 @@ The POS completion API adds organization/branch-scoped device registration and a
 
 ## Settlement verification and operational limitations
 
-`POST /api/v1/pos/payments/{id}/verify-settlement` records a supervisor's manual settlement evidence and provider reference for an unsettled tender. This is an auditable manual verification step, not automated bank statement matching or gateway polling. M-Pesa settlement must continue through the Daraja callback verification flow; never mark an M-Pesa payment paid using the manual endpoint. Cash/card refund execution and card/acquirer integrations require the appropriate provider or physical cash controls; a recorded refund is not proof that cash was disbursed.
+`POST /api/v1/pos/payments/{id}/verify-settlement` accepts bank-transfer tenders only and requires an imported `AccountingBankStatementLine` with the exact reference and positive amount. It posts a balanced settlement journal (debit bank, credit POS bank clearing) and matches the statement line to the bank-side journal line. Bank refunds use the same evidence requirement with an exact negative statement amount and the reverse settlement journal. M-Pesa payments and refunds must complete through Daraja callback verification. Physical card refunds require the original approved terminal transaction and provider refund response (`POST /api/v1/pos/refunds/{id}/terminal/execute`, then poll `/terminal/status`). Cash refunds remain pending until an exact, authorized `cash_out` movement with reference `POS-REFUND-{refund_id}` is linked through `/refunds/{id}/verify-cash-disbursement`. Cash refund movements are counted once in shift reconciliation. Card and cash refunds are not posted to the ledger until the respective provider or cash-control evidence is confirmed.
 
 ## Offline security and acceptance boundaries
 

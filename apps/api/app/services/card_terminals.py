@@ -202,6 +202,30 @@ def cancel_transaction(provider: str, transaction_id: str) -> dict:
     ))
 
 
+def refund_transaction(provider: str, *, terminal_id: str, original_transaction_id: str,
+                       amount: str, currency: str, merchant_reference: str,
+                       idempotency_key: str) -> dict:
+    """Request a provider-side refund against an original approved terminal transaction."""
+    config = provider_config(provider)
+    path = str(config.get("refund_path") or "/v1/refunds")
+    result = _signed_request(config, "POST", path, {
+        "merchant_id": config["merchant_id"],
+        "terminal_id": terminal_id,
+        "original_transaction_id": original_transaction_id,
+        "amount": amount,
+        "currency": currency,
+        "merchant_reference": merchant_reference,
+    }, idempotency_key)
+    return _normalise(result)
+
+
+def get_refund_transaction(provider: str, transaction_id: str) -> dict:
+    config = provider_config(provider)
+    template = str(config.get("refund_status_path") or "/v1/refunds/{transaction_id}")
+    path = template.replace("{transaction_id}", quote(transaction_id, safe=""))
+    return _normalise(_signed_request(config, "GET", path))
+
+
 def verify_webhook(provider: str, raw_body: bytes, supplied_signature: str) -> bool:
     config = provider_config(provider)
     expected = hmac.new(str(config["api_secret"]).encode("utf-8"), raw_body, hashlib.sha256).hexdigest()

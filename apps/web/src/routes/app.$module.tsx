@@ -98,11 +98,25 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"",interviewer_user_ids:[],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
       {label:"Record interview outcome (candidate ID, interview ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",body:json({outcome:"passed",feedback:"Candidate meets the role requirements"})}
     ]),
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480},[
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"",department_record_id:null,job_title:"Officer",manager_employee_id:null,employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480,scheduled_workdays_per_month:null,employment_status:"draft"},[
       {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
-      {label:"Change employment status",path:"/hr/employees/{id}/employment-status",body:json({status:"terminated",termination_date:"2026-11-30",reason:"Employment contract ended"})},
+      {label:"Assign or change reporting manager (enter manager employee ID)",method:"PATCH",path:"/hr/employees/{id}",body:json({manager_employee_id:null})},
+      {label:"Assign or change department (select organization department)",method:"PATCH",path:"/hr/employees/{id}",body:json({department_record_id:null})},
+      {label:"Submit employee for approval",path:"/hr/employees/{id}/employment-status",body:json({status:"pending_approval",reason:"Employee profile completed and submitted for independent approval"})},
+      {label:"Approve employee activation (different approver required)",path:"/hr/employees/{id}/employment-status",body:json({status:"active",reason:"Employee profile and onboarding requirements independently verified"})},
+      {label:"Set employee on probation",path:"/hr/employees/{id}/employment-status",body:json({status:"on_probation",reason:"Probation period commenced"})},
+      {label:"Suspend employee access",path:"/hr/employees/{id}/employment-status",body:json({status:"suspended",reason:"Approved HR suspension decision"})},
+      {label:"Submit employee offboarding request",path:"/hr/employees/{id}/offboarding",body:json({final_status:"resigned",final_working_date:"2026-11-30",reason:"Employee submitted a resignation letter",assets_to_return:["Laptop","Access card"]})},
+      {label:"Update evidence-backed employee tax profile",method:"PUT",path:"/hr/employees/{id}/tax-profile",body:json({tax_residency:"resident",monthly_insurance_premiums:"0.00",monthly_mortgage_interest:"0.00",monthly_post_retirement_medical_fund:"0.00",insurance_evidence_reference:"",mortgage_evidence_reference:"",post_retirement_medical_evidence_reference:"",non_taxable_for_paye_components:[],paye_exemption_evidence_reference:""})},
       {label:"Request leave",path:"/hr/employees/{id}/leave",body:json({leave_type:"annual",start_date:"2026-12-01",end_date:"2026-12-05",days:"5",reason:"Annual leave"})},
       {label:"Add payroll adjustment",path:"/hr/employees/{id}/payroll-adjustments",body:json({adjustment_type:"earning",amount:"1000",effective_date:"2026-11-30",description:"Allowance",reason:"Approved adjustment",idempotency_key:"payroll-adjust-001"})}
+    ]),
+    resource("my-offboarding","My Offboarding Requests","/hr/self-service/offboarding",undefined,undefined,[
+      {label:"Submit resignation for HR approval",path:"/hr/self-service/offboarding",body:json({final_working_date:"2027-01-15",reason:"I am submitting my formal resignation"})}
+    ]),
+    resource("offboarding","Employee Offboarding","/hr/offboarding",undefined,undefined,[
+      {label:"Approve or reject offboarding (independent approver)",path:"/hr/offboarding/{id}/decision",body:json({decision:"approved",note:"Reviewed independently and approved"})},
+      {label:"Complete offboarding after final payroll is paid",path:"/hr/offboarding/{id}/complete",body:json({final_payroll_run_id:1,leave_balance_reviewed:true,leave_balance_note:"Checked against approved leave policy",assets_returned:true,asset_return_note:"All listed assets returned or cleared",final_documents_reference:"private-file:employee-exit-pack"})}
     ]),
     resource("contracts","Employment Contracts","/hr/workforce/contracts","/hr/workforce/contracts",{branch_id:null,employee_id:null,title:"Employment contract — Finance Officer",payload:{employment_type:"permanent",job_title:"Finance Officer",department:"Finance",start_date:"2026-12-01",end_date:"",agreed_salary:"85000",currency:"KES",signed_contract_url:""},employee_visible:false},[
       {label:"Issue contract for signature",path:"/hr/workforce/contracts/{id}/transition",body:json({status:"pending_signature",reason:"Contract reviewed and issued for signature."})},
@@ -111,7 +125,7 @@ export const modules: Record<string, ModuleConfig> = {
     ]),
     resource("leave","Leave Requests","/hr/leave-requests","",{},[{label:"Approve or reject leave",path:"/hr/leave-requests/{id}/decision",body:json({decision:"approved",note:"Approved"})}]),
     resource("attendance","Attendance","/hr/attendance","/hr/attendance",{employee_id:1,work_date:"2026-11-13",clock_in:"2026-11-13T08:00:00+03:00",clock_out:"2026-11-13T17:00:00+03:00",break_minutes:60,scheduled_minutes:480,idempotency_key:"attendance-001"},[{label:"Approve or reject attendance",path:"/hr/attendance/{id}/decision",body:json({decision:"approved",note:"Reviewed"})}]),
-    resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",source_evidence:[]},[
+    resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",shif_minimum:"",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",insurance_relief_rate:"",insurance_relief_monthly_limit:"",mortgage_interest_monthly_limit:"",post_retirement_medical_monthly_limit:"",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
     ]),
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
@@ -182,12 +196,18 @@ export const modules: Record<string, ModuleConfig> = {
     ]),
     resource("customers","POS Customers","/pos/customers","/pos/customers",{full_name:"Customer",phone:"+254700000000",email:"customer@example.com"}),
     resource("conflicts","Offline Conflicts","/pos/conflicts","",{},[{label:"Resolve offline conflict",path:"/pos/conflicts/{id}/resolve",body:json({decision:"accept_server",note:"Reviewed with server data"})}]),
-    resource("sales","Sales Transactions","/pos/sales","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Verify payment settlement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"MPESA-REF",evidence_note:"Confirmed in provider statement"})},{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
+    resource("sales","Sales Transactions","/pos/sales","/pos/sync",{client_transaction_id:"pos-sale-000001",shift_id:1,branch_id:"REPLACE-WITH-BRANCH-ID",customer_id:null,loyalty_points_redeemed:0,currency:"KES",offline_created_at:"2026-11-13T10:00:00+03:00",lines:[{product_id:1,quantity:"1",discount_percent:"0"}],payments:[{method:"cash",amount:"100.00",provider_reference:""}]},[{label:"Create return",path:"/pos/sales/{id}/returns",body:json({client_return_id:"pos-return-000001",reason:"Customer returned damaged item",lines:[{sale_line_id:1,quantity:"1"}],refunds:[{method:"cash",amount:"100.00",provider_reference:"REFUND-001"}]})}]),
+    resource("refunds","POS Refunds & Reconciliation","/pos/refunds",undefined,undefined,[
+      {label:"Verify cash refund disbursement",path:"/pos/refunds/{id}/verify-cash-disbursement",body:json({cash_movement_id:1,evidence_note:"Verified against recorded till cash-out movement"})},
+      {label:"Execute provider-confirmed card-terminal refund",path:"/pos/refunds/{id}/terminal/execute",body:json({idempotency_key:"replace-with-unique-refund-key",original_payment_id:1})},
+      {label:"Check card-terminal refund status",method:"GET",path:"/pos/refunds/{id}/terminal/status"},
+      {label:"Verify bank refund settlement",path:"/pos/refunds/{id}/verify-settlement",body:json({provider_reference:"CONFIRMED-BANK-REFERENCE",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
+    ]),
     resource("payments","POS Payments & Card Terminal Authorization","/pos/payments",undefined,undefined,[
       {label:"Authorize card payment on configured terminal",path:"/pos/payments/{id}/terminal/authorize",body:json({terminal_config_id:1,idempotency_key:"replace-with-unique-key"})},
       {label:"Check terminal payment status",method:"GET",path:"/pos/payments/{id}/terminal/status"},
       {label:"Cancel pending terminal authorization",path:"/pos/payments/{id}/terminal/cancel",body:json({reason:"Customer cancelled before authorization completed"})},
-      {label:"Verify settlement receipt",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",evidence_note:"Matched against provider settlement statement"})}
+      {label:"Reconcile bank transfer against imported statement",path:"/pos/payments/{id}/verify-settlement",body:json({provider_reference:"PROVIDER-RECEIPT",bank_statement_line_id:1,evidence_note:"Matched against imported bank statement line"})}
     ]),
     resource("card-terminals","Card Terminal Provider Configuration","/pos/card-terminals","/pos/card-terminals",{branch_id:null,name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true},[
       {label:"Update terminal configuration",method:"PATCH",path:"/pos/card-terminals/{id}",body:json({name:"Main Card Terminal",provider:"provider-key-from-server-config",terminal_id:"TERMINAL-001",currency:"KES",active:true})}
@@ -474,6 +494,8 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   clearing_account_id: accountReference,
   payroll_account_id: accountReference,
   employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  manager_employee_id: { endpoint: "/hr/employees?manager_eligible=true", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  department_record_id: { endpoint: "/workflows/departments", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
   fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
   product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
@@ -499,7 +521,7 @@ function RecordReferenceField({ field, value, onChange }: { field: string; value
     {!records.isPending && !records.isError && options.length === 0 && <span className="mt-1 block text-xs text-muted-foreground">No accessible records in the active organization/branch.</span>}
   </label>;
 }
-const numericKey = (key:string) => !/^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
+const numericKey = (key:string) => !/^(branch_id|organization_id|tenant_id)$|^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
 const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
@@ -511,7 +533,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
     const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
-    return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?"":Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
+    return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?(key.endsWith("_id")?null:""):Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
   const renderObject = (obj:GuidedValue, update:(next:GuidedValue)=>void, prefix:string) => <div className="grid gap-3 sm:grid-cols-2">{Object.entries(obj).map(([key,current]) => {
     if(Array.isArray(current)) {

@@ -76,3 +76,15 @@ def test_pos_return_requires_original_sale_journal_and_same_branch():
     assert 'source_type="sale", source_id=sale.id' in source
     assert 'original_link.status != "posted" or not original_link.journal_id' in source
     assert 'status="posted"' in source
+
+def test_pos_bank_settlement_journal_supports_receipts_and_refunds():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "accounting_pos.py").read_text(
+        encoding="utf-8"
+    )
+    assert "def post_pos_bank_settlement_journal" in source
+    assert 'source_type not in {"payment", "refund"}' in source
+    assert 'bank_debit, bank_credit = amount, ZERO' in source
+    assert 'bank_debit, bank_credit = ZERO, amount' in source
+    assert 'reference = f"POS-BANK-SETTLEMENT:{source_type.upper()}:{source_id}"' in source
+

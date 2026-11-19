@@ -33,6 +33,9 @@ def test_pos_completion_routes_registered():
         "/api/v1/pos/payments",
         "/api/v1/pos/refunds",
         "/api/v1/pos/refunds/{refund_id}/verify-settlement",
+        "/api/v1/pos/refunds/{refund_id}/terminal/execute",
+        "/api/v1/pos/refunds/{refund_id}/terminal/status",
+        "/api/v1/pos/refunds/{refund_id}/verify-cash-disbursement",
         "/api/v1/pos/card-terminals",
         "/api/v1/pos/card-terminals/{terminal_id}",
         "/api/v1/pos/payments/{payment_id}/terminal/authorize",
@@ -304,6 +307,83 @@ def test_peripheral_acknowledgement_requires_current_delivery_attempt():
     with pytest.raises(ValidationError):
         PeripheralAckIn(status="completed", result={})
     assert PeripheralAckIn(status="completed", delivery_attempt=2, result={}).delivery_attempt == 2
+
+def test_pos_operational_read_endpoints_require_read_permission_before_database_access():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api import pos_completion
+
+    unauthorized = SimpleNamespace(role="guest", branch_scope="*", _active_branch_id=None)
+    endpoints = (
+        (pos_completion.list_devices, {}),
+        (pos_completion.list_conflicts, {}),
+        (pos_completion.sync_monitor, {}),
+        (pos_completion.search_customers, {}),
+        (pos_completion.customer_history, {"customer_id": 1}),
+        (pos_completion.operations_report, {}),
+    )
+    for endpoint, params in endpoints:
+        with pytest.raises(HTTPException) as error:
+            endpoint(**params, membership=unauthorized, db=object())
+        assert error.value.status_code == 403
+
+def test_card_terminal_refund_adapter_uses_provider_configured_signed_contract(monkeypatch):
+    from app.services import card_terminals
+
+    captured = {}
+    monkeypatch.setattr(card_terminals, "provider_config", lambda provider: {
+        "merchant_id": "merchant-1",
+        "refund_path": "/gateway/refunds",
+        "refund_status_path": "/gateway/refunds/{transaction_id}",
+    })
+
+    def fake_request(config, method, path, payload=None, idempotency_key=None):
+        captured.update(method=method, path=path, payload=payload, idempotency_key=idempotency_key)
+        return {
+            "transaction_id": "refund-123", "status": "approved", "amount": "25.00",
+            "currency": "KES", "merchant_reference": "ONECORE-REFUND-123",
+            "terminal_id": "TERM-1",
+        }
+
+    monkeypatch.setattr(card_terminals, "_signed_request", fake_request)
+    result = card_terminals.refund_transaction(
+        "test", terminal_id="TERM-1", original_transaction_id="sale-123",
+        amount="25.00", currency="KES", merchant_reference="ONECORE-REFUND-123",
+        idempotency_key="refund-idempotency-001",
+    )
+    assert result["status"] == "approved"
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/gateway/refunds"
+    assert captured["payload"]["original_transaction_id"] == "sale-123"
+    assert captured["idempotency_key"] == "refund-idempotency-001"
+
+def test_bank_payment_and_refund_settlement_require_imported_statement_lines():
+    from app.api.pos_completion import SettlementIn, POSRefundSettlementIn
+
+    with pytest.raises(ValidationError):
+        SettlementIn(provider_reference="BANK-REF-001", evidence_note="Checked against statement")
+    payment = SettlementIn(
+        provider_reference="BANK-REF-001", bank_statement_line_id=10,
+        evidence_note="Matched imported bank statement line",
+    )
+    assert payment.bank_statement_line_id == 10
+    with pytest.raises(ValidationError):
+        POSRefundSettlementIn(provider_reference="BANK-REF-REFUND", evidence_note="Checked against statement")
+    refund = POSRefundSettlementIn(
+        provider_reference="BANK-REF-REFUND", bank_statement_line_id=11,
+        evidence_note="Matched imported bank statement line",
+    )
+    assert refund.bank_statement_line_id == 11
+
+def test_terminal_refund_contract_can_target_the_original_card_tender():
+    from app.api.card_terminal_routes import TerminalRefundIn
+
+    request = TerminalRefundIn(
+        idempotency_key="refund-request-0001",
+        original_payment_id=41,
+    )
+    assert request.original_payment_id == 41
+
 
 def test_pos_device_and_conflict_monitor_reads_require_read_permission():
     from types import SimpleNamespace

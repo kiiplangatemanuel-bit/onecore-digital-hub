@@ -21,6 +21,7 @@ from app.core.authorization import require_permission, branch_scope_ids
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["POS accounting"])
 CENT = Decimal("0.01")
+ZERO = Decimal("0.00")
 
 
 def _money(value):
@@ -187,6 +188,106 @@ def _source_lines(db, org_id, source_type, source_id, mapping):
             _line(lines, account_id, credit=amount, description="POS refund payable/clearing")
         return result, lines, ""
     return None, None, "Unsupported POS source type"
+
+
+def post_pos_bank_settlement_journal(db: Session, organization_id: int, branch_id: str,
+                                    bank_account_id: int, amount: Decimal, entry_date,
+                                    source_type: str, source_id: int, actor_user_id: int):
+    """Post and return the bank-side journal line for an imported POS settlement.
+
+    Payment receipts debit the statement bank account and credit POS bank clearing.
+    Refund payouts debit POS bank clearing and credit the statement bank account.
+    The caller matches the imported statement line to the returned bank-side line.
+    """
+    if source_type not in {"payment", "refund"}:
+        raise HTTPException(422, "Unsupported POS bank settlement source")
+    amount = _money(amount)
+    if amount <= 0:
+        raise HTTPException(422, "Bank settlement amount must be positive")
+    mapping = db.query(POSAccountingMapping).filter_by(organization_id=organization_id).first()
+    if not mapping:
+        raise HTTPException(409, "POS accounting mapping must be configured before bank settlement")
+    clearing_account_id = mapping.bank_clearing_account_id
+    if clearing_account_id == bank_account_id:
+        raise HTTPException(409, "Bank statement account and POS clearing account must be different")
+    bank_account = db.query(AccountingAccount).filter_by(
+        id=bank_account_id, organization_id=organization_id, is_active=True,
+    ).first()
+    clearing_account = db.query(AccountingAccount).filter_by(
+        id=clearing_account_id, organization_id=organization_id, is_active=True,
+    ).first()
+    if not bank_account or bank_account.account_type != "asset":
+        raise HTTPException(422, "Bank statement account must be an active asset account")
+    if not clearing_account or clearing_account.account_type != "asset":
+        raise HTTPException(422, "POS bank clearing account must be an active asset account")
+    prefix = "POS-BANK-PAY" if source_type == "payment" else "POS-BANK-REF"
+    reference = f"POS-BANK-SETTLEMENT:{source_type.upper()}:{source_id}"
+    journal_number = f"{prefix}-{source_id}"
+    existing = db.query(AccountingJournal).filter_by(
+        organization_id=organization_id, journal_number=journal_number,
+    ).first()
+    if existing:
+        if existing.status != "posted" or existing.reference != reference or existing.branch_id != branch_id:
+            raise HTTPException(409, "Existing POS bank settlement journal conflicts with this source")
+        lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=organization_id, journal_id=existing.id,
+        ).all()
+        bank_line = next((line for line in lines if line.account_id == bank_account_id), None)
+        clearing_line = next((line for line in lines if line.account_id == clearing_account_id), None)
+        if not bank_line or not clearing_line:
+            raise HTTPException(409, "Existing POS bank settlement journal has incomplete account lines")
+        expected_bank = (amount, ZERO) if source_type == "payment" else (ZERO, amount)
+        expected_clearing = (ZERO, amount) if source_type == "payment" else (amount, ZERO)
+        if (_money(bank_line.debit), _money(bank_line.credit)) != expected_bank or (
+            _money(clearing_line.debit), _money(clearing_line.credit)
+        ) != expected_clearing:
+            raise HTTPException(409, "Existing POS bank settlement journal amount does not match")
+        return existing, bank_line
+    entry_datetime = datetime.combine(entry_date, datetime.min.time(), tzinfo=timezone.utc)
+    closed_period = db.query(AccountingFiscalPeriod).filter(
+        AccountingFiscalPeriod.organization_id == organization_id,
+        AccountingFiscalPeriod.status == "closed",
+        AccountingFiscalPeriod.start_date <= entry_datetime,
+        AccountingFiscalPeriod.end_date >= entry_datetime,
+    ).first()
+    if closed_period:
+        raise HTTPException(409, f"Bank settlement date falls in closed fiscal period {closed_period.code}")
+    if source_type == "payment":
+        bank_debit, bank_credit = amount, ZERO
+        clearing_debit, clearing_credit = ZERO, amount
+    else:
+        bank_debit, bank_credit = ZERO, amount
+        clearing_debit, clearing_credit = amount, ZERO
+    journal = AccountingJournal(
+        organization_id=organization_id, branch_id=branch_id,
+        journal_number=journal_number, reference=reference,
+        memo=f"POS bank {source_type} settlement for source #{source_id}",
+        status="posted", entry_date=entry_datetime, created_by=actor_user_id,
+        posted_by=actor_user_id, posted_at=datetime.now(timezone.utc),
+    )
+    db.add(journal)
+    db.flush()
+    bank_line = AccountingJournalLine(
+        organization_id=organization_id, journal_id=journal.id,
+        account_id=bank_account_id, branch_id=branch_id,
+        description=f"POS bank {source_type} settlement",
+        debit=bank_debit, credit=bank_credit,
+    )
+    clearing_line = AccountingJournalLine(
+        organization_id=organization_id, journal_id=journal.id,
+        account_id=clearing_account_id, branch_id=branch_id,
+        description=f"POS bank clearing {source_type} settlement",
+        debit=clearing_debit, credit=clearing_credit,
+    )
+    db.add_all([bank_line, clearing_line])
+    db.add(AuditEvent(
+        organization_id=organization_id, actor_user_id=actor_user_id,
+        action=f"pos.bank_{source_type}.settlement_posted",
+        resource_type="accounting_journal", resource_id=str(journal.id),
+        detail=f"source_id={source_id};amount={amount};bank_account={bank_account_id};clearing_account={clearing_account_id}",
+    ))
+    db.flush()
+    return journal, bank_line
 
 
 def post_pos_source(db: Session, organization_id: int, branch_id: str,
