@@ -741,6 +741,88 @@ class AccountingJournalRejectIn(BaseModel):
         return value
 
 
+class AccountingJournalReverseIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+    entry_date: date
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("A reversal reason of at least three non-space characters is required")
+        return value
+
+
+def _accounting_reversal_lines(lines):
+    return [{
+        "account_id": line.account_id,
+        "description": "Reversal: " + (line.description or "Journal line"),
+        "debit": Decimal(line.credit),
+        "credit": Decimal(line.debit),
+        "branch_id": line.branch_id,
+    } for line in lines]
+
+
+@router.post("/accounting/journals/{journal_id}/reverse", status_code=201)
+def reverse_accounting_journal(journal_id: int, payload: AccountingJournalReverseIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(membership, "manage")
+    original = db.query(AccountingJournal).filter_by(
+        id=journal_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not original or not can_access_branch(membership, original.branch_id):
+        raise HTTPException(404, "Journal not found")
+    if original.status != "posted" or original.reversal_of_id is not None:
+        raise HTTPException(409, "Only original posted journals can be reversed")
+    if original.created_by == user.id or original.posted_by == user.id:
+        raise HTTPException(403, "A journal maker or poster cannot approve its reversal")
+    existing = db.query(AccountingJournal).filter_by(
+        organization_id=membership.organization_id, reversal_of_id=original.id,
+    ).first()
+    if existing:
+        raise HTTPException(409, "This journal already has a posted reversal")
+    allowed = branch_scope_ids(membership)
+    if allowed is not None and (original.branch_id is None or original.branch_id not in allowed):
+        raise HTTPException(404, "Journal not found")
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=original.id,
+    ).order_by(AccountingJournalLine.id.asc()).with_for_update().all()
+    if not lines:
+        raise HTTPException(409, "The original journal has no ledger lines")
+    if allowed is not None and any(line.branch_id is None or line.branch_id not in allowed for line in lines):
+        raise HTTPException(404, "Journal not found")
+    validate_journal_lines(lines)
+    _accounting_assert_period_open(db, membership.organization_id, payload.entry_date)
+    reversal = _accounting_make_journal(
+        db, membership, user, payload.entry_date,
+        "REVERSAL-" + original.journal_number,
+        "Reversal of " + original.journal_number + ": " + payload.reason,
+        _accounting_reversal_lines(lines), original.branch_id,
+    )
+    reversal.reversal_of_id = original.id
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="accounting.journal.reversed", resource_type="accounting_journal",
+        resource_id=str(original.id),
+        detail=f"reversal_journal_id={reversal.id};reason={payload.reason}",
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Journal reversal conflicted with another request")
+    db.refresh(reversal)
+    return {
+        "original_journal_id": original.id,
+        "reversal_journal_id": reversal.id,
+        "reversal_journal_number": reversal.journal_number,
+        "status": reversal.status,
+        "entry_date": payload.entry_date.isoformat(),
+        "reason": payload.reason,
+    }
+
+
 @router.post("/accounting/journals/{journal_id}/reject")
 def reject_accounting_journal(journal_id: int,payload: AccountingJournalRejectIn,
     membership=Depends(active_membership),user: User=Depends(current_user),db: Session=Depends(get_db)):
