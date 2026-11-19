@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest, describeApiError } from "@/lib/api";
 import { toast } from "sonner";
@@ -37,11 +37,9 @@ export function KnowledgeBasePanel({ audience }:Props) {
       const endpoint = platform
         ? (aiAssist?"/knowledge-base/platform/search/ai":"/knowledge-base/platform/search")
         : (aiAssist?"/knowledge-base/search/ai":"/knowledge-base/search");
-      const result = await apiRequest<SearchResult>(endpoint,{
-        method: aiAssist?"POST":"GET",
-        ...(aiAssist?{body:{query,ai_assist:true,limit:20}}:{}),
-        ...(!aiAssist?{query:{q:query,limit:20}}:{}),
-      });
+      const result = aiAssist
+        ? await apiRequest<SearchResult>(endpoint,{method:"POST",body:{query,ai_assist:true,limit:20}})
+        : await apiRequest<SearchResult>(endpoint+"?q="+encodeURIComponent(query)+"&limit=20");
       setResults(result.results||[]);
       setMode(result.mode||"keyword");
       setReason(result.reason||"");
@@ -77,6 +75,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
     finally { setBusy(false); }
   };
   const visibleResults = useMemo(()=>results,[results]);
+  useEffect(()=>{void refresh();},[audience]);
 
   return <div className="space-y-5">
     <section className="rounded-xl border bg-card p-5">
