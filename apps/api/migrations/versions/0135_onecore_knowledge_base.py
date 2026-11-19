@@ -3,7 +3,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0135_onecore_knowledge_base"
-down_revision = "0134_merge_support_runtime_grant_heads"
+down_revision = "0136_ai_usage_control_read_policies"
 branch_labels = None
 depends_on = None
 
