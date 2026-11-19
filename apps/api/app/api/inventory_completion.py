@@ -502,7 +502,7 @@ def receive_batch(payload:BatchReceiptIn,membership=Depends(active_membership),u
         batch_id=existing.reference.split(":",1)[1] if existing.reference.startswith("batch:") else None
         return {"id":int(batch_id) if batch_id and batch_id.isdigit() else None,"status":"already_applied","movement_id":existing.id}
     row=InventoryBatch(organization_id=membership.organization_id,warehouse_id=wh.id,product_id=product.id,lot_number=payload.lot_number,
-        serial_number=payload.serial_number or None,expiry_date=datetime.combine(payload.expiry_date,datetime.min.time(),tzinfo=timezone.utc) if payload.expiry_date else None,
+        serial_number=payload.serial_number or None,expiry_date=datetime.combine(payload.expiry_date,datetime.max.time(),tzinfo=timezone.utc) if payload.expiry_date else None,
         quantity_on_hand=payload.quantity.quantize(Q3),unit_cost=payload.unit_cost,status="available")
     db.add(row);db.flush()
     db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=product.id,branch_id=wh.branch_id,warehouse_id=wh.id,
@@ -529,7 +529,7 @@ def issue_batches(payload:BatchIssueIn,membership=Depends(active_membership),use
     q=db.query(InventoryBatch).filter(InventoryBatch.organization_id==membership.organization_id,
         InventoryBatch.warehouse_id==wh.id,InventoryBatch.product_id==payload.product_id,
         InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0)
-    q=q.filter((InventoryBatch.expiry_date.is_(None)) | (InventoryBatch.expiry_date>=today))
+    q=q.filter((InventoryBatch.expiry_date.is_(None)) | (func.date(InventoryBatch.expiry_date)>=today.date()))
     q=q.order_by(InventoryBatch.expiry_date.asc().nullslast(),InventoryBatch.created_at.asc()) if payload.method=="FEFO" else q.order_by(InventoryBatch.created_at.asc())
     batches=q.with_for_update().all();remaining=payload.quantity
     for batch in batches:
@@ -584,7 +584,7 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
     if payload.status=="expired":
         if not row.expiry_date: raise HTTPException(422,"An expiry date is required before marking a batch expired")
         exp=row.expiry_date if row.expiry_date.tzinfo else row.expiry_date.replace(tzinfo=timezone.utc)
-        if exp>datetime.now(timezone.utc): raise HTTPException(422,"Batch has not reached its expiry date")
+        if exp.date()>=datetime.now(timezone.utc).date(): raise HTTPException(422,"Batch has not reached the day after its expiry date")
     if row.status=="available" and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
@@ -971,7 +971,7 @@ def run_inventory_expiry_job(
         InventoryBatch.status == "available",
         InventoryBatch.quantity_on_hand > 0,
         InventoryBatch.expiry_date.is_not(None),
-        InventoryBatch.expiry_date <= now,
+        func.date(InventoryBatch.expiry_date) < now.date(),
     )
     if allowed is not None:
         batch_query = batch_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else batch_query.filter(False)
@@ -990,7 +990,7 @@ def run_inventory_expiry_job(
         if not batch or dec(batch.quantity_on_hand) <= 0:
             continue
         expiry = batch.expiry_date if batch.expiry_date.tzinfo else batch.expiry_date.replace(tzinfo=timezone.utc)
-        if expiry > now:
+        if expiry.date() >= now.date():
             continue
         warehouse = get_warehouse(db, membership.organization_id, batch.warehouse_id, membership)
         quantity = dec(batch.quantity_on_hand)
@@ -1090,8 +1090,8 @@ def inventory_alerts(membership=Depends(active_membership),db:Session=Depends(ge
     for b in batches:
         if b.expiry_date:
             exp=b.expiry_date if b.expiry_date.tzinfo else b.expiry_date.replace(tzinfo=timezone.utc)
-            if exp<now:alerts.append({"type":"expired_stock","batch_id":b.id,"product_id":b.product_id,"quantity":str(b.quantity_on_hand)})
-            elif exp<=now+timedelta(days=30):alerts.append({"type":"expiring_soon","batch_id":b.id,"product_id":b.product_id,"expiry_date":exp.date().isoformat()})
+            if exp.date()<now.date():alerts.append({"type":"expired_stock","batch_id":b.id,"product_id":b.product_id,"quantity":str(b.quantity_on_hand)})
+            elif exp.date()<=(now.date()+timedelta(days=30)):alerts.append({"type":"expiring_soon","batch_id":b.id,"product_id":b.product_id,"expiry_date":exp.date().isoformat()})
     for item in replenishment(membership,db):
         alerts.append({"type":"low_stock","product_id":item["product_id"],"warehouse_id":item["warehouse_id"],"available":item["available"]})
     return alerts
