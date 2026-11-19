@@ -65,7 +65,10 @@ def login(
         return issue_mfa_challenge(db, user)
     # Organization MFA is an independent tenant policy. Platform administrator
     # MFA remains governed exclusively by platform_role_requires_mfa above.
-    organization_mfa_required = organization_requires_mfa(db, user.id)
+    organization_mfa_required = (
+        False if platform_role_requires_mfa(user.platform_role)
+        else organization_requires_mfa(db, user.id)
+    )
     if platform_role_requires_mfa(user.platform_role) or organization_mfa_required:
         audit(db, user.id, None, "account.mfa.enrollment_required", "user", user.id)
         return {
