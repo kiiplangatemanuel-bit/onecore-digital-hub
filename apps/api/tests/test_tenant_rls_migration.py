@@ -73,3 +73,13 @@ def test_post_rls_purchase_order_amendment_table_has_forced_tenant_policy():
     assert "CREATE POLICY tenant_scope_access ON procurement_purchase_order_amendments" in source
     assert "m.is_active = true" in source
     assert "public.onecore_is_platform_admin()" in source
+
+
+def test_post_rls_delivery_milestone_table_has_forced_tenant_policy():
+    source = (Path(__file__).parents[1] / "migrations" / "versions" / "0107_procurement_delivery_milestones.py").read_text()
+    assert 'revision = "0107_procurement_delivery_milestones"' in source
+    assert "ALTER TABLE procurement_delivery_milestones ENABLE ROW LEVEL SECURITY" in source
+    assert "ALTER TABLE procurement_delivery_milestones FORCE ROW LEVEL SECURITY" in source
+    assert "CREATE POLICY tenant_scope_access ON procurement_delivery_milestones" in source
+    assert "m.is_active = true" in source
+    assert "public.onecore_is_platform_admin()" in source
