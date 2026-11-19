@@ -165,6 +165,8 @@ def test_advanced_school_routes_are_registered():
         "/api/v1/school/fees/charges",
         "/api/v1/school/fees/payments",
         "/api/v1/school/fees/payments/{payment_id}/allocate",
+        "/api/v1/school/fees/payments/{payment_id}/post",
+        "/api/v1/school/fees/learners/{learner_id}/accounting-reconciliation",
         "/api/v1/school/fees/learners/{learner_id}/statement",
         "/api/v1/school/guardian/portal",
         "/api/v1/school/teacher/portal",
