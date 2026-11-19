@@ -513,6 +513,8 @@ def test_supplier_statement_reconciliation_rejects_unmatched_or_unbalanced_state
 ):
     from datetime import datetime
     from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.procurement_workflows as workflows
     from app.core.models import AuditEvent
     from app.core.database import Base
     from sqlalchemy import create_engine
