@@ -1898,10 +1898,9 @@ def reconcile_loan_portfolio_accounting(
         "applications": len(applications),
         "verified_disbursements": 0,
         "verified_repayments": 0,
-        "principal_disbursed": Decimal("0.00"),
-        "principal_repaid": Decimal("0.00"),
-        "principal_outstanding": Decimal("0.00"),
-        "interest_collected": Decimal("0.00"),
+        # Monetary totals are grouped by currency; adding KES and USD together
+        # would produce a misleading portfolio control total.
+        "by_currency": {},
     }
     all_reconciled = True
 
@@ -1937,6 +1936,20 @@ def reconcile_loan_portfolio_accounting(
         issues = []
         disbursement_results = []
         repayment_results = []
+        product = db.query(SaccoLoanProduct).filter_by(
+            organization_id=membership.organization_id,
+            id=application.product_id,
+        ).first()
+        currency = installments[0].currency if installments else (
+            product.currency if product else None
+        )
+        transaction_currencies = {
+            row.currency for row in [*disbursements, *repayments]
+        }
+        if currency:
+            transaction_currencies.add(currency)
+        if len(transaction_currencies) > 1 or not currency:
+            issues.append("loan_currency_missing_or_inconsistent")
 
         disbursed = sum(
             (row.amount for row in verified_disbursements), Decimal("0.00")
@@ -2009,20 +2022,29 @@ def reconcile_loan_portfolio_accounting(
             if allocated != (installment.principal_paid, installment.interest_paid):
                 issues.append(f"installment_allocation_mismatch:{installment.id}")
 
+        if principal_paid > disbursed:
+            issues.append("principal_repaid_exceeds_verified_disbursement")
         principal_outstanding = max(Decimal("0.00"), disbursed - principal_paid)
         row_reconciled = not issues
         all_reconciled = all_reconciled and row_reconciled
         totals["verified_disbursements"] += len(verified_disbursements)
         totals["verified_repayments"] += len(verified_repayments)
-        totals["principal_disbursed"] += disbursed
-        totals["principal_repaid"] += principal_paid
-        totals["principal_outstanding"] += principal_outstanding
-        totals["interest_collected"] += interest_paid
+        if currency:
+            currency_totals = totals["by_currency"].setdefault(currency, {
+                "principal_disbursed": Decimal("0.00"),
+                "principal_repaid": Decimal("0.00"),
+                "principal_outstanding": Decimal("0.00"),
+                "interest_collected": Decimal("0.00"),
+            })
+            currency_totals["principal_disbursed"] += disbursed
+            currency_totals["principal_repaid"] += principal_paid
+            currency_totals["principal_outstanding"] += principal_outstanding
+            currency_totals["interest_collected"] += interest_paid
         rows.append({
             "application_id": application.id,
             "branch_id": application.branch_id,
             "loan_status": application.status,
-            "currency": installments[0].currency if installments else None,
+            "currency": currency,
             "approved_principal": format(application.principal, ".2f"),
             "principal_disbursed": format(disbursed, ".2f"),
             "principal_repaid": format(principal_paid, ".2f"),
@@ -2034,11 +2056,9 @@ def reconcile_loan_portfolio_accounting(
             "reconciled": row_reconciled,
         })
 
-    for key in (
-        "principal_disbursed", "principal_repaid",
-        "principal_outstanding", "interest_collected",
-    ):
-        totals[key] = format(totals[key], ".2f")
+    for currency_totals in totals["by_currency"].values():
+        for key, amount in currency_totals.items():
+            currency_totals[key] = format(amount, ".2f")
     return {
         "status": "reconciled" if all_reconciled else "exception",
         "reconciled": all_reconciled,

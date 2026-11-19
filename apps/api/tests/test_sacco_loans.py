@@ -1357,12 +1357,29 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
             application["id"]
         ]
         assert visible["loans"][0]["branch_id"] == "branch-a"
+        assert visible["loans"][0]["currency"] == "KES"
+        assert visible["totals"]["by_currency"]["KES"]["principal_disbursed"] == "0.00"
 
         other_branch = reconcile_loan_portfolio_accounting(
             _membership(org.id, "sacco_auditor", "branch-b"), db
         )
         assert other_branch["totals"]["applications"] == 0
         assert other_branch["loans"] == []
+
+        from app.api.sacco_loans import create_loan_product
+        usd_product = create_loan_product(
+            _product_payload(code="USD-LOAN", currency="USD"),
+            manager, _membership(org.id, "sacco_manager"), db,
+        )
+        _create_application(
+            db, creator, org, borrower, usd_product["id"],
+            idempotency_key="loan-application-usd-0001",
+        )
+        mixed_currency = reconcile_loan_portfolio_accounting(
+            _membership(org.id, "sacco_auditor"), db
+        )
+        assert set(mixed_currency["totals"]["by_currency"]) == {"KES", "USD"}
+        assert "principal_disbursed" not in mixed_currency["totals"]
 
         other_org = Organization(
             name="Other SACCO", slug="other-sacco-portfolio-scope", currency="KES"
