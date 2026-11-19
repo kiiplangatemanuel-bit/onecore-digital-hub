@@ -1133,6 +1133,7 @@ def download_payroll_payslips_pdf(
             Paragraph(f"Pay period: {escape(period)}", muted_style),
             Spacer(1, 5 * mm),
         ])
+        snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
         rows = [
             ["Employee number", str(slip.employee_number or "")],
             ["Employee name", str(slip.employee_name or "")],
@@ -1143,6 +1144,7 @@ def download_payroll_payslips_pdf(
             ["Employee NSSF", str(slip.nssf_employee)],
             ["Employee SHIF", str(slip.shif_employee)],
             ["Employee Housing Levy", str(slip.housing_levy_employee)],
+            ["Housing Levy assessment base", str(snapshot.get("housing_levy_base", "Not recorded"))],
             ["Employee pension", str(slip.pension_employee)],
             ["Total deductions", str(slip.total_deductions)],
             ["Net pay", str(slip.net_pay)],
@@ -1165,7 +1167,6 @@ def download_payroll_payslips_pdf(
             ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
         ]))
         story.extend([table, Spacer(1, 5 * mm)])
-        snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
         details = [
             [label, str(snapshot[key])] for label, key in (
                 ("Overtime minutes", "overtime_minutes"),
