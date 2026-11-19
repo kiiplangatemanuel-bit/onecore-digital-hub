@@ -1181,7 +1181,7 @@ def reply_as_support(
     _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
     if ticket.created_by_user_id is None:
         queued = _queue_support_email(db, ticket, "OneCore support replied to " + ticket.ticket_number,
-            "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support/track",
+            "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support",
             "reply-" + str(ticket.id) + "-" + uuid.uuid4().hex)
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
             previous_value="", new_value="queued" if queued else "blocked_missing_encryption_key",
@@ -1264,7 +1264,7 @@ def update_support_ticket(
             ticket.ticket_number + " priority changed to " + ticket.priority + ".", requester=True)
     if ticket.created_by_user_id is None and payload.status != previous_status:
         queued = _queue_support_email(db, ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
-            "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support/track",
+            "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support",
             "status-" + str(ticket.id) + "-" + uuid.uuid4().hex)
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
             previous_value="", new_value="queued" if queued else "blocked_missing_encryption_key",
