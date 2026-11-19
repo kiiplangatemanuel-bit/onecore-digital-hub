@@ -319,3 +319,27 @@ After the normal accounting invoice approval workflow posts the linked AP bill, 
 Routes: `POST /api/v1/procurement/goods-receipts/{receipt_id}/landed-costs`, `GET /api/v1/procurement/landed-costs`, and `POST /api/v1/procurement/landed-costs/{landed_cost_id}/capitalize`.
 
 The migration `0110_inventory_landed_costs` adds receipt-to-batch linkage and tenant-RLS-protected landed-cost headers and allocations. This initial slice requires a single active warehouse on the GRN branch (the current GRN batch-management rule) and base-currency supplier bills. Tax treatment for freight/duty bills and staging reconciliation against the general ledger remain acceptance checks.
+
+
+## Landed-cost accounting and requisition-to-payment
+
+### Landed-cost bill and allocation
+
+Inspected accepted GRN lines are linked to their exact inventory batches. `POST /api/v1/procurement/goods-receipts/{receipt_id}/landed-costs` creates a supplier AP draft for freight, duty, insurance or handling. Allocation supports `value`, `quantity` or `equal` bases and distributes rounding residue to the final eligible receipt line so the allocation sum equals the invoice subtotal.
+
+The bill debits the selected inventory asset account and credits the selected AP control account through the existing accounting invoice approval/posting flow. Optional recoverable tax is mapped separately to an input-tax asset account; tax is not included in the capitalized batch allocation. The invoice remains a draft pending maker-checker approval. The creator cannot capitalize their own landed-cost document.
+
+Only after the linked AP invoice is posted may an independent manager call `POST /api/v1/procurement/landed-costs/{id}/capitalize`. The capitalized amount follows its original GRN batch and is included in FIFO and weighted-average valuation, prorated for remaining batch quantity. Replays return the existing result. `GET /api/v1/procurement/landed-costs` lists the tenant-visible documents.
+
+### Requisition-to-payment lifecycle
+
+1. Create and submit a requisition; an authorized independent reviewer approves or rejects it.
+2. Convert the approved requisition to a draft PO, selecting the supplier, currency and line prices.
+3. Submit the PO through its configured approval tiers. Supplier acknowledgement/amendment controls remain separate from buyer approval.
+4. Create a GRN against an approved/partially received PO. Inspect every line; accepted quantities alone create inventory movements and, when the branch has exactly one active warehouse, receipt-linked batches.
+5. Match the supplier invoice against PO prices and accepted, non-returned GRN quantities. Integrate the matched invoice to a draft AP bill using explicit ledger account mappings.
+6. Add any separate landed-cost supplier bills against the inspected GRN. Approve and post each AP bill through the normal accounting maker-checker flow, then capitalize landed costs independently.
+7. Create supplier settlements against posted AP invoices. M-Pesa payouts require successful provider callback confirmation; manual/bank transfers require independent verification against imported bank evidence. Verification posts the cash/AP journal and payment allocations.
+8. Reconcile supplier statements and bank statements; unresolved discrepancies remain visible and block reconciliation.
+
+The new migration `0110_inventory_landed_costs` is reversible and enables/forces tenant RLS on landed-cost headers and allocations. The first release supports base-currency landed-cost bills and batch-managed GRNs. Foreign-currency landed costs, freight tax jurisdiction validation, multiple active warehouse branches and production accounting UAT remain explicit release gates.
