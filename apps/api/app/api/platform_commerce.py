@@ -14,7 +14,7 @@ import boto3
 from botocore.config import Config
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -282,9 +282,17 @@ def submit_subscription_payment(subscription_id: int, payload: SubscriptionPayme
         raise HTTPException(403, "Organization administrator role required")
     # Serialize payment submissions for this subscription so different
     # idempotency keys cannot race past the single-pending-payment check.
+    now = _utc()
     subscription = db.query(OrganizationSubscription).filter_by(
         id=subscription_id, organization_id=membership.organization_id
-    ).filter(OrganizationSubscription.status.in_(["pending_payment", "active", "past_due", "expired"])).with_for_update().first()
+    ).filter(or_(
+        OrganizationSubscription.status.in_(["pending_payment", "active", "past_due"]),
+        and_(
+            OrganizationSubscription.status.in_(["active", "trialing", "past_due"]),
+            OrganizationSubscription.ends_at.is_not(None),
+            OrganizationSubscription.ends_at <= now,
+        ),
+    )).with_for_update().first()
     if not subscription:
         raise HTTPException(404, "Pending subscription not found")
     plan = db.get(SubscriptionPlan, subscription.plan_id)
@@ -757,12 +765,13 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
             subscription.billing_interval = plan.interval
         now = _utc()
         months = 12 if subscription.billing_interval == "yearly" else 1
-        if subscription.status in {"pending_payment", "expired"}:
+        effective_status = _subscription_effective_status(subscription, now)
+        if effective_status in {"pending_payment", "expired"}:
             # A first activation or an expired-term renewal starts a fresh term
             # from settlement confirmation; it never backdates access.
             subscription.starts_at = now
             subscription.ends_at = _add_months(now, months)
-        elif subscription.status in {"active", "past_due"}:
+        elif subscription.status in {"active", "past_due", "trialing"}:
             base = subscription.ends_at or now
             if base.tzinfo is None:
                 base = base.replace(tzinfo=timezone.utc)
