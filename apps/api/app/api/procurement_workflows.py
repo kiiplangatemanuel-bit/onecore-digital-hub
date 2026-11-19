@@ -2392,7 +2392,6 @@ def _supplier_import_db_duplicates(db: Session, organization_id: int, rows: list
     pins = {row["tax_pin"] for row in rows if row["tax_pin"]}
     existing = db.query(ProcurementSupplier).filter(
         ProcurementSupplier.organization_id == organization_id,
-        ProcurementSupplier.is_active == True,
         or_(
             func.lower(ProcurementSupplier.email).in_(emails) if emails else ProcurementSupplier.id == -1,
             func.upper(ProcurementSupplier.tax_pin).in_(pins) if pins else ProcurementSupplier.id == -1,
@@ -2401,10 +2400,10 @@ def _supplier_import_db_duplicates(db: Session, organization_id: int, rows: list
     email_set = {row.email.lower() for row in existing if row.email}
     pin_set = {row.tax_pin.upper() for row in existing if row.tax_pin}
     return [
-        {"row": row["row"], "field": "email", "message": "Email already belongs to an active supplier"}
+        {"row": row["row"], "field": "email", "message": "Email already belongs to an existing supplier"}
         for row in rows if row["email"] and row["email"] in email_set
     ] + [
-        {"row": row["row"], "field": "tax_pin", "message": "Tax PIN already belongs to an active supplier"}
+        {"row": row["row"], "field": "tax_pin", "message": "Tax PIN already belongs to an existing supplier"}
         for row in rows if row["tax_pin"] and row["tax_pin"] in pin_set
     ]
 
@@ -2414,7 +2413,7 @@ def preview_supplier_csv_import(payload: SupplierCsvImportIn, membership=Depends
                                 db: Session = Depends(get_db)):
     require_permission(membership, "create")
     rows, errors = _parse_supplier_import_csv(payload.csv_text)
-    if not errors:
+    if rows:
         errors.extend(_supplier_import_db_duplicates(db, membership.organization_id, rows))
     return {
         "valid": not errors, "row_count": len(rows), "errors": errors,
