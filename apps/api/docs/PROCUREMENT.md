@@ -278,6 +278,8 @@ The API exposes read-only CSV exports for organization suppliers and purchase or
 
 - `GET /api/v1/procurement/suppliers/export.csv` exports supplier identity and contact/tax-reference fields for the active organization.
 - `GET /api/v1/procurement/orders/export.csv` exports one row per PO line (and one row for a PO with no lines), including supplier, branch, status, ordered/received quantities and unit cost.
+- `GET /api/v1/procurement/supplier-invoices/export.csv` exports supplier invoice headers and matched invoice-line quantities/prices, joined to the supplier and PO.
+- `GET /api/v1/procurement/goods-receipts/export.csv` exports GRN headers and line-level received, accepted and rejected quantities, including inspection timestamps and rejection reasons.
 - Both exports require procurement read permission, enforce organization scoping, and cap a single response at 10,000 rows rather than silently returning a truncated file.
 - The PO export applies the member's branch scope in SQL before rows are returned.
 - Text values that could be interpreted as spreadsheet formulas are prefixed to prevent formula execution when opened in spreadsheet software.
