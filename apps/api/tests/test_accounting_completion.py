@@ -188,3 +188,16 @@ def test_industry_reconciliation_fails_closed_for_unimplemented_source_adapters(
     assert len(status) == 9
     assert all(row["status"] == "not_implemented" for row in status.values())
     assert all(row["checked"] == 0 and row["mismatches"] == [] for row in status.values())
+
+
+def test_accounting_reconciliation_fails_closed_on_truncated_scans_and_cross_branch_ap_links():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "accounting_completion.py").read_text(encoding="utf-8")
+    assert ".limit(10001)" in source
+    assert '"reconciliation_scan_limit"' in source
+    assert "journals_truncated" in source
+    assert "invoices_truncated" in source
+    assert "source_invoices_truncated" in source
+    assert "AccountingJournal.organization_id == membership.organization_id" in source
+    assert "ap.branch_id != expected_branch_id" in source

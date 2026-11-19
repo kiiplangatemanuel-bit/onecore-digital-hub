@@ -31,6 +31,7 @@ class Organization(Base):
     currency: Mapped[str] = mapped_column(String(3), default="KES")
     timezone: Mapped[str] = mapped_column(String(80), default="Africa/Nairobi")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    mfa_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_test_tenant: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -1316,6 +1317,11 @@ class MpesaRefundIntent(Base):
     mpesa_receipt_number: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        Index("uq_mpesa_refund_receipt_nonempty", "mpesa_receipt_number", unique=True,
+              postgresql_where=text("mpesa_receipt_number <> ''"),
+              sqlite_where=text("mpesa_receipt_number <> ''")),
+    )
 
 
 class CRMCampaignDelivery(Base):

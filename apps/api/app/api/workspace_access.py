@@ -66,6 +66,7 @@ class OrganizationProfileUpdateIn(BaseModel):
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
+    mfa_required: bool | None = None
 
     @field_validator("name", "industry", "country", "currency", "timezone", mode="before")
     @classmethod
@@ -101,6 +102,7 @@ def get_organization_profile(membership=Depends(active_membership), db: Session 
         "id": organization.id, "name": organization.name, "slug": organization.slug,
         "industry": organization.industry, "country": organization.country,
         "currency": organization.currency, "timezone": organization.timezone,
+        "mfa_required": bool(organization.mfa_required),
         "created_at": organization.created_at.isoformat(),
     }
 
@@ -130,7 +132,7 @@ def update_organization_profile(
     if changed:
         db.add(AuditEvent(
             actor_user_id=user.id, organization_id=organization.id,
-            action="workspace.organization_profile_updated",
+            action="workspace.organization_security_setting_updated" if "mfa_required" in changed else "workspace.organization_profile_updated",
             resource_type="organization", resource_id=str(organization.id),
             detail=str(changed),
         ))
@@ -140,6 +142,7 @@ def update_organization_profile(
         "id": organization.id, "name": organization.name, "slug": organization.slug,
         "industry": organization.industry, "country": organization.country,
         "currency": organization.currency, "timezone": organization.timezone,
+        "mfa_required": bool(organization.mfa_required),
         "updated": bool(changed),
     }
 

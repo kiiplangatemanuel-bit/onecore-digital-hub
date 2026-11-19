@@ -1164,3 +1164,39 @@ def test_sacco_stk_callback_rejects_wrong_merchant_request_id():
         organization_id=1, application_id=301,
     ).count() == 0
     db.close()
+
+
+def test_mpesa_receipts_are_unique_across_collection_and_refund_flows():
+    from app.api.mpesa import _mpesa_receipt_already_used
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    try:
+        with Session() as db:
+            collection = MpesaPaymentIntent(
+                organization_id=1, branch_id="branch-1", healthcare_invoice_id=10,
+                phone_number="254712345678", amount=Decimal("100.00"),
+                callback_token_hash="collection-token-hash", status="success",
+                mpesa_receipt_number="QRS1234567",
+            )
+            refund = MpesaRefundIntent(
+                organization_id=1, branch_id="branch-1", refund_id=20,
+                phone_number="254712345678", amount=Decimal("100.00"),
+                callback_token_hash="refund-token-hash", status="success",
+            )
+            db.add_all([collection, refund])
+            db.commit()
+
+            assert _mpesa_receipt_already_used(db, "QRS1234567")
+            assert not _mpesa_receipt_already_used(
+                db, "QRS1234567", exclude_payment_intent_id=collection.id,
+            )
+            refund.mpesa_receipt_number = "TUV7654321"
+            db.commit()
+            assert _mpesa_receipt_already_used(db, "TUV7654321")
+            assert not _mpesa_receipt_already_used(
+                db, "TUV7654321", exclude_refund_intent_id=refund.id,
+            )
+    finally:
+        engine.dispose()

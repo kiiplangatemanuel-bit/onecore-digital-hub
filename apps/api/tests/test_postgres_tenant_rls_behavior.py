@@ -13,7 +13,7 @@ from sqlalchemy import delete, insert, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
-from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
+from app.core.models import AuditEvent, AccountingJournal, Branch, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
 
 
 CI_RUNTIME_ROLE = os.getenv("ONECORE_CI_RLS_ROLE", "").strip()
@@ -200,6 +200,32 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 created_at=now, updated_at=now,
             ).returning(Record.id)
         ).scalar_one()
+
+        # Financial journals must obey both tenant RLS and the selected branch.
+        journal_a1_id = connection.execute(insert(AccountingJournal).values(
+            organization_id=org_a_id, branch_id=branch_a1_id,
+            journal_number=f"RLS-A1-{suffix[:12]}", reference="A1", memo="RLS test",
+            status="posted", entry_date=now, created_by=user_a_id,
+            posted_by=user_a_id, posted_at=now, created_at=now,
+        ).returning(AccountingJournal.id)).scalar_one()
+        journal_a2_id = connection.execute(insert(AccountingJournal).values(
+            organization_id=org_a_id, branch_id=branch_a2_id,
+            journal_number=f"RLS-A2-{suffix[:12]}", reference="A2", memo="RLS test",
+            status="posted", entry_date=now, created_by=user_a_id,
+            posted_by=user_a_id, posted_at=now, created_at=now,
+        ).returning(AccountingJournal.id)).scalar_one()
+        journal_orgwide_id = connection.execute(insert(AccountingJournal).values(
+            organization_id=org_a_id, branch_id=None,
+            journal_number=f"RLS-ORG-{suffix[:12]}", reference="ORG", memo="RLS test",
+            status="posted", entry_date=now, created_by=user_a_id,
+            posted_by=user_a_id, posted_at=now, created_at=now,
+        ).returning(AccountingJournal.id)).scalar_one()
+        journal_b_id = connection.execute(insert(AccountingJournal).values(
+            organization_id=org_b_id, branch_id=None,
+            journal_number=f"RLS-B-{suffix[:12]}", reference="B", memo="RLS test",
+            status="posted", entry_date=now, created_by=user_b_id,
+            posted_by=user_b_id, posted_at=now, created_at=now,
+        ).returning(AccountingJournal.id)).scalar_one()
 
         delivery_orgwide_id = connection.execute(
             insert(WorkflowNotificationDelivery).values(
@@ -428,6 +454,12 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
             {"orgwide": delivery_orgwide_id, "a1": delivery_a1_id, "a2": delivery_a2_id},
         ).scalars().all())
         assert visible_branch_deliveries == {delivery_orgwide_id, delivery_a1_id}
+        visible_accounting_journals = set(connection.execute(
+            text("SELECT id FROM accounting_journals WHERE id IN (:orgwide, :a1, :a2, :b)"),
+            {"orgwide": journal_orgwide_id, "a1": journal_a1_id,
+             "a2": journal_a2_id, "b": journal_b_id},
+        ).scalars().all())
+        assert visible_accounting_journals == {journal_orgwide_id, journal_a1_id}
         with pytest.raises(DBAPIError):
             with connection.begin_nested():
                 connection.execute(insert(WorkflowNotificationDelivery).values(
@@ -560,6 +592,9 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         connection.execute(delete(Record).where(Record.id.in_(
             [record_a_id, record_b_id, branch_a1_record_id, branch_a2_record_id]
             + industry_record_ids_a + industry_record_ids_b
+        )))
+        connection.execute(delete(AccountingJournal).where(AccountingJournal.id.in_(
+            [journal_a1_id, journal_a2_id, journal_orgwide_id, journal_b_id]
         )))
         connection.execute(delete(Membership).where(Membership.id.in_([membership_a_id, membership_b_id])))
         connection.execute(delete(Branch).where(Branch.id.in_([branch_a1_id, branch_a2_id])))

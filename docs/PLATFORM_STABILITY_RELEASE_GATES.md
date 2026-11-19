@@ -18,7 +18,7 @@
 
 - The existing Render API service remains the canonical backend. Its latest inspected deployment built and deployed successfully from main commit `4fd254097e64602956746364ced5e2b8b02f81c1` at 19:42 UTC on 18 November 2026.
 - Render logs sampled from 19:42–20:35 UTC show repeated `GET /ready` HTTP 200 responses, no application error/fatal records and no 5xx request records. This is a bounded log sample, not a full end-to-end acceptance test.
-- Production Supabase Alembic revision is `0105_pos_peripheral_delivery_retry_lease`.
+- Historical 18 November baseline: production Supabase Alembic revision was `0105_pos_peripheral_delivery_retry_lease`. The 19 November read-only inspection below supersedes that value and records the current revision as `0130_public_support_audit_rls`.
 - Production catalog inspection found 203 public base tables, all with RLS enabled and FORCE RLS enabled.
 - The production `audit_event_insert` policy is present. The immutable audit trigger and its SECURITY DEFINER functions have been retained; live ACL inspection confirms the audit trigger function is not executable by `anon` or `authenticated`, and `onecore_is_root_superadmin()` is executable by `onecore_api` but not by browser roles.
 - PR #159 (MFA audit RLS context) and PR #163 (audit SECURITY DEFINER grants) are merged. Their earlier “not merged” status in this document was stale.
@@ -109,3 +109,34 @@ A release is not complete until all of the following are attached to the release
 - Keep the API, AI worker, frontend and database in their existing hosting/project boundaries.
 - Any new worker or service must be verified against the Render inventory first to avoid duplicates.
 - If a gate fails, stop promotion, retain logs and rollback evidence, and fix the failing gate before continuing.
+
+## 2026-11-19 read-only acceptance inspection
+
+- The connected production database is at Alembic revision `0130_public_support_audit_rls`. No Supabase development branch is available, so production must not be used as a substitute for isolated migration testing.
+- The `onecore_api` database role is `NOBYPASSRLS`. RLS and FORCE RLS are enabled on `support_ticket_verifications`, `support_ticket_events`, and `support_notifications`; however, production privilege metadata shows that `onecore_api` lacks the table privileges needed by the support API and SLA worker. Render logs show repeated `permission denied for table support_ticket_verifications` failures after the 0130 deploy. PR #334 adds migration `0131_support_api_grants` with narrow grants; it is not applied and requires staging acceptance first.
+- The Render workspace inventory contains the existing OneCore API and identity-email service but no provisioned `onecore-ai-agent-worker`. The identity-email service is a Free web service, not a dedicated always-on background worker. Do not create or upgrade paid resources without approval.
+- The latest frontend and backend GitHub Actions jobs failed before any steps executed. The Vercel preview check is blocked by the project's daily build quota. These are infrastructure/runner failures, not test passes.
+- Organization-admin query caches for integrations, billing, departments, notices, role permissions and member overrides must remain keyed by the active organization ID to prevent stale cross-tenant display after switching organizations.
+- No production data, schema, credentials, deployment, provider transaction or external integration was changed or fabricated during this inspection.
+
+
+### Organization MFA policy implementation
+
+- Organization MFA is an opt-in tenant policy stored on the organization record and defaults to disabled for existing tenants.
+- Organization Admin can change the setting through the existing organization profile/settings API. The endpoint remains protected by active organization membership and the `org_admin` role, and changes are recorded in organization audit history.
+- Because OneCore accounts can belong to multiple organizations, an active MFA requirement in any organization membership applies to that account until the user leaves that organization or its administrator disables the requirement.
+- Customer sign-in checks active memberships for an organization requiring MFA. Members without an enrolled factor receive the existing restricted MFA-enrollment token; members with an enabled factor receive the existing single-use MFA challenge. The shared authenticated-user resolver also rejects non-MFA sessions as soon as any active membership requires MFA, so the policy is not limited to future logins.
+- The existing platform-role MFA check and administrator login audience restrictions remain unchanged. No Superadmin MFA enrollment, challenge, recovery, or disable endpoint is changed by this feature.
+- Turning the organization requirement off does not remove users' personally enrolled MFA factors. It removes only the organization-level requirement; users who independently enabled MFA continue to use it.
+- Enabling the setting immediately blocks existing non-MFA authenticated sessions on their next API request; members must sign in again and enroll or verify MFA. Disabling the setting removes only the organization requirement; individually enabled MFA factors and Superadmin MFA remain enforced.
+- Required acceptance: verify default-off legacy login, enabled-policy enrollment, enabled-factor challenge, disabled-policy password login, tenant-boundary denial, and unchanged Superadmin MFA tests before release.
+
+## 2026-11-19 organization MFA boundary
+
+- Organization MFA is an organization-level opt-in policy stored as `organizations.mfa_required`; migration `0132_organization_mfa_policy` defaults existing organizations to `false`.
+- Only the active `org_admin` membership may change the selected organization's setting through `/api/v1/workspace/organization`. The API records changes in the organization's audit history.
+- Login and subsequent API requests enforce the policy for active memberships. Disabling the policy removes the organization-level requirement for existing unverified sessions; a user's separately enrolled personal MFA factor remains their own security choice.
+- A requirement in any active organization membership applies to the shared user account because login is account-wide. The Organization Admin UI discloses this behavior.
+- Platform administrator identities are explicitly excluded from tenant-policy evaluation. Their existing privileged MFA requirement remains controlled by `platform_role_requires_mfa`; do not modify the Superadmin login or MFA lifecycle as part of organization MFA work.
+- Regression coverage includes organization enable/disable, non-admin denial, tenant scoping, enrollment/challenge flow, immediate release of existing non-MFA sessions after policy disablement, and platform administrator MFA enforcement.
+- These source-level changes are not accepted until migrations `0131` and `0132` are applied and tested in isolated staging, and the backend/frontend CI jobs execute and pass. Neither migration has been applied to production.

@@ -133,6 +133,16 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert created["status"] == "pending_verification"
         replay = submit_subscription_payment(subscription["id"], payload, membership, admin, db)
         assert replay["idempotent_replay"] is True
+        with pytest.raises(HTTPException) as concurrent_pending:
+            submit_subscription_payment(
+                subscription["id"],
+                SubscriptionPaymentIn(
+                    method="bank_transfer", external_reference="BANK-SECOND-REF",
+                    idempotency_key="subscription-pay-0002",
+                ),
+                membership, admin, db,
+            )
+        assert concurrent_pending.value.status_code == 409
         row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
         assert row.status == "pending_payment"
         assert _has_active_module_entitlement(db, org.id, "school") is False
@@ -156,6 +166,54 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         row.ends_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
         db.commit()
         assert _has_active_module_entitlement(db, org.id, "school") is False
+        from app.api.platform_commerce import _subscription_out
+        assert _subscription_out(row, plan)["status"] == "expired"
+
+        # An expired term can be renewed, but access starts only after the
+        # independent reviewer confirms the new settlement.
+        expired_renewal = submit_subscription_payment(
+            subscription["id"],
+            SubscriptionPaymentIn(
+                method="mpesa", external_reference="QAB123XYZ3",
+                idempotency_key="subscription-pay-0003",
+            ),
+            membership, admin, db,
+        )
+        assert expired_renewal["status"] == "pending_verification"
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+        expired_review = review_subscription_payment(
+            expired_renewal["id"],
+            PaymentReviewIn(decision="verified", note="Expired renewal settled"),
+            platform_admin, db,
+        )
+        assert expired_review["subscription_status"] == "active"
+        renewed_start = row.starts_at
+        renewed_end = row.ends_at
+        if renewed_start.tzinfo is None:
+            renewed_start = renewed_start.replace(tzinfo=timezone.utc)
+        if renewed_end.tzinfo is None:
+            renewed_end = renewed_end.replace(tzinfo=timezone.utc)
+        assert renewed_start > datetime(2020, 1, 1, tzinfo=timezone.utc)
+        assert renewed_end > datetime.now(timezone.utc)
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+
+        # A rejected renewal must not revoke an already-paid active term.
+        rejected_renewal = submit_subscription_payment(
+            subscription["id"],
+            SubscriptionPaymentIn(
+                method="bank_transfer", external_reference="BANK-RENEWAL-REJECT",
+                idempotency_key="subscription-pay-0004",
+            ),
+            membership, admin, db,
+        )
+        rejected = review_subscription_payment(
+            rejected_renewal["id"],
+            PaymentReviewIn(decision="rejected", note="Bank credit not found"),
+            platform_admin, db,
+        )
+        assert rejected["subscription_status"] == "active"
+        assert row.status == "active"
+        assert _has_active_module_entitlement(db, org.id, "school") is True
         assert db.query(AuditEvent).filter(AuditEvent.action.like("subscription.%")).count() >= 2
     engine.dispose()
 

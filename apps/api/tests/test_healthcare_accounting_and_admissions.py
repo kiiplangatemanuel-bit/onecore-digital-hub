@@ -71,6 +71,8 @@ def test_healthcare_invoice_and_payment_post_once_to_balanced_shared_gl():
         journal = post_healthcare_general_ledger(db, membership, user, invoice, "invoice", revenue_kind="clinical")
         replay = post_healthcare_general_ledger(db, membership, user, invoice, "invoice", revenue_kind="clinical")
         assert replay.id == journal.id
+        with pytest.raises(HTTPException, match="source-to-ledger link"):
+            post_healthcare_general_ledger(db, membership, user, invoice, "payment")
         assert db.query(HealthcareAccountingPosting).filter_by(source_resource_id=invoice.id).count() == 1
         lines = db.query(AccountingJournalLine).filter_by(journal_id=journal.id).all()
         assert sum((Decimal(x.debit) for x in lines), Decimal("0.00")) == Decimal("250.00")

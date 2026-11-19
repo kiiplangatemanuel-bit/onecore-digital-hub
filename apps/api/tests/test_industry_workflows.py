@@ -566,6 +566,28 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         assert reconciliation["status"] == "reconciled"
         assert reconciliation["outstanding"] == "660.00"
 
+        # Invoice-to-ledger reconciliation must fail closed if the journal
+        # reference or an individual journal line's branch is altered.
+        original_reference = journal.reference
+        journal.reference = "UNRELATED-SERVICE-JOURNAL"
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "exception"
+        journal.reference = original_reference
+        first_journal_line = journal_lines[0]
+        original_branch = first_journal_line.branch_id
+        first_journal_line.branch_id = "unexpected-service-branch"
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "exception"
+        first_journal_line.branch_id = original_branch
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "reconciled"
+
         amendment = create_service_contract_amendment(
             contract.id,
             {"amount": "1500.00", "end_date": "2027-12-31", "reason": "Annual contract rate revision"},
@@ -950,6 +972,24 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
         assert reconciliation["verified_journal_count"] == 4
         assert reconciliation["recomputed_balance_due"] == "8000.00"
         assert reconciliation["recomputed_deposit_balance"] == "0.00"
+
+        # A balanced journal is not sufficient if its effective date or line branch
+        # no longer matches the immutable folio source event.
+        first_entry = folio.data["entries"][0]
+        first_journal = db.query(AccountingJournal).filter_by(id=first_entry["journal_id"]).one()
+        original_entry_date = first_journal.entry_date
+        first_journal.entry_date = original_entry_date.replace(day=16)
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "exception"
+        first_journal.entry_date = original_entry_date
+        first_line = db.query(AccountingJournalLine).filter_by(journal_id=first_journal.id).first()
+        original_line_branch = first_line.branch_id
+        first_line.branch_id = "unexpected-branch"
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "exception"
+        first_line.branch_id = original_line_branch
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "reconciled"
     finally:
         db.close()
         Base.metadata.drop_all(engine)
@@ -1288,6 +1328,10 @@ def test_hotel_folio_reconciliation_route_is_registered():
     from app.main import app
     assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in app.openapi()["paths"]
 
+def test_restaurant_order_accounting_reconciliation_route_is_registered():
+    from app.main import app
+    assert "/api/v1/restaurant/orders/{order_id}/accounting-reconciliation" in app.openapi()["paths"]
+
 
 def test_hotel_folio_frontend_uses_accounting_and_reconciliation_endpoints():
     from pathlib import Path
@@ -1298,3 +1342,37 @@ def test_hotel_folio_frontend_uses_accounting_and_reconciliation_endpoints():
         assert "/hotel/folios/{id}/statement" in source
         assert "/hotel/folios/{id}/reconciliation" in source
         assert 'method:"GET"' in source
+
+
+def test_property_rent_accounting_routes_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/property/rent-invoices" in paths
+    assert "/api/v1/property/rent-invoices/{invoice_id}/entries" in paths
+    assert "/api/v1/property/rent-invoices/{invoice_id}/reconciliation" in paths
+    assert "/api/v1/property/rent-arrears" in paths
+
+
+def test_restaurant_ingredient_waste_and_shift_controls_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/restaurant/orders/{order_id}/ingredient-consumption/posting" in paths
+    assert "/api/v1/restaurant/waste/{waste_id}/accounting-posting" in paths
+    assert "/api/v1/restaurant/waste/{waste_id}/accounting-reconciliation" in paths
+    assert "/api/v1/restaurant/orders/{order_id}/returns" in paths
+    assert "/api/v1/pos/shifts/{shift_id}/reconciliation" in paths
+    assert "/api/v1/pos/shifts/{shift_id}/close" in paths
+
+
+def test_property_and_restaurant_frontend_use_domain_accounting_actions():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    for relative in ("src/routes/app.$module.tsx", "apps/web/src/routes/app.$module.tsx"):
+        source = (root / relative).read_text(encoding="utf-8")
+        assert "/property/rent-invoices/{id}/entries" in source
+        assert "/property/rent-invoices/{id}/reconciliation" in source
+        assert "/property/rent-arrears" in source
+        assert "/restaurant/orders/{id}/ingredient-consumption/posting" in source
+        assert "/restaurant/waste/{id}/accounting-posting" in source
+        assert "/restaurant/waste/{id}/accounting-reconciliation" in source
+        assert "/pos/shifts/{id}/reconciliation" in source

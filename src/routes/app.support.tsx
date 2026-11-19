@@ -69,7 +69,7 @@ function SupportWorkspace() {
     enabled: !!token,
     retry: false,
   });
-  const notifications = useQuery({queryKey:["my-support-notifications"],queryFn:api.mySupportNotifications,enabled:!!token&&session.isSuccess,retry:false});
+  const notifications = useQuery({queryKey:["my-support-notifications",organizationId],queryFn:api.mySupportNotifications,enabled:!!token&&session.isSuccess,retry:false});
   const branches = useQuery({queryKey:["support-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!token&&!!organizationId&&session.isSuccess,retry:false});
   const tickets = useQuery({
     queryKey: ["my-support-tickets", organizationId],
@@ -174,7 +174,7 @@ function SupportWorkspace() {
   });
 
   async function markNotificationRead(id:number){
-    try{await api.markMySupportNotificationRead(id);await queryClient.invalidateQueries({queryKey:["my-support-notifications"]});}
+    try{await api.markMySupportNotificationRead(id);await queryClient.invalidateQueries({queryKey:["my-support-notifications",organizationId]});}
     catch(error){toast.error(describeApiError(error));}
   }
   async function submitFeedback(){

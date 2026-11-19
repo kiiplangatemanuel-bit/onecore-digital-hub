@@ -69,6 +69,7 @@ from app.api.website import router as website_router
 from app.api.industry_workflows import router as industry_workflows_router
 from app.api.restaurant_pos import router as restaurant_pos_router
 from app.api.hotel_accounting import router as hotel_accounting_router
+from app.api.property_accounting import router as property_accounting_router
 from app.api.services_billing import router as services_billing_router
 from app.api.workflow_engine import router as workflow_engine_router
 from app.api.department_operations import router as department_operations_router
@@ -343,6 +344,7 @@ app.include_router(website_router)
 app.include_router(industry_workflows_router)
 app.include_router(restaurant_pos_router)
 app.include_router(hotel_accounting_router)
+app.include_router(property_accounting_router)
 app.include_router(services_billing_router)
 app.include_router(workflow_engine_router)
 app.include_router(department_operations_router)
