@@ -477,3 +477,25 @@ def test_delivery_receipt_evidence_migration_is_reversible_and_chained():
     assert "goods_receipt_line_id" in source and "actual_received_at" in source
     assert "unique=True" in source
     assert "def upgrade():" in source and "def downgrade():" in source
+
+
+def test_delivery_milestone_listing_joins_orders_and_filters_branch_scope_before_limit():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def list_delivery_milestones(')
+    end = source.index('@router.get("/supplier-portal/purchase-orders/{order_id}/delivery-milestones")', start)
+    handler = source[start:end]
+    assert ".join(" in handler
+    assert "branch_scope_ids(membership)" in handler
+    assert "ProcurementPurchaseOrder.branch_id.in_(allowed)" in handler
+    assert "for row, order in rows" in handler
+    assert "db.query(ProcurementPurchaseOrder)" not in handler
+
+
+def test_delivery_receipt_confirmation_rechecks_active_branch_access():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def confirm_delivery_milestone_receipt(')
+    end = source.index('def _supplier_delivery_analytics(', start)
+    handler = source[start:end]
+    assert "_procurement_branch_check(db, membership, order.branch_id)" in handler
