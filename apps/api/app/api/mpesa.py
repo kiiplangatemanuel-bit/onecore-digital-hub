@@ -123,6 +123,37 @@ def _callback_url(path: str, token: str) -> str:
     return urljoin(base, f"{path.strip('/')}/{token}")
 
 
+@router.post("/verify-connection")
+def verify_daraja_connection(
+    membership=Depends(active_membership),
+    user=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Verify Daraja OAuth connectivity without initiating a payment."""
+    require_permission(membership, "manage")
+    _enabled()
+    try:
+        with httpx.Client(timeout=20) as client:
+            _token(client)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Daraja connectivity verification failed") from exc
+    host = urlparse(settings.mpesa_base_url).hostname or ""
+    environment = "sandbox" if host == "sandbox.safaricom.co.ke" else "production"
+    _audit(db, membership.organization_id, user.id, "integration.mpesa.connection_verified",
+           "integration_provider", "mpesa", f"environment={environment};method=daraja_oauth")
+    db.commit()
+    return {
+        "provider": "mpesa",
+        "environment": environment,
+        "connectivity_status": "verified",
+        "verification_method": "Daraja client-credentials OAuth",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "payment_initiated": False,
+    }
+
+
 class STKPushIn(BaseModel):
     phone_number: str = Field(min_length=9, max_length=20)
 

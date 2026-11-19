@@ -61,3 +61,79 @@ The frontend repository documents that the FastAPI backend is deployed and manag
 A live verification run requires the actual deployed HTTPS API origin, the Render service/deployment identity, two test-tenant credentials, branch/resource fixture IDs, and sandbox provider configuration. These are deployment secrets/operational inputs and must be supplied through the approved secret store, not committed to this repository or exposed in `VITE_*` variables.
 
 Until those inputs are available and the live tests pass, mark API integration, concurrency, tenant-isolation, supplier payout and provider refund acceptance as **not yet verified**.
+
+
+### Procurement variance and partial-flow acceptance matrix
+
+Run this matrix using an isolated PostgreSQL database and disposable organization/branch fixtures. These cases are release-blocking; SQLite contract tests are not substitutes for PostgreSQL row-lock acceptance.
+
+| Scenario | Fixture / action | Required result |
+|---|---|---|
+| Exact three-way match | PO 10 units at KES 125.00; inspected GRN accepts 10; invoice bills 10 at KES 125.00 | Match succeeds; subtotal KES 1,250.00; AP integration creates one payable |
+| Price variance below, at and above tolerance | Submit invoice unit price below, equal to, and above PO price | Current policy is strict zero tolerance: only exact unit-price equality succeeds; below/above are 409 conflicts. Any future tolerance must be explicit, approved, currency-rounded and audited—not implicit |
+| Delivered quantity variance | Deliver 12 against PO 10 | GRN creation must reject over-receipt or require an approved PO amendment before accepting the excess |
+| Accepted/rejected variance | Receive 10; inspect 8 accepted and 2 rejected with reason | Only 8 enter inventory and invoice-eligible quantity; rejected 2 cannot be invoiced |
+| Partial delivery | PO 10; receive/inspect 4, then receive/inspect 6 on a second GRN | Both receipts are independently auditable; accepted aggregate becomes 10; no duplicate stock posting |
+| Partial invoicing | Accepted 10; invoice 4, then invoice 3, then invoice 3 | All three invoices may match; cumulative matched/accounted quantity is 10 |
+| Over-invoice | Accepted 10; prior invoice 4; attempt invoice 7 | Reject atomically; existing invoices and accepted stock remain unchanged |
+| Return before invoicing | Accepted 10; return 2; invoice 9 | Reject; maximum invoice-eligible quantity is 8 |
+| Price variance plus partial | Accepted 4 of 10; invoice 2 at exact PO price, then invoice 2 at a different price | First matches; second is rejected even though quantity remains |
+| Concurrent invoice match | Two independent PostgreSQL transactions invoice overlapping quantities against the same PO/GRN | PO/PO-line locks serialize both; total committed invoice quantity never exceeds accepted less returned quantity; loser receives conflict |
+| Inspection versus invoice race | One transaction inspects a pending GRN while another invoices the same PO | Shared PO-first lock order prevents invoice from observing a partially updated inspection |
+| Return versus invoice race | Concurrent supplier return and invoice against same accepted GRN quantity | Shared PO-first lock order ensures committed return + invoice quantities never exceed accepted quantity |
+| Duplicate invoice | Replay same supplier invoice number or idempotency payload | Unique tenant-scoped invoice identity / conflict; no duplicate AP integration |
+| Positive bank evidence | Import draft statement debit for exact bank account, exact provider reference, exact amount, exact payment date and same branch; verify settlement | Settlement posts once; AP payment and cash journal are created atomically; statement debit is linked to the posted cash journal line |
+| Negative bank evidence | Try missing evidence, wrong account, wrong reference, wrong sign, wrong amount, already-matched line, closed statement, out-of-period date or branch mismatch | Reject with 409; settlement remains pending, AP balance unchanged, no journal/payment created |
+| Independent supplier statement | Import supplier statement; match invoice/payment/credit note/settlement; reconcile opening + movements to closing | Every line matched exactly once; supplier statement balance agrees with AP subledger and credits/payments; unexplained difference blocks reconciliation |
+| Independent bank reconciliation | Reconcile supplier settlement to imported bank debit and posted cash journal line | Supplier settlement, AP payment allocation, journal cash credit and bank debit agree by amount/reference/date/account; no client-supplied reference is treated as proof |
+
+Required PostgreSQL evidence to attach to the PR:
+- Test database engine/version and migration head; run migrations from an empty database and from the previous supported head.
+- Transaction IDs/thread barrier used for each concurrent test, committed/rejected outcomes, and before/after accepted, returned, invoiced and stock quantities.
+- Proof that exactly one journal/payment/stock movement exists after retry and concurrent replay.
+- Two-tenant and branch-crossing negative cases proving a foreign tenant cannot inspect, invoice, return, settle or reconcile another tenant's records.
+- Seed and teardown instructions; no production database or live supplier payout is permitted.
+
+Current implementation policy and known boundary:
+- Invoice unit price must exactly equal the approved PO line unit cost (zero variance tolerance).
+- Partial invoice quantity is cumulative across inspected GRNs and prior pending-match/matched/accounted invoices, less posted supplier returns.
+- Supplier bank-transfer/manual verification requires a matching unmatched debit line imported into the same organization's bank statement; M-Pesa requires a successful verified Daraja B2C callback.
+- Positive SQLite evidence-path coverage is useful for business logic regression, but only PostgreSQL integration runs prove row-lock/concurrency behavior.
+
+
+## Independent bank settlement and card-terminal provider acceptance
+
+### Bank settlement evidence (provider-neutral)
+Use a disposable staging organization and a bank statement imported through the normal statement-import path. Do not manufacture a bank evidence row directly for the positive acceptance case.
+
+- Positive: import a debit line with the exact tenant, bank account, branch, provider reference, amount and payment date; settle the matching AP payment; verify the imported line is consumed once and linked to the posted cash journal line in the same database transaction.
+- Negative: reject a manually typed reference without an imported statement line.
+- Negative: reject wrong tenant, bank account, branch, reference, amount, currency or payment direction.
+- Negative: reject a statement line already matched, reconciled or consumed by another payment.
+- Negative: reject a duplicate settlement request and prove that no second cash journal or AP payment is posted.
+- Recovery: force a transaction failure between evidence selection and journal posting; verify rollback leaves both payment and evidence unconsumed.
+- Reconciliation: compare supplier statement, AP open-item balance, imported bank statement, cash journal and settlement record. Investigate unmatched items; do not auto-clear differences.
+
+### M-Pesa provider acceptance (Safaricom Daraja sandbox)
+- Verify callback signature/transport validation and callback correlation to the exact checkout or supplier payout intent.
+- Accept only a provider-confirmed successful result with exact amount, currency, account/phone identity and merchant reference.
+- Reject invalid credentials, invalid callback, unknown checkout, wrong amount, duplicate receipt, replay, wrong tenant and out-of-order terminal states.
+- Simulate timeout after provider submission; query provider status before retrying and preserve an unknown/pending state until resolved.
+- Deliver success/failure callbacks more than once and out of order; verify idempotent state transitions and one accounting posting.
+- Verify settlement batch totals against independently imported bank evidence. A callback is not itself bank settlement evidence.
+
+### Physical card-terminal acceptance (real acquirer sandbox and device)
+- Register a real provider terminal ID against the correct staging branch and verify provider connection/health without exposing credentials to the browser.
+- Execute approved, declined, cancelled, timed-out and interrupted card-present transactions using the physical device.
+- For approval, independently compare provider transaction ID, merchant reference, terminal ID, amount and currency with the OneCore payment before recording the tender and posting the accounting link.
+- Test mismatched amount, currency, terminal, merchant reference and transaction ID; each must be rejected/quarantined without marking the payment settled.
+- Test duplicate authorize requests with the same idempotency key, concurrent authorize attempts, unknown outcomes and status polling; never submit a second charge while the first outcome is unresolved.
+- Test signed webhook success, invalid signature, malformed payload, oversized payload, replay, duplicate delivery and wrong-tenant reference.
+- Verify provider query and webhook races converge on one terminal state and one accounting posting.
+- Test reversal/void/refund with the acquirer and verify that a refund is not complete until provider confirmation.
+- Reconcile terminal batch totals and fees against the acquirer settlement report and imported bank statement. Record terminal/device serial, acquirer merchant ID, provider transaction ID and masked card metadata only; never store PAN or CVV.
+
+### Evidence required to close provider acceptance
+Attach a dated staging run record containing the API and frontend commit SHAs, provider/acquirer and sandbox environment, terminal model/firmware, test case, masked provider reference, expected/actual amount and currency, webhook/request correlation ID, resulting payment and journal IDs, reconciliation result, tester and pass/fail outcome. Redact all secrets and cardholder data.
+
+Provider adapter unit tests or mocked responses do not establish real provider acceptance. Until valid sandbox credentials, a physical terminal, acquirer test access and independent settlement files are available, mark M-Pesa and card-terminal acceptance as **pending external verification**. Never use live customer funds or production payment credentials for this release gate.

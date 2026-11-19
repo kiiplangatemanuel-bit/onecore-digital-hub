@@ -36,8 +36,38 @@ Status is based on repository evidence, not the presence of a module folder.
 - Responsive Superadmin tabs for feature flags, maintenance and incidents.
 - Tests added for role permissions, payload validation, rollout precedence, constraints and RLS policy presence.
 
+
+## PR #294 continued administration increment
+
+- Expanded the protected platform overview with inactive users, total modules, suspended organisations, pending owner invitations, branch totals, expired subscription terms, payment status counts, verified subscription revenue grouped by currency, product/module status counts and recent security-related audit events.
+- Added open, unanswered (latest message from requester) and unassigned support ticket counts using persisted support tickets and their latest messages.
+- Added organisation directory search, active/suspended and industry filters, and client pagination over up to 500 records; the backend already supports bounded organisation listing and search.
+- Revenue totals are derived only from subscription payment rows with status `verified`; different currencies are never combined. The dashboard labels these as verified subscription revenue, not total company revenue.
+- Added the Superadmin integrations readiness endpoint and tab. It reports provider enablement and missing configuration names for M-Pesa, eTIMS, SHA, bank, email, SMS, WhatsApp and AI. It never returns secret values and deliberately reports `connection_verified=false` because no live probe is performed.
+- Added organisation billing UI backed by existing subscription plans, current subscriptions and payment history. Organisation administrators can request a plan and submit external payment references; submissions remain pending until existing authorised payment review verifies them. The workspace also supports the existing authenticated cancellation operation; active-plan upgrades remain a platform-reviewed workflow gap.
+- Added organisation department directory and creation controls using the existing tenant/branch-scoped department API. Manager assignments are limited to active organisation members with eligible manager/HR roles. Added soft-deactivation restoration endpoint and inactive-department listing restricted to organisation HR administrators.
+- Added organisation integration registry UI using the existing tenant-scoped platform-programme integration resource. It stores only secret-manager references, validates production certification references, and does not claim provider connectivity.
+- Existing organisation branch management, invitations, membership/role assignment and profile configuration are retained.
+- Added route registration and secret non-disclosure tests for integration readiness, and department restoration route coverage.
+
+**Verification status:** IMPLEMENTED — NOT VERIFIED. No tests or builds have executed on a GitHub runner in this increment. No migration or production data write was performed. Organisation integration registry requires the existing platform-programme entitlement; external secret-manager resolution and provider probes are not implemented by this UI.
+
+
 ## Verification boundary
 GitHub Actions runs for this branch are currently terminating before runner allocation: the reported jobs have `runner_id=0`, no runner name and zero steps. Therefore no backend tests, PostgreSQL migration upgrade, frontend lint, build or test suite has actually executed. Do not merge or deploy this increment until both CI workflows run on a real runner and pass.
+
+
+
+## PR #294 — administration and communications increment (pending verification)
+
+- Root Superadmin direct product and module publishing controls are connected to backend endpoints with explicit Root-role checks; publication remains distinct from organisation entitlement activation.
+- Global published notices have a recipient-scoped RLS read policy. Organisation administrators can publish organisation-scoped in-app notices to all active members or a validated member subset.
+- Notification read state is per recipient, with individual and bulk mark-as-read, read history, and all/read/unread filtering.
+- Support Admin role access is aligned with support ticket/message/attachment RLS. Authenticated customer replies notify Root Superadmin and Support Admin; staff replies notify only the authenticated ticket creator. Audit and notice inserts are constrained to the related support ticket/message.
+- Root Superadmin can edit/extend and complete maintenance windows; the public maintenance feed remains the announcement source for affected users.
+- Canonical `src/` and deployed `apps/web/` administrative UI changes are both included; mirrors were updated without replacing the full independently developed frontend.
+- Added Alembic revisions `0106_global_notice_recipient_read` and `0107_support_admin_rls_and_notices`, plus route-contract and PostgreSQL catalog tests.
+- **Status: IMPLEMENTED — NOT VERIFIED.** Migrations have not been applied; no staging database is available in the current workspace. GitHub Actions still terminates before executing steps, and Vercel is rate-limited. Do not merge/deploy until PostgreSQL upgrade tests, backend/frontend CI, tenant isolation, support round-trip and maintenance visibility pass in isolated staging.
 
 
 ## Product entitlement enforcement increment

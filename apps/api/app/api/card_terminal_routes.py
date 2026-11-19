@@ -343,6 +343,7 @@ async def card_terminal_webhook(provider: str, request: Request,
 def cancel_card_terminal(payment_id: int, membership=Depends(active_membership),
         user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(membership, "manage")
+    _require_pos_entitlement(db, membership)
     payment = db.query(POSPayment).filter_by(
         id=payment_id, organization_id=membership.organization_id
     ).with_for_update().first()

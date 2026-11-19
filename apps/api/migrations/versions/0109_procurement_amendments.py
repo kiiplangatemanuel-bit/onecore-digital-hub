@@ -2,8 +2,8 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0106_procurement_amendments"
-down_revision = "0105_pos_peripheral_delivery_retry_lease"
+revision = "0109_procurement_amendments"
+down_revision = "0108_merge_current_heads"
 branch_labels = None
 depends_on = None
 

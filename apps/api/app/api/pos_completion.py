@@ -188,6 +188,7 @@ def revoke_device(device_id:int,membership=Depends(active_membership),user=Depen
 
 @router.get("/devices")
 def list_devices(membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSDevice).filter_by(organization_id=membership.organization_id)
     allowed=branch_scope_ids(membership)
     if allowed is not None:q=q.filter(POSDevice.branch_id.in_(allowed or ["__none__"]))
@@ -213,6 +214,7 @@ def report_conflict(device_id:int,payload:ConflictIn,x_pos_device_token:str=Head
 
 @router.get("/conflicts")
 def list_conflicts(status:str=Query(default="pending",pattern="^(pending|resolved|all)$"),membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSOfflineConflict).filter_by(organization_id=membership.organization_id)
     allowed=branch_scope_ids(membership)
     if allowed is not None:q=q.filter(POSOfflineConflict.branch_id.in_(allowed or ["__none__"]))
@@ -243,6 +245,7 @@ def sync_heartbeat(device_id:int,x_pos_device_token:str=Header(default=""),statu
 
 @router.get("/sync/monitor")
 def sync_monitor(membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSDevice).filter_by(organization_id=membership.organization_id)
     allowed=branch_scope_ids(membership)
     if allowed is not None:q=q.filter(POSDevice.branch_id.in_(allowed or ["__none__"]))
@@ -277,6 +280,7 @@ def create_customer(payload:CustomerIn,membership=Depends(active_membership),use
 
 @router.get("/customers")
 def search_customers(q:str=Query(default="",max_length=120),membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     query=db.query(POSCustomer).filter_by(organization_id=membership.organization_id,is_active=True)
     allowed=branch_scope_ids(membership)
     if allowed is not None:query=query.filter((POSCustomer.branch_id.is_(None))|(POSCustomer.branch_id.in_(allowed or ["__none__"])))
@@ -309,6 +313,7 @@ def link_customer_sale(customer_id:int,payload:CustomerSaleIn,membership=Depends
 
 @router.get("/customers/{customer_id}/history")
 def customer_history(customer_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     customer=db.query(POSCustomer).filter_by(id=customer_id,organization_id=membership.organization_id).first()
     if not customer:raise HTTPException(404,"Customer not found")
     allowed=branch_scope_ids(membership)
@@ -539,6 +544,7 @@ def verify_settlement(payment_id:int,payload:SettlementIn,membership=Depends(act
 
 @router.get("/operations/report")
 def operations_report(branch_id:str|None=None,membership=Depends(active_membership),db:Session=Depends(get_db)):
+    require_permission(membership, "read")
     q=db.query(POSSale).filter_by(organization_id=membership.organization_id,status="posted")
     allowed=branch_scope_ids(membership)
     if branch_id:
