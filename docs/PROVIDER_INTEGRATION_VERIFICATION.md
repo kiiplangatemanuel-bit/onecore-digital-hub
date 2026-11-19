@@ -2,7 +2,7 @@
 
 ## Status semantics
 
-Environment configuration is not proof of provider connectivity. `public_provider_status()` keeps its existing configuration status for compatibility and now also reports `connectivity_status=not_verified` and `connectivity_verified=false` until a provider-specific probe or sandbox transaction has actually succeeded.
+Environment configuration is not proof of provider connectivity. `public_provider_status()` reports `status=configured_unverified` when a provider is enabled and its required environment values are present. It reports `connectivity_status=not_verified` and `connectivity_verified=false` until a provider-specific probe or sandbox transaction has actually succeeded. A configured provider is never labelled `ready`.
 
 ## Provider matrix
 
