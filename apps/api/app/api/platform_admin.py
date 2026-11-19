@@ -638,7 +638,7 @@ def review_platform_subscription_change_request(
     if payload.decision == "approve":
         if row.change_type == "upgrade":
             if not payload.payment_method or not payload.payment_reference or not payload.payment_reference.strip():
-                raise HTTPException(422, "An upgrade requires a verified payment method and external settlement reference")
+                raise HTTPException(422, "An upgrade requires a payment method and external settlement reference")
             duplicate = db.query(SubscriptionPayment).filter_by(
                 organization_id=row.organization_id, method=payload.payment_method,
                 external_reference=payload.payment_reference.strip(),
@@ -653,13 +653,16 @@ def review_platform_subscription_change_request(
                 amount=requested_plan.amount, currency=requested_plan.currency,
                 method=payload.payment_method, external_reference=payload.payment_reference.strip(),
                 idempotency_key=f"plan-change-{row.id}", request_hash=payment_hash,
-                status="verified", verified_by=user.id, verified_at=datetime.now(timezone.utc),
-                review_note=payload.note.strip(), created_by=row.created_by,
+                status="pending_verification", review_note="Awaiting independent settlement verification",
+                created_by=row.created_by,
             ))
-        subscription.plan_id = requested_plan.id
-        subscription.amount = requested_plan.amount
-        subscription.currency = requested_plan.currency
-        subscription.billing_interval = requested_plan.interval
+            # Keep the current plan and entitlements until the payment-review
+            # workflow independently verifies the provider/bank settlement.
+        else:
+            subscription.plan_id = requested_plan.id
+            subscription.amount = requested_plan.amount
+            subscription.currency = requested_plan.currency
+            subscription.billing_interval = requested_plan.interval
         row.status = "approved"
     else:
         row.status = "rejected"
