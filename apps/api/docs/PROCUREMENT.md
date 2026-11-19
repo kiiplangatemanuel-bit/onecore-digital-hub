@@ -284,4 +284,4 @@ The API exposes read-only CSV exports for organization suppliers and purchase or
 - The PO export applies the member's branch scope in SQL before rows are returned.
 - Text values that could be interpreted as spreadsheet formulas are prefixed to prevent formula execution when opened in spreadsheet software.
 
-These are export-only endpoints; bulk import, validation preview, duplicate resolution and import audit are still outstanding.
+These are export-only endpoints; bulk import, validation preview, duplicate resolution and import audit are still outstanding. The customer workspace now exposes authenticated download actions for the supplier, PO, invoice, GRN and delivery-analytics CSV endpoints.
