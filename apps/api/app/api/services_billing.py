@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
-    AccountingJournal, AuditEvent, CRMContact, Organization, Record, User,
+    AccountingJournal, AccountingJournalLine, AuditEvent, CRMContact, Organization, Record, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -483,6 +483,34 @@ def reconcile_service_recurring_billing(
             id=invoice.journal_id, organization_id=membership.organization_id,
             branch_id=billing.branch_id, status="posted",
         ).first() if invoice.journal_id else None
+        invoice_lines = db.query(AccountingInvoiceLine).filter_by(
+            organization_id=membership.organization_id, invoice_id=invoice.id,
+        ).all()
+        journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=invoice.journal_id,
+        ).all() if invoice.journal_id else []
+        expected_accounts = {invoice.control_account_id: (Decimal(str(invoice.total)), Decimal("0.00"))}
+        for invoice_line in invoice_lines:
+            account_id = invoice_line.account_id
+            debit, credit = expected_accounts.get(account_id, (Decimal("0.00"), Decimal("0.00")))
+            expected_accounts[account_id] = (debit, credit + Decimal(str(invoice_line.subtotal)))
+            if invoice_line.tax_account_id and Decimal(str(invoice_line.tax_amount)) > 0:
+                debit, credit = expected_accounts.get(invoice_line.tax_account_id, (Decimal("0.00"), Decimal("0.00")))
+                expected_accounts[invoice_line.tax_account_id] = (debit, credit + Decimal(str(invoice_line.tax_amount)))
+        actual_accounts = {}
+        for journal_line in journal_lines:
+            debit, credit = actual_accounts.get(journal_line.account_id, (Decimal("0.00"), Decimal("0.00")))
+            actual_accounts[journal_line.account_id] = (
+                debit + Decimal(str(journal_line.debit)), credit + Decimal(str(journal_line.credit)),
+            )
+        invoice_journal_reconciled = bool(journal) and (
+            journal.reference == invoice.invoice_number
+            and journal.entry_date.date() == invoice.issue_date.date()
+            and journal.branch_id == billing.branch_id
+            and actual_accounts == expected_accounts
+            and all(line.branch_id == billing.branch_id for line in journal_lines)
+            and bool(journal_lines)
+        )
         payment_journal_ids = [payment.journal_id for payment in payments]
         posted_payment_journals = db.query(AccountingJournal.id).filter(
             AccountingJournal.organization_id == membership.organization_id,
@@ -497,7 +525,7 @@ def reconcile_service_recurring_billing(
         matches = (
             paid_from_allocations == paid_from_invoice
             and Decimal("0") <= paid_from_invoice <= Decimal(str(invoice.total))
-            and invoice.status == expected_status and bool(journal)
+            and invoice.status == expected_status and invoice_journal_reconciled
             and payment_journals_reconciled
         )
         reconciled = reconciled and matches
