@@ -237,6 +237,10 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"},
       {label:"Export supplier invoices CSV",method:"GET",path:"/procurement/supplier-invoices/export.csv",download:true,filename:"procurement-supplier-invoices.csv"}
     ]),
+    resource("landed-costs","Landed Cost Accounting","/procurement/landed-costs",undefined,undefined,[
+      {label:"Create landed-cost supplier bill and allocate to an inspected GRN",path:"/procurement/goods-receipts/{id}/landed-costs",body:json({invoice_number:"FREIGHT-001",invoice_date:"2026-11-19",due_date:"2026-12-19",reference:"Freight and import duty",amount:"1250.00",currency:"KES",allocation_basis:"value",inventory_asset_account_id:1,payable_control_account_id:2,idempotency_key:"landed-cost-001"})},
+      {label:"Capitalize after AP invoice approval and posting",path:"/procurement/landed-costs/{id}/capitalize"}
+    ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
