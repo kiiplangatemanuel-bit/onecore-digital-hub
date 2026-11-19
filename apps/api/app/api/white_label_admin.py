@@ -5,7 +5,6 @@ database, identity store, or permission system.
 """
 import socket
 import ssl
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
@@ -63,7 +62,6 @@ def list_white_label_organizations(
     for org in organizations:
         subscription = db.query(OrganizationSubscription).filter(
             OrganizationSubscription.organization_id == org.id,
-            OrganizationSubscription.status.in_(("active", "trialing", "past_due", "suspended", "cancelled", "expired")),
         ).order_by(OrganizationSubscription.created_at.desc()).first()
         plan = db.get(SubscriptionPlan, subscription.plan_id) if subscription else None
         domains = db.query(CustomDomain).filter_by(organization_id=org.id).order_by(CustomDomain.created_at.desc()).all()
