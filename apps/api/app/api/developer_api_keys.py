@@ -27,7 +27,7 @@ class DeveloperApiKeyCreate(BaseModel):
     organization_id: int = Field(gt=0)
     name: str = Field(min_length=2, max_length=120)
     environment: str = Field(default="sandbox", pattern=r"^(sandbox|production)$")
-    scopes: list[str] = Field(default_factory=lambda: ["organization:read"], min_length=1, max_length=5)
+    scopes: list[str] = Field(default_factory=lambda: ["organization:read"], min_length=1, max_length=6)
     expires_in_days: int = Field(default=90, ge=1, le=365)
 
 
