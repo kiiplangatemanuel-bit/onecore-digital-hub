@@ -5,6 +5,7 @@ import csv
 import io
 import logging
 import os
+import re
 import zipfile
 import hashlib
 import hmac
