@@ -752,6 +752,23 @@ def list_my_tickets(
     return [_ticket_out(row, db) for row in rows]
 
 
+@router.get("/tickets/notifications")
+def list_my_support_notifications(
+    unread_only: bool = False, limit: int = Query(default=50, ge=1, le=100),
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    query = db.query(SupportNotification).filter_by(recipient_user_id=user.id)
+    if unread_only:
+        query = query.filter(SupportNotification.read_at.is_(None))
+    rows = query.order_by(SupportNotification.created_at.desc(), SupportNotification.id.desc()).limit(limit).all()
+    unread = db.query(SupportNotification).filter_by(recipient_user_id=user.id, read_at=None).count()
+    return {"unread_count": unread, "items": [
+        {"id": row.id, "ticket_id": row.ticket_id, "notification_type": row.notification_type,
+         "title": row.title, "message": row.message, "is_read": row.read_at is not None,
+         "created_at": row.created_at.isoformat()} for row in rows
+    ]}
+
+
 @router.get("/tickets/{ticket_number}")
 def read_my_ticket(
     ticket_number: str, user: User = Depends(current_user), db: Session = Depends(get_db)
@@ -974,23 +991,6 @@ def list_support_queue(
         query = query.filter(SupportTicket.sla_due_at < datetime.now(timezone.utc), SupportTicket.status.notin_(["resolved", "closed", "rejected"]))
     rows = query.order_by(SupportTicket.updated_at.desc()).limit(limit).all()
     return [_ticket_out(row, db) for row in rows]
-
-
-@router.get("/tickets/notifications")
-def list_my_support_notifications(
-    unread_only: bool = False, limit: int = Query(default=50, ge=1, le=100),
-    user: User = Depends(current_user), db: Session = Depends(get_db),
-):
-    query = db.query(SupportNotification).filter_by(recipient_user_id=user.id)
-    if unread_only:
-        query = query.filter(SupportNotification.read_at.is_(None))
-    rows = query.order_by(SupportNotification.created_at.desc(), SupportNotification.id.desc()).limit(limit).all()
-    unread = db.query(SupportNotification).filter_by(recipient_user_id=user.id, read_at=None).count()
-    return {"unread_count": unread, "items": [
-        {"id": row.id, "ticket_id": row.ticket_id, "notification_type": row.notification_type,
-         "title": row.title, "message": row.message, "is_read": row.read_at is not None,
-         "created_at": row.created_at.isoformat()} for row in rows
-    ]}
 
 
 @router.post("/tickets/notifications/{notification_id}/read")
