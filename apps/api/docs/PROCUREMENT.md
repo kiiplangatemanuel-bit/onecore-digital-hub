@@ -230,3 +230,23 @@ API:
 - `POST /api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve`
 
 Migration: `0106_procurement_amendments`, reversible after `0105_pos_peripheral_delivery_retry_lease`.
+
+
+## Supplier delivery milestones
+
+Migration `0107_procurement_delivery_milestones` adds tenant-owned, branch-checked delivery plans linked to individual purchase-order lines.
+
+- Buyers can create one or more future, timezone-aware delivery milestones against an approved PO.
+- Each milestone records a positive expected quantity, expected delivery timestamp, sequence number, and supplier acknowledgement state.
+- The API locks the PO and PO lines while validating that newly scheduled quantities plus existing active milestones and received quantities do not exceed the ordered quantity.
+- Supplier portal tokens must carry the `delivery_updates` scope. Suppliers can view milestones for their own purchase orders and accept or reject each pending milestone; rejection requires a reason.
+- Supplier acknowledgement is recorded with the portal token's issuing user and timestamp. It does not create a goods receipt, increase stock, or imply carrier tracking.
+- Buyer milestone list access is organization- and branch-scoped; the new table has forced PostgreSQL RLS.
+
+API:
+- `POST /api/v1/procurement/orders/{order_id}/delivery-milestones`
+- `GET /api/v1/procurement/delivery-milestones`
+- `GET /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones`
+- `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond`
+
+This records supplier-confirmed planned dates, not actual shipment tracking, proof of delivery, or automatic GRN creation. PostgreSQL concurrency and supplier-portal end-to-end acceptance remain release gates.
