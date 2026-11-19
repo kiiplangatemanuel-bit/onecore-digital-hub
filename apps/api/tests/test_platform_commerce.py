@@ -166,6 +166,48 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         row.ends_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
         db.commit()
         assert _has_active_module_entitlement(db, org.id, "school") is False
+        from app.api.platform_commerce import _subscription_out
+        assert _subscription_out(row, plan)["status"] == "expired"
+
+        # An expired term can be renewed, but access starts only after the
+        # independent reviewer confirms the new settlement.
+        expired_renewal = submit_subscription_payment(
+            subscription["id"],
+            SubscriptionPaymentIn(
+                method="mpesa", external_reference="QAB123XYZ3",
+                idempotency_key="subscription-pay-0003",
+            ),
+            membership, admin, db,
+        )
+        assert expired_renewal["status"] == "pending_verification"
+        assert _has_active_module_entitlement(db, org.id, "school") is False
+        expired_review = review_subscription_payment(
+            expired_renewal["id"],
+            PaymentReviewIn(decision="verified", note="Expired renewal settled"),
+            platform_admin, db,
+        )
+        assert expired_review["subscription_status"] == "active"
+        assert row.starts_at > datetime(2020, 1, 1, tzinfo=timezone.utc)
+        assert row.ends_at > datetime.now(timezone.utc)
+        assert _has_active_module_entitlement(db, org.id, "school") is True
+
+        # A rejected renewal must not revoke an already-paid active term.
+        rejected_renewal = submit_subscription_payment(
+            subscription["id"],
+            SubscriptionPaymentIn(
+                method="bank_transfer", external_reference="BANK-RENEWAL-REJECT",
+                idempotency_key="subscription-pay-0004",
+            ),
+            membership, admin, db,
+        )
+        rejected = review_subscription_payment(
+            rejected_renewal["id"],
+            PaymentReviewIn(decision="rejected", note="Bank credit not found"),
+            platform_admin, db,
+        )
+        assert rejected["subscription_status"] == "active"
+        assert row.status == "active"
+        assert _has_active_module_entitlement(db, org.id, "school") is True
         assert db.query(AuditEvent).filter(AuditEvent.action.like("subscription.%")).count() >= 2
     engine.dispose()
 
