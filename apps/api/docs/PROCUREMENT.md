@@ -250,3 +250,22 @@ API:
 - `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond`
 
 This records supplier-confirmed planned dates, not actual shipment tracking, proof of delivery, or automatic GRN creation. PostgreSQL concurrency and supplier-portal end-to-end acceptance remain release gates.
+
+
+## Delivery receipt evidence and supplier performance analytics
+
+Migration `0108_procurement_delivery_receipt_evidence` adds an optional, unique goods-receipt-line reference and actual receipt timestamp to each delivery milestone.
+
+- A buyer can complete a supplier-acknowledged milestone only by linking an inspected GRN line from the same PO and PO line.
+- The received quantity and accepted quantity must both exactly match the milestone quantity. Rejected or partially accepted deliveries cannot falsely complete a milestone.
+- A GRN line can be used as evidence for only one milestone.
+- The actual receipt timestamp is taken from the persisted GRN creation time, not a client-supplied date.
+- Supplier delivery analytics calculate on-time/late milestone counts, on-time percentage and average variance days using linked, inspected GRN evidence only.
+- A CSV export is available for the same tenant- and branch-scoped analytics.
+
+API:
+- `POST /api/v1/procurement/delivery-milestones/{milestone_id}/confirm-receipt`
+- `GET /api/v1/procurement/supplier-performance/delivery-analytics`
+- `GET /api/v1/procurement/supplier-performance/delivery-analytics.csv`
+
+This measures recorded GRN receipt time; it is not carrier GPS tracking or independent third-party proof of delivery. Validate reporting against PostgreSQL staging data before release.
