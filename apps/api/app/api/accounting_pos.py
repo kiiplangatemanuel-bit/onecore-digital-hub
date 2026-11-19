@@ -478,7 +478,7 @@ def pos_accounting_reconciliation(branch_id: str | None = None,
         refunds_query = refunds_query.filter(POSReturn.branch_id.in_(allowed or ["__none__"]))
     sales = sales_query.all()
     returns = returns_query.all()
-    links = links_query.order_by(POSAccountingLink.id.desc()).limit(5000).all()
+    links = links_query.order_by(POSAccountingLink.id.desc()).all()
     sale_ids = {row.id for row in sales}
     return_ids = {row.id for row in returns}
     sale_links = {row.source_id: row for row in links if row.source_type == "sale" and row.source_id in sale_ids}
