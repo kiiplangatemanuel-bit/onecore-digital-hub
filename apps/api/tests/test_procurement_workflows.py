@@ -53,6 +53,10 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve",
         "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments",
         "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond",
+        "/api/v1/procurement/orders/{order_id}/delivery-milestones",
+        "/api/v1/procurement/delivery-milestones",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond",
     }
     assert expected <= paths
 
@@ -422,3 +426,33 @@ def test_purchase_order_amendment_migration_is_reversible_and_chained():
     assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
     assert 'def upgrade():' in source and 'def downgrade():' in source
     assert '"procurement_purchase_order_amendments"' in source
+
+
+def test_delivery_milestone_payload_requires_timezone_future_date_and_valid_rejection():
+    from datetime import datetime, timedelta, timezone
+    from app.api.procurement_workflows import DeliveryMilestonesIn, SupplierDeliveryMilestoneResponseIn
+    valid = DeliveryMilestonesIn(lines=[{
+        "purchase_order_line_id": 4,
+        "quantity_expected": "2.500",
+        "expected_delivery_at": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+    }])
+    assert valid.lines[0].quantity_expected == Decimal("2.500")
+    with pytest.raises(ValidationError):
+        DeliveryMilestonesIn(lines=[{
+            "purchase_order_line_id": 4, "quantity_expected": "1",
+            "expected_delivery_at": "2026-12-01T10:00:00",
+        }])
+    with pytest.raises(ValidationError):
+        SupplierDeliveryMilestoneResponseIn(decision="reject", note="no")
+
+
+def test_delivery_milestone_model_and_migration_contract():
+    from app.core.procurement_workflow_models import ProcurementDeliveryMilestone
+    from pathlib import Path
+    assert ProcurementDeliveryMilestone.__tablename__ == "procurement_delivery_milestones"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0107_procurement_delivery_milestones.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0107_procurement_delivery_milestones"' in source
+    assert 'down_revision = "0106_procurement_amendments"' in source
+    assert "def upgrade():" in source and "def downgrade():" in source
+    assert "ENABLE ROW LEVEL SECURITY" in source and "FORCE ROW LEVEL SECURITY" in source
