@@ -45,7 +45,7 @@ jobs:
           ONECORE_AI_EMBEDDING_MODEL: ${{ secrets.ONECORE_AI_EMBEDDING_MODEL }}
         run: |
           EXTRA=""
-          if [ "${{ inputs.build_vectors }}" = "true" ]; then EXTRA="--embed"; fi
+          if [ "${{ inputs.build_vectors }}" = "true" ] || { [ -n "$AI_API_KEY" ] && [ -n "$AI_BASE_URL" ] && [ -n "$ONECORE_AI_EMBEDDING_MODEL" ]; }; then EXTRA="--embed"; fi
           python apps/api/scripts/index_onecore_knowledge.py --root . \
             --output apps/api/app/data/onecore_knowledge_index.json.gz \
             --dossiers-dir docs/onecore-ai/generated/modules $EXTRA
