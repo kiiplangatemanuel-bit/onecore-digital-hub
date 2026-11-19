@@ -464,6 +464,7 @@ def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(mo
     result = workflows.verify_supplier_settlement(
         41, SettlementVerifyIn(
             provider_reference="BANK-TRACE-41",
+            bank_statement_line_id=71,
             verification_note="Confirmed against imported bank statement",
         ), membership, user, db,
     )
