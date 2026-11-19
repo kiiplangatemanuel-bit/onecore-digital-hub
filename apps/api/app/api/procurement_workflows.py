@@ -454,7 +454,8 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     settlement.verified_by = user.id
     settlement.verified_at = datetime.now(timezone.utc)
     audit(db, user.id, membership.organization_id, "procurement.settlement.verified",
-          "procurement_settlement", settlement.id, payload.verification_note.strip())
+          "procurement_settlement", settlement.id,
+          f"{payload.verification_note.strip()};bank_statement_line_id={settlement.bank_statement_line_id}")
     try:
         db.commit()
     except IntegrityError:
