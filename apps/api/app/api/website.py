@@ -141,6 +141,7 @@ def resolve_website_host(
         "brand": {
             "name": str(settings.get("site_name") or org.name)[:160],
             "logo_url": str(settings.get("logo_url") or "")[:1000],
+            "favicon_url": str(settings.get("favicon_url") or "")[:1000],
             "primary_color": str(settings.get("primary_color") or "#173b67"),
             "accent_color": str(settings.get("accent_color") or "#e6a23c"),
         },
@@ -193,6 +194,7 @@ def get_website_host_context(
         "brand": {
             "name": str((brand_settings.get("site_name") or organization.name))[:160],
             "logo_url": str(brand_settings.get("logo_url") or "")[:1000],
+            "favicon_url": str(brand_settings.get("favicon_url") or "")[:1000],
             "primary_color": str(brand_settings.get("primary_color") or "#173b67"),
             "accent_color": str(brand_settings.get("accent_color") or "#e6a23c"),
         },
