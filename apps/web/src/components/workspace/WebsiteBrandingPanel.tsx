@@ -73,6 +73,7 @@ export function WebsiteBrandingPanel(){
           <Field label="Favicon image URL (HTTPS)" value={settings.favicon_url} onChange={v=>setSettings(s=>({...s,favicon_url:v}))}/>
           <label className="grid gap-1 text-sm">Primary brand colour<input type="color" value={settings.primary_color} onChange={e=>setSettings(s=>({...s,primary_color:e.target.value}))} className="h-10 w-full rounded-md border bg-background p-1"/></label>
           <label className="grid gap-1 text-sm">Accent colour<input type="color" value={settings.accent_color} onChange={e=>setSettings(s=>({...s,accent_color:e.target.value}))} className="h-10 w-full rounded-md border bg-background p-1"/></label>
+          <label className="grid gap-1 text-sm">Font family<select value={settings.font_family} onChange={e=>setSettings(s=>({...s,font_family:e.target.value}))} className="h-10 rounded-md border bg-background px-3"><option value="system">System</option><option value="Arial, sans-serif">Arial</option><option value="Georgia, serif">Georgia</option><option value="Verdana, sans-serif">Verdana</option></select></label>
           <Field label="Contact email" value={settings.contact_email} onChange={v=>setSettings(s=>({...s,contact_email:v}))}/>
           <Field label="Contact phone" value={settings.contact_phone} onChange={v=>setSettings(s=>({...s,contact_phone:v}))}/>
           <Field label="Address" value={settings.address} onChange={v=>setSettings(s=>({...s,address:v}))}/>
