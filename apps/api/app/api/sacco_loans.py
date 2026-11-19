@@ -1922,8 +1922,14 @@ def reconcile_sacco_loan_portfolio_general_ledger(
         "active_or_settled_loan_count": sum(
             1 for row in applications if row.status in {"active", "settled"}
         ),
+        "active_loan_count": sum(1 for row in applications if row.status == "active"),
         "verified_disbursement_count": len(verified_disbursements),
         "verified_repayment_count": len(verified_repayments),
+        "principal_subledger_outstanding": format(principal_expected, ".2f"),
+        "principal_gl_control_balance": format(
+            gl_balances[mapping.loan_principal_receivable_account_id], ".2f"
+        ),
+        "principal_balance_matches": account_controls["loan_principal_receivable"]["matches"],
         "subledger": {
             "principal_disbursed": format(disbursed_principal, ".2f"),
             "principal_repaid": format(principal_repaid, ".2f"),
