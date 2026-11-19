@@ -18,7 +18,7 @@
 
 - The existing Render API service remains the canonical backend. Its latest inspected deployment built and deployed successfully from main commit `4fd254097e64602956746364ced5e2b8b02f81c1` at 19:42 UTC on 18 November 2026.
 - Render logs sampled from 19:42–20:35 UTC show repeated `GET /ready` HTTP 200 responses, no application error/fatal records and no 5xx request records. This is a bounded log sample, not a full end-to-end acceptance test.
-- Production Supabase Alembic revision is `0105_pos_peripheral_delivery_retry_lease`.
+- Historical 18 November baseline: production Supabase Alembic revision was `0105_pos_peripheral_delivery_retry_lease`. The 19 November read-only inspection below supersedes that value and records the current revision as `0130_public_support_audit_rls`.
 - Production catalog inspection found 203 public base tables, all with RLS enabled and FORCE RLS enabled.
 - The production `audit_event_insert` policy is present. The immutable audit trigger and its SECURITY DEFINER functions have been retained; live ACL inspection confirms the audit trigger function is not executable by `anon` or `authenticated`, and `onecore_is_root_superadmin()` is executable by `onecore_api` but not by browser roles.
 - PR #159 (MFA audit RLS context) and PR #163 (audit SECURITY DEFINER grants) are merged. Their earlier “not merged” status in this document was stale.
