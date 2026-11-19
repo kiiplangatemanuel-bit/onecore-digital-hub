@@ -732,3 +732,36 @@ def test_employee_reporting_manager_validation_enforces_tenant_branch_and_cycle_
     finally:
         engine.dispose()
 
+def test_employee_directory_masks_salary_and_pension_fields_from_general_read_roles():
+    from types import SimpleNamespace
+    from app.api.hr_payroll import can_view_employee_compensation, employee_out
+
+    employee = SimpleNamespace(
+        id=12, termination_date=None, planned_termination_date=None,
+        planned_termination_status=None, branch_id="branch-a", employee_number="EMP-012",
+        first_name="Private", last_name="Employee", email="private@example.test",
+        phone="+254700000000", department="Finance", job_title="Officer",
+        manager_employee_id=3, employment_type="permanent", employment_status="active",
+        hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc), base_salary=Decimal("125000.00"),
+        currency="KES", recurring_allowances={"housing": "10000.00"},
+        recurring_benefits={"medical": "5000.00"}, pension_contribution=Decimal("5000.00"),
+        scheduled_minutes_per_day=480, scheduled_workdays_per_month=Decimal("26.00"),
+        overtime_multiplier=Decimal("1.50"),
+    )
+
+    masked = employee_out(employee, include_compensation=can_view_employee_compensation(
+        SimpleNamespace(role="manager")
+    ))
+    assert masked["employee_number"] == "EMP-012"
+    assert "base_salary" not in masked
+    assert "recurring_allowances" not in masked
+    assert "recurring_benefits" not in masked
+    assert "pension_contribution" not in masked
+    assert "overtime_multiplier" not in masked
+
+    assert can_view_employee_compensation(SimpleNamespace(role="hr_manager")) is True
+    assert can_view_employee_compensation(SimpleNamespace(role="payroll_accounting")) is True
+    assert can_view_employee_compensation(SimpleNamespace(role="org_admin")) is True
+    assert can_view_employee_compensation(SimpleNamespace(role="accountant")) is False
+    assert can_view_employee_compensation(SimpleNamespace(role="branch_admin")) is False
+
