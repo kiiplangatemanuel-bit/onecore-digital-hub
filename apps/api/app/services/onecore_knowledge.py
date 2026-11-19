@@ -17,7 +17,7 @@ def _index_path() -> Path:
     configured = os.getenv("ONECORE_AI_KNOWLEDGE_INDEX_PATH", "").strip()
     if configured:
         return Path(configured)
-    return Path(__file__).resolve().parents[1] / "data" / "onecore_knowledge_index.json"
+    return Path(__file__).resolve().parents[1] / "data" / "onecore_knowledge_index.json.gz"
 
 
 def load_index() -> dict:
