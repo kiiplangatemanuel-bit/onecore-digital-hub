@@ -1503,3 +1503,11 @@ def test_service_work_invoice_endpoints_are_registered_and_exposed_in_workspace(
     assert "/api/v1/services/work-orders/{id}/invoice" in web
     assert "/api/v1/services/work-orders/{id}/payment" in web
     assert "/api/v1/services/work-orders/{id}/invoice-reconciliation" in web
+
+
+def test_service_job_cards_and_work_orders_require_review_before_completion():
+    from app.api.industry_workflows import allowed_transitions
+    for resource_type in ("job_cards", "work_orders"):
+        assert allowed_transitions("services", resource_type, "in_progress") == {"awaiting_review", "on_hold"}
+        assert allowed_transitions("services", resource_type, "awaiting_review") == {"completed", "rework"}
+        assert allowed_transitions("services", resource_type, "completed") == set()
