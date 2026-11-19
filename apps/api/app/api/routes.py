@@ -3807,7 +3807,7 @@ def reconcile_accounting_bank_statement(statement_id:int,membership=Depends(acti
     require_permission(membership,"manage")
     statement=db.query(AccountingBankStatement).filter_by(
         id=statement_id,organization_id=membership.organization_id,status="draft").with_for_update().first()
-    if not statement or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
+    if not statement or (statement.branch_id is None and branch_scope_ids(membership) is not None) or (statement.branch_id and not can_access_branch(membership,statement.branch_id)):
         raise HTTPException(404,"Draft bank statement not found")
     unmatched=db.query(AccountingBankStatementLine).filter_by(
         organization_id=membership.organization_id,statement_id=statement.id,
