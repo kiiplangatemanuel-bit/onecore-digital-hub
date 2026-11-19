@@ -16,6 +16,10 @@
 - [User Guide](./USER_GUIDE.md) — sign-in, workspace, HR/payroll, POS, payments, printers and troubleshooting.
 - [Administrator Guide](./ADMINISTRATOR_GUIDE.md) — organization setup, staff permissions, subscriptions, payroll approvals, hardware, AI and incident response.
 
+## OneCore AI knowledge foundation
+- [Knowledge Foundation](./onecore-ai/README.md) — curated platform knowledge, module/workflow maps, API/schema contracts, security, accounting, developer and hosting intelligence, learning governance and evaluation.
+- [Knowledge implementation plan](./onecore-ai/AI_KNOWLEDGE_IMPLEMENTATION_PLAN.md) — repository indexing, RAG integration, evaluations and independent product extraction milestones.
+
 ## Domain references
 See `apps/api/docs/` for detailed API and operational contracts, including POS, finance/payroll, AI, payments, security, migrations and deployment notes.
 
