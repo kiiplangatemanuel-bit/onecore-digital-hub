@@ -285,3 +285,14 @@ The API exposes read-only CSV exports for organization suppliers and purchase or
 - Text values that could be interpreted as spreadsheet formulas are prefixed to prevent formula execution when opened in spreadsheet software.
 
 These are export-only endpoints; bulk import, validation preview, duplicate resolution and import audit are still outstanding. The customer workspace now exposes authenticated download actions for the supplier, PO, invoice, GRN and delivery-analytics CSV endpoints.
+
+
+## Supplier CSV import
+
+- `POST /api/v1/procurement/suppliers/import/preview` accepts a JSON body with `csv_text`. The CSV header must be exactly `name,email,phone,tax_pin`; files are limited to 1 MB and 500 supplier rows.
+- The preview normalizes email to lowercase and tax PIN to uppercase, validates required names, email and phone lengths, detects duplicate email/tax PIN values within the file and checks existing supplier identities in the active organization.
+- The preview returns row-level errors and up to 20 normalized rows. A preview is advisory; the import endpoint repeats all validation and duplicate checks.
+- `POST /api/v1/procurement/suppliers/import` creates the batch atomically. It locks the organization row and rechecks duplicates before inserting, so concurrent imports and manual supplier creation serialize through the same organization lock.
+- Any validation error or existing email/tax PIN duplicate rejects the entire batch. Successful imports produce one audit event. Manual supplier creation now applies the same email/tax PIN duplicate check and organization lock.
+
+The import is intentionally supplier-master only; PO, invoice and GRN bulk imports remain separate work because they require foreign-key resolution and transaction-specific controls.
