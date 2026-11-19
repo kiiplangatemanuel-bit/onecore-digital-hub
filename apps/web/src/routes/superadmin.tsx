@@ -136,7 +136,7 @@ export function Superadmin() {
   const dashboardActivity = Array.isArray(overview.data?.recent_activity) ? overview.data.recent_activity as Row[] : [];
   const dashboardServices = Array.isArray(overview.data?.system_services) ? overview.data.system_services as Row[] : [];
   const securityOverview=useQuery({queryKey:["superadmin-security-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/security/overview"),enabled:!!token&&tab==="security"&&can("security.read"),retry:false});
-  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=500"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
+  const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=100"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
   const filteredOrganizations=useMemo(()=>{
     const needle=organizationSearch.trim().toLowerCase();
     return (organizations.data??[]).filter(row=>{
