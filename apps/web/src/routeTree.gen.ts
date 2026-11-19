@@ -456,6 +456,7 @@ declare module '@tanstack/react-router' {
     '/admin/login': { id: '/admin/login'; path: '/admin/login'; fullPath: '/admin/login'; preLoaderRoute: typeof AdminLoginRouteImport; parentRoute: typeof rootRouteImport }
     '/superadmin': { id: '/superadmin'; path: '/superadmin'; fullPath: '/superadmin'; preLoaderRoute: typeof SuperadminRouteImport; parentRoute: typeof rootRouteImport }
     '/superadmin-white-label': { id: '/superadmin-white-label'; path: '/superadmin-white-label'; fullPath: '/superadmin-white-label'; preLoaderRoute: typeof SuperadminWhiteLabelRouteImport; parentRoute: typeof rootRouteImport }
+    '/superadmin-white-label': { id: '/superadmin-white-label'; path: '/superadmin-white-label'; fullPath: '/superadmin-white-label'; preLoaderRoute: typeof SuperadminWhiteLabelRouteImport; parentRoute: typeof rootRouteImport }
     '/login': {
       id: '/login'
       path: '/login'
