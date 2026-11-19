@@ -343,3 +343,5 @@ Only after the linked AP invoice is posted may an independent manager call `POST
 8. Reconcile supplier statements and bank statements; unresolved discrepancies remain visible and block reconciliation.
 
 The new migration `0110_inventory_landed_costs` is reversible and enables/forces tenant RLS on landed-cost headers and allocations. The first release supports base-currency landed-cost bills and batch-managed GRNs. Foreign-currency landed costs, freight tax jurisdiction validation, multiple active warehouse branches and production accounting UAT remain explicit release gates.
+
+GRN inspection accepts an optional `expiry_date` for each receipt line and stores it on the linked inventory batch (valid through the stated calendar day). A GRN line that supplies an expiry date must be batch-managed; the API rejects expiry metadata when the branch has zero or multiple active warehouses rather than silently losing the expiry control.
