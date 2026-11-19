@@ -759,3 +759,17 @@ def test_support_verification_email_uses_readable_multiline_body(monkeypatch):
     assert "\\n" not in captured["body"]
     assert "\n\n" in captured["body"]
     assert "https://onecore.co.ke/support/verify#ticket=OCS-123456789ABC&token=" in captured["body"]
+
+
+def test_existing_identity_worker_runs_support_email_and_sla_maintenance(monkeypatch):
+    from app.workers import identity_email_delivery
+    from app.workers import support_email_outbox, support_sla_alerts
+
+    calls = []
+    monkeypatch.setattr(support_email_outbox, "run_support_email_outbox",
+                        lambda: calls.append("email") or 3)
+    monkeypatch.setattr(support_sla_alerts, "run_support_sla_alerts",
+                        lambda: calls.append("sla") or 2)
+
+    assert identity_email_delivery._run_support_maintenance() == (3, 2)
+    assert calls == ["email", "sla"]
