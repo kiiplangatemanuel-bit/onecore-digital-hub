@@ -412,3 +412,15 @@ Finance API result tables can be exported as CSV from the workspace. Print /
 Save PDF uses the browser print workflow against the currently loaded live API
 result; it does not fabricate report values. CSV and print output remain subject
 to the same API read permissions as the underlying report.
+
+
+## Subsequent finance control hardening (PR #295)
+
+- `GET /api/v1/accounting/budgets` now returns tenant-scoped budget headers, period metadata, line totals and account/branch line details. It supports optional `fiscal_period_id` and `status` filters. Branch-restricted members see a budget only when every line is within their branch scope.
+- Branch-scoped budget creators must assign every budget line to an authorized branch; organization-wide unassigned lines cannot be created from a branch-only membership.
+- `POST /api/v1/accounting/journals/{journal_id}/reverse` creates a new posted journal with debit/credit values swapped. The original journal and lines remain unchanged. The endpoint requires a reason, a date in an open period, manage permission, branch access and a reviewer different from both the original maker and poster. A tenant-unique self-reference on the reversal journal prevents a second reversal of the same original.
+- Bank statement import canonicalizes non-empty external references and rejects duplicate references for the same bank account and transaction date across prior imports. Migration 0114 backfills bank-account identity onto statement lines and adds a database uniqueness constraint; it intentionally refuses to create that constraint if legacy duplicate references require manual review.
+- Migration 0115 adds the immutable journal reversal relationship. Migration 0116 grants the existing identity email worker only the columns and operations needed to deliver support email and write SLA notifications/events; it does not grant finance or general tenant-data access.
+- The finance workspace now offers guided cash-flow account/date filters and a tax-ledger workpaper filter. The tax endpoint remains a workpaper and is not a tax filing or KRA certification.
+
+These additions are code-level changes. PostgreSQL migrations, live Render worker execution, database-backed acceptance and finance sign-off remain pending until the staging database and worker credentials are available.
