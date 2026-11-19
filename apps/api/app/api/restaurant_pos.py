@@ -89,9 +89,63 @@ def _validated_paid_pos_sale(db, membership, order, sale_id):
     journal = db.query(AccountingJournal).filter_by(
         id=link.journal_id, organization_id=membership.organization_id, status="posted",
     ).first()
-    if not journal:
-        raise HTTPException(409, "POS accounting journal is missing or not posted")
+    if (not journal or journal.reference != f"POS-SALE:{sale.id}"
+            or journal.branch_id != order.branch_id):
+        raise HTTPException(409, "POS accounting journal is missing or its source reference or branch does not match")
+    from app.core.models import AccountingJournalLine
+    journal_lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all()
+    debit = _money(sum((Decimal(str(line.debit)) for line in journal_lines), Decimal("0")))
+    credit = _money(sum((Decimal(str(line.credit)) for line in journal_lines), Decimal("0")))
+    if (not journal_lines or debit <= 0 or debit != credit
+            or any(line.branch_id != order.branch_id for line in journal_lines)
+            or any((Decimal(str(line.debit)) > 0) == (Decimal(str(line.credit)) > 0)
+                   for line in journal_lines)):
+        raise HTTPException(409, "POS accounting journal lines do not reconcile to the restaurant branch or balanced ledger")
+    expected_date = sale.created_at.date()
+    if journal.entry_date.date() != expected_date:
+        raise HTTPException(409, "POS accounting journal date does not match the source sale date")
     return sale, link
+
+
+@router.get("/orders/{order_id}/accounting-reconciliation")
+def reconcile_restaurant_order_accounting(
+    order_id: int, membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    """Verify restaurant order, recipe consumption, POS tender and GL journal linkage."""
+    require_permission(membership, "read")
+    order = db.query(Record).filter_by(
+        id=order_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="restaurant.orders",
+    ).first()
+    if not order or (order.branch_id and not can_access_branch(membership, order.branch_id)):
+        raise HTTPException(404, "Restaurant order not found")
+    _assert_industry_branch(membership, order.branch_id)
+    data = order.data or {}
+    sale_id = data.get("pos_sale_id")
+    if not sale_id:
+        return {"order_id": order.id, "status": "unreconciled",
+                "reconciled": False, "reason": "No POS sale is linked"}
+    try:
+        sale, link = _validated_paid_pos_sale(db, membership, order, int(sale_id))
+        _validate_menu_sale_items(db, membership, order, sale)
+    except HTTPException as exc:
+        return {"order_id": order.id, "pos_sale_id": sale_id,
+                "status": "exception", "reconciled": False, "reason": exc.detail}
+    journal = db.query(AccountingJournal).filter_by(
+        id=link.journal_id, organization_id=membership.organization_id,
+    ).first()
+    return {
+        "order_id": order.id, "pos_sale_id": sale.id,
+        "pos_accounting_journal_id": journal.id,
+        "status": "reconciled", "reconciled": True,
+        "currency": sale.currency, "total_amount": str(_money(sale.total_amount)),
+        "payment_count": db.query(POSPayment).filter_by(
+            organization_id=membership.organization_id, sale_id=sale.id,
+        ).count(),
+        "journal_reference": journal.reference,
+    }
 
 
 @router.post("/orders/{order_id}/pos-checkout")
