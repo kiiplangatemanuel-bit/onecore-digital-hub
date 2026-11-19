@@ -621,3 +621,21 @@ def test_supplier_csv_import_enforces_500_supplier_limit():
     rows, errors = _parse_supplier_import_csv("\\n".join(lines))
     assert len(rows) == 500
     assert any(error["field"] == "file" and "500" in error["message"] for error in errors)
+
+
+def test_grn_inspection_creates_receipt_cost_batch_only_for_unambiguous_branch_warehouse():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py").read_text(encoding="utf-8")
+    start = source.index('def inspect_goods_receipt(')
+    end = source.index('@router.get("/procurement/orders/{order_id}")', start)
+    handler = source[start:end]
+    assert "InventoryBatch(" in handler
+    assert "ProcurementPurchaseOrderLine" in handler
+    assert "unit_cost=po_line.unit_cost" in handler
+    assert "quantity_on_hand=item.quantity_accepted" in handler
+    assert 'batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"' in handler
+    assert 'len(branch_warehouses) == 1' in handler
+    assert 'warehouse_id=receipt_warehouse.id if receipt_warehouse else None' in handler
+    assert '"batch_managed_lines":batch_managed_lines' in handler
+    assert 'batch_management":"single_branch_warehouse" if receipt_warehouse else "legacy_unbatched"' in handler
+    assert 'idempotency_key="grn-accepted-"+str(row.id)' in handler
