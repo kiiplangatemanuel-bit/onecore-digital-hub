@@ -163,6 +163,7 @@ def test_developer_api_key_routes_are_registered():
     assert "/api/v1/developer/api-keys/{key_id}/revoke" in paths
     assert "/api/v1/developer/api-keys/{key_id}/usage" in paths
     assert "/api/v1/developer/v1/organization" in paths
+    assert "/api/v1/developer/v1/procurement/suppliers" in paths
 
 
 def test_developer_api_key_cannot_be_managed_by_another_tenant():
