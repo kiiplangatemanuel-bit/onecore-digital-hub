@@ -1224,7 +1224,9 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
     if payload.reporting_manager_employee_id is not None:
         manager=db.query(HREmployee).filter_by(id=payload.reporting_manager_employee_id,
             organization_id=membership.organization_id,employment_status="active").first()
-        if not manager or manager.branch_id not in {None, branch_id} or not can_access_branch(membership,manager.branch_id):
+        if not manager or manager.branch_id not in {None, branch_id} or (
+            manager.branch_id is not None and not can_access_branch(membership, manager.branch_id)
+        ):
             raise HTTPException(404,"Reporting manager not found")
     pending=db.query(HROffer).filter_by(organization_id=membership.organization_id,
         candidate_record_id=candidate.id,status="pending_acceptance").first()
