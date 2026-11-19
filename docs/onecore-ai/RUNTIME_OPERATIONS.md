@@ -48,3 +48,7 @@ PYTHONPATH=apps/api pytest apps/api/tests/test_onecore_knowledge_index.py apps/a
 ```
 
 A missing or stale index should result in no repository excerpts, not fabricated source answers. A zero-result search is a signal to rebuild the index and check ingestion health.
+
+
+## Index availability and release gate
+The API can load the compressed index only after `apps/api/app/data/onecore_knowledge_index.json.gz` has been generated and included in the deployed API image. If that artifact is absent, repository retrieval safely returns no excerpts and AI chat must answer from the remaining authorized sources or state that repository evidence is unavailable. Do not describe repository RAG as live until the index artifact is present in the release and its retrieval evaluation passes. CI failures must be diagnosed before merging; staging API tests must confirm returned citations reference the deployed commit.
