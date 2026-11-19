@@ -826,3 +826,158 @@ def test_public_support_attachments_are_rejected_after_ticket_closure(status):
     with pytest.raises(HTTPException) as exc:
         _create_attachment_upload(ticket, payload, None, object())
     assert exc.value.status_code == 409
+
+
+@pytest.fixture
+def support_http_api(monkeypatch):
+    """Exercise authenticated and public support HTTP routes against isolated SQLite."""
+    from fastapi.testclient import TestClient
+    from app.core.database import get_db
+    from app.core.security import current_user
+    from app.core.models import Branch, SystemNotice
+    from app.main import app
+    import app.api.support as support
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    tables = [
+        User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportTicketVerification.__table__,
+        SupportTicketEvent.__table__, SupportNotification.__table__, SupportAttachment.__table__,
+        AuditEvent.__table__, SystemNotice.__table__,
+    ]
+    Base.metadata.create_all(engine, tables=tables)
+    db = Session(engine)
+
+    owner = User(email="owner@tenant-a.test", full_name="Tenant A Owner", password_hash="x", is_active=True)
+    branch_user = User(email="branch@tenant-a.test", full_name="Branch User", password_hash="x", is_active=True)
+    foreign_user = User(email="foreign@tenant-b.test", full_name="Tenant B User", password_hash="x", is_active=True)
+    db.add_all([owner, branch_user, foreign_user])
+    db.flush()
+    org_a = Organization(name="Tenant A", slug="support-tenant-a", owner_user_id=owner.id, is_active=True)
+    org_b = Organization(name="Tenant B", slug="support-tenant-b", owner_user_id=foreign_user.id, is_active=True)
+    db.add_all([org_a, org_b])
+    db.flush()
+    branch_a = Branch(id="support-a-branch", organization_id=org_a.id, code="A1", name="A1", is_active=True)
+    branch_b = Branch(id="support-b-branch", organization_id=org_a.id, code="A2", name="A2", is_active=True)
+    db.add_all([branch_a, branch_b])
+    db.flush()
+    owner_membership = Membership(user_id=owner.id, organization_id=org_a.id, role="org_admin", branch_scope="*", is_active=True)
+    branch_membership = Membership(user_id=branch_user.id, organization_id=org_a.id, role="branch_admin", branch_scope=branch_b.id, is_active=True)
+    foreign_membership = Membership(user_id=foreign_user.id, organization_id=org_b.id, role="org_admin", branch_scope="*", is_active=True)
+    db.add_all([owner_membership, branch_membership, foreign_membership])
+    db.commit()
+
+    state = {"user": owner}
+    def override_db():
+        yield db
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[current_user] = lambda: state["user"]
+
+    issued_tokens = []
+    monkeypatch.setattr(support, "enforce_public_write_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        support, "_queue_support_verification_email",
+        lambda ticket, raw_token, verification, session: issued_tokens.append(raw_token) or True,
+    )
+    client = TestClient(app)
+    yield type("SupportApiState", (), {
+        "client": client, "db": db, "state": state, "issued_tokens": issued_tokens,
+        "owner": owner, "branch_user": branch_user, "foreign_user": foreign_user,
+        "org_a": org_a, "org_b": org_b, "branch_a": branch_a, "branch_b": branch_b,
+    })()
+    app.dependency_overrides.clear()
+    db.close()
+    engine.dispose()
+
+
+def test_public_support_http_create_verify_reply_and_token_isolation(support_http_api):
+    api = support_http_api
+    created = api.client.post("/api/v1/support/public/tickets", json={
+        "subject": "Cannot access my account",
+        "category": "account",
+        "message": "I cannot sign in to my OneCore account.",
+        "contact_name": "Public Requester",
+        "contact_email": "public.requester@example.test",
+    })
+    assert created.status_code == 201, created.text
+    ticket_number = created.json()["ticket_number"]
+    assert created.json()["status"] == "pending_verification"
+    assert created.json()["verification_required"] is True
+    assert len(api.issued_tokens) == 1
+
+    raw_verification_token = api.issued_tokens[0]
+    verified = api.client.post("/api/v1/support/public/tickets/verify", json={
+        "ticket_number": ticket_number, "token": raw_verification_token,
+    })
+    assert verified.status_code == 200, verified.text
+    access_token = verified.json()["access_token"]
+    assert verified.json()["status"] == "open"
+
+    reply = api.client.post(
+        f"/api/v1/support/public/tickets/{ticket_number}/messages",
+        headers={"X-Support-Access-Token": access_token},
+        json={"body": "I have added more information about the login failure."},
+    )
+    assert reply.status_code == 201, reply.text
+    assert any(
+        message["body"] == "I have added more information about the login failure."
+        for message in reply.json()["messages"]
+    )
+
+    denied = api.client.get(
+        f"/api/v1/support/public/tickets/{ticket_number}",
+        headers={"X-Support-Access-Token": "x" * 48},
+    )
+    assert denied.status_code == 404
+    replay = api.client.post("/api/v1/support/public/tickets/verify", json={
+        "ticket_number": ticket_number, "token": raw_verification_token,
+    })
+    assert replay.status_code == 410
+
+
+def test_authenticated_support_http_create_read_reply_and_tenant_branch_isolation(support_http_api):
+    api = support_http_api
+    created = api.client.post("/api/v1/support/tickets", json={
+        "subject": "Tenant A branch issue",
+        "category": "technical",
+        "message": "The branch cannot complete its daily reconciliation.",
+        "contact_name": api.owner.full_name,
+        "contact_email": api.owner.email,
+        "organization_id": api.org_a.id,
+        "branch_id": api.branch_a.id,
+        "module_key": "finance",
+    })
+    assert created.status_code == 201, created.text
+    ticket_number = created.json()["ticket_number"]
+
+    listed = api.client.get(
+        "/api/v1/support/tickets",
+        headers={"X-Organization-ID": str(api.org_a.id)},
+    )
+    assert listed.status_code == 200, listed.text
+    assert [item["ticket_number"] for item in listed.json()] == [ticket_number]
+
+    reply = api.client.post(
+        f"/api/v1/support/tickets/{ticket_number}/messages",
+        json={"body": "The issue is still occurring after retrying."},
+    )
+    assert reply.status_code == 201, reply.text
+    assert any(message["body"] == "The issue is still occurring after retrying." for message in reply.json()["messages"])
+
+    # A user in another tenant cannot read this ticket even if they know its number.
+    api.state["user"] = api.foreign_user
+    foreign_read = api.client.get(f"/api/v1/support/tickets/{ticket_number}")
+    assert foreign_read.status_code == 404
+
+    # A member of the same tenant but assigned to another branch cannot read it either.
+    api.state["user"] = api.branch_user
+    branch_read = api.client.get(f"/api/v1/support/tickets/{ticket_number}")
+    assert branch_read.status_code == 404
+
+    # Tenant-header substitution is rejected before any tenant ticket list is returned.
+    api.state["user"] = api.foreign_user
+    foreign_list = api.client.get(
+        "/api/v1/support/tickets",
+        headers={"X-Organization-ID": str(api.org_a.id)},
+    )
+    assert foreign_list.status_code == 403
