@@ -148,9 +148,10 @@ def test_payroll_calculation_uses_versioned_configured_rates_and_cent_rounding()
     assert result["nssf_employee"] == "120.00"
     assert result["nssf_employer"] == "120.00"
     assert result["shif_employee"] == "591.25"
-    assert result["housing_levy_employee"] == "322.50"
-    assert result["housing_levy_employer"] == "322.50"
-    assert result["net_pay"] == "17573.00"
+    assert result["housing_levy_base"] == "21000.00"
+    assert result["housing_levy_employee"] == "315.00"
+    assert result["housing_levy_employer"] == "315.00"
+    assert result["net_pay"] == "17579.75"
     assert _progressive_tax(Decimal("15000"), rules["paye_bands"]) == Decimal("2000.00")
     assert _tiered_contribution(Decimal("1500"), rules["nssf_tiers"], "employee_rate") == Decimal("90.00")
 
@@ -313,6 +314,8 @@ def test_payroll_applies_approved_overtime_and_unpaid_leave_adjustments():
     assert result["unpaid_leave_days"] == "2"
     assert result["unpaid_leave_deduction"] == "1290.32"
     assert result["gross_pay"] == "20353.91"
+    assert result["housing_levy_base"] == "19709.68"
+    assert result["housing_levy_employee"] == "295.65"
 
 
 def test_overtime_requires_explicit_employee_policy():
