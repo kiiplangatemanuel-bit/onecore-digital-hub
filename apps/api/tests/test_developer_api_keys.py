@@ -299,3 +299,28 @@ def test_developer_monitoring_and_documentation_routes_are_registered():
     assert "get" in paths["/api/v1/developer/overview"]
     assert "/api/v1/developer/documentation" in paths
     assert "get" in paths["/api/v1/developer/documentation"]
+
+
+def test_granular_developer_scopes_are_exactly_enforced_per_endpoint():
+    from types import SimpleNamespace
+    from app.api.developer_api_keys import (
+        ALLOWED_SCOPES, _require_api_scope,
+    )
+    assert ALLOWED_SCOPES == {
+        "organization:read", "inventory:read", "procurement:read",
+    }
+    key = SimpleNamespace(scopes=["inventory:read"])
+    _require_api_scope(None, key, "inventory:read")
+    with pytest.raises(HTTPException) as denied:
+        _require_api_scope(None, key, "procurement:read")
+    assert denied.value.status_code == 403
+    with pytest.raises(HTTPException) as denied_write:
+        _require_api_scope(None, key, "inventory:write")
+    assert denied_write.value.status_code == 403
+
+
+def test_granular_developer_api_routes_are_registered():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/developer/v1/inventory/products" in paths
+    assert "/api/v1/developer/v1/procurement/suppliers" in paths
