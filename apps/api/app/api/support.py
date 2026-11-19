@@ -305,6 +305,8 @@ def _safe_attachment_name(value: str) -> str:
 
 def _create_attachment_upload(ticket: SupportTicket, payload: SupportAttachmentIntent,
                               user: User | None, db: Session) -> dict:
+    if ticket.status in {"resolved", "closed", "rejected"}:
+        raise HTTPException(409, "Attachments cannot be added to a closed support ticket")
     content_type = payload.content_type.lower().strip()
     if content_type not in _ALLOWED_ATTACHMENT_TYPES:
         raise HTTPException(422, "Unsupported attachment type")
