@@ -474,10 +474,10 @@ def _queue_support_verification_email(ticket: SupportTicket, raw_token: str,
         return False
     verify_url = settings.public_site_url.rstrip("/") + "/support/verify#ticket=" + ticket.ticket_number + "&token=" + raw_token
     body = (
-        f"Hello {ticket.contact_name},\\n\\n"
+        f"Hello {ticket.contact_name},\n\n"
         f"We received your OneCore support request ({ticket.ticket_number}). "
-        "Verify that you own this email address to access the conversation.\\n\\n"
-        f"Verify your support request: {verify_url}\\n\\n"
+        "Verify that you own this email address to access the conversation.\n\n"
+        f"Verify your support request: {verify_url}\n\n"
         "This single-use link expires in 30 minutes. If you did not submit this request, ignore this email."
     )
     queued = _queue_support_email(
