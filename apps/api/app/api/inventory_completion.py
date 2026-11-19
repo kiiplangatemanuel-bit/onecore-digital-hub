@@ -948,6 +948,9 @@ def run_inventory_expiry_job(
     if not hmac.compare_digest(x_onecore_job_token, configured):
         raise HTTPException(401, "Invalid inventory job credential")
     require_permission(membership, "manage")
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        raise HTTPException(403, "Inventory expiry scheduler requires organization-wide branch scope")
     now = datetime.now(timezone.utc)
     reservation_query = db.query(InventoryReservation).join(
         InventoryWarehouse, InventoryWarehouse.id == InventoryReservation.warehouse_id
@@ -956,9 +959,6 @@ def run_inventory_expiry_job(
         InventoryReservation.status == "active",
         InventoryReservation.expires_at <= now,
     )
-    allowed = branch_scope_ids(membership)
-    if allowed is not None:
-        reservation_query = reservation_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else reservation_query.filter(False)
     expired_reservations = reservation_query.with_for_update(skip_locked=True).all()
     for reservation in expired_reservations:
         reservation.status = "expired"
@@ -973,8 +973,6 @@ def run_inventory_expiry_job(
         InventoryBatch.expiry_date.is_not(None),
         func.date(InventoryBatch.expiry_date) < now.date(),
     )
-    if allowed is not None:
-        batch_query = batch_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else batch_query.filter(False)
     expired_candidates = batch_query.order_by(InventoryBatch.product_id, InventoryBatch.id).all()
     expired_batches = 0
     expired_quantity = Decimal("0")
