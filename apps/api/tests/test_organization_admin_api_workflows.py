@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import Base, get_db
 from app.core.models import (
     AuditEvent, Branch, Membership, MembershipPermissionOverride,
-    Organization, OrganizationInvitation, OrganizationRolePermission, User,
+    Organization, OrganizationInvitation, OrganizationRolePermission, Record, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -24,7 +24,7 @@ def admin_api(monkeypatch):
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
         Branch.__table__, OrganizationInvitation.__table__, AuditEvent.__table__,
-        MembershipPermissionOverride.__table__, OrganizationRolePermission.__table__,
+        MembershipPermissionOverride.__table__, OrganizationRolePermission.__table__, Record.__table__,
     ])
     db = Session(engine)
     admin = User(email="admin@tenant-a.test", full_name="Tenant A Admin", password_hash="x")
@@ -482,3 +482,231 @@ def test_member_update_rejects_inactive_duplicate_and_malformed_branch_scopes(ad
     api.db.refresh(api.invited_membership)
     assert api.invited_membership.role == "staff"
     assert api.invited_membership.branch_scope == "*"
+
+
+def test_role_permission_matrix_http_replace_read_delete_and_tenant_isolation(admin_api):
+    api = admin_api
+    replacement = api.client.put(
+        "/api/v1/workspace/permissions/roles/staff",
+        json={"permissions": [
+            {"permission_key": "finance.read", "allowed": True},
+            {"permission_key": "crm.read", "allowed": False},
+        ]},
+    )
+    assert replacement.status_code == 200, replacement.text
+    assert replacement.json()["permissions"]["finance.read"] is True
+    assert replacement.json()["permissions"]["crm.read"] is False
+
+    rows = api.db.query(OrganizationRolePermission).filter_by(
+        organization_id=api.org_a.id, role_code="staff",
+    ).all()
+    assert len(rows) > 0
+    assert {row.permission_key: row.allowed for row in rows}["finance.read"] is True
+
+    listed = api.client.get("/api/v1/workspace/permissions/roles")
+    assert listed.status_code == 200, listed.text
+    staff_matrix = next(item for item in listed.json() if item["role"] == "staff")
+    assert staff_matrix["permissions"]["finance.read"] is True
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    denied = api.client.put(
+        "/api/v1/workspace/permissions/roles/staff",
+        json={"permissions": [{"permission_key": "finance.read", "allowed": True}]},
+    )
+    assert denied.status_code == 403
+
+    # The same user is an administrator in tenant B; tenant A's custom matrix must not leak.
+    api.state["user"] = api.invited
+    api.state["membership"] = api.other_tenant_membership
+    tenant_b_matrix = api.client.get("/api/v1/workspace/permissions/roles")
+    assert tenant_b_matrix.status_code == 200
+    tenant_b_staff = next(item for item in tenant_b_matrix.json() if item["role"] == "staff")
+    assert tenant_b_staff["permissions"]["finance.read"] is False
+    assert api.db.query(OrganizationRolePermission).filter_by(
+        organization_id=api.org_b.id, role_code="staff",
+    ).count() == 0
+
+
+def test_permission_override_http_create_list_delete_and_cross_tenant_denial(admin_api):
+    api = admin_api
+    membership_id = api.invited_membership.id
+    created = api.client.put(
+        f"/api/v1/workspace/permissions/memberships/{membership_id}/overrides/finance.read",
+        json={"allowed": False, "reason": "Finance access requires separate approval"},
+    )
+    assert created.status_code == 200, created.text
+
+    listed = api.client.get("/api/v1/workspace/permissions/overrides")
+    assert listed.status_code == 200, listed.text
+    assert any(item["membership_id"] == membership_id and item["permission_key"] == "finance.read" for item in listed.json())
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.other_tenant_membership
+    foreign = api.client.put(
+        f"/api/v1/workspace/permissions/memberships/{membership_id}/overrides/finance.read",
+        json={"allowed": True, "reason": "Cross-tenant override attempt"},
+    )
+    assert foreign.status_code == 404
+
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    removed = api.client.delete(
+        f"/api/v1/workspace/permissions/memberships/{membership_id}/overrides/finance.read"
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["removed"] is True
+    assert api.db.query(MembershipPermissionOverride).filter_by(
+        organization_id=api.org_a.id, membership_id=membership_id,
+        permission_key="finance.read",
+    ).count() == 0
+
+
+def test_branch_http_create_update_deactivate_and_permission_denial(admin_api):
+    api = admin_api
+    created = api.client.post("/api/v1/branches", json={
+        "code": "A2", "name": "Second Tenant A Branch", "address": "Nairobi",
+    })
+    assert created.status_code == 201, created.text
+    branch_id = created.json()["id"]
+    assert api.db.query(Branch).filter_by(id=branch_id, organization_id=api.org_a.id).one()
+
+    updated = api.client.put(f"/api/v1/branches/{branch_id}", json={
+        "code": "A2-UPDATED", "name": "Updated Tenant A Branch", "address": "Nairobi CBD",
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "Updated Tenant A Branch"
+
+    # Branch identifiers owned by another tenant are not addressable.
+    foreign_update = api.client.put(f"/api/v1/branches/{api.branch_b.id}", json={
+        "code": "B1-HIJACK", "name": "Hijacked", "address": "",
+    })
+    assert foreign_update.status_code == 404
+    assert api.branch_b.code == "B1"
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    denied_create = api.client.post("/api/v1/branches", json={
+        "code": "A3", "name": "Unauthorized Branch", "address": "",
+    })
+    assert denied_create.status_code == 403
+    assert api.db.query(Branch).filter_by(organization_id=api.org_a.id, code="A3").count() == 0
+
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    deactivated = api.client.patch(f"/api/v1/branches/{branch_id}/status", json={
+        "is_active": False, "reason": "Branch closed after acceptance test",
+    })
+    assert deactivated.status_code == 200, deactivated.text
+    api.db.refresh(api.db.query(Branch).filter_by(id=branch_id).one())
+    assert api.db.query(Branch).filter_by(id=branch_id).one().is_active is False
+
+
+def test_workflow_definition_instance_approval_rejection_and_tenant_isolation(admin_api, monkeypatch):
+    import app.api.workflow_engine as workflow_engine
+
+    api = admin_api
+    api.invited_membership.role = "manager"
+    api.db.commit()
+    monkeypatch.setattr(workflow_engine, "queue_workflow_notifications", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflow_engine, "set_verified_user_context", lambda *args, **kwargs: None)
+
+    definition = api.client.post("/api/v1/workflows/definitions", json={
+        "name": "Finance maker-checker",
+        "description": "Tenant A approval acceptance test",
+        "module_keys": ["finance"],
+        "maker_checker": True,
+        "steps": [{
+            "key": "finance-review",
+            "name": "Finance review",
+            "assignee_user_ids": [api.invited.id],
+            "approval_mode": "any",
+            "sla_hours": 24,
+        }],
+        "branch_id": api.branch_a.id,
+    })
+    assert definition.status_code == 201, definition.text
+    definition_id = definition.json()["id"]
+
+    started = api.client.post("/api/v1/workflows/instances", json={
+        "definition_id": definition_id,
+        "module_key": "finance",
+        "resource_type": "journal",
+        "resource_id": "journal-acceptance-1",
+        "title": "Approve finance journal",
+        "description": "Verify the journal approval route.",
+        "branch_id": api.branch_a.id,
+    })
+    assert started.status_code == 201, started.text
+    instance_id = started.json()["id"]
+    assert started.json()["status"] == "pending"
+
+    # Maker/checker prevents the submitting administrator from approving their own item.
+    maker_decision = api.client.post(
+        f"/api/v1/workflows/instances/{instance_id}/decision",
+        json={"decision": "approve", "comment": "Self approval attempt"},
+    )
+    assert maker_decision.status_code == 403
+
+    # A member in another tenant cannot discover or decide the workflow by ID.
+    api.state["user"] = api.wrong_email
+    api.state["membership"] = api.other_tenant_membership
+    cross_tenant = api.client.post(
+        f"/api/v1/workflows/instances/{instance_id}/decision",
+        json={"decision": "approve", "comment": "Cross tenant attempt"},
+    )
+    assert cross_tenant.status_code == 404
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    approved = api.client.post(
+        f"/api/v1/workflows/instances/{instance_id}/decision",
+        json={"decision": "approve", "comment": "Reviewed and approved"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+
+    # A second instance exercises the rejection transition and persisted history.
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    second = api.client.post("/api/v1/workflows/instances", json={
+        "definition_id": definition_id,
+        "module_key": "finance",
+        "resource_type": "journal",
+        "resource_id": "journal-acceptance-2",
+        "title": "Reject finance journal",
+        "branch_id": api.branch_a.id,
+    })
+    assert second.status_code == 201, second.text
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    rejected = api.client.post(
+        f"/api/v1/workflows/instances/{second.json()['id']}/decision",
+        json={"decision": "reject", "comment": "Supporting evidence is incomplete"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "rejected"
+    assert any(item["decision"] == "reject" for item in rejected.json()["history"])
+
+
+def test_workflow_branch_scope_rejects_foreign_branch_and_requires_branch_for_scoped_admin(admin_api):
+    api = admin_api
+    api.state["membership"] = api.other_tenant_membership
+    api.state["user"] = api.invited
+    foreign_branch = api.client.post("/api/v1/workflows/definitions", json={
+        "name": "Foreign branch workflow",
+        "steps": [{"name": "Review", "assignee_role": "org_admin"}],
+        "branch_id": api.branch_a.id,
+    })
+    assert foreign_branch.status_code == 404
+
+    api.state["membership"] = api.admin_membership
+    api.state["user"] = api.admin
+    api.admin_membership.branch_scope = api.branch_a.id
+    api.db.commit()
+    missing_branch = api.client.post("/api/v1/workflows/definitions", json={
+        "name": "Branch scoped workflow",
+        "steps": [{"name": "Review", "assignee_role": "org_admin"}],
+    })
+    assert missing_branch.status_code == 422
