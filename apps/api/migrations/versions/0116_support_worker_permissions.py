@@ -61,6 +61,114 @@ def upgrade() -> None:
     """)).scalars().all())
     if api_roles:
         op.execute("""
+            CREATE POLICY support_ticket_select_support_admin
+            ON public.support_tickets FOR SELECT TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_ticket_update_support_admin
+            ON public.support_tickets FOR UPDATE TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+            WITH CHECK (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_message_insert_support_admin
+            ON public.support_messages FOR INSERT TO onecore_api
+            WITH CHECK (
+                is_staff = true
+                AND author_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                AND EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_verification_select_support_admin
+            ON public.support_ticket_verifications FOR SELECT TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_verification_insert_support_admin
+            ON public.support_ticket_verifications FOR INSERT TO onecore_api
+            WITH CHECK (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_verification_update_support_admin
+            ON public.support_ticket_verifications FOR UPDATE TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+            WITH CHECK (true)
+        """)
+        op.execute("""
+            CREATE POLICY support_ticket_events_select_support_admin
+            ON public.support_ticket_events FOR SELECT TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_email_outbox_select_support_admin
+            ON public.support_email_outbox FOR SELECT TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
+            CREATE POLICY support_email_outbox_update_support_admin
+            ON public.support_email_outbox FOR UPDATE TO onecore_api
+            USING (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+            WITH CHECK (true)
+        """)
+        op.execute("""
+            CREATE POLICY support_email_outbox_insert_support_admin
+            ON public.support_email_outbox FOR INSERT TO onecore_api
+            WITH CHECK (
+                EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t
+                    WHERE t.id = ticket_id)
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_attachment_insert_support_admin
+            ON public.support_attachments FOR INSERT TO onecore_api
+            WITH CHECK (
+                uploaded_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                AND EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
+            )
+        """)
+        op.execute("""
+            CREATE POLICY support_attachment_update_support_admin
+            ON public.support_attachments FOR UPDATE TO onecore_api
+            USING (
+                EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
+            )
+            WITH CHECK (EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+        """)
+        op.execute("""
             CREATE POLICY support_notification_api_staff_insert
             ON public.support_notifications
             FOR INSERT TO onecore_api
@@ -107,7 +215,22 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
-    op.execute("DROP POLICY IF EXISTS support_notification_api_staff_insert ON public.support_notifications")
+    for policy, table in (
+        ("support_attachment_update_support_admin", "support_attachments"),
+        ("support_attachment_insert_support_admin", "support_attachments"),
+        ("support_email_outbox_insert_support_admin", "support_email_outbox"),
+        ("support_email_outbox_update_support_admin", "support_email_outbox"),
+        ("support_email_outbox_select_support_admin", "support_email_outbox"),
+        ("support_ticket_events_select_support_admin", "support_ticket_events"),
+        ("support_verification_update_support_admin", "support_ticket_verifications"),
+        ("support_verification_insert_support_admin", "support_ticket_verifications"),
+        ("support_verification_select_support_admin", "support_ticket_verifications"),
+        ("support_message_insert_support_admin", "support_messages"),
+        ("support_ticket_update_support_admin", "support_tickets"),
+        ("support_ticket_select_support_admin", "support_tickets"),
+    ):
+        op.execute(f"DROP POLICY IF EXISTS {policy} ON public.{table}")
+        op.execute("DROP POLICY IF EXISTS support_notification_api_staff_insert ON public.support_notifications")
     op.execute("DROP POLICY IF EXISTS support_notification_worker_insert ON public.support_notifications")
     op.execute("""
         REVOKE INSERT ON TABLE public.support_notifications FROM onecore_identity_email_worker;
