@@ -132,3 +132,20 @@ describe("procurement requisition conversion action path", () => {
     )).toBe("/procurement/requisitions/314/convert-to-order");
   });
 });
+
+
+describe("procurement landed-cost action paths", () => {
+  it("resolves the receipt ID placeholder", () => {
+    expect(resolveWorkflowActionPath(
+      "/procurement/goods-receipts/{receipt_id}/landed-costs",
+      "52",
+    )).toBe("/procurement/goods-receipts/52/landed-costs");
+  });
+
+  it("resolves the landed-cost ID placeholder", () => {
+    expect(resolveWorkflowActionPath(
+      "/procurement/landed-costs/{landed_cost_id}/capitalize",
+      "93",
+    )).toBe("/procurement/landed-costs/93/capitalize");
+  });
+});
