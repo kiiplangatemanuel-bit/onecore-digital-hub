@@ -30,6 +30,9 @@ source_groups:
   - id: deployment
     paths: [render*.yaml, vercel.json, Dockerfile, apps/api/Dockerfile, .github/workflows/**/*.yml]
     authority: deployment_configuration
+  - id: knowledge_indexer
+    paths: [apps/api/scripts/index_onecore_knowledge.py, apps/api/app/services/onecore_knowledge.py, apps/api/scripts/evaluate_onecore_knowledge.py]
+    authority: generated_repository_knowledge
   - id: shared_contracts
     paths: [packages/**/*]
     authority: shared_contract
