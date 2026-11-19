@@ -33,65 +33,66 @@ def upgrade() -> None:
     op.create_index("ix_knowledge_base_articles_category", "knowledge_base_articles", ["category"])
     op.create_index("ix_knowledge_base_articles_status", "knowledge_base_articles", ["status"])
     op.create_index("ix_kb_article_org_status", "knowledge_base_articles", ["organization_id", "status"])
-    op.execute("ALTER TABLE knowledge_base_articles ENABLE ROW LEVEL SECURITY")
-    op.execute("ALTER TABLE knowledge_base_articles FORCE ROW LEVEL SECURITY")
-    op.execute("""
-        CREATE POLICY kb_article_select ON knowledge_base_articles FOR SELECT USING (
-            (audience = 'platform_public' AND status = 'published')
-            OR (organization_id IS NOT NULL AND organization_id::text = current_setting('app.organization_id', true)
-                AND status = 'published')
-            OR (audience = 'platform_internal' AND EXISTS (
-                SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
-                AND u.platform_role IN ('root_superadmin','platform_admin')
-            ))
-            OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
-                AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
-                    AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true))
-        )
-    """)
-    op.execute("""
-        CREATE POLICY kb_article_insert ON knowledge_base_articles FOR INSERT WITH CHECK (
-            (audience IN ('platform_internal','platform_public') AND organization_id IS NULL
-                AND EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("ALTER TABLE knowledge_base_articles ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE knowledge_base_articles FORCE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY kb_article_select ON knowledge_base_articles FOR SELECT USING (
+                (audience = 'platform_public' AND status = 'published')
+                OR (organization_id IS NOT NULL AND organization_id::text = current_setting('app.organization_id', true)
+                    AND status = 'published')
+                OR (audience = 'platform_internal' AND EXISTS (
+                    SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                    AND u.platform_role IN ('root_superadmin','platform_admin')
+                ))
+                OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
+                    AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY kb_article_insert ON knowledge_base_articles FOR INSERT WITH CHECK (
+                (audience IN ('platform_internal','platform_public') AND organization_id IS NULL
+                    AND EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                        AND u.platform_role = 'root_superadmin'))
+                OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
+                    AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
+                        AND m.role IN ('org_admin','hr_admin')))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY kb_article_update ON knowledge_base_articles FOR UPDATE
+            USING (
+                (audience IN ('platform_internal','platform_public') AND EXISTS (
+                    SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
                     AND u.platform_role = 'root_superadmin'))
-            OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
-                AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
-                    AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
-                    AND m.role IN ('org_admin','hr_admin')))
-        )
-    """)
-    op.execute("""
-        CREATE POLICY kb_article_update ON knowledge_base_articles FOR UPDATE
-        USING (
-            (audience IN ('platform_internal','platform_public') AND EXISTS (
-                SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
-                AND u.platform_role = 'root_superadmin'))
-            OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
-                AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
-                    AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
-                    AND m.role = 'org_admin'))
-        )
-        WITH CHECK (
-            (audience IN ('platform_internal','platform_public') AND organization_id IS NULL
-                AND EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
+                    AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
+                        AND m.role = 'org_admin'))
+            )
+            WITH CHECK (
+                (audience IN ('platform_internal','platform_public') AND organization_id IS NULL
+                    AND EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                        AND u.platform_role = 'root_superadmin'))
+                OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
+                    AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
+                        AND m.role = 'org_admin'))
+            )
+        """)
+        op.execute("""
+            CREATE POLICY kb_article_delete ON knowledge_base_articles FOR DELETE USING (
+                (audience IN ('platform_internal','platform_public') AND EXISTS (
+                    SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
                     AND u.platform_role = 'root_superadmin'))
-            OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
-                AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
-                    AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
-                    AND m.role = 'org_admin'))
-        )
-    """)
-    op.execute("""
-        CREATE POLICY kb_article_delete ON knowledge_base_articles FOR DELETE USING (
-            (audience IN ('platform_internal','platform_public') AND EXISTS (
-                SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
-                AND u.platform_role = 'root_superadmin'))
-            OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
-                AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
-                    AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
-                    AND m.role = 'org_admin'))
-        )
-    """)
+                OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
+                    AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true
+                        AND m.role = 'org_admin'))
+            )
+        """)
 
 
 def downgrade() -> None:
