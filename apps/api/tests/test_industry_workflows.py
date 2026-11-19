@@ -1472,6 +1472,32 @@ def test_completed_service_work_order_invoices_collects_payment_and_reconciles_s
         assert reconciliation["reconciled"] is True
         assert reconciliation["balance_due"] == "0.00"
 
+        payment_row = db.query(AccountingInvoicePayment).filter_by(invoice_id=invoice.id).one()
+        payment_journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=payment_row.journal_id,
+        ).all()
+        cash_debit = next(line for line in payment_journal_lines if line.account_id == cash.id)
+        cash_debit.debit = Decimal("11599.99")
+        db.flush()
+        payment_mismatch = reconcile_service_work_invoice(
+            "work-orders", work.id, membership=membership, db=db,
+        )
+        assert payment_mismatch["status"] == "exception"
+        assert any(issue.startswith("service_payment_journal_mismatch") for issue in payment_mismatch["issues"])
+        cash_debit.debit = Decimal("11600.00")
+        db.flush()
+
+        invoice_line = db.query(AccountingInvoiceLine).filter_by(invoice_id=invoice.id).one()
+        invoice_line.tax_amount = Decimal("1599.99")
+        db.flush()
+        line_mismatch = reconcile_service_work_invoice(
+            "work-orders", work.id, membership=membership, db=db,
+        )
+        assert line_mismatch["status"] == "exception"
+        assert "service_invoice_line_totals_mismatch" in line_mismatch["issues"]
+        invoice_line.tax_amount = Decimal("1600.00")
+        db.flush()
+
         replay = invoice_completed_service_work(
             "work-orders", work.id, payload, membership=membership, user=user, db=db,
         )
