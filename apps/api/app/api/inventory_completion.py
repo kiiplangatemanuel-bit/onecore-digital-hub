@@ -312,7 +312,7 @@ def dispatch_transfer(transfer_id:int,payload:DispatchIn,membership=Depends(acti
     if not row: raise HTTPException(404,"Transfer not found")
     if row.status!="draft": raise HTTPException(409,"Only draft transfers can be dispatched")
     src=get_warehouse(db,membership.organization_id,row.source_warehouse_id,membership)
-    lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).all()
+    lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).order_by(InventoryTransferLine.product_id.asc()).all()
     for line in lines:
         product=db.query(InventoryProduct).filter_by(id=line.product_id,organization_id=membership.organization_id).with_for_update().first()
         if not product: raise HTTPException(404,"Product not found")
@@ -334,7 +334,14 @@ def receive_transfer(transfer_id:int,membership=Depends(active_membership),user:
     if not row: raise HTTPException(404,"Transfer not found")
     if row.status!="in_transit": raise HTTPException(409,"Only dispatched transfers can be received")
     dst=get_warehouse(db,membership.organization_id,row.destination_warehouse_id,membership)
-    lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).all()
+    lines=db.query(InventoryTransferLine).filter_by(transfer_id=row.id,organization_id=membership.organization_id).order_by(InventoryTransferLine.product_id.asc()).all()
+    # Transfers, reservations and stock movements share product-row locks.
+    # Acquire them in ascending product order before adding destination ledger rows.
+    for line in lines:
+        product=db.query(InventoryProduct).filter_by(
+            id=line.product_id,organization_id=membership.organization_id,is_active=True
+        ).with_for_update().first()
+        if not product: raise HTTPException(404,"Product not found")
     for line in lines:
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=line.product_id,branch_id=dst.branch_id,warehouse_id=dst.id,
             quantity_delta=dec(line.quantity),movement_type="transfer_in",reference=row.transfer_number,

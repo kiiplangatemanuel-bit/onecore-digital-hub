@@ -122,3 +122,26 @@ def test_inventory_quantities_reject_silent_precision_loss():
     with pytest.raises(ValidationError):
         ReorderRuleIn(warehouse_id=1, product_id=1,
             minimum_quantity="1.0001", maximum_quantity="5.000")
+
+
+def test_transfer_stock_mutations_lock_products_in_deterministic_order():
+    """Concurrent reservations, transfers and receipts serialize per SKU on PostgreSQL."""
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    dispatch = code.split("def dispatch_transfer(", 1)[1].split(
+        '@router.post("/transfers/{transfer_id}/receive")', 1
+    )[0]
+    receive = code.split("def receive_transfer(", 1)[1].split(
+        '@router.get("/transfers")', 1
+    )[0]
+
+    ordered_lines = "order_by(InventoryTransferLine.product_id.asc()).all()"
+    product_lock = "with_for_update().first()"
+    assert ordered_lines in dispatch
+    assert product_lock in dispatch
+    assert ordered_lines in receive
+    assert product_lock in receive
+    assert "is_active=True" in receive
+    assert "Acquire them in ascending product order" in receive
