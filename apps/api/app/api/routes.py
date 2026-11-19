@@ -12,7 +12,7 @@ from app.core.database import get_db
 from app.core.inventory_models import InventoryWarehouse, InventoryReservation
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
-from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
+from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankStatementCsvIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
 from app.core.security import current_user, verify_password, create_access_token, require_platform_admin, platform_role_requires_mfa, set_verified_user_context
 from app.api.auth_mfa import issue_mfa_challenge
 from app.core.tenancy import active_membership
@@ -483,6 +483,8 @@ def create_accounting_account(payload: AccountingAccountIn,
             raise HTTPException(422, "Parent and child accounts must use the same account type")
         if parent.allow_posting:
             raise HTTPException(422, "Parent account must be configured as a non-posting summary account")
+    if payload.is_control_account and payload.allow_posting:
+        raise HTTPException(422, "Control accounts cannot allow manual posting")
     row = AccountingAccount(organization_id=membership.organization_id, code=code,
         name=payload.name.strip(), account_type=payload.account_type,
         category=payload.category.strip().lower(), description=payload.description.strip(),
@@ -524,6 +526,8 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
         has_postings=db.query(AccountingJournalLine.id).filter_by(
             organization_id=membership.organization_id,account_id=row.id).first()
         if has_postings: raise HTTPException(409,"Account type cannot change after ledger activity exists")
+        if db.query(AccountingAccount.id).filter_by(organization_id=membership.organization_id,parent_account_id=row.id,is_active=True).first():
+            raise HTTPException(409,"Account type cannot change while child accounts exist")
         row.account_type=changes["account_type"]
     if "normal_balance" in changes and changes["normal_balance"]!=row.normal_balance:
         has_postings=db.query(AccountingJournalLine.id).filter_by(
@@ -545,7 +549,7 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
             while ancestor is not None:
                 if ancestor.id in seen: raise HTTPException(409,"Account hierarchy cannot contain a cycle")
                 seen.add(ancestor.id)
-                ancestor=db.get(AccountingAccount,ancestor.parent_account_id) if ancestor.parent_account_id else None
+                ancestor=db.query(AccountingAccount).filter_by(id=ancestor.parent_account_id,organization_id=membership.organization_id).first() if ancestor.parent_account_id else None
                 if ancestor and ancestor.organization_id!=membership.organization_id:
                     raise HTTPException(422,"Account hierarchy cannot cross organizations")
         row.parent_account_id=parent.id if parent else None
@@ -554,6 +558,9 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
             setattr(row,key,changes[key].strip() if isinstance(changes[key],str) else changes[key])
     if row.allow_posting and row.is_control_account:
         raise HTTPException(422,"Control accounts cannot allow manual posting")
+    if "is_active" in changes and changes["is_active"] is False and db.query(AccountingAccount.id).filter_by(
+        organization_id=membership.organization_id,parent_account_id=row.id,is_active=True).first():
+        raise HTTPException(409,"An account with active child accounts cannot be deactivated")
     if row.allow_posting and db.query(AccountingAccount.id).filter_by(
         organization_id=membership.organization_id,parent_account_id=row.id,is_active=True).first():
         raise HTTPException(409,"An account with child accounts must remain a non-posting summary account")
