@@ -16,7 +16,7 @@ from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingInvoiceLine, AccountingCreditNote, AccountingCreditNoteLine, AccountingProcurementLink,
-    AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
+    AccountingBankStatement, AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
@@ -71,6 +71,7 @@ class SettlementCreateIn(BaseModel):
 
 class SettlementVerifyIn(BaseModel):
     provider_reference: str = Field(min_length=2, max_length=120)
+    bank_statement_line_id: int | None = Field(default=None, gt=0)
     verification_note: str = Field(default="", max_length=500)
 
 
@@ -347,11 +348,40 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         if settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "Settlement is already verified against a different provider reference")
         return {**_settlement_response(settlement), "status": "already_settled"}
+    bank_statement_line = None
     if settlement.provider == "mpesa":
+        if payload.bank_statement_line_id is not None:
+            raise HTTPException(422, "M-Pesa settlements are verified by the signed provider callback, not manual bank evidence")
         if settlement.status != "provider_confirmed" or settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "M-Pesa settlement must have a verified successful B2C callback before posting")
-    elif settlement.status != "pending_verification":
-        raise HTTPException(409, "Only pending settlements can be verified")
+    else:
+        if settlement.status != "pending_verification":
+            raise HTTPException(409, "Only pending settlements can be verified")
+        if payload.bank_statement_line_id is None:
+            raise HTTPException(422, "A bank statement line is required as independent settlement evidence")
+        bank_statement_line = db.query(AccountingBankStatementLine).filter_by(
+            id=payload.bank_statement_line_id,
+            organization_id=membership.organization_id,
+        ).with_for_update().first()
+        if not bank_statement_line:
+            raise HTTPException(404, "Bank evidence line not found")
+        bank_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_statement_line.statement_id,
+            organization_id=membership.organization_id,
+        ).with_for_update().first()
+        if not bank_statement or bank_statement.status != "draft":
+            raise HTTPException(409, "Bank evidence must belong to an open draft bank statement")
+        if bank_statement.bank_account_id != settlement.payment_account_id:
+            raise HTTPException(409, "Bank evidence account does not match the settlement cash account")
+        if bank_statement_line.matched_journal_line_id is not None:
+            raise HTTPException(409, "Bank evidence line has already been matched")
+        if bank_statement_line.reference.strip() != payload.provider_reference.strip():
+            raise HTTPException(409, "Bank evidence reference does not match the supplier payment reference")
+        if bank_statement_line.transaction_date.date() != settlement.payment_date.date():
+            raise HTTPException(409, "Bank evidence date does not match the supplier payment date")
+        expected_outflow = -Decimal(settlement.amount).quantize(CENT)
+        if Decimal(bank_statement_line.amount).quantize(CENT) != expected_outflow:
+            raise HTTPException(409, "Bank evidence amount must equal the supplier payment outflow")
     allocations = db.query(ProcurementSettlementAllocation).filter_by(
         organization_id=membership.organization_id, settlement_id=settlement.id
     ).order_by(ProcurementSettlementAllocation.invoice_id).all()
@@ -391,6 +421,18 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         "Supplier settlement " + settlement.reference, lines,
         invoices[0].branch_id,
     )
+    if bank_statement_line is not None:
+        cash_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=journal.id,
+            account_id=cash.id,
+        ).all()
+        cash_line = next((line for line in cash_lines
+                          if Decimal(line.credit) - Decimal(line.debit) == Decimal(settlement.amount)), None)
+        if cash_line is None:
+            raise HTTPException(409, "Posted settlement journal has no matching cash outflow line")
+        bank_statement_line.matched_journal_line_id = cash_line.id
+        bank_statement_line.matched_by = user.id
+        bank_statement_line.matched_at = datetime.now(timezone.utc)
     for allocation in allocations:
         invoice = by_id[allocation.invoice_id]
         amount = Decimal(allocation.amount)
