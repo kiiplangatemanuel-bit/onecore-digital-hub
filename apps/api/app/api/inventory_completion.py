@@ -846,6 +846,41 @@ def get_price_list_prices(price_list_id:int,membership=Depends(active_membership
         for price,p in rows]
 
 
+def _value_inventory_batch_layers(layers, valued_batch_qty: Decimal, method: str) -> Decimal:
+    """Value the batch-managed portion using the requested costing policy.
+
+    Legacy/non-batch issues cannot identify a specific lot. FIFO therefore
+    preserves the newest remaining layers (the oldest layers are assumed
+    consumed first), while weighted average uses the weighted cost of all
+    available layers and applies it to the remaining batch-managed quantity.
+    """
+    if valued_batch_qty <= 0 or not layers:
+        return Decimal("0")
+
+    if method == "fifo":
+        remaining = valued_batch_qty
+        value = Decimal("0")
+        for batch in reversed(layers):
+            if remaining <= 0:
+                break
+            quantity = min(dec(batch.quantity_on_hand), remaining)
+            value += quantity * dec(batch.unit_cost)
+            remaining -= quantity
+        if remaining > 0:
+            raise ValueError("Batch valuation quantity exceeds available receipt layers")
+        return value
+
+    total_quantity = sum((dec(batch.quantity_on_hand) for batch in layers), Decimal("0"))
+    if total_quantity <= 0:
+        return Decimal("0")
+    total_cost = sum(
+        (dec(batch.quantity_on_hand) * dec(batch.unit_cost) for batch in layers),
+        Decimal("0"),
+    )
+    weighted_unit_cost = total_cost / total_quantity
+    return weighted_unit_cost * valued_batch_qty
+
+
 @router.get("/valuation")
 def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(weighted_average|fifo)$"),membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
@@ -870,15 +905,10 @@ def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(
         batch_qty=sum((dec(b.quantity_on_hand) for b in layers),Decimal("0"))
         # Any legacy or non-batch-managed quantity is valued at the configured product cost.
         valued_batch_qty=min(batch_qty,on_hand)
-        remaining=valued_batch_qty
-        batch_value=Decimal("0")
-        # Preserve newest layers when untracked issues have reduced ledger stock;
-        # batch-aware FEFO/FIFO issues already update their source layers directly.
-        for batch in reversed(layers):
-            if remaining<=0: break
-            qty=min(dec(batch.quantity_on_hand),remaining)
-            batch_value+=qty*dec(batch.unit_cost)
-            remaining-=qty
+        # Batch-aware FEFO/FIFO issues update their source layers directly.
+        # For legacy untracked issues, FIFO assumes oldest layers were consumed
+        # first; weighted average uses the weighted receipt cost.
+        batch_value=_value_inventory_batch_layers(layers,valued_batch_qty,method)
         unbatched_qty=max(Decimal("0"),on_hand-valued_batch_qty)
         unbatched_value=unbatched_qty*dec(product.cost_price)
         value=(batch_value+unbatched_value).quantize(MONEY,rounding=ROUND_HALF_UP)
