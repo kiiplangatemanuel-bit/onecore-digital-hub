@@ -42,6 +42,9 @@ def upgrade() -> None:
                 (audience = 'platform_public' AND status = 'published')
                 OR (organization_id IS NOT NULL AND organization_id::text = current_setting('app.organization_id', true)
                     AND status = 'published')
+                OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
+                    AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true AND m.role = 'org_admin'))
                 OR (audience = 'platform_internal' AND EXISTS (
                     SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
                     AND u.platform_role IN ('root_superadmin','platform_admin')
@@ -97,8 +100,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP POLICY IF EXISTS kb_article_delete ON knowledge_base_articles")
-    op.execute("DROP POLICY IF EXISTS kb_article_update ON knowledge_base_articles")
-    op.execute("DROP POLICY IF EXISTS kb_article_insert ON knowledge_base_articles")
-    op.execute("DROP POLICY IF EXISTS kb_article_select ON knowledge_base_articles")
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS kb_article_delete ON knowledge_base_articles")
+        op.execute("DROP POLICY IF EXISTS kb_article_update ON knowledge_base_articles")
+        op.execute("DROP POLICY IF EXISTS kb_article_insert ON knowledge_base_articles")
+        op.execute("DROP POLICY IF EXISTS kb_article_select ON knowledge_base_articles")
     op.drop_table("knowledge_base_articles")
