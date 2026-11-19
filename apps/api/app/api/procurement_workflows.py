@@ -333,6 +333,11 @@ def cash_currency(db, organization_id):
     return org.currency if org else None
 
 
+def _require_independent_settlement_verifier(settlement: ProcurementSettlement, user: User) -> None:
+    if settlement.created_by == user.id:
+        raise HTTPException(403, "The supplier settlement creator cannot independently verify or post the same settlement")
+
+
 @router.post("/supplier-settlements/{settlement_id}/verify")
 def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
                                membership=Depends(active_membership), user: User = Depends(current_user),
@@ -348,6 +353,7 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         if settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "Settlement is already verified against a different provider reference")
         return {**_settlement_response(settlement), "status": "already_settled"}
+    _require_independent_settlement_verifier(settlement, user)
     if settlement.provider == "mpesa":
         if settlement.status != "provider_confirmed" or settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "M-Pesa settlement must have a verified successful B2C callback before posting")
