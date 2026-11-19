@@ -375,7 +375,12 @@ def retry_service_recurring_invoice(
     db: Session=Depends(get_db),
 ):
     require_permission(membership, "manage")
-    billing = _record(db, membership, billing_id, "recurring_billing")
+    billing = db.query(Record).filter_by(
+        id=billing_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.recurring_billing",
+    ).with_for_update().first()
+    if not billing:
+        raise HTTPException(404, "Recurring billing schedule not found")
     data = dict(billing.data or {})
     if data.get("status") != "active" or data.get("retry_exhausted"):
         raise HTTPException(409, "Recurring billing schedule is not eligible for automatic retry")
@@ -408,7 +413,12 @@ def retry_service_recurring_invoice(
         db.rollback()
         error_message = str(getattr(exc, "detail", "Recurring invoice generation failed"))[:300]
 
-    billing = _record(db, membership, billing_id, "recurring_billing")
+    billing = db.query(Record).filter_by(
+        id=billing_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.recurring_billing",
+    ).with_for_update().first()
+    if not billing:
+        raise HTTPException(404, "Recurring billing schedule not found")
     data = dict(billing.data or {})
     attempts = int(data.get("retry_attempts", 0)) + 1
     delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
