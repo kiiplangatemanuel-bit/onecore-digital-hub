@@ -111,6 +111,14 @@ def start_subscription(payload: SubscriptionStartIn, membership=Depends(active_m
         raise HTTPException(403, "Organization administrator role required")
     if payload.auto_renew:
         raise HTTPException(422, "Automatic renewal is not enabled until a recurring payment mandate is configured")
+    # Serialize subscription creation per tenant. Without locking the tenant
+    # row, two simultaneous checkout requests can both observe no active
+    # subscription and create parallel pending subscriptions.
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Active organization not found")
     plan = db.query(SubscriptionPlan).filter_by(id=payload.plan_id, is_active=True).first()
     if not plan:
         raise HTTPException(404, "Subscription plan not found")
@@ -255,9 +263,11 @@ def submit_subscription_payment(subscription_id: int, payload: SubscriptionPayme
                                  db: Session = Depends(get_db)):
     if membership.role != "org_admin":
         raise HTTPException(403, "Organization administrator role required")
+    # Serialize payment submissions for this subscription so different
+    # idempotency keys cannot race past the single-pending-payment check.
     subscription = db.query(OrganizationSubscription).filter_by(
         id=subscription_id, organization_id=membership.organization_id
-    ).filter(OrganizationSubscription.status.in_(["pending_payment", "active"])).first()
+    ).filter(OrganizationSubscription.status.in_(["pending_payment", "active"])).with_for_update().first()
     if not subscription:
         raise HTTPException(404, "Pending subscription not found")
     plan = db.get(SubscriptionPlan, subscription.plan_id)
