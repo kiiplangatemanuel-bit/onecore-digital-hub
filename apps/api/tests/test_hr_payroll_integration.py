@@ -160,15 +160,19 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert approved_deduction.status_code == 200, approved_deduction.text
             actor["user"], actor["role"] = users[0], "payroll_manager"
             rule = client.post("/api/v1/payroll/rule-sets", json={
-                "effective_from": "2026-01-01", "currency": "KES",
+                "effective_from": "2026-02-01", "currency": "KES",
                 "paye_bands": [
-                    {"lower_bound": "0", "upper_bound": "24000", "rate": "0.1"},
-                    {"lower_bound": "24000", "upper_bound": None, "rate": "0.2"},
+                    {"lower_bound": "0", "upper_bound": "24000", "rate": "0.10"},
+                    {"lower_bound": "24000", "upper_bound": "32333", "rate": "0.25"},
+                    {"lower_bound": "32333", "upper_bound": "500000", "rate": "0.30"},
+                    {"lower_bound": "500000", "upper_bound": "800000", "rate": "0.325"},
+                    {"lower_bound": "800000", "upper_bound": None, "rate": "0.35"},
                 ],
-                "personal_relief": "1000.00",
-                "pension_tax_deductible_limit": "3000.00",
+                "personal_relief": "2400.00",
+                "pension_tax_deductible_limit": "30000.00",
                 "nssf_tiers": [
-                    {"lower_bound": "0", "upper_bound": "100000", "employee_rate": "0.06", "employer_rate": "0.06"},
+                    {"lower_bound": "0", "upper_bound": "9000", "employee_rate": "0.06", "employer_rate": "0.06"},
+                    {"lower_bound": "9000", "upper_bound": "108000", "employee_rate": "0.06", "employer_rate": "0.06"},
                 ],
                 "shif_rate": "0.0275",
                 "shif_minimum": "300.00",
@@ -179,9 +183,9 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 "housing_levy_employee_rate": "0.015",
                 "housing_levy_employer_rate": "0.015",
                 "source_evidence": [
-                    {"authority": "KRA", "url": "https://www.kra.go.ke/", "title": "KRA statutory rules", "effective_date": "2026-01-01", "checked_on": "2026-11-08"},
-                    {"authority": "NSSF", "url": "https://www.nssf.or.ke/", "title": "NSSF statutory rules", "effective_date": "2026-01-01", "checked_on": "2026-11-08"},
-                    {"authority": "SHA", "url": "https://sha.go.ke/", "title": "SHA statutory rules", "effective_date": "2026-01-01", "checked_on": "2026-11-08"},
+                    {"authority": "KRA", "url": "https://www.kra.go.ke/individual/filing-paying/types-of-taxes/individual-income-tax", "title": "KRA individual PAYE bands, personal relief and tax reliefs", "effective_date": "2023-07-01", "checked_on": "2026-11-19"},
+                    {"authority": "NSSF", "url": "https://www.nssf.or.ke/notice-to-employers-year-4-2026-nssf-contribution-rates/notice", "title": "NSSF Year 4 contribution limits effective February 2026", "effective_date": "2026-02-01", "checked_on": "2026-11-19"},
+                    {"authority": "SHA", "url": "https://new.kenyalaw.org/akn/ke/act/ln/2024/49/eng%402024-09-20/source", "title": "Social Health Insurance Regulations 2024: 2.75 percent and KES 300 minimum", "effective_date": "2024-10-01", "checked_on": "2026-11-19"},
                 ],
             })
             assert rule.status_code == 201, rule.text
