@@ -1832,6 +1832,11 @@ def reconcile_sacco_loan_portfolio_general_ledger(
     cash_expected = repayment_cash - disbursed_principal
     principal_expected = disbursed_principal - principal_repaid
     interest_expected = -interest_collected  # credit-normal income account
+    source_currency_mismatches = (
+        any(row.currency != mapping.currency for row in verified_disbursements)
+        or any(row.currency != mapping.currency for row in verified_repayments)
+        or any(row.currency != mapping.currency for row in allocations)
+    )
 
     allowed = branch_scope_ids(membership)
     account_ids = [
@@ -1905,6 +1910,10 @@ def reconcile_sacco_loan_portfolio_general_ledger(
             })
     if source_mismatches:
         issues.append("verified_source_journal_mismatches")
+    if source_currency_mismatches:
+        issues.append("verified_source_currency_differs_from_ledger_mapping")
+    if principal_repaid > disbursed_principal:
+        issues.append("principal_allocations_exceed_verified_disbursements")
 
     return {
         "status": "reconciled" if not issues else "exception",
