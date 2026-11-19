@@ -7,6 +7,7 @@ from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
     ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
+    ProcurementLandedCost, ProcurementLandedCostAllocation,
 )
 from app.main import app
 
@@ -20,6 +21,8 @@ def test_procurement_workflow_tables_are_registered():
     assert ProcurementSupplierStatement.__tablename__ == "procurement_supplier_statements"
     assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"
     assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
+    assert ProcurementLandedCost.__tablename__ == "procurement_landed_costs"
+    assert ProcurementLandedCostAllocation.__tablename__ == "procurement_landed_cost_allocations"
 
 
 def test_procurement_workflow_routes_are_registered():
@@ -48,6 +51,9 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/resolve",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/auto-resolve",
         "/api/v1/procurement/accounting-reconciliation",
+        "/api/v1/procurement/goods-receipts/{receipt_id}/landed-costs",
+        "/api/v1/procurement/landed-costs",
+        "/api/v1/procurement/landed-costs/{landed_cost_id}/capitalize",
         "/api/v1/procurement/orders/{order_id}/amendments",
         "/api/v1/procurement/purchase-order-amendments",
         "/api/v1/procurement/purchase-order-amendments/{amendment_id}/approve",
@@ -845,3 +851,46 @@ def test_supplier_settlement_creator_cannot_verify_own_payment():
     _require_independent_settlement_verifier(
         SimpleNamespace(created_by=9), SimpleNamespace(id=10)
     )
+
+
+def test_landed_cost_payload_validates_currency_basis_and_dates():
+    from app.api.procurement_workflows import LandedCostCreateIn
+    valid = LandedCostCreateIn(
+        invoice_number="FREIGHT-001", invoice_date="2026-11-19", due_date="2026-12-19",
+        reference="Container freight", amount="1250.00", currency="KES",
+        allocation_basis="value", inventory_asset_account_id=10,
+        payable_control_account_id=11, idempotency_key="landed-cost-001",
+    )
+    assert valid.amount == Decimal("1250.00")
+    assert valid.allocation_basis == "value"
+    with pytest.raises(ValidationError):
+        LandedCostCreateIn(
+            invoice_number="FREIGHT-002", invoice_date="2026-12-01", due_date="2026-11-30",
+            reference="Invalid dates", amount="100.00", currency="KES",
+            allocation_basis="lifo", inventory_asset_account_id=10,
+            payable_control_account_id=11, idempotency_key="landed-cost-002",
+        )
+
+
+def test_landed_cost_inventory_valuation_includes_capitalized_allocations():
+    from types import SimpleNamespace
+    from app.api.inventory_completion import _value_inventory_batch_layers
+    layers = [
+        SimpleNamespace(id=1, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("10.00")),
+        SimpleNamespace(id=2, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("20.00")),
+    ]
+    landed = {1: Decimal("10.00"), 2: Decimal("30.00")}
+    fifo = _value_inventory_batch_layers(layers, Decimal("10.000"), "fifo", landed)
+    weighted = _value_inventory_batch_layers(layers, Decimal("10.000"), "weighted_average", landed)
+    assert fifo == Decimal("230.00000")
+    assert weighted == Decimal("170.000000")
+
+
+def test_landed_cost_is_not_capitalized_until_linked_ap_invoice_is_posted():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py"
+    code = source.read_text(encoding="utf-8")
+    section = code.split('def capitalize_landed_cost(', 1)[1].split('@router.get("/landed-costs")', 1)[0]
+    assert 'invoice.status not in {"posted", "partially_paid", "paid"}' in section
+    assert 'landed.created_by == user.id' in section
+    assert 'landed.status = "capitalized"' in section
