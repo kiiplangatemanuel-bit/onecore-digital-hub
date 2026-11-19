@@ -816,14 +816,6 @@ class SupplierPortalQuoteIn(BaseModel):
     delivery_days: int = Field(ge=0, le=3650)
     lines: list[SupplierPortalQuoteLineIn] = Field(min_length=1, max_length=200)
 
-    @field_validator("reason")
-    @classmethod
-    def clean_reason(cls, value):
-        value = value.strip()
-        if len(value) < 5:
-            raise ValueError("Amendment reason must contain at least five non-space characters")
-        return value
-
     @model_validator(mode="after")
     def unique_lines(self):
         ids = [x.rfq_line_id for x in self.lines]
@@ -1787,6 +1779,14 @@ class PurchaseOrderAmendmentLineIn(BaseModel):
 class PurchaseOrderAmendmentIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
     lines: list[PurchaseOrderAmendmentLineIn] = Field(min_length=1, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value):
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("Amendment reason must contain at least five non-space characters")
+        return value
 
     @model_validator(mode="after")
     def unique_lines(self):
