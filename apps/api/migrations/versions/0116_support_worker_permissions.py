@@ -172,6 +172,8 @@ def upgrade() -> None:
                 TO onecore_identity_email_worker;
             GRANT SELECT (id, is_active, platform_role)
                 ON TABLE public.users TO onecore_identity_email_worker;
+            GRANT SELECT (id, user_id, organization_id, is_active, role)
+                ON TABLE public.memberships TO onecore_identity_email_worker;
         """)
         op.execute("""
             CREATE POLICY support_notification_worker_insert
@@ -239,6 +241,8 @@ def downgrade() -> None:
                 ON TABLE public.support_tickets FROM onecore_identity_email_worker;
             REVOKE SELECT (id, is_active, platform_role)
                 ON TABLE public.users FROM onecore_identity_email_worker;
+            REVOKE SELECT (id, user_id, organization_id, is_active, role)
+                ON TABLE public.memberships FROM onecore_identity_email_worker;
             REVOKE USAGE, SELECT ON SEQUENCE public.support_ticket_events_id_seq
                 FROM onecore_identity_email_worker;
             REVOKE USAGE, SELECT ON SEQUENCE public.support_notifications_id_seq
