@@ -114,7 +114,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   });
   useEffect(()=>{
     const faviconUrl=tenantHostBrand.data?.brand?.favicon_url||"";
-    if(!/^https?:\\/\\//i.test(faviconUrl))return;
+    if(!/^https?:\/\//i.test(faviconUrl))return;
     let icon=document.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
     if(!icon){icon=document.createElement("link");icon.rel="icon";document.head.appendChild(icon);}
     icon.href=faviconUrl;
