@@ -399,7 +399,6 @@ def test_scoped_developer_api_rejects_missing_scope_and_sandbox_live_reads():
 
 
 def test_scoped_developer_read_endpoints_are_documented_and_registered():
-    from app.api.developer_api_keys import developer_documentation
     from app.main import app
 
     paths = set(app.openapi()["paths"])
