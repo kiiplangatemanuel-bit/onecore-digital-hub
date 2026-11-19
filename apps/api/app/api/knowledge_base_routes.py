@@ -360,3 +360,16 @@ def ai_search_platform_knowledge(payload: SearchIn,
            f"mode={mode}; query_length={len(payload.query)}")
     db.commit()
     return {"query": payload.query, "mode": mode, "reason": reason, "results": results[:payload.limit]}
+
+
+@router.get("/platform/articles/{article_id}")
+def get_platform_article(article_id: int, user: User = Depends(require_root_superadmin),
+                         db: Session = Depends(get_db)):
+    row = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public"]),
+    ).first()
+    if not row:
+        raise HTTPException(404, "Platform knowledge article not found")
+    return _article_dict(row, include_content=True)
