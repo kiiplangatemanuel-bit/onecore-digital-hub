@@ -331,3 +331,22 @@ Install and configure the bridge using \`apps/pos-bridge/README.md\` and \`confi
 The bridge accepts bounded text receipt lines only; it does not accept arbitrary printer bytes, shell commands, serial paths or network destinations from the browser. Network printers must be preconfigured with a private IP and TCP 9100. Proprietary BLE GATT printers require a vendor-specific adapter and are not claimed as supported by this bridge.
 
 A successful API acknowledgement proves the bridge reported the command result; it does not prove paper quality or physical output. Complete real-device acceptance for each model/OS/firmware before marking it supported.
+
+
+## Checkout-to-ledger reconciliation
+
+Every posted checkout invokes `post_pos_source` inside the same database transaction as the sale, stock issue movements, tender records and hardware print/drawer commands. If the POS account mapping is missing or the journal cannot be balanced, the sale remains committed with a durable `pending` accounting link; it is not silently dropped or treated as posted.
+
+Use `GET /api/v1/accounting/pos-integrations/reconciliation` to compare tenant/branch-scoped posted sales and returns with their accounting bridge links and posted journal balances. The response identifies missing source links, pending links and reasons, missing journals, unbalanced journals, unsettled tenders and pending refunds. It returns `reconciled` only when all source-to-ledger link and journal-balance checks pass; settlement and refund evidence are reported separately.
+
+Resolve mapping/closed-period exceptions, then use `POST /api/v1/accounting/pos-integrations/post-pending` to retry durable links or `POST /api/v1/accounting/pos-integrations/backfill` to create links for legacy sales/returns. Re-run the reconciliation report and retain the returned exception evidence.
+
+The workspace now exposes a dedicated POS-to-ledger reconciliation resource with actions for pending posting and historical backfill. Cash/card/bank/M-Pesa refund completion remains method-specific: physical cash movements, imported bank statement lines, terminal provider confirmation or Daraja callback are required; a manually typed reference alone is not settlement evidence.
+
+## POS hardware and refund acceptance
+
+The workstation bridge is a local service and must be installed on the actual cashier OS. Automated bridge tests cover bounded text-only ESC/POS output, fixed drawer pulses, HTTPS-only API configuration and rejection of public network-printer destinations. API tests cover device-token-only polling, delivery leases, acknowledgement attempts, dead-lettering and tenant/branch context.
+
+Refund settlement is deliberately tender-specific. Cash requires a recorded cash-out movement with independent verification; bank requires a matching imported bank statement line; card requires the configured terminal provider's signed refund response/status; M-Pesa requires a successful Daraja B2C callback. The legacy generic confirm-execution route now rejects requests so it cannot mark a refund paid from a manually entered reference.
+
+No physical printer, drawer, terminal or payment-provider sandbox is available to this source-level change. Model/firmware/OS certification, real terminal provider receipts, paper output, drawer pulse, offline/reconnect and duplicate callback acceptance must be recorded in staging.

@@ -122,3 +122,20 @@ describe("multi-record workflow action paths", () => {
     )).toThrow("Enter candidate ID and interview ID separated by a comma");
   });
 });
+
+
+describe("POS and HR workflow action routing", () => {
+  it("resolves POS refund IDs without changing the method-specific action", () => {
+    expect(resolveWorkflowActionPath("/pos/refunds/{id}/verify-settlement", "81"))
+      .toBe("/pos/refunds/81/verify-settlement");
+  });
+
+  it("resolves HR employee, leave and attendance approval IDs", () => {
+    expect(resolveWorkflowActionPath("/hr/employees/{id}/employment-status", "17"))
+      .toBe("/hr/employees/17/employment-status");
+    expect(resolveWorkflowActionPath("/hr/leave-requests/{id}/decision", "21"))
+      .toBe("/hr/leave-requests/21/decision");
+    expect(resolveWorkflowActionPath("/hr/attendance/{id}/decision", "34"))
+      .toBe("/hr/attendance/34/decision");
+  });
+});

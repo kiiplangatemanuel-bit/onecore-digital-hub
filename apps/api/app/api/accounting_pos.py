@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -14,6 +15,7 @@ from app.core.models import (
     AccountingAccount, AccountingJournal, AccountingJournalLine,
     AccountingFiscalPeriod, AuditEvent, Organization, POSAccountingMapping, POSAccountingLink,
     POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund,
+    AccountingJournalLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -440,6 +442,99 @@ def list_pos_accounting_integrations(status: str | None = None,
              "branch_id": row.branch_id, "status": row.status, "journal_id": row.journal_id,
              "failure_reason": row.failure_reason, "posted_at": row.posted_at.isoformat() if row.posted_at else None}
             for row in rows]
+
+
+@router.get("/pos-integrations/reconciliation")
+def pos_accounting_reconciliation(branch_id: str | None = None,
+                                 membership=Depends(active_membership), db: Session = Depends(get_db)):
+    """Compare POS source records, bridge links and posted journal balances for this tenant."""
+    from app.core.models import POSShift
+    from app.core.pos_completion_models import POSDevice
+    from app.core.models import AccountingJournal
+    require_permission(membership, "read")
+    allowed = branch_scope_ids(membership)
+    if branch_id and allowed is not None and branch_id not in allowed:
+        raise HTTPException(404, "POS reconciliation not found")
+    sales_query = db.query(POSSale).filter_by(organization_id=membership.organization_id, status="posted")
+    returns_query = db.query(POSReturn).filter_by(organization_id=membership.organization_id)
+    links_query = db.query(POSAccountingLink).filter_by(organization_id=membership.organization_id)
+    payments_query = db.query(POSPayment).join(POSSale, POSPayment.sale_id == POSSale.id).filter(
+        POSPayment.organization_id == membership.organization_id, POSSale.organization_id == membership.organization_id
+    )
+    refunds_query = db.query(POSRefund).join(POSReturn, POSRefund.return_id == POSReturn.id).filter(
+        POSRefund.organization_id == membership.organization_id, POSReturn.organization_id == membership.organization_id
+    )
+    if branch_id:
+        sales_query = sales_query.filter(POSSale.branch_id == branch_id)
+        returns_query = returns_query.filter(POSReturn.branch_id == branch_id)
+        links_query = links_query.filter(POSAccountingLink.branch_id == branch_id)
+        payments_query = payments_query.filter(POSSale.branch_id == branch_id)
+        refunds_query = refunds_query.filter(POSReturn.branch_id == branch_id)
+    elif allowed is not None:
+        sales_query = sales_query.filter(POSSale.branch_id.in_(allowed or ["__none__"]))
+        returns_query = returns_query.filter(POSReturn.branch_id.in_(allowed or ["__none__"]))
+        links_query = links_query.filter(POSAccountingLink.branch_id.in_(allowed or ["__none__"]))
+        payments_query = payments_query.filter(POSSale.branch_id.in_(allowed or ["__none__"]))
+        refunds_query = refunds_query.filter(POSReturn.branch_id.in_(allowed or ["__none__"]))
+    sales = sales_query.all()
+    returns = returns_query.all()
+    links = links_query.order_by(POSAccountingLink.id.desc()).all()
+    sale_ids = {row.id for row in sales}
+    return_ids = {row.id for row in returns}
+    sale_links = {row.source_id: row for row in links if row.source_type == "sale" and row.source_id in sale_ids}
+    return_links = {row.source_id: row for row in links if row.source_type == "return" and row.source_id in return_ids}
+    missing_sales = sorted(sale_ids - set(sale_links))
+    missing_returns = sorted(return_ids - set(return_links))
+    pending_links = [row for row in links if row.status == "pending"]
+    posted_links = [row for row in links if row.status == "posted"]
+    journal_ids = {row.journal_id for row in posted_links if row.journal_id is not None}
+    journals = db.query(AccountingJournal).filter(
+        AccountingJournal.organization_id == membership.organization_id, AccountingJournal.id.in_(journal_ids or [-1])
+    ).all()
+    journal_map = {row.id: row for row in journals}
+    line_totals = db.query(
+        AccountingJournalLine.journal_id,
+        func.coalesce(func.sum(AccountingJournalLine.debit), 0),
+        func.coalesce(func.sum(AccountingJournalLine.credit), 0),
+    ).filter(
+        AccountingJournalLine.organization_id == membership.organization_id,
+        AccountingJournalLine.journal_id.in_(journal_ids or [-1]),
+    ).group_by(AccountingJournalLine.journal_id).all()
+    totals_by_journal = {int(jid): (_money(debit), _money(credit)) for jid, debit, credit in line_totals}
+    missing_journals = [row.id for row in posted_links if not row.journal_id or row.journal_id not in journal_map]
+    unbalanced_journals = [
+        {"journal_id": jid, "debits": str(totals_by_journal.get(jid, (ZERO, ZERO))[0]),
+         "credits": str(totals_by_journal.get(jid, (ZERO, ZERO))[1])}
+        for jid in journal_map if jid not in totals_by_journal or totals_by_journal[jid][0] != totals_by_journal[jid][1]
+    ]
+    unsettled = payments_query.filter(POSPayment.status == "unsettled").all()
+    pending_refunds = refunds_query.filter(POSRefund.status == "pending").all()
+    exceptions = []
+    exceptions.extend({"type": "sale_missing_accounting_link", "source_id": ident} for ident in missing_sales[:100])
+    exceptions.extend({"type": "return_missing_accounting_link", "source_id": ident} for ident in missing_returns[:100])
+    exceptions.extend({"type": "accounting_link_pending", "source_type": row.source_type, "source_id": row.source_id, "reason": row.failure_reason} for row in pending_links[:100])
+    exceptions.extend({"type": "posted_link_journal_missing", "link_id": ident} for ident in missing_journals[:100])
+    exceptions.extend({"type": "journal_unbalanced", **row} for row in unbalanced_journals[:100])
+    sales_total = _money(sum((Decimal(str(row.total_amount)) for row in sales), Decimal("0")))
+    returns_total = _money(sum((Decimal(str(row.refund_total)) for row in returns), Decimal("0")))
+    unsettled_total = _money(sum((Decimal(str(row.amount)) for row in unsettled), Decimal("0")))
+    pending_refund_total = _money(sum((Decimal(str(row.amount)) for row in pending_refunds), Decimal("0")))
+    return {
+        "status": "reconciled" if not exceptions else "exceptions",
+        "scope": {"organization_id": membership.organization_id, "branch_id": branch_id},
+        "sales": {"count": len(sales), "total": str(sales_total), "missing_links": len(missing_sales),
+                  "posted_links": sum(1 for row in sale_links.values() if row.status == "posted"),
+                  "pending_links": sum(1 for row in sale_links.values() if row.status == "pending")},
+        "returns": {"count": len(returns), "total": str(returns_total), "missing_links": len(missing_returns),
+                    "posted_links": sum(1 for row in return_links.values() if row.status == "posted"),
+                    "pending_links": sum(1 for row in return_links.values() if row.status == "pending")},
+        "journals": {"posted_links": len(posted_links), "missing": len(missing_journals),
+                     "unbalanced": len(unbalanced_journals), "balanced": len(posted_links) - len(missing_journals) - len(unbalanced_journals)},
+        "tenders": {"unsettled_count": len(unsettled), "unsettled_total": str(unsettled_total)},
+        "refunds": {"pending_count": len(pending_refunds), "pending_total": str(pending_refund_total)},
+        "exceptions": exceptions[:500],
+        "next_action": "Resolve pending accounting mappings and settlement evidence, then run backfill/post-pending and review this report again." if exceptions else "POS source links and posted journals are balanced for this scope.",
+    }
 
 
 @router.post("/pos-integrations/post-pending")

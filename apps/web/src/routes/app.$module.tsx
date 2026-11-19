@@ -191,6 +191,11 @@ export const modules: Record<string, ModuleConfig> = {
     resource("catalog","POS Catalogue","/pos/catalog"),
     resource("current","Current Shift","/pos/shifts/current","/pos/shifts/open",{branch_id:"REPLACE-WITH-BRANCH-ID",opening_cash:"0"},[{label:"Close shift after cash count",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1":0,"5":0,"10":0,"20":0,"40":0,"50":0,"100":0,"200":0,"500":0,"1000":0},note:"Counted and reconciled"})},{label:"Approve or reject closed shift",path:"/pos/shifts/{id}/review",body:json({decision:"approve",note:"Reconciled and independently checked"})},{label:"Get shift cash reconciliation",method:"GET",path:"/pos/shifts/{id}/reconciliation"},{label:"Record cash in, cash out or safe drop",path:"/pos/shifts/{id}/cash-movements",body:json({movement_type:"cash_in",amount:"100.00",reason:"Documented till float adjustment",reference:"FLOAT-001",idempotency_key:"replace-with-unique-key"})}]),
     resource("report","POS Operations Report","/pos/operations/report"),
+    resource("ledger-reconciliation","POS-to-Ledger Reconciliation","/accounting/pos-integrations/reconciliation",undefined,undefined,[
+      {label:"Post pending POS accounting links",path:"/accounting/pos-integrations/post-pending"},
+      {label:"Backfill missing POS accounting links",path:"/accounting/pos-integrations/backfill"},
+      {label:"Review accounting link exceptions",method:"GET",path:"/accounting/pos-integrations?status=pending"}
+    ]),
     resource("devices","POS Devices","/pos/devices","/pos/devices/register",{device_key:"REPLACE-WITH-UNIQUE-DEVICE-KEY",branch_id:"REPLACE-WITH-BRANCH-ID",name:"POS Terminal",platform:"browser"},[
       {label:"Approve device",path:"/pos/devices/{id}/approve"},{label:"Revoke device",path:"/pos/devices/{id}/revoke"}
     ]),
