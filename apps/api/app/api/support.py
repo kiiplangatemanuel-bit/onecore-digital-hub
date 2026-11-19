@@ -1217,8 +1217,12 @@ def update_support_ticket(
     }
     if payload.status != previous_status and payload.status not in allowed.get(previous_status, set()):
         raise HTTPException(409, f"Invalid support status transition: {previous_status} -> {payload.status}")
-    if payload.status != previous_status and payload.status in {"closed", "reopened", "rejected", "escalated"} and len(payload.reason.strip()) < 4:
-        raise HTTPException(422, "A meaningful reason is required for closure, reopening, rejection or escalation")
+    if payload.status != previous_status and len(payload.reason.strip()) < 4:
+        raise HTTPException(422, "A meaningful reason is required for every support status change")
+    if payload.priority is not None and payload.priority != previous_priority and len(payload.reason.strip()) < 4:
+        raise HTTPException(422, "A meaningful reason is required for every support priority change")
+    if payload.assigned_to_user_id is not None and payload.assigned_to_user_id != previous_assignee_id and len(payload.reason.strip()) < 4:
+        raise HTTPException(422, "A meaningful reason is required for every support assignment change")
     if payload.status != previous_status:
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="status",
                                   previous_value=previous_status, new_value=payload.status, reason=payload.reason.strip()))
