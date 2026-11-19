@@ -1881,3 +1881,169 @@ def reconcile_sacco_loan_portfolio_general_ledger(
         "source_mismatches": source_mismatches,
         "issues": issues,
     }
+
+
+@router.get("/loan-disbursements/{disbursement_id}/reconciliation")
+def reconcile_loan_disbursement_general_ledger(
+    disbursement_id: int,
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Verify the exact disbursement journal, branch, value date and account sides."""
+    _require_permission(membership, "read")
+    row = db.query(SaccoLoanDisbursement).filter_by(
+        organization_id=membership.organization_id, id=disbursement_id,
+    ).first()
+    if not row:
+        raise HTTPException(404, "SACCO loan disbursement not found")
+    application = _application_for_membership(db, membership, row.application_id)
+    if row.status != "verified":
+        raise HTTPException(409, "Only verified disbursements can be reconciled")
+    journal = db.query(AccountingJournal).filter_by(
+        id=row.general_ledger_journal_id, organization_id=membership.organization_id,
+    ).first() if row.general_ledger_journal_id else None
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id,
+    ).first()
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all() if journal else []
+    expected = {}
+    if mapping:
+        expected = {
+            mapping.loan_principal_receivable_account_id: (row.amount, Decimal("0.00")),
+            mapping.cash_clearing_account_id: (Decimal("0.00"), row.amount),
+        }
+    actual = {}
+    for line in lines:
+        debit, credit = actual.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
+        actual[line.account_id] = (debit + Decimal(str(line.debit)), credit + Decimal(str(line.credit)))
+    reconciled = bool(
+        mapping and mapping.currency == row.currency and journal
+        and journal.status == "posted" and journal.branch_id == application.branch_id
+        and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{row.id}"
+        and journal.entry_date.date() == row.value_date
+        and len(lines) == 2 and actual == expected
+        and all(line.branch_id == application.branch_id for line in lines)
+    )
+    return {
+        "disbursement_id": row.id, "application_id": application.id,
+        "journal_id": journal.id if journal else None,
+        "status": "reconciled" if reconciled else "exception",
+        "reconciled": reconciled, "amount": format(row.amount, ".2f"),
+        "currency": row.currency,
+        "issues": [] if reconciled else ["sacco_disbursement_journal_mismatch"],
+    }
+
+
+@router.get("/loan-applications/{application_id}/accounting-reconciliation")
+def reconcile_loan_application_accounting(
+    application_id: int,
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Aggregate disbursement, installment allocation, repayment and GL evidence for one loan."""
+    _require_permission(membership, "read")
+    application = _application_for_membership(db, membership, application_id)
+    disbursement = db.query(SaccoLoanDisbursement).filter_by(
+        organization_id=membership.organization_id, application_id=application.id,
+        status="verified",
+    ).first()
+    disbursement_result = None
+    if disbursement:
+        disbursement_result = reconcile_loan_disbursement_general_ledger(
+            disbursement.id, membership=membership, db=db,
+        )
+    repayments = db.query(SaccoLoanRepayment).filter_by(
+        organization_id=membership.organization_id, application_id=application.id,
+        status="verified",
+    ).order_by(SaccoLoanRepayment.value_date, SaccoLoanRepayment.id).all()
+    repayment_results = []
+    for repayment in repayments:
+        result = reconcile_loan_repayment_general_ledger(
+            repayment.id, membership=membership, db=db,
+        )
+        repayment_results.append(result)
+    installments = db.query(SaccoLoanInstallment).filter_by(
+        organization_id=membership.organization_id, application_id=application.id,
+    ).all()
+    allocation_rows = db.query(SaccoLoanRepaymentAllocation).filter_by(
+        organization_id=membership.organization_id, application_id=application.id,
+    ).all()
+    allocated_principal = sum((Decimal(str(x.principal_amount)) for x in allocation_rows), Decimal("0.00"))
+    allocated_interest = sum((Decimal(str(x.interest_amount)) for x in allocation_rows), Decimal("0.00"))
+    installment_principal = sum((Decimal(str(x.principal_paid)) for x in installments), Decimal("0.00"))
+    installment_interest = sum((Decimal(str(x.interest_paid)) for x in installments), Decimal("0.00"))
+    verified_receipts = sum((Decimal(str(x.amount)) for x in repayments), Decimal("0.00"))
+    receipt_allocations = sum((Decimal(str(x.principal_amount)) + Decimal(str(x.interest_amount))
+                               for x in allocation_rows), Decimal("0.00"))
+    issues = []
+    if not disbursement_result or not disbursement_result["reconciled"]:
+        issues.append("disbursement_not_reconciled")
+    if allocated_principal != installment_principal or allocated_interest != installment_interest:
+        issues.append("repayment_allocations_do_not_match_installments")
+    if verified_receipts != receipt_allocations:
+        issues.append("verified_receipts_do_not_match_allocations")
+    if any(not item.get("reconciled") for item in repayment_results):
+        issues.append("repayment_general_ledger_mismatch")
+    if application.status == "active" and not installments:
+        issues.append("active_loan_has_no_installment_schedule")
+    return {
+        "application_id": application.id, "application_status": application.status,
+        "disbursement": disbursement_result,
+        "repayment_count": len(repayments), "repayments": repayment_results,
+        "installment_count": len(installments),
+        "verified_receipts": format(verified_receipts, ".2f"),
+        "allocated_receipts": format(receipt_allocations, ".2f"),
+        "principal_allocated": format(allocated_principal, ".2f"),
+        "interest_allocated": format(allocated_interest, ".2f"),
+        "status": "reconciled" if not issues else "exception",
+        "reconciled": not issues, "issues": issues,
+    }
+
+
+@router.get("/portfolio/accounting-reconciliation")
+def reconcile_sacco_portfolio_accounting(
+    membership: Membership = Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Fail-closed organization/branch portfolio roll-up of source-to-ledger loan checks."""
+    _require_permission(membership, "read")
+    query = db.query(SaccoLoanApplication).filter(
+        SaccoLoanApplication.organization_id == membership.organization_id,
+        SaccoLoanApplication.status.in_(["active", "settled"]),
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(SaccoLoanApplication.branch_id.in_(allowed)) if allowed else query.filter(False)
+    applications = query.order_by(SaccoLoanApplication.id).all()
+    results = []
+    principal_disbursed = Decimal("0.00")
+    verified_repayments = Decimal("0.00")
+    reconciled_count = 0
+    for application in applications:
+        disbursement = db.query(SaccoLoanDisbursement).filter_by(
+            organization_id=membership.organization_id, application_id=application.id,
+            status="verified",
+        ).first()
+        if disbursement:
+            principal_disbursed += Decimal(str(disbursement.amount))
+        receipts = db.query(SaccoLoanRepayment).filter_by(
+            organization_id=membership.organization_id, application_id=application.id,
+            status="verified",
+        ).all()
+        verified_repayments += sum((Decimal(str(x.amount)) for x in receipts), Decimal("0.00"))
+        result = reconcile_loan_application_accounting(application.id, membership=membership, db=db)
+        if result["reconciled"]:
+            reconciled_count += 1
+        results.append({"application_id": application.id, "status": result["status"],
+                        "issues": result["issues"]})
+    all_reconciled = len(applications) == reconciled_count
+    return {
+        "status": "reconciled" if all_reconciled else "exception",
+        "reconciled": all_reconciled, "loan_count": len(applications),
+        "reconciled_loan_count": reconciled_count,
+        "principal_disbursed": format(principal_disbursed, ".2f"),
+        "verified_repayments": format(verified_repayments, ".2f"),
+        "loans": results,
+    }
