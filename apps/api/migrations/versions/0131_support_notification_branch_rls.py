@@ -48,6 +48,10 @@ def upgrade() -> None:
         $function$
     """)
     op.execute("""
+        ALTER FUNCTION public.onecore_support_ticket_branch_allowed(bigint)
+        OWNER TO postgres
+    """)
+    op.execute("""
         REVOKE ALL ON FUNCTION public.onecore_support_ticket_branch_allowed(bigint)
         FROM PUBLIC
     """)
