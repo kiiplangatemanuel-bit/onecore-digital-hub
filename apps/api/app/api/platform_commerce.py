@@ -80,10 +80,27 @@ def _plan_out(row):
             "entitlements": row.entitlements or {}, "is_active": row.is_active}
 
 
+def _subscription_effective_status(row, now=None):
+    """Expose expiry consistently without mutating subscription state during a read."""
+    now = now or _utc()
+    starts = row.starts_at
+    ends = row.ends_at
+    if starts is not None and starts.tzinfo is None:
+        starts = starts.replace(tzinfo=timezone.utc)
+    if ends is not None and ends.tzinfo is None:
+        ends = ends.replace(tzinfo=timezone.utc)
+    if row.status in {"active", "trialing"}:
+        if starts is not None and starts > now:
+            return "scheduled"
+        if ends is not None and ends <= now:
+            return "expired"
+    return row.status
+
+
 def _subscription_out(row, plan=None):
     return {"id": row.id, "organization_id": row.organization_id, "plan_id": row.plan_id,
             "plan": _plan_out(plan) if plan else None, "amount": str(row.amount), "currency": row.currency,
-            "billing_interval": row.billing_interval, "status": row.status,
+            "billing_interval": row.billing_interval, "status": _subscription_effective_status(row),
             "starts_at": row.starts_at.isoformat() if row.starts_at else None,
             "ends_at": row.ends_at.isoformat() if row.ends_at else None,
             "auto_renew": row.auto_renew, "created_at": row.created_at.isoformat()}
@@ -267,7 +284,7 @@ def submit_subscription_payment(subscription_id: int, payload: SubscriptionPayme
     # idempotency keys cannot race past the single-pending-payment check.
     subscription = db.query(OrganizationSubscription).filter_by(
         id=subscription_id, organization_id=membership.organization_id
-    ).filter(OrganizationSubscription.status.in_(["pending_payment", "active"])).with_for_update().first()
+    ).filter(OrganizationSubscription.status.in_(["pending_payment", "active", "past_due", "expired"])).with_for_update().first()
     if not subscription:
         raise HTTPException(404, "Pending subscription not found")
     plan = db.get(SubscriptionPlan, subscription.plan_id)
@@ -302,7 +319,9 @@ def submit_subscription_payment(subscription_id: int, payload: SubscriptionPayme
         raise HTTPException(409, "Duplicate payment request")
     db.refresh(row)
     return {"id": row.id, "status": row.status, "amount": str(row.amount), "currency": row.currency,
-            "message": "Payment reference recorded. Subscription activates only after OneCore verifies settlement."}
+            "message": ("Renewal payment reference recorded. The expired subscription and its entitlements remain inactive until OneCore verifies settlement."
+                        if subscription.status == "expired" else
+                        "Payment reference recorded. Subscription activates or renews only after OneCore verifies settlement.")}
 
 
 def _s3():
@@ -738,7 +757,9 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
             subscription.billing_interval = plan.interval
         now = _utc()
         months = 12 if subscription.billing_interval == "yearly" else 1
-        if subscription.status == "pending_payment":
+        if subscription.status in {"pending_payment", "expired"}:
+            # A first activation or an expired-term renewal starts a fresh term
+            # from settlement confirmation; it never backdates access.
             subscription.starts_at = now
             subscription.ends_at = _add_months(now, months)
         elif subscription.status in {"active", "past_due"}:
@@ -761,7 +782,9 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
             change_request.decided_by = user.id
             change_request.decided_at = _utc()
             change_request.decision_note = payload.note.strip()
-        else:
+        elif subscription.status == "pending_payment":
+            # A rejected first payment must not leave a phantom active contract.
+            # Rejected renewals never revoke an already-paid or expired term.
             subscription.status = "payment_rejected"
     _audit(db, user.id, payment.organization_id, "subscription.payment_reviewed",
            "subscription_payment", payment.id, f"decision={payload.decision};note={payment.review_note}")
