@@ -29,3 +29,46 @@ def test_website_routes_are_registered():
     assert "/api/v1/website/settings" in paths
     assert "/api/v1/website/pages" in paths
     assert "/api/v1/website/domains" in paths
+
+def test_white_label_features_are_enforced_by_subscription_or_superadmin_override(monkeypatch):
+    from app.api import platform_admin
+    from app.api.website import _require_feature
+
+    monkeypatch.setattr(platform_admin, "tenant_entitlement_state",
+                        lambda _db, _org, key: {"enabled": key == "white-label-branding"})
+    assert _require_feature(None, 41, "white-label-branding")["enabled"] is True
+    with pytest.raises(HTTPException) as error:
+        _require_feature(None, 41, "custom-domain")
+    assert error.value.status_code == 403
+
+
+def test_custom_domain_verification_does_not_activate_without_https():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
+    verify = source.split('def verify_website_domain', 1)[1].split('@router.post("/domains/{domain_id}/primary")', 1)[0]
+    assert 'row.status = "verified"' in verify
+    assert 'row.tls_status = "pending_vercel"' in verify
+    assert 'row.status = "active"' not in verify
+
+
+def test_white_label_superadmin_endpoints_are_root_only_and_registered():
+    from pathlib import Path
+    from app.main import app
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "white_label_admin.py").read_text()
+    assert source.count('Depends(require_root_superadmin)') >= 4
+    paths = app.openapi()["paths"]
+    assert "/api/v1/admin/white-label/organizations" in paths
+    assert "/api/v1/admin/white-label/domains" in paths
+    assert "/api/v1/admin/white-label/organizations/{organization_id}" in paths
+    assert "/api/v1/admin/white-label/domains/{domain_id}/activate" in paths
+
+
+def test_public_custom_domain_resolver_never_returns_tenant_identifier():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "website.py").read_text()
+    resolver = source.split('def resolve_website_host', 1)[1].split('@router.get("/host-context")', 1)[0]
+    assert '"organization_id"' not in resolver
+    assert '"footer_attribution": "Powered by OneCore Technologies Ltd"' in resolver

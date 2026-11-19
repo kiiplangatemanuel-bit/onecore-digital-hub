@@ -25,7 +25,7 @@ STALE_SENDING_AFTER = timedelta(minutes=10)
 RESEND_API_URL = "https://api.resend.com/emails"
 
 
-def _send_email(payload: dict[str, str], delivery_id: int) -> None:
+def _send_email(payload: dict, delivery_id: int) -> None:
     """Send through Resend's HTTPS API; credentials never enter logs."""
     api_key = settings.resend_api_key.strip()
     sender = settings.email_from.strip() or "onboarding@resend.dev"
@@ -44,6 +44,10 @@ def _send_email(payload: dict[str, str], delivery_id: int) -> None:
             "to": [payload["recipient_email"]],
             "subject": payload["subject"],
             "text": payload["body"],
+            **({"attachments": [
+                {"filename": item["filename"], "content": item["content"]}
+                for item in payload.get("attachments", [])
+            ]} if payload.get("attachments") else {}),
         },
         timeout=20.0,
     )

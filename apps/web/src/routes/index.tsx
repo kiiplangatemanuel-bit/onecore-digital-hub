@@ -28,8 +28,9 @@ const steps = [
 ];
 
 type PublicTenantWebsite = {
-  brand: { name: string; tagline: string; logo_url: string; primary_color: string; accent_color: string; font_family: string; contact_email: string; contact_phone: string; address: string; about: string; social_links: Record<string, string>; seo_title: string; seo_description: string };
+  brand: { name: string; tagline: string; logo_url: string; favicon_url?: string; primary_color: string; accent_color: string; font_family: string; contact_email: string; contact_phone: string; address: string; about: string; social_links: Record<string, string>; seo_title: string; seo_description: string };
   pages: Array<{ id: number; slug: string; title: string; summary: string; body: string; page_type: string; published: boolean; sort_order: number }>;
+  footer_attribution?: string;
 };
 
 function Home() {
@@ -54,6 +55,12 @@ function Home() {
         document.head.appendChild(description);
       }
       description.setAttribute("content", tenantWebsite.data.brand.seo_description || tenantWebsite.data.brand.tagline || "");
+      const faviconUrl = tenantWebsite.data.brand.favicon_url || "";
+      if (/^https?:\/\//i.test(faviconUrl)) {
+        let icon = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
+        if (!icon) { icon = document.createElement("link"); icon.rel = "icon"; document.head.appendChild(icon); }
+        icon.href = faviconUrl;
+      }
     }
   }, [platformHost, tenantWebsite.data]);
   if (!platformHost) {
@@ -71,7 +78,7 @@ function Home() {
             {safeLogo ? <img src={safeLogo} alt={brand.name} className="max-h-12 max-w-40 object-contain"/> : null}<span>{brand.name}</span>
           </a>
           <nav aria-label="Website navigation" className="flex flex-wrap gap-4 text-sm">
-            <a href="/">Home</a>{pages.map(page => <a key={page.id} href={"/?page=" + encodeURIComponent(page.slug)}>{page.title}</a>)}
+            <a href="/">Home</a>{pages.map(page => <a key={page.id} href={"/?page=" + encodeURIComponent(page.slug)}>{page.title}</a>)}<a href="/login" className="font-semibold" style={{color:brand.primary_color}}>Staff sign in</a>
           </nav>
         </div>
       </header>
@@ -85,7 +92,7 @@ function Home() {
       <footer className="mt-10 border-t bg-slate-50"><div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-6 px-5 py-8 text-sm text-slate-600">
         <div><p className="font-semibold text-slate-900">{brand.name}</p>{brand.address ? <p className="mt-1">{brand.address}</p> : null}</div>
         <div className="flex flex-col gap-2">{brand.contact_email ? <a href={"mailto:" + brand.contact_email}>{brand.contact_email}</a> : null}{brand.contact_phone ? <a href={"tel:" + brand.contact_phone}>{brand.contact_phone}</a> : null}{socials.map(([name, url]) => <a key={name} href={url} target="_blank" rel="noreferrer">{name}</a>)}</div>
-      </div></footer>
+      <p className="w-full border-t pt-4 text-xs" style={{borderColor:brand.primary_color+"22"}}>{tenantWebsite.data.footer_attribution||"Powered by OneCore Technologies Ltd"}</p></div></footer>
     </main>;
   }
 

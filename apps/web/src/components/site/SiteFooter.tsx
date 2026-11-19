@@ -40,7 +40,7 @@ function Column({ title, links }: { title: string; links: { label: string; to: s
 }
 
 export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
-  if (minimal) return <footer className="surface-ink border-t border-ink-border"><div className="container-page py-5 text-center text-xs text-ink-muted">© 2026 All Rights Reserved OneCore Technologies Ltd</div></footer>;
+  if (minimal) return <footer className="surface-ink border-t border-ink-border"><div className="container-page py-5 text-center text-xs text-ink-muted">Powered by OneCore Technologies Ltd · © 2026 All Rights Reserved</div></footer>;
   return (
     <footer className="surface-ink">
       <div className="container-page grid gap-10 py-16 md:grid-cols-2 lg:grid-cols-6">
@@ -57,7 +57,7 @@ export function SiteFooter({ minimal = false }: { minimal?: boolean }) {
       </div>
       <div className="border-t border-ink-border">
         <div className="container-page flex flex-col gap-2 py-6 text-xs text-ink-muted sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
+          <p>Powered by OneCore Technologies Ltd · © {new Date().getFullYear()} {COMPANY}. All rights reserved.</p>
           <p>onecore.co.ke</p>
         </div>
       </div>

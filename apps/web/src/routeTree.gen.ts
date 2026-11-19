@@ -21,6 +21,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AdminLoginRouteImport } from './routes/admin.login'
 import { Route as SuperadminRouteImport } from './routes/superadmin'
 import { Route as SuperadminAIUsageRouteImport } from './routes/superadmin-ai-usage'
+import { Route as SuperadminWhiteLabelRouteImport } from './routes/superadmin-white-label'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
@@ -84,6 +85,7 @@ const AdminRoute = AdminRouteImport.update({ id: '/admin', path: '/admin', getPa
 const AdminLoginRoute = AdminLoginRouteImport.update({ id: '/admin/login', path: '/admin/login', getParentRoute: () => rootRouteImport } as any)
 const SuperadminRoute = SuperadminRouteImport.update({ id: '/superadmin', path: '/superadmin', getParentRoute: () => rootRouteImport } as any)
 const SuperadminAIUsageRoute = SuperadminAIUsageRouteImport.update({ id: '/superadmin-ai-usage', path: '/superadmin-ai-usage', getParentRoute: () => rootRouteImport } as any)
+const SuperadminWhiteLabelRoute = SuperadminWhiteLabelRouteImport.update({ id: '/superadmin-white-label', path: '/superadmin-white-label', getParentRoute: () => rootRouteImport } as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -151,6 +153,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
+  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/superadmin-ai-usage': typeof SuperadminAIUsageRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
@@ -184,6 +187,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
+  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -213,6 +217,7 @@ export interface FileRoutesById {
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
+  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -245,6 +250,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/login'
     | '/superadmin'
+    | '/superadmin-white-label'
     | '/superadmin-ai-usage'
     | '/careers/login'
     | '/careers/register'
@@ -278,6 +284,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/login'
     | '/superadmin'
+    | '/superadmin-white-label'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -305,6 +312,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/login'
     | '/superadmin'
+    | '/superadmin-white-label'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -337,6 +345,7 @@ export interface RootRouteChildren {
   AdminLoginRoute: typeof AdminLoginRoute
   SuperadminRoute: typeof SuperadminRoute
   SuperadminAIUsageRoute: typeof SuperadminAIUsageRoute
+  SuperadminWhiteLabelRoute: typeof SuperadminWhiteLabelRoute
   CareersLoginRoute: typeof CareersLoginRoute
   CareersRegisterRoute: typeof CareersRegisterRoute
   DevelopersLoginRoute: typeof DevelopersLoginRoute
@@ -454,6 +463,7 @@ declare module '@tanstack/react-router' {
     '/admin': { id: '/admin'; path: '/admin'; fullPath: '/admin'; preLoaderRoute: typeof AdminRouteImport; parentRoute: typeof rootRouteImport }
     '/admin/login': { id: '/admin/login'; path: '/admin/login'; fullPath: '/admin/login'; preLoaderRoute: typeof AdminLoginRouteImport; parentRoute: typeof rootRouteImport }
     '/superadmin': { id: '/superadmin'; path: '/superadmin'; fullPath: '/superadmin'; preLoaderRoute: typeof SuperadminRouteImport; parentRoute: typeof rootRouteImport }
+    '/superadmin-white-label': { id: '/superadmin-white-label'; path: '/superadmin-white-label'; fullPath: '/superadmin-white-label'; preLoaderRoute: typeof SuperadminWhiteLabelRouteImport; parentRoute: typeof rootRouteImport }
     '/login': {
       id: '/login'
       path: '/login'
@@ -560,6 +570,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminLoginRoute: AdminLoginRoute,
   SuperadminRoute: SuperadminRoute,
   SuperadminAIUsageRoute: SuperadminAIUsageRoute,
+  SuperadminWhiteLabelRoute: SuperadminWhiteLabelRoute,
   CareersLoginRoute: CareersLoginRoute,
   CareersRegisterRoute: CareersRegisterRoute,
   DevelopersLoginRoute: DevelopersLoginRoute,
