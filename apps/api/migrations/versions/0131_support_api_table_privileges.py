@@ -27,8 +27,8 @@ def upgrade() -> None:
     role_list = ", ".join('"' + role.replace('"', '""') + '"' for role in sorted(roles))
 
     # These tables were added after the original support ticket grants. The
-    # API uses them for public verification, ticket history, notifications and
-    # attachment metadata. Existing RLS policies remain authoritative.
+    # API uses them for public verification, ticket history and notifications.
+    # Existing RLS policies remain authoritative.
     op.execute(f"""
         GRANT SELECT, INSERT, UPDATE
             ON TABLE public.support_ticket_verifications,
