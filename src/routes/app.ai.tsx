@@ -57,7 +57,7 @@ function AiWorkspace() {
       client.invalidateQueries({ queryKey: ["ai-status"] }),
       client.invalidateQueries({ queryKey: ["ai-sessions"] }),
       client.invalidateQueries({ queryKey: ["ai-usage"] }),
-      sessionId !== null ? client.invalidateQueries({ queryKey: ["ai-session", sessionId] }) : Promise.resolve(),
+      sessionId !== null ? client.invalidateQueries({ queryKey: ["ai-session", organizationId, sessionId] }) : Promise.resolve(),
     ]);
   };
   const sendMessage = useMutation({
@@ -84,7 +84,7 @@ function AiWorkspace() {
       setFile(null);
       setSessionId(result.session_id);
       await refreshAll();
-      await client.invalidateQueries({ queryKey: ["ai-session", result.session_id] });
+      await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
       toast.success("Document analysis completed");
     },
     onError: (error) => toast.error(describeApiError(error)),
