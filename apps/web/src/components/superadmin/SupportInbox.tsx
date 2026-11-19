@@ -20,11 +20,13 @@ export function SupportInbox() {
   const [reply,setReply] = useState("");
   const [internalNote,setInternalNote] = useState("");
   const [assignee,setAssignee] = useState("");
+  const [statusFilter,setStatusFilter] = useState("");
   const [priorityFilter,setPriorityFilter] = useState("");
   const [categoryFilter,setCategoryFilter] = useState("");
+  const [search,setSearch] = useState("");
   const queue = useQuery({
-    queryKey:["superadmin-support-tickets",source,priorityFilter,categoryFilter],
-    queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250${priorityFilter?`&priority=${priorityFilter}`:""}${categoryFilter?`&category=${categoryFilter}`:""}`),
+    queryKey:["superadmin-support-tickets",source,statusFilter,priorityFilter,categoryFilter,search],
+    queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets?source=${source}&limit=250${statusFilter?`&status=${statusFilter}`:""}${priorityFilter?`&priority=${priorityFilter}`:""}${categoryFilter?`&category=${categoryFilter}`:""}${search.trim()?`&search=${encodeURIComponent(search.trim())}`:""}`),
     retry:false,
   });
   const ticket = useQuery({
@@ -71,8 +73,14 @@ export function SupportInbox() {
   async function markRead(id:number){try{await apiRequest(`/support/admin/notifications/${id}/read`,{method:"POST"});await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});}catch(error){toast.error(describeApiError(error));}}
   async function changeStatus(status:string){
     if(!selected)return;
+    let reason = "";
+    if(["closed","reopened","rejected","escalated"].includes(status)){
+      const entered = window.prompt("Enter the reason for this status change:");
+      if(!entered || entered.trim().length<4){toast.error("A reason of at least four characters is required.");return;}
+      reason = entered.trim();
+    }
     try{
-      await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status}});
+      await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status,reason}});
       toast.success("Ticket status updated");
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
@@ -89,7 +97,7 @@ export function SupportInbox() {
       <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Support ticket source">
         {sources.map(item=><button key={item.id} role="tab" aria-selected={source===item.id} onClick={()=>{setSource(item.id);setSelected("");}} className={"rounded-md border px-3 py-2 text-xs "+(source===item.id?"border-primary bg-primary text-primary-foreground":"bg-background")}>{item.label}</button>)}
       </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2"><select aria-label="Filter priority" value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All priorities</option>{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select><select aria-label="Filter category" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All categories</option>{["technical","account","billing","integration","security","general"].map(x=><option key={x} value={x}>{x}</option>)}</select></div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2"><input aria-label="Search tickets" placeholder="Search reference, subject or email" value={search} onChange={e=>setSearch(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"/><select aria-label="Filter status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All statuses</option>{statuses.map(value=><option key={value} value={value}>{value.replaceAll("_"," ")}</option>)}</select><select aria-label="Filter priority" value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All priorities</option>{["low","normal","high","urgent"].map(x=><option key={x} value={x}>{x}</option>)}</select><select aria-label="Filter category" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-xs"><option value="">All categories</option>{["technical","account","billing","integration","security","general"].map(x=><option key={x} value={x}>{x}</option>)}</select></div>
       {queue.isPending?<p className="py-6 text-sm text-muted-foreground">Loading tickets…</p>:queue.isError?<p role="alert" className="py-6 text-sm text-destructive">{describeApiError(queue.error)}</p>:!queue.data?.length?<p className="py-6 text-sm text-muted-foreground">No tickets in this queue.</p>:
         <div className="mt-3 max-h-[680px] space-y-2 overflow-y-auto">
           {queue.data.map(row=><button key={row.ticket_number} onClick={()=>setSelected(String(row.ticket_number))} className={"w-full rounded-lg border p-3 text-left "+(selected===row.ticket_number?"border-primary bg-primary/5":"hover:bg-muted/50")}>
