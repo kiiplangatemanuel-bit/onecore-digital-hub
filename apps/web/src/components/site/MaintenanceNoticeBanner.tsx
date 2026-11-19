@@ -62,7 +62,24 @@ export function MaintenanceNoticeBanner() {
     }
   }
 
-  if (!storageReady || visibleNotices.length === 0) return null;
+  if (!storageReady) return null;
+
+  if (notices.isError) {
+    return (
+      <div className="fixed bottom-4 right-4 z-[110] flex max-w-sm items-center gap-3 rounded-lg border bg-background p-3 text-sm text-foreground shadow-xl" role="status" aria-live="polite">
+        <span className="min-w-0 flex-1">OneCore announcements are temporarily unavailable.</span>
+        <button
+          type="button"
+          onClick={() => void notices.refetch()}
+          className="shrink-0 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (visibleNotices.length === 0) return null;
   const notice = visibleNotices[0];
 
   return (
