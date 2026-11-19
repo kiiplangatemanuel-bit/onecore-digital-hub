@@ -794,3 +794,18 @@ def test_employee_manager_selector_returns_only_active_employees_and_masks_salar
     finally:
         engine.dispose()
 
+def test_branch_admin_cannot_create_employee_compensation_record(monkeypatch):
+    from types import SimpleNamespace
+    import app.api.hr_payroll as payroll
+
+    monkeypatch.setattr(payroll, "require_hr_write", lambda *args, **kwargs: None)
+    payload = payroll.EmployeeIn(
+        employee_number="BRANCH-EMP-001", first_name="Branch", last_name="Admin",
+        hire_date="2026-11-01", base_salary="50000.00", currency="KES",
+    )
+    membership = SimpleNamespace(role="branch_admin", organization_id=1)
+    user = SimpleNamespace(id=1)
+    with pytest.raises(HTTPException) as error:
+        payroll.create_employee(payload, membership, user, object())
+    assert error.value.status_code == 403
+
