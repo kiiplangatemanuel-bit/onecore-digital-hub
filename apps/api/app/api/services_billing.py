@@ -227,7 +227,15 @@ def generate_service_recurring_invoice(
     db: Session=Depends(get_db),
 ):
     require_permission(membership, "create")
-    billing = _record(db, membership, billing_id, "recurring_billing")
+    # Serialize invoice generation for this schedule. The schedule is a JSON
+    # Record, so a row lock is the database-level guard against two workers or
+    # two administrators generating the same due invoice concurrently.
+    billing = db.query(Record).filter_by(
+        id=billing_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.recurring_billing",
+    ).with_for_update().first()
+    if not billing:
+        raise HTTPException(404, "Recurring billing schedule not found")
     data = dict(billing.data or {})
     if data.get("status") != "active":
         raise HTTPException(409, "Recurring billing schedule must be active")
