@@ -765,3 +765,32 @@ def test_employee_directory_masks_salary_and_pension_fields_from_general_read_ro
     assert can_view_employee_compensation(SimpleNamespace(role="accountant")) is False
     assert can_view_employee_compensation(SimpleNamespace(role="branch_admin")) is False
 
+def test_employee_manager_selector_returns_only_active_employees_and_masks_salary(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    import app.api.hr_payroll as payroll
+
+    engine = create_engine("sqlite://")
+    HREmployee.__table__.create(engine)
+    monkeypatch.setattr(payroll, "require_permission", lambda *args, **kwargs: None)
+    monkeypatch.setattr(payroll, "require_hr_read", lambda *args, **kwargs: None)
+    monkeypatch.setattr(payroll, "scoped", lambda query, *args, **kwargs: query)
+    try:
+        with Session(engine) as db:
+            for index, status in enumerate(("active", "on_probation", "on_leave", "terminated"), start=1):
+                db.add(HREmployee(
+                    id=index, organization_id=1, branch_id="branch-a",
+                    employee_number=f"EMP-{index:03d}", first_name="Employee",
+                    last_name=str(index), employment_status=status,
+                    hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    base_salary=Decimal("100000.00"), created_by=1,
+                ))
+            db.commit()
+            membership = SimpleNamespace(organization_id=1, role="manager")
+            rows = payroll.list_employees(membership, db, 100, True)
+            assert [row["employment_status"] for row in rows] == ["active", "on_probation"]
+            assert all("base_salary" not in row for row in rows)
+            assert all("recurring_allowances" not in row for row in rows)
+    finally:
+        engine.dispose()
+
