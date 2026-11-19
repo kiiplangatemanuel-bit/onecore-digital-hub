@@ -5,7 +5,11 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.core.models import AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, CRMCampaignAttribution
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.core.database import Base
+from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, Membership, Organization, User)
 from app.core.schemas import AccountingInvoiceIn, AccountingInvoicePaymentIn
 from app.main import app
 from app.api import routes as accounting_routes
