@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/site/AuthShell";
 import { ApiPendingNotice } from "@/components/site/blocks";
 import { Field, fieldErrors, type FieldErrors } from "@/components/site/Field";
-import { ApiError, api, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
+import { ApiError, api, apiRequest, publicApiRequest, describeApiError, isApiConfigured, setActiveOrganizationId } from "@/lib/api";
 import { loginSchema } from "@/lib/validation";
 import { pageHead } from "@/lib/site";
 
@@ -103,6 +103,20 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     }
   };
   const signedIn = !!challenge.data?.access_token || (!!login.data?.access_token && !login.data.mfa_required && !login.data.mfa_enrollment_required);
+  const browserHostname = typeof window === "undefined" ? "" : window.location.hostname.toLowerCase();
+  const isTenantDomain = !!browserHostname && browserHostname !== "localhost" && browserHostname !== "127.0.0.1" &&
+    browserHostname !== "onecore.co.ke" && browserHostname !== "www.onecore.co.ke" &&
+    !browserHostname.endsWith(".onecore.co.ke") && !browserHostname.endsWith(".vercel.app");
+  const tenantHostBrand = useQuery({
+    queryKey:["tenant-login-brand",browserHostname],
+    queryFn:()=>publicApiRequest<{custom_domain:boolean;brand:{name:string;logo_url:string;primary_color:string;accent_color:string};footer_attribution:string}>("/website/resolve-host?host="+encodeURIComponent(browserHostname)),
+    enabled:isTenantDomain,retry:false,staleTime:60_000,
+  });
+  const tenantHostContext = useQuery({
+    queryKey:["tenant-login-host-context",browserHostname],
+    queryFn:()=>apiRequest<{custom_domain:boolean;organization_id:number;organization_name:string}>("/website/host-context"),
+    enabled:signedIn&&isTenantDomain,retry:false,
+  });
   const profile = useQuery({ queryKey: ["login-account-profile"], queryFn: api.me, enabled: signedIn, retry: false });
   const role = profile.data?.platform_role ?? "";
   // Only the authenticated platform role controls administrator routing.
@@ -122,6 +136,15 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const developerAllowed = developerAccess.data?.modules.includes("developer") === true;
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
+    if (isTenantDomain) {
+      if (tenantHostContext.isPending) return;
+      if (tenantHostContext.isError || !tenantHostContext.data?.custom_domain) {
+        api.logout();
+        setAccessMessage("This custom domain is not active for your organisation or your account is not a member. Contact your organisation administrator.");
+        return;
+      }
+      setActiveOrganizationId(String(tenantHostContext.data.organization_id));
+    }
     if (adminMode) {
       if (canOpenAdmin) void navigate({ to: adminDestination });
       else { api.logout(); setAccessMessage("This account does not have an authorized platform administrator role."); }
@@ -144,10 +167,10 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     const safeNext = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/app";
     if (safeNext === "/app") void navigate({ to: "/app" });
     else window.location.assign(safeNext);
-  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate]);
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate,isTenantDomain,tenantHostContext.isPending,tenantHostContext.isError,tenantHostContext.data]);
 
   return (
-    <AuthShell title={adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
+    <AuthShell brand={tenantHostBrand.data?.custom_domain?tenantHostBrand.data.brand:undefined} title={tenantHostBrand.data?.custom_domain?tenantHostBrand.data.brand.name+" sign in":adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={tenantHostBrand.data?.custom_domain?"Sign in to access your organisation workspace. Your existing OneCore roles and permissions apply.":adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
       footer={adminMode ? <>Customer account? <Link to="/login" className="font-medium text-primary hover:underline">Customer sign in</Link></> : developerMode ? <>New developer? <a href="/developers/register" className="font-medium text-primary hover:underline">Create a developer account</a></> : applicantMode ? <>New applicant? <a href="/careers/register" className="font-medium text-primary hover:underline">Create an applicant account</a></> : partnerMode ? <>New partner? <a href="/partners/register" className="font-medium text-primary hover:underline">Apply for a partner account</a></> : <>New to OneCore? <Link to="/register" className="font-medium text-primary hover:underline">Create an account</Link></>}>
       {!configured && <ApiPendingNotice feature="Sign-in" />}
       {accessMessage && <div role="alert" className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{accessMessage}</div>}
