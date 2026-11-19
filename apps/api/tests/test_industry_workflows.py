@@ -846,7 +846,7 @@ def test_hotel_folios_and_operational_tasks_reject_dangling_or_cross_branch_link
 def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_journals():
     from datetime import date
     from decimal import Decimal
-    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry
+    from app.api.hotel_accounting import FolioEntryIn, _post_folio_entry, _reconcile_hotel_folio
     from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -944,6 +944,12 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
         assert folio.data["balance_due"] == "8000.00"
         assert folio.data["deposit_balance"] == "0.00"
         assert len(folio.data["entries"]) == 4
+        reconciliation = _reconcile_hotel_folio(db, membership, folio)
+        assert reconciliation["status"] == "reconciled"
+        assert reconciliation["entry_count"] == 4
+        assert reconciliation["verified_journal_count"] == 4
+        assert reconciliation["recomputed_balance_due"] == "8000.00"
+        assert reconciliation["recomputed_deposit_balance"] == "0.00"
     finally:
         db.close()
         Base.metadata.drop_all(engine)
@@ -1276,3 +1282,8 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         db.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_hotel_folio_reconciliation_route_is_registered():
+    from app.main import app
+    assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in app.openapi()["paths"]
