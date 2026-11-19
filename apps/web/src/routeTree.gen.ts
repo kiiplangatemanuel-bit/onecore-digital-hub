@@ -20,6 +20,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AdminLoginRouteImport } from './routes/admin.login'
 import { Route as SuperadminRouteImport } from './routes/superadmin'
+import { Route as SuperadminAIUsageRouteImport } from './routes/superadmin-ai-usage'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
@@ -82,6 +83,7 @@ const LoginRoute = LoginRouteImport.update({
 const AdminRoute = AdminRouteImport.update({ id: '/admin', path: '/admin', getParentRoute: () => rootRouteImport } as any)
 const AdminLoginRoute = AdminLoginRouteImport.update({ id: '/admin/login', path: '/admin/login', getParentRoute: () => rootRouteImport } as any)
 const SuperadminRoute = SuperadminRouteImport.update({ id: '/superadmin', path: '/superadmin', getParentRoute: () => rootRouteImport } as any)
+const SuperadminAIUsageRoute = SuperadminAIUsageRouteImport.update({ id: '/superadmin-ai-usage', path: '/superadmin-ai-usage', getParentRoute: () => rootRouteImport } as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -149,6 +151,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
+  '/superadmin-ai-usage': typeof SuperadminAIUsageRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -177,6 +180,7 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/superadmin-ai-usage': typeof SuperadminAIUsageRoute
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
@@ -205,6 +209,7 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/superadmin-ai-usage': typeof SuperadminAIUsageRoute
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
@@ -240,6 +245,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/login'
     | '/superadmin'
+    | '/superadmin-ai-usage'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -268,6 +274,7 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/superadmin-ai-usage'
     | '/admin'
     | '/admin/login'
     | '/superadmin'
@@ -329,6 +336,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRoute
   AdminLoginRoute: typeof AdminLoginRoute
   SuperadminRoute: typeof SuperadminRoute
+  SuperadminAIUsageRoute: typeof SuperadminAIUsageRoute
   CareersLoginRoute: typeof CareersLoginRoute
   CareersRegisterRoute: typeof CareersRegisterRoute
   DevelopersLoginRoute: typeof DevelopersLoginRoute
@@ -551,6 +559,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRoute,
   AdminLoginRoute: AdminLoginRoute,
   SuperadminRoute: SuperadminRoute,
+  SuperadminAIUsageRoute: SuperadminAIUsageRoute,
   CareersLoginRoute: CareersLoginRoute,
   CareersRegisterRoute: CareersRegisterRoute,
   DevelopersLoginRoute: DevelopersLoginRoute,
