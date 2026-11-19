@@ -89,8 +89,11 @@ def retrieve_repository_knowledge(
     query_tokens = set(_tokens(query))
     query_vector = _query_embedding(query, provider)
     ranked = []
+    allowed_audiences = {audience, "platform_public"}
+    if audience == "platform_internal":
+        allowed_audiences.add("developer")
     for chunk in chunks:
-        if chunk.get("audience", "platform_internal") not in {audience, "platform_public"}:
+        if chunk.get("audience", "platform_internal") not in allowed_audiences:
             continue
         title = str(chunk.get("title") or "")
         path = str(chunk.get("path") or "")
