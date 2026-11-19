@@ -403,3 +403,15 @@ def test_pos_device_and_conflict_monitor_reads_require_read_permission():
             endpoint(membership=unauthorized, db=object())
         assert error.value.status_code == 403
 
+
+
+def test_generic_refund_confirmation_cannot_bypass_method_specific_evidence():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "pos_completion.py").read_text(encoding="utf-8")
+    section = source.split("def confirm_refund_execution(", 1)[1].split('@router.post("/devices/{device_id}/bind-shift")', 1)[0]
+    assert "Generic refund confirmation is disabled" in section
+    assert "cash movement" in section
+    assert "imported bank statement" in section
+    assert "card-terminal provider" in section
+    assert "Daraja callback" in section
+    assert "refund.status=\"recorded\"" not in section
