@@ -1287,3 +1287,14 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
 def test_hotel_folio_reconciliation_route_is_registered():
     from app.main import app
     assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in app.openapi()["paths"]
+
+
+def test_hotel_folio_frontend_uses_accounting_and_reconciliation_endpoints():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    for relative in ("src/routes/app.$module.tsx", "apps/web/src/routes/app.$module.tsx"):
+        source = (root / relative).read_text(encoding="utf-8")
+        assert "/hotel/folios/{id}/entries" in source
+        assert "/hotel/folios/{id}/statement" in source
+        assert "/hotel/folios/{id}/reconciliation" in source
+        assert 'method:"GET"' in source
