@@ -24,6 +24,7 @@ from app.core.models import (
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
+    AccountingInvoiceApproval,
     ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, MpesaPaymentIntent, MpesaRefundIntent,
     Record, Membership, User, Organization,
 )
@@ -31,9 +32,11 @@ from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
     ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
+    ProcurementLandedCost, ProcurementLandedCostAllocation,
 )
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
+from app.core.inventory_models import InventoryBatch
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, _procurement_branch_check, audit
@@ -59,6 +62,25 @@ class AutoAPIntegrationIn(BaseModel):
     payable_control_account_id: int = Field(gt=0)
     expense_account_id: int = Field(gt=0)
     tax_account_id: int | None = Field(default=None, gt=0)
+
+
+class LandedCostCreateIn(BaseModel):
+    invoice_number: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z0-9._/-]+$")
+    invoice_date: date
+    due_date: date
+    reference: str = Field(min_length=2, max_length=100)
+    amount: Decimal = Field(gt=0, multiple_of=CENT, le=Decimal("9999999999999999"))
+    currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
+    allocation_basis: str = Field(default="value", pattern=r"^(value|quantity|equal)$")
+    inventory_asset_account_id: int = Field(gt=0)
+    payable_control_account_id: int = Field(gt=0)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.due_date < self.invoice_date:
+            raise ValueError("Landed-cost due date cannot precede invoice date")
+        return self
 
 
 class SettlementCreateIn(BaseModel):
@@ -1446,6 +1468,208 @@ def auto_integrate_supplier_invoice_to_ap(supplier_invoice_id: int, payload: Aut
     )
     return {**result, "mapping_mode": "organization_selected_default_expense_account",
             "maker_checker": "pending_approval"}
+
+
+@router.post("/goods-receipts/{receipt_id}/landed-costs", status_code=201)
+def create_landed_cost(receipt_id: int, payload: LandedCostCreateIn,
+                       membership=Depends(active_membership), user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    """Create a supplier AP draft for freight/duty/etc and allocate it across inspected GRN batches."""
+    require_permission(membership, "manage")
+    existing = db.query(ProcurementLandedCost).filter_by(
+        organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
+    ).first()
+    if existing:
+        if (existing.goods_receipt_id != receipt_id or existing.invoice_number != payload.invoice_number.strip()
+                or Decimal(existing.amount) != payload.amount or existing.allocation_basis != payload.allocation_basis):
+            raise HTTPException(409, "Landed-cost idempotency key was used with different data")
+        return {"id": existing.id, "accounting_invoice_id": existing.accounting_invoice_id,
+                "status": existing.status, "result": "already_exists"}
+    receipt = db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not receipt:
+        raise HTTPException(404, "Goods receipt not found")
+    if receipt.status != "inspected":
+        raise HTTPException(409, "Landed costs can only be allocated to an inspected goods receipt")
+    if not receipt.branch_id or not can_access_branch(membership, receipt.branch_id):
+        raise HTTPException(404, "Goods receipt not found")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=receipt.purchase_order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    if order.currency != payload.currency:
+        raise HTTPException(422, "Landed-cost currency must match the purchase order currency")
+    from app.core.models import Organization
+    organization = db.query(Organization).filter_by(id=membership.organization_id, is_active=True).first()
+    if not organization or payload.currency != organization.currency:
+        raise HTTPException(422, "Landed-cost currency must match the accounting base currency")
+    asset = db.query(AccountingAccount).filter_by(
+        id=payload.inventory_asset_account_id, organization_id=membership.organization_id, is_active=True
+    ).first()
+    payable = db.query(AccountingAccount).filter_by(
+        id=payload.payable_control_account_id, organization_id=membership.organization_id, is_active=True
+    ).first()
+    if not asset or asset.account_type != "asset":
+        raise HTTPException(422, "Landed-cost capitalization requires an active inventory asset account")
+    if not payable or payable.account_type != "liability":
+        raise HTTPException(422, "Landed-cost supplier invoice requires an active AP liability control account")
+    receipt_lines = db.query(ProcurementGoodsReceiptLine).filter_by(
+        goods_receipt_id=receipt.id, organization_id=membership.organization_id
+    ).order_by(ProcurementGoodsReceiptLine.id).with_for_update().all()
+    eligible = []
+    for line in receipt_lines:
+        if Decimal(line.quantity_accepted) <= 0:
+            continue
+        if not line.inventory_batch_id:
+            raise HTTPException(409, "Every accepted GRN line must be batch-linked before landed-cost capitalization")
+        batch = db.query(InventoryBatch).filter_by(
+            id=line.inventory_batch_id, organization_id=membership.organization_id,
+            status="available", warehouse_id=InventoryBatch.warehouse_id, product_id=line.product_id,
+        ).with_for_update().first()
+        if not batch:
+            raise HTTPException(409, "An accepted receipt batch is no longer available for landed-cost allocation")
+        po_line = db.query(ProcurementPurchaseOrderLine).filter_by(
+            id=line.purchase_order_line_id, purchase_order_id=order.id,
+            organization_id=membership.organization_id
+        ).first()
+        if not po_line or po_line.product_id != line.product_id:
+            raise HTTPException(409, "Goods receipt line no longer matches its purchase-order line")
+        quantity = Decimal(line.quantity_accepted)
+        base_value = quantity * Decimal(po_line.unit_cost)
+        weight = quantity if payload.allocation_basis == "quantity" else (base_value if payload.allocation_basis == "value" else Decimal("1"))
+        eligible.append((line, batch, quantity, weight))
+    if not eligible:
+        raise HTTPException(409, "The inspected receipt contains no accepted batch-managed quantities")
+    total_weight = sum((item[3] for item in eligible), Decimal("0"))
+    if total_weight <= 0:
+        raise HTTPException(422, "Landed-cost allocation basis has no positive weight")
+    allocations = []
+    allocated = Decimal("0.00")
+    for index, (line, batch, quantity, weight) in enumerate(eligible):
+        amount = payload.amount - allocated if index == len(eligible) - 1 else (payload.amount * weight / total_weight).quantize(CENT)
+        allocated += amount
+        allocations.append((line, batch, quantity, amount))
+    invoice_number = "LAND-" + payload.invoice_number.strip()
+    if db.query(AccountingInvoice).filter_by(
+        organization_id=membership.organization_id, invoice_number=invoice_number
+    ).first():
+        raise HTTPException(409, "A landed-cost AP invoice already uses this supplier invoice number")
+    invoice = AccountingInvoice(
+        organization_id=membership.organization_id, branch_id=order.branch_id,
+        invoice_type="payable", supplier_id=order.supplier_id, invoice_number=invoice_number,
+        issue_date=datetime.combine(payload.invoice_date, time.min, tzinfo=timezone.utc),
+        due_date=datetime.combine(payload.due_date, time.min, tzinfo=timezone.utc),
+        currency=payload.currency, control_account_id=payable.id, subtotal=payload.amount,
+        tax_total=Decimal("0.00"), total=payload.amount, amount_paid=Decimal("0.00"),
+        status="draft", created_by=user.id,
+    )
+    db.add(invoice)
+    db.flush()
+    db.add(AccountingInvoiceLine(
+        organization_id=membership.organization_id, invoice_id=invoice.id,
+        account_id=asset.id, description=f"Landed cost {payload.reference.strip()} · GRN {receipt.receipt_number}",
+        quantity=Decimal("1.000"), unit_price=payload.amount, subtotal=payload.amount,
+        tax_rate=Decimal("0.0000"), tax_amount=Decimal("0.00"), total=payload.amount,
+    ))
+    db.add(AccountingInvoiceApproval(
+        organization_id=membership.organization_id, invoice_id=invoice.id, submitted_by=user.id, status="pending"
+    ))
+    landed = ProcurementLandedCost(
+        organization_id=membership.organization_id, supplier_id=order.supplier_id,
+        purchase_order_id=order.id, goods_receipt_id=receipt.id, accounting_invoice_id=invoice.id,
+        reference=payload.reference.strip(), invoice_number=payload.invoice_number.strip(),
+        invoice_date=datetime.combine(payload.invoice_date, time.min, tzinfo=timezone.utc),
+        due_date=datetime.combine(payload.due_date, time.min, tzinfo=timezone.utc),
+        amount=payload.amount, currency=payload.currency, allocation_basis=payload.allocation_basis,
+        status="pending_ap_approval", idempotency_key=payload.idempotency_key, created_by=user.id,
+    )
+    db.add(landed)
+    db.flush()
+    for line, batch, quantity, amount in allocations:
+        db.add(ProcurementLandedCostAllocation(
+            organization_id=membership.organization_id, landed_cost_id=landed.id,
+            goods_receipt_line_id=line.id, inventory_batch_id=batch.id,
+            accepted_quantity=quantity, allocation_amount=amount,
+        ))
+    audit(db, user.id, membership.organization_id, "procurement.landed_cost.created",
+          "procurement_landed_cost", landed.id, f"invoice:{invoice.id};amount:{payload.amount};basis:{payload.allocation_basis}")
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Landed-cost invoice conflicts with another request")
+    return {"id": landed.id, "accounting_invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+            "status": landed.status, "allocation_basis": landed.allocation_basis,
+            "allocations": [{"goods_receipt_line_id": line.id, "inventory_batch_id": batch.id,
+                             "accepted_quantity": str(quantity), "allocation_amount": str(amount)}
+                            for line, batch, quantity, amount in allocations]}
+
+
+@router.post("/landed-costs/{landed_cost_id}/capitalize")
+def capitalize_landed_cost(landed_cost_id: int, membership=Depends(active_membership),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Release approved AP landed-cost charges into batch valuation exactly once."""
+    require_permission(membership, "manage")
+    landed = db.query(ProcurementLandedCost).filter_by(
+        id=landed_cost_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not landed:
+        raise HTTPException(404, "Landed-cost record not found")
+    if landed.status == "capitalized":
+        return {"id": landed.id, "status": "already_capitalized", "accounting_invoice_id": landed.accounting_invoice_id}
+    if landed.created_by == user.id:
+        raise HTTPException(403, "Landed-cost creator cannot independently capitalize the charge")
+    invoice = db.query(AccountingInvoice).filter_by(
+        id=landed.accounting_invoice_id, organization_id=membership.organization_id, invoice_type="payable"
+    ).with_for_update().first()
+    if not invoice or invoice.status not in {"posted", "partially_paid", "paid"}:
+        raise HTTPException(409, "The linked AP invoice must be approved and posted before capitalization")
+    receipt = db.query(ProcurementGoodsReceipt).filter_by(
+        id=landed.goods_receipt_id, organization_id=membership.organization_id
+    ).first()
+    if not receipt or not can_access_branch(membership, receipt.branch_id):
+        raise HTTPException(404, "Goods receipt not found")
+    allocations = db.query(ProcurementLandedCostAllocation).filter_by(
+        organization_id=membership.organization_id, landed_cost_id=landed.id
+    ).order_by(ProcurementLandedCostAllocation.inventory_batch_id).all()
+    if not allocations or sum((Decimal(x.allocation_amount) for x in allocations), Decimal("0.00")) != Decimal(landed.amount):
+        raise HTTPException(409, "Landed-cost allocation total does not reconcile to the supplier invoice")
+    for allocation in allocations:
+        batch = db.query(InventoryBatch).filter_by(
+            id=allocation.inventory_batch_id, organization_id=membership.organization_id
+        ).with_for_update().first()
+        if not batch:
+            raise HTTPException(409, "An allocated inventory batch is missing")
+    landed.status = "capitalized"
+    landed.capitalized_by = user.id
+    landed.capitalized_at = datetime.now(timezone.utc)
+    audit(db, user.id, membership.organization_id, "procurement.landed_cost.capitalized",
+          "procurement_landed_cost", landed.id, f"accounting_invoice_id:{invoice.id};amount:{landed.amount}")
+    db.commit()
+    return {"id": landed.id, "status": landed.status, "accounting_invoice_id": invoice.id,
+            "capitalized_amount": str(landed.amount), "allocation_count": len(allocations)}
+
+
+@router.get("/landed-costs")
+def list_landed_costs(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(ProcurementLandedCost).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(ProcurementLandedCost.id.desc()).limit(500).all()
+    visible = []
+    for row in rows:
+        receipt = db.query(ProcurementGoodsReceipt).filter_by(
+            id=row.goods_receipt_id, organization_id=membership.organization_id
+        ).first()
+        if receipt and can_access_branch(membership, receipt.branch_id):
+            visible.append({"id": row.id, "supplier_id": row.supplier_id,
+                            "purchase_order_id": row.purchase_order_id, "goods_receipt_id": row.goods_receipt_id,
+                            "accounting_invoice_id": row.accounting_invoice_id, "invoice_number": row.invoice_number,
+                            "amount": str(row.amount), "currency": row.currency, "allocation_basis": row.allocation_basis,
+                            "status": row.status, "capitalized_at": row.capitalized_at.isoformat() if row.capitalized_at else None})
+    return visible
 
 
 @router.post("/supplier-returns/{return_id}/post-credit-note", status_code=201)
