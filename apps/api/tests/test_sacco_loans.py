@@ -419,7 +419,7 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
         db.flush()
         db.add(SaccoLoanAccountingMapping(
             organization_id=org.id, currency=org.currency,
-            cash_clearing_account_id=cash_account.id,
+            cash_clearing_account_id=mapping.cash_clearing_account_id,
             loan_principal_receivable_account_id=principal_account.id,
             loan_interest_income_account_id=interest_account.id,
             updated_by=requester.id,
@@ -1292,6 +1292,9 @@ def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account()
         assert result["principal_subledger_outstanding"] == "10000.00"
         assert result["principal_gl_control_balance"] == "10000.00"
         assert result["verified_disbursement_count"] == 1
+        mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+            organization_id=org.id,
+        ).one()
         assert result["control_accounts"]["cash_clearing"]["expected_debit_minus_credit"] == "-10000.00"
         assert result["control_accounts"]["cash_clearing"]["actual_debit_minus_credit"] == "-10000.00"
         assert result["control_accounts"]["loan_principal_receivable"]["matches"] is True
@@ -1315,7 +1318,7 @@ def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account()
         # An unexpected interest-income balance must also fail the control check.
         unexpected_interest = AccountingJournalLine(
             organization_id=org.id, journal_id=journal.id,
-            account_id=interest_account.id, branch_id=application.branch_id,
+            account_id=mapping.loan_interest_income_account_id, branch_id=application.branch_id,
             description="Deliberate control mismatch fixture",
             debit=Decimal("0.00"), credit=Decimal("1.00"),
         )
