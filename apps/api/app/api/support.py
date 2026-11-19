@@ -681,12 +681,6 @@ def reply_public_ticket(
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, None, ticket.organization_id, "support.ticket.replied", ticket)
     _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
-    db.add(SystemNotice(
-        organization_id=None, title=f"New reply on support ticket {ticket.ticket_number}",
-        message=f"{ticket.contact_name} replied to {ticket.subject}.",
-        severity="info", audience={"platform_roles": ["root_superadmin", "support_admin"], "support_ticket_id": ticket.id},
-        status="published", starts_at=datetime.now(timezone.utc), created_by=None,
-    ))
     db.commit()
     _set_guest_context(db, x_support_access_token)
     return _ticket_out(ticket, db, include_messages=True)
