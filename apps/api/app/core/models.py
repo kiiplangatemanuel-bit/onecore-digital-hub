@@ -819,7 +819,7 @@ class AccountingBankStatementLine(Base):
         Index("ix_accounting_bank_statement_line_number", "statement_id", "line_number", unique=True),
         Index("ix_accounting_bank_match_org_journal", "organization_id", "matched_journal_line_id", unique=True),
         Index("uq_accounting_bank_reference_day", "organization_id", "bank_account_id", "transaction_date", "reference",
-              unique=True, sqlite_where=text("trim(reference) <> ''"), postgresql_where=text("reference <> ''")),
+              unique=True, sqlite_where=text("trim(reference) <> ''"), postgresql_where=text("trim(reference) <> ''")),
     )
 
 
