@@ -613,8 +613,8 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
             db, membership.organization_id, changes.get("branch_id", row.branch_id),
             changes.get("department_record_id", row.department_record_id),
         )
-        if "department_record_id" in changes and department_record:
-            changes["department"] = (department_record.data or {}).get("name", row.department)
+        if "department_record_id" in changes:
+            changes["department"] = (department_record.data or {}).get("name", "") if department_record else ""
     for key, value in changes.items():
         setattr(row, key, value)
     try:
