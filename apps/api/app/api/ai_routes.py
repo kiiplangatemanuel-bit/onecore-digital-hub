@@ -23,6 +23,7 @@ from app.core.authorization import require_permission, can_access_branch, has_ef
 from app.core.public_rate_limit import enforce_public_write_limit
 from app.services.ai_usage_policy import enforce_ai_access, enforce_platform_ai_access
 from app.services.onecore_knowledge import retrieve_repository_knowledge
+from app.services.onecore_ai_hosting import diagnose_hosting
 
 router = APIRouter(prefix="/api/v1/ai", tags=["onecore-ai"])
 log = logging.getLogger("onecore.ai")
@@ -397,6 +398,45 @@ def _retrieve_org_ai_knowledge(db, organization_id: int, query: str, limit: int 
             scored.append((score, row.id, {"title": title, "module_key": scope, "content": content[:5000]}))
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [item[2] for item in scored[:limit]]
+
+
+@router.get("/repository/search")
+def search_repository_knowledge(
+    q: str,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Search the indexed, permission-filtered OneCore source corpus with citations."""
+    require_permission(membership, "read")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
+    if not q.strip() or len(q) > 500:
+        raise HTTPException(422, "Search query must contain 1 to 500 characters")
+    providers = _configured_providers()
+    audience = "platform_internal" if user.platform_role == "root_superadmin" else "platform_public"
+    results = retrieve_repository_knowledge(q, limit=12, provider=providers[0] if providers else None, audience=audience)
+    _audit(db, membership, user, "onecore_ai.repository.search", "repository", f"results={len(results)}")
+    db.commit()
+    return {"query": q, "results": results, "index_available": bool(results)}
+
+
+@router.get("/hosting/diagnose")
+def hosting_diagnostics(
+    hostname: str,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Read-only DNS and TLS inspection; never changes provider or domain settings."""
+    require_permission(membership, "read")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
+    try:
+        result = diagnose_hosting(hostname)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _audit(db, membership, user, "onecore_ai.hosting.diagnose", "hostname", result["hostname"])
+    db.commit()
+    return result
 
 
 @router.post("/chat")
