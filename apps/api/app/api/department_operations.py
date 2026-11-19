@@ -219,13 +219,15 @@ def employee_dashboard(membership=Depends(active_membership), user: User = Depen
 
 
 @router.get("/departments")
-def list_departments(membership=Depends(active_membership), user: User = Depends(current_user),
-                     db: Session = Depends(get_db)):
+def list_departments(include_inactive: bool = False, membership=Depends(active_membership),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = _record_query(db, membership, DEPARTMENT).order_by(Record.id.desc()).limit(500).all()
     role = (membership.role or "").lower()
     if role not in ADMIN_ROLES and role != "hr_manager":
         rows = [row for row in rows if user.id in (row.data or {}).get("manager_user_ids", [])]
-    return [_view(row) for row in rows if (row.data or {}).get("is_active", True)]
+    if include_inactive and role not in ADMIN_ROLES:
+        raise HTTPException(403, "Only organization HR administrators can view inactive departments")
+    return [_view(row) for row in rows if include_inactive or (row.data or {}).get("is_active", True)]
 
 
 @router.post("/departments", status_code=201)
@@ -288,6 +290,33 @@ def update_department(department_id: int, payload: DepartmentUpdate,
     row.data = data
     _audit(db, user, membership.organization_id, "hr.department.updated", DEPARTMENT, row.id,
            ",".join(sorted(changes)))
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+@router.post("/departments/{department_id}/restore")
+def restore_department(department_id: int, membership=Depends(active_membership),
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Restore a soft-deactivated department inside the caller's authorized tenant/branch scope."""
+    if (membership.role or "").lower() not in ADMIN_ROLES:
+        raise HTTPException(403, "Organization HR administrator access required to restore departments")
+    row = _record_query(db, membership, DEPARTMENT).filter_by(id=department_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Department not found")
+    if row.branch_id and not can_access_branch(membership, row.branch_id):
+        raise HTTPException(404, "Department not found")
+    if row.branch_id and not db.query(Branch.id).filter_by(
+        id=row.branch_id, organization_id=membership.organization_id, is_active=True
+    ).first():
+        raise HTTPException(409, "Reactivate the department's branch before restoring this department")
+    data = dict(row.data or {})
+    if data.get("is_active", True):
+        return _view(row)
+    data["is_active"] = True
+    row.data = data
+    _audit(db, user, membership.organization_id, "hr.department.restored", DEPARTMENT, row.id,
+           "Restored by authorized organization HR administrator")
     db.commit()
     db.refresh(row)
     return _view(row)

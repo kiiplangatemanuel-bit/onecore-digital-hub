@@ -492,7 +492,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "payroll_payment_batch_items", "payroll_bank_statement_lines",
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "subscription_change_requests", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.

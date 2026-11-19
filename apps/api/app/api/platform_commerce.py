@@ -22,7 +22,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import AuditEvent, Organization, User
 from app.core.platform_commerce_models import (
-    ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
+    ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest,
 )
 from app.core.security import current_user, require_platform_admin
 from app.core.tenancy import active_membership
@@ -129,6 +129,97 @@ def start_subscription(payload: SubscriptionStartIn, membership=Depends(active_m
     db.commit(); db.refresh(row)
     return _subscription_out(row, plan)
 
+
+
+class SubscriptionChangeRequestIn(BaseModel):
+    requested_plan_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+def _subscription_change_out(row, current_plan=None, requested_plan=None):
+    return {
+        "id": row.id, "organization_id": row.organization_id,
+        "subscription_id": row.subscription_id,
+        "current_plan_id": row.current_plan_id,
+        "current_plan_name": current_plan.name if current_plan else None,
+        "requested_plan_id": row.requested_plan_id,
+        "requested_plan_name": requested_plan.name if requested_plan else None,
+        "change_type": row.change_type, "status": row.status,
+        "request_reason": row.request_reason, "decision_note": row.decision_note,
+        "created_at": row.created_at.isoformat(),
+        "decided_at": row.decided_at.isoformat() if row.decided_at else None,
+    }
+
+
+@router.post("/subscriptions/{subscription_id}/change-requests", status_code=201)
+def request_subscription_change(
+    subscription_id: int,
+    payload: SubscriptionChangeRequestIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Submit an upgrade/downgrade for review; never changes entitlements immediately."""
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organization administrator role required")
+    subscription = db.query(OrganizationSubscription).filter_by(
+        id=subscription_id, organization_id=membership.organization_id
+    ).filter(OrganizationSubscription.status.in_(("active", "trialing", "past_due"))).with_for_update().first()
+    if not subscription:
+        raise HTTPException(404, "Active subscription not found")
+    current_plan = db.get(SubscriptionPlan, subscription.plan_id)
+    requested_plan = db.query(SubscriptionPlan).filter_by(
+        id=payload.requested_plan_id, is_active=True
+    ).first()
+    if not current_plan or not requested_plan:
+        raise HTTPException(404, "Current or requested subscription plan not found")
+    if current_plan.id == requested_plan.id:
+        raise HTTPException(422, "The requested plan is already active")
+    if current_plan.currency != requested_plan.currency:
+        raise HTTPException(422, "Plan changes across currencies require a separately reviewed billing conversion")
+    def monthly_price(plan):
+        return Decimal(str(plan.amount)) / Decimal("12") if plan.interval == "yearly" else Decimal(str(plan.amount))
+    current_value = monthly_price(current_plan)
+    requested_value = monthly_price(requested_plan)
+    if current_value == requested_value:
+        raise HTTPException(422, "The requested plan has the same normalized price; contact OneCore for a manual plan review")
+    change_type = "upgrade" if requested_value > current_value else "downgrade"
+    existing = db.query(SubscriptionChangeRequest).filter_by(
+        organization_id=membership.organization_id, status="pending_review"
+    ).first()
+    if existing:
+        raise HTTPException(409, "A subscription plan change is already awaiting Superadmin review")
+    row = SubscriptionChangeRequest(
+        organization_id=membership.organization_id, subscription_id=subscription.id,
+        current_plan_id=current_plan.id, requested_plan_id=requested_plan.id,
+        change_type=change_type, status="pending_review",
+        request_reason=payload.reason.strip(), created_by=user.id,
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user.id, membership.organization_id, "subscription.change_requested",
+           "subscription_change_request", row.id,
+           f"subscription_id={subscription.id};from={current_plan.code};to={requested_plan.code};type={change_type}")
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A subscription plan change is already awaiting review")
+    db.refresh(row)
+    return _subscription_change_out(row, current_plan, requested_plan)
+
+
+@router.get("/subscriptions/change-requests")
+def list_subscription_change_requests(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(SubscriptionChangeRequest).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(SubscriptionChangeRequest.created_at.desc()).limit(100).all()
+    plan_ids = {value for row in rows for value in (row.current_plan_id, row.requested_plan_id)}
+    plans = {plan.id: plan for plan in db.query(SubscriptionPlan).filter(SubscriptionPlan.id.in_(plan_ids)).all()} if plan_ids else {}
+    return [_subscription_change_out(row, plans.get(row.current_plan_id), plans.get(row.requested_plan_id)) for row in rows]
 
 
 @router.post("/subscriptions/{subscription_id}/cancel")
@@ -602,16 +693,39 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
         id=payment.subscription_id, organization_id=payment.organization_id).with_for_update().first()
     if not subscription:
         raise HTTPException(409, "Subscription record is inconsistent")
+    change_request = None
+    requested_change_plan = None
+    if payment.idempotency_key.startswith("plan-change-"):
+        try:
+            change_request_id = int(payment.idempotency_key.removeprefix("plan-change-"))
+        except ValueError as exc:
+            raise HTTPException(409, "Plan-change payment reference is malformed") from exc
+        change_request = db.query(SubscriptionChangeRequest).filter_by(
+            id=change_request_id, organization_id=payment.organization_id,
+            subscription_id=subscription.id, status="approved",
+        ).with_for_update().first()
+        if not change_request:
+            raise HTTPException(409, "Approved plan-change request not found")
+        requested_change_plan = db.query(SubscriptionPlan).filter_by(
+            id=change_request.requested_plan_id, is_active=True
+        ).first()
+        if not requested_change_plan:
+            raise HTTPException(409, "Requested plan is no longer active")
     payment.status = payload.decision
     payment.verified_by = user.id
     payment.verified_at = _utc()
     payment.review_note = payload.note.strip()
     if payload.decision == "verified":
-        plan = db.get(SubscriptionPlan, subscription.plan_id)
+        plan = requested_change_plan or db.get(SubscriptionPlan, subscription.plan_id)
         if not plan or not plan.is_active:
             raise HTTPException(409, "The subscription plan is inactive; payment cannot activate or renew it")
-        if payment.amount != subscription.amount or payment.currency != subscription.currency:
-            raise HTTPException(409, "Verified payment does not match the subscription amount and currency")
+        if payment.amount != plan.amount or payment.currency != plan.currency:
+            raise HTTPException(409, "Verified payment does not match the target plan amount and currency")
+        if change_request:
+            subscription.plan_id = plan.id
+            subscription.amount = plan.amount
+            subscription.currency = plan.currency
+            subscription.billing_interval = plan.interval
         now = _utc()
         months = 12 if subscription.billing_interval == "yearly" else 1
         if subscription.status == "pending_payment":
@@ -632,7 +746,13 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
             raise HTTPException(409, "Subscription cannot be activated or renewed in its current state")
         subscription.status = "active"
     else:
-        subscription.status = "payment_rejected"
+        if change_request:
+            change_request.status = "rejected"
+            change_request.decided_by = user.id
+            change_request.decided_at = _utc()
+            change_request.decision_note = payload.note.strip()
+        else:
+            subscription.status = "payment_rejected"
     _audit(db, user.id, payment.organization_id, "subscription.payment_reviewed",
            "subscription_payment", payment.id, f"decision={payload.decision};note={payment.review_note}")
     db.commit()
