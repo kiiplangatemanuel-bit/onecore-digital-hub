@@ -356,7 +356,7 @@ def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatc
     assert len(payments) == 1
     # An idempotent retry must not create a second AP payment.
     retry = workflows.verify_supplier_settlement(
-        41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41"),
+        41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41", bank_statement_line_id=62),
         membership, user, db,
     )
     assert retry["status"] == "already_settled"
