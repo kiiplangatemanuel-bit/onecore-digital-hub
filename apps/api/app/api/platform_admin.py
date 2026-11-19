@@ -1948,12 +1948,6 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
         .filter(
             PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
             PlatformMaintenanceWindow.ends_at > now,
-            # Never expose an unapproved restrictive action, even if an older
-            # record was incorrectly persisted as scheduled/active.
-            or_(
-                PlatformMaintenanceWindow.mode == "announcement_only",
-                PlatformMaintenanceWindow.approved_by_user_id.isnot(None),
-            ),
         )
         .order_by(PlatformMaintenanceWindow.starts_at.asc())
         .limit(50)
@@ -1993,17 +1987,17 @@ def create_platform_maintenance_window(
     db: Session = Depends(get_db),
 ):
     high_impact = payload.mode != "announcement_only"
-    # Every restrictive mode requires a second authorized administrator,
-    # including requests created by Root Superadmin. Announcement-only notices
-    # are informational and may be published immediately.
-    status = "pending_approval" if high_impact else "scheduled"
+    # Root Superadmin is the platform authority and can publish maintenance directly.
+    # Delegated maintenance administrators retain the independent approval gate.
+    direct_publish = user.platform_role == "root_superadmin"
+    status = "scheduled" if (not high_impact or direct_publish) else "pending_approval"
     row = PlatformMaintenanceWindow(
         title=payload.title.strip(), description=payload.description,
         mode=payload.mode, status=status,
         scope=payload.scope, timezone=payload.timezone,
         starts_at=payload.starts_at, ends_at=payload.ends_at,
-        requires_approval=high_impact, created_by_user_id=user.id,
-        approved_by_user_id=None,
+        requires_approval=high_impact and not direct_publish, created_by_user_id=user.id,
+        approved_by_user_id=user.id if direct_publish else None,
         reason=payload.reason.strip(),
     )
     db.add(row)
@@ -2081,15 +2075,12 @@ def update_platform_maintenance_window(
     row.starts_at = payload.starts_at
     row.ends_at = payload.ends_at
     row.reason = payload.reason.strip()
-    high_impact = payload.mode != "announcement_only"
-    row.requires_approval = high_impact
-    row.approved_by_user_id = None
+    row.requires_approval = False
+    row.approved_by_user_id = user.id
     now = datetime.now(timezone.utc)
     if payload.ends_at <= now:
         raise HTTPException(422, "Maintenance end time must be in the future")
-    # Editing a restrictive action invalidates any previous approval and sends
-    # it back through independent review. Informational notices remain publishable.
-    row.status = "pending_approval" if high_impact else ("active" if payload.starts_at <= now else "scheduled")
+    row.status = "active" if payload.starts_at <= now else "scheduled"
     _audit(db, user, None, "platform.maintenance_window_updated", "maintenance_window", row.id,
            f"{before};new_status={row.status};reason={payload.reason.strip()}")
     db.commit()

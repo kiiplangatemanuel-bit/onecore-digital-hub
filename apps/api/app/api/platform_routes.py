@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin, require_platform_roles, set_verified_user_context
+from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -15,6 +15,12 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
     db.add(AuditEvent(actor_user_id=actor, organization_id=org_id, action=action,
                       resource_type=kind, resource_id=str(resource_id), detail=detail))
     db.commit()
+
+def _require_custom_domain_entitlement(db, organization_id: int):
+    from app.api.platform_admin import tenant_entitlement_state
+    if not tenant_entitlement_state(db, organization_id, "custom-domain").get("enabled"):
+        raise HTTPException(403, "Custom domains are not enabled for this organisation's subscription")
+
 
 def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
     """Normalize and validate a member's branch scope against active tenant branches."""
@@ -59,6 +65,7 @@ class NoticeIn(BaseModel):
 @router.post("/domains", status_code=201)
 def request_domain(payload: DomainIn, membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(membership, "manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     host = _hostname(payload.hostname)
     if db.query(CustomDomain).filter_by(hostname=host).first():
         raise HTTPException(409, "Hostname is already registered")
@@ -80,6 +87,7 @@ def list_domains(membership=Depends(active_membership), db:Session=Depends(get_d
 @router.post("/domains/{domain_id}/verify")
 def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Domain not found")
     try:
@@ -96,10 +104,11 @@ def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=
             "next_step":"Configure the verified hostname in the hosting ingress and provision TLS before activation."}
 
 @router.post("/admin/domains/{domain_id}/activate")
-def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def activate_domain(domain_id:int,user:User=Depends(require_root_superadmin),db:Session=Depends(get_db)):
     row=db.get(CustomDomain,domain_id)
     if not row or row.status!="verified":
         raise HTTPException(409,"Domain must pass DNS verification before activation")
+    _require_custom_domain_entitlement(db, row.organization_id)
     try:
         context=ssl.create_default_context()
         with socket.create_connection((row.hostname,443),timeout=5) as raw:
@@ -115,6 +124,7 @@ def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:S
 @router.post("/domains/{domain_id}/primary")
 def set_primary_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id,status="active",tls_status="active").first()
     if not row: raise HTTPException(409,"Only active HTTPS domains can be primary")
     db.query(CustomDomain).filter_by(organization_id=membership.organization_id).update({"is_primary":False})

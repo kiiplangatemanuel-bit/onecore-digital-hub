@@ -197,7 +197,8 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert approved_rule.status_code == 200, approved_rule.text
             assert approved_rule.json()["status"] == "active"
 
-            actor["user"], actor["role"] = users[0], "payroll_manager"
+            # HR administrators are authorized payroll preparers; approval remains independent.
+            actor["user"], actor["role"] = users[0], "hr_admin"
             run = client.post("/api/v1/payroll/runs", json={
                 "branch_id": branch_id, "period_start": "2026-11-01",
                 "period_end": "2026-11-30", "employee_ids": [employee_id],
