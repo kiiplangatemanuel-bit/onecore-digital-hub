@@ -2358,7 +2358,7 @@ def export_procurement_suppliers(
             row.created_at.isoformat() if row.created_at else "",
         ])
     return Response(
-        content="\\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="procurement-suppliers.csv"'},
     )
 
@@ -2408,6 +2408,6 @@ def export_procurement_purchase_orders(
             str(line.unit_cost) if line else "",
         ])
     return Response(
-        content="\\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="procurement-purchase-orders.csv"'},
     )
