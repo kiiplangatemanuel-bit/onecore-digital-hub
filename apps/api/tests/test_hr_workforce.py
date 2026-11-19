@@ -572,11 +572,26 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 title="Finance applicant",status="interview",
                 payload={"Candidate email":"applicant@example.test"},
                 created_by=hr_user.id,updated_by=hr_user.id)
-            db.add_all([hr_membership,applicant_membership,candidate]);db.commit();db.refresh(candidate)
+            from app.core.hr_payroll_models import HREmployee
+            from app.core.models import Record
+            manager = HREmployee(
+                organization_id=org.id, employee_number="OFFER-MGR-001",
+                first_name="HR", last_name="Manager", employment_status="active",
+                hire_date=datetime.now(timezone.utc), base_salary=Decimal("120000.00"),
+                created_by=hr_user.id,
+            )
+            department = Record(
+                organization_id=org.id, module_key="hr", record_type="department",
+                data={"name": "Finance", "code": "FIN", "is_active": True},
+                created_by=hr_user.id,
+            )
+            db.add_all([hr_membership,applicant_membership,candidate,manager,department])
+            db.commit();db.refresh(candidate);db.refresh(manager);db.refresh(department)
             offer=issue_candidate_offer(candidate.id,OfferCreateIn(position="Senior Accountant",
                 department="Finance",salary=Decimal("95000.00"),currency="KES",
                 employment_type="permanent",valid_until=date.today()+timedelta(days=10),
-                benefits={"medical":"cover"}),hr_membership,hr_user,db)
+                reporting_manager_employee_id=manager.id, benefits={"medical":"cover"}),
+                hr_membership,hr_user,db)
             assert offer["status"]=="pending_acceptance"
             assert db.query(HROffer).filter_by(candidate_record_id=candidate.id).count()==1
             accepted=accept_candidate_offer(offer["id"],OfferAcceptanceIn(
@@ -587,10 +602,11 @@ def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monke
                 employee_number="OFFER-EMP-001",first_name="Applicant",last_name="One",
                 email="employee@example.test",hire_date=date.today()),hr_membership,hr_user,db)
             assert employee["employment_status"]=="pending_onboarding"
-            from app.core.hr_payroll_models import HREmployee
             row=db.query(HREmployee).filter_by(id=employee["employee_id"],organization_id=org.id).one()
             assert row.job_title=="Senior Accountant"
             assert row.department=="Finance"
+            assert row.department_record_id==department.id
+            assert row.manager_employee_id==manager.id
             assert row.base_salary==Decimal("95000.00")
             assert row.currency=="KES"
             assert row.employment_status=="pending_onboarding"
