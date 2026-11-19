@@ -17,14 +17,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import AuditEvent, Record, User, KnowledgeBaseArticle
+from app.core.models import AuditEvent, Record, User, KnowledgeBaseArticle, CustomDomain
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
 from app.core.authorization import require_permission, can_access_branch, has_effective_permission, ALL_TENANT_MODULES
 from app.core.public_rate_limit import enforce_public_write_limit
 from app.services.ai_usage_policy import enforce_ai_access, enforce_platform_ai_access
 from app.services.onecore_knowledge import retrieve_repository_knowledge
-from app.services.onecore_ai_hosting import diagnose_hosting
+from app.services.onecore_ai_hosting import diagnose_hosting, _normalize_hostname
 
 router = APIRouter(prefix="/api/v1/ai", tags=["onecore-ai"])
 log = logging.getLogger("onecore.ai")
@@ -460,9 +460,16 @@ def hosting_diagnostics(
     require_permission(membership, "read")
     _assert_org_ai_feature(db, membership, "ai_assistant")
     try:
-        result = diagnose_hosting(hostname)
+        normalized_hostname = _normalize_hostname(hostname)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if user.platform_role != "root_superadmin":
+        owned_domain = db.query(CustomDomain).filter_by(
+            organization_id=membership.organization_id, hostname=normalized_hostname
+        ).first()
+        if not owned_domain:
+            raise HTTPException(404, "The hostname is not registered to this organisation")
+    result = diagnose_hosting(normalized_hostname)
     _audit(db, membership, user, "onecore_ai.hosting.diagnose", "hostname", result["hostname"])
     db.commit()
     return result
