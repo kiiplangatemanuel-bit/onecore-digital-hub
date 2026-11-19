@@ -1498,6 +1498,14 @@ def test_completed_service_work_order_invoices_collects_payment_and_reconciles_s
         invoice_line.tax_amount = Decimal("1600.00")
         db.flush()
 
+        db.delete(invoice_line)
+        db.flush()
+        missing_lines = reconcile_service_work_invoice(
+            "work-orders", work.id, membership=membership, db=db,
+        )
+        assert missing_lines["status"] == "exception"
+        assert "service_invoice_line_totals_mismatch" in missing_lines["issues"]
+
         replay = invoice_completed_service_work(
             "work-orders", work.id, payload, membership=membership, user=user, db=db,
         )
