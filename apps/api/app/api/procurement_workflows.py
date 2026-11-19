@@ -16,7 +16,7 @@ from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingInvoiceLine, AccountingCreditNote, AccountingCreditNoteLine, AccountingProcurementLink,
-    AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
+    AccountingBankStatement, AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
@@ -71,6 +71,7 @@ class SettlementCreateIn(BaseModel):
 
 class SettlementVerifyIn(BaseModel):
     provider_reference: str = Field(min_length=2, max_length=120)
+    bank_statement_line_id: int | None = Field(default=None, gt=0)
     verification_note: str = Field(default="", max_length=500)
 
 
@@ -370,6 +371,53 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     ).first()
     if not cash or cash.account_type != "asset":
         raise HTTPException(409, "Settlement cash/bank account is no longer active")
+    bank_evidence = None
+    if settlement.provider != "mpesa":
+        # A user-entered reference is not proof of payment. Require a previously
+        # imported, still-unmatched statement line for this exact bank account,
+        # reference and amount before posting the supplier payout.
+        reference = payload.provider_reference.strip()
+        if payload.bank_statement_line_id is None:
+            raise HTTPException(422, "Select an eligible imported bank-statement line before verifying a manual supplier settlement")
+        bank_evidence = db.query(AccountingBankStatementLine).join(
+            AccountingBankStatement,
+            AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        ).filter(
+            AccountingBankStatementLine.id == payload.bank_statement_line_id,
+            AccountingBankStatementLine.organization_id == membership.organization_id,
+            AccountingBankStatement.bank_account_id == cash.id,
+            AccountingBankStatementLine.reference == reference,
+            AccountingBankStatementLine.matched_journal_line_id.is_(None),
+            AccountingBankStatementLine.amount == -Decimal(settlement.amount),
+        ).with_for_update().first()
+        if not bank_evidence:
+            raise HTTPException(
+                409,
+                "Supplier settlement requires an unmatched imported bank-statement debit/outflow with the same account, reference and amount",
+            )
+        # Lock and validate the parent statement as well as its line. This prevents
+        # settlement against a reconciled/closed statement or a line outside the
+        # settlement date and branch context.
+        bank_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_evidence.statement_id,
+            organization_id=membership.organization_id,
+        ).with_for_update().first()
+        if not bank_statement or bank_statement.status != "draft":
+            raise HTTPException(409, "Supplier settlement evidence must belong to an open draft bank statement")
+        transaction_day = bank_evidence.transaction_date.date()
+        if not (bank_statement.start_date.date() <= transaction_day <= bank_statement.end_date.date()):
+            raise HTTPException(409, "Bank evidence transaction falls outside its statement date range")
+        if transaction_day != settlement.payment_date.date():
+            raise HTTPException(409, "Bank evidence date does not match the supplier settlement date")
+        payable_branch_ids = {invoice.branch_id for invoice in invoices}
+        if len(payable_branch_ids) != 1:
+            raise HTTPException(409, "A single supplier settlement cannot span multiple payable branches")
+        payable_branch_id = next(iter(payable_branch_ids))
+        if any(invoice.branch_id and not can_access_branch(membership, invoice.branch_id)
+               for invoice in invoices):
+            raise HTTPException(404, "Supplier payable invoice not found")
+        if bank_statement.branch_id != payable_branch_id:
+            raise HTTPException(409, "Bank evidence branch does not match the supplier payable branch")
     _accounting_assert_period_open(db, membership.organization_id, settlement.payment_date.date())
     lines = []
     for allocation in allocations:
@@ -391,6 +439,20 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         "Supplier settlement " + settlement.reference, lines,
         invoices[0].branch_id,
     )
+    if bank_evidence is not None:
+        cash_journal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,
+            journal_id=journal.id,
+            account_id=cash.id,
+        ).filter(
+            AccountingJournalLine.credit == Decimal(settlement.amount),
+            AccountingJournalLine.debit == Decimal("0.00"),
+        ).with_for_update().first()
+        if not cash_journal_line:
+            raise HTTPException(409, "Posted supplier cash journal does not match the imported bank evidence")
+        bank_evidence.matched_journal_line_id = cash_journal_line.id
+        bank_evidence.matched_by = user.id
+        bank_evidence.matched_at = datetime.now(timezone.utc)
     for allocation in allocations:
         invoice = by_id[allocation.invoice_id]
         amount = Decimal(allocation.amount)
@@ -538,6 +600,67 @@ def list_supplier_settlements(supplier_id: int | None = Query(default=None, gt=0
         if all(can_access_branch(membership, branch_id) for (branch_id,) in allocated):
             visible.append(_settlement_response(row))
     return visible
+
+
+@router.get("/supplier-settlements/{settlement_id}/bank-evidence")
+def supplier_settlement_bank_evidence(
+    settlement_id: int,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """List imported, unmatched statement outflows eligible to evidence a settlement."""
+    require_permission(membership, "read")
+    settlement = db.query(ProcurementSettlement).filter_by(
+        id=settlement_id, organization_id=membership.organization_id,
+        status="pending_verification",
+    ).first()
+    if not settlement or settlement.provider == "mpesa":
+        raise HTTPException(404, "Pending manual supplier settlement not found")
+    allocations = db.query(ProcurementSettlementAllocation, AccountingInvoice).join(
+        AccountingInvoice, AccountingInvoice.id == ProcurementSettlementAllocation.invoice_id
+    ).filter(
+        ProcurementSettlementAllocation.organization_id == membership.organization_id,
+        ProcurementSettlementAllocation.settlement_id == settlement.id,
+        AccountingInvoice.organization_id == membership.organization_id,
+    ).all()
+    if not allocations or any(not can_access_branch(membership, invoice.branch_id)
+                              for _, invoice in allocations):
+        raise HTTPException(404, "Pending manual supplier settlement not found")
+    branch_ids = {invoice.branch_id for _, invoice in allocations}
+    if len(branch_ids) != 1:
+        raise HTTPException(409, "Settlement allocations span multiple branches")
+    payment_day = settlement.payment_date.date()
+    expected_outflow = -Decimal(settlement.amount)
+    rows = db.query(AccountingBankStatementLine, AccountingBankStatement).join(
+        AccountingBankStatement,
+        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+    ).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatement.organization_id == membership.organization_id,
+        AccountingBankStatement.bank_account_id == settlement.payment_account_id,
+        AccountingBankStatement.branch_id == next(iter(branch_ids)),
+        AccountingBankStatement.status == "draft",
+        AccountingBankStatementLine.matched_journal_line_id.is_(None),
+        AccountingBankStatementLine.amount == expected_outflow,
+    ).order_by(AccountingBankStatementLine.transaction_date.desc(),
+               AccountingBankStatementLine.id.desc()).limit(100).all()
+    eligible = []
+    for line, statement in rows:
+        transaction_day = line.transaction_date.date()
+        if (statement.start_date.date() <= transaction_day <= statement.end_date.date()
+                and transaction_day == payment_day):
+            eligible.append({
+                "bank_statement_line_id": line.id,
+                "statement_id": statement.id,
+                "statement_reference": statement.statement_reference,
+                "transaction_date": transaction_day.isoformat(),
+                "reference": line.reference,
+                "amount": str(line.amount),
+                "currency": settlement.currency,
+                "bank_account_id": statement.bank_account_id,
+                "branch_id": statement.branch_id,
+            })
+    return eligible
 
 
 @router.get("/supplier-settlements/{settlement_id}/remittance")

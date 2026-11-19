@@ -81,11 +81,15 @@ The developer workspace now exposes:
 
 API key secrets are returned only once and stored as hashes. Webhook signing
 secrets are encrypted at rest; destinations must use HTTPS and delivery retries
-are bounded. The currently supported developer API key scope is
-`organization:read`; the documentation explicitly identifies the module API
-families and this scope boundary. Do not assume a developer key can call payment
-or other module APIs. Developer production credentials must be managed as
-secrets and never copied into frontend code.
+are bounded. Developer API key scopes are enforced per endpoint. The
+implemented read-only scopes are `organization:read` and
+`procurement:suppliers:read`; the latter exposes only the tenant's minimal
+supplier directory fields and requires the key owner to retain active
+procurement entitlement and read permission. Sandbox keys return synthetic
+supplier fixtures only. A developer key cannot call payment, accounting,
+webhook-management or other module APIs unless a matching scope and protected
+endpoint are explicitly implemented. Developer production credentials must be
+managed as secrets and never copied into frontend code.
 
 ## Real-money and production safeguards
 
