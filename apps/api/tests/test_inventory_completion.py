@@ -176,3 +176,11 @@ def test_inventory_fifo_valuation_rejects_more_quantity_than_receipt_layers():
     ]
     with pytest.raises(ValueError, match="exceeds available receipt layers"):
         _value_inventory_batch_layers(layers, Decimal("3.000"), "fifo")
+
+
+def test_inventory_fifo_receipt_layers_have_a_stable_database_order():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    assert "order_by(InventoryBatch.created_at.asc(),InventoryBatch.id.asc())" in code
