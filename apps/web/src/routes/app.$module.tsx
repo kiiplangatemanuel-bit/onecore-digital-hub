@@ -92,9 +92,10 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Schedule candidate interview (candidate ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews",body:json({scheduled_at:"",interviewer_user_ids:[],interview_type:"panel",location:"Head office",meeting_url:"https://meet.example.test/interview",notes:"Interview agenda"})},
       {label:"Record interview outcome (candidate ID, interview ID)",method:"POST",path:"/hr/workforce/candidates/{id}/interviews/{interview_id}/outcome",body:json({outcome:"passed",feedback:"Candidate meets the role requirements"})}
     ]),
-    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Officer",manager_employee_id:null,employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480,scheduled_workdays_per_month:null,employment_status:"draft"},[
+    resource("employees","Employees","/hr/employees","/hr/employees",{employee_number:"EMP-001",first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"",department_record_id:null,job_title:"Officer",manager_employee_id:null,employment_type:"permanent",hire_date:"2026-01-01",base_salary:"50000",currency:"KES",recurring_allowances:{},recurring_benefits:{},pension_contribution:"0",scheduled_minutes_per_day:480,scheduled_workdays_per_month:null,employment_status:"draft"},[
       {label:"Update employee profile (identity and contact fields)",method:"PATCH",path:"/hr/employees/{id}",body:json({first_name:"First",last_name:"Last",email:"employee@example.com",phone:"+254700000000",department:"Operations",job_title:"Senior Officer"})},
       {label:"Assign or change reporting manager (enter manager employee ID)",method:"PATCH",path:"/hr/employees/{id}",body:json({manager_employee_id:null})},
+      {label:"Assign or change department (select organization department)",method:"PATCH",path:"/hr/employees/{id}",body:json({department_record_id:null})},
       {label:"Submit employee for approval",path:"/hr/employees/{id}/employment-status",body:json({status:"pending_approval",reason:"Employee profile completed and submitted for independent approval"})},
       {label:"Approve employee activation (different approver required)",path:"/hr/employees/{id}/employment-status",body:json({status:"active",reason:"Employee profile and onboarding requirements independently verified"})},
       {label:"Set employee on probation",path:"/hr/employees/{id}/employment-status",body:json({status:"on_probation",reason:"Probation period commenced"})},
@@ -457,6 +458,7 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   payroll_account_id: accountReference,
   employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
   manager_employee_id: { endpoint: "/hr/employees?manager_eligible=true", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  department_record_id: { endpoint: "/workflows/departments", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
   fiscal_period_id: { endpoint: "/accounting/fiscal-periods", label: row => [row.code, row.start_date, row.end_date].filter(Boolean).join(" · ") || String(row.id) },
   product_id: { endpoint: "/inventory/products", label: row => [row.sku, row.name].filter(Boolean).join(" · ") || String(row.id) },
