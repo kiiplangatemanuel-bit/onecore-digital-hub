@@ -16,6 +16,12 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
                       resource_type=kind, resource_id=str(resource_id), detail=detail))
     db.commit()
 
+def _require_custom_domain_entitlement(db, organization_id: int):
+    from app.api.platform_admin import tenant_entitlement_state
+    if not tenant_entitlement_state(db, organization_id, "custom-domain").get("enabled"):
+        raise HTTPException(403, "Custom domains are not enabled for this organisation's subscription")
+
+
 def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
     """Normalize and validate a member's branch scope against active tenant branches."""
     scope = (raw_scope or "").strip()
@@ -59,6 +65,7 @@ class NoticeIn(BaseModel):
 @router.post("/domains", status_code=201)
 def request_domain(payload: DomainIn, membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(membership, "manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     host = _hostname(payload.hostname)
     if db.query(CustomDomain).filter_by(hostname=host).first():
         raise HTTPException(409, "Hostname is already registered")
@@ -80,6 +87,7 @@ def list_domains(membership=Depends(active_membership), db:Session=Depends(get_d
 @router.post("/domains/{domain_id}/verify")
 def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Domain not found")
     try:
@@ -96,7 +104,7 @@ def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=
             "next_step":"Configure the verified hostname in the hosting ingress and provision TLS before activation."}
 
 @router.post("/admin/domains/{domain_id}/activate")
-def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def activate_domain(domain_id:int,user:User=Depends(require_platform_roles("root_superadmin")),db:Session=Depends(get_db)):
     row=db.get(CustomDomain,domain_id)
     if not row or row.status!="verified":
         raise HTTPException(409,"Domain must pass DNS verification before activation")
@@ -115,6 +123,7 @@ def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:S
 @router.post("/domains/{domain_id}/primary")
 def set_primary_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id,status="active",tls_status="active").first()
     if not row: raise HTTPException(409,"Only active HTTPS domains can be primary")
     db.query(CustomDomain).filter_by(organization_id=membership.organization_id).update({"is_primary":False})
