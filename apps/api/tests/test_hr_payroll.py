@@ -664,3 +664,71 @@ def test_payroll_run_rejects_legacy_rule_sets_missing_current_statutory_relief_c
         _assert_complete_statutory_rules(rules, incomplete_evidence)
     assert error.value.status_code == 409
 
+def test_employee_reporting_manager_validation_enforces_tenant_branch_and_cycle_rules():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.api.hr_payroll import _validate_employee_manager
+
+    engine = create_engine("sqlite://")
+    HREmployee.__table__.create(engine)
+    try:
+        with Session(engine) as db:
+            manager = HREmployee(
+                id=1, organization_id=1, branch_id="branch-a",
+                employee_number="MGR-001", first_name="Branch", last_name="Manager",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("80000.00"), created_by=1,
+            )
+            employee = HREmployee(
+                id=2, organization_id=1, branch_id="branch-a",
+                employee_number="EMP-002", first_name="Branch", last_name="Employee",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=1,
+            )
+            other_branch = HREmployee(
+                id=3, organization_id=1, branch_id="branch-b",
+                employee_number="MGR-003", first_name="Other", last_name="Branch",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("80000.00"), created_by=1,
+            )
+            other_tenant = HREmployee(
+                id=4, organization_id=2, branch_id="branch-a",
+                employee_number="MGR-004", first_name="Other", last_name="Tenant",
+                employment_status="active",
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("80000.00"), created_by=1,
+            )
+            db.add_all([manager, employee, other_branch, other_tenant])
+            db.commit()
+
+            _validate_employee_manager(db, 1, "branch-a", manager.id, employee.id)
+            with pytest.raises(HTTPException) as self_reference:
+                _validate_employee_manager(db, 1, "branch-a", employee.id, employee.id)
+            assert self_reference.value.status_code == 422
+
+            with pytest.raises(HTTPException) as branch_mismatch:
+                _validate_employee_manager(db, 1, "branch-a", other_branch.id, employee.id)
+            assert branch_mismatch.value.status_code == 422
+
+            with pytest.raises(HTTPException) as tenant_mismatch:
+                _validate_employee_manager(db, 1, "branch-a", other_tenant.id, employee.id)
+            assert tenant_mismatch.value.status_code == 422
+
+            manager.manager_employee_id = employee.id
+            db.commit()
+            with pytest.raises(HTTPException) as cycle:
+                _validate_employee_manager(db, 1, "branch-a", manager.id, employee.id)
+            assert cycle.value.status_code == 409
+
+            manager.manager_employee_id = None
+            manager.employment_status = "terminated"
+            db.commit()
+            with pytest.raises(HTTPException) as inactive:
+                _validate_employee_manager(db, 1, "branch-a", manager.id, employee.id)
+            assert inactive.value.status_code == 422
+    finally:
+        engine.dispose()
+
