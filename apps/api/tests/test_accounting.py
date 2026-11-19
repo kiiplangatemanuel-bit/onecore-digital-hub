@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.core.database import Base
 from app.core.models import (AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Membership, Organization, User, Branch)
-from app.core.schemas import AccountingAccountIn, AccountingJournalIn
+from app.core.schemas import AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn
 from app.services.accounting import validate_journal_lines
 from app.main import app
 from app.api import routes as accounting_routes
@@ -50,6 +50,10 @@ def test_journal_rejects_line_with_both_debit_and_credit():
 def test_chart_of_accounts_contract_limits_account_type():
     account = AccountingAccountIn(code="1000", name="Cash", account_type="asset")
     assert account.account_type == "asset"
+    assert account.category == "other" and account.allow_posting is True
+    assert account.normal_balance is None
+    summary = AccountingAccountIn(code="1100", name="Current Assets", account_type="asset", allow_posting=False)
+    assert summary.allow_posting is False
     with pytest.raises(ValidationError):
         AccountingAccountIn(code="1000", name="Cash", account_type="unknown")
 
@@ -60,6 +64,7 @@ def test_accounting_tables_and_routes_exist():
     assert AccountingJournalLine.__tablename__ == "accounting_journal_lines"
     paths = set(app.openapi()["paths"])
     assert "/api/v1/accounting/accounts" in paths
+    assert "/api/v1/accounting/accounts/{account_id}" in paths
     assert "/api/v1/accounting/journals" in paths
     assert "/api/v1/accounting/trial-balance" in paths
 
@@ -365,3 +370,12 @@ def test_financial_statements_reconcile_posted_ledger_activity():
             assert report["balance_sheet"]["balanced"] is True
     finally:
         engine.dispose()
+
+
+def test_chart_of_accounts_update_schema_rejects_invalid_balance_and_parent():
+    valid = AccountingAccountUpdateIn(parent_account_id=12, normal_balance="credit", allow_posting=False)
+    assert valid.parent_account_id == 12 and valid.allow_posting is False
+    with pytest.raises(ValidationError):
+        AccountingAccountUpdateIn(normal_balance="sideways")
+    with pytest.raises(ValidationError):
+        AccountingAccountUpdateIn(parent_account_id=0)
