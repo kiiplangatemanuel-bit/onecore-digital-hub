@@ -17,11 +17,11 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 export function resolveWorkflowActionPath(template: string, targetId: string): string {
   const ids = targetId.split(",").map(value => value.trim());
-  if ((template.includes("{id}") || template.includes("{requisition_id}")) && !ids[0]) throw new Error("Enter the record ID");
+  if (["{id}", "{requisition_id}", "{receipt_id}", "{landed_cost_id}"].some(token => template.includes(token)) && !ids[0]) throw new Error("Enter the record ID");
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
   if (template.includes("{event_id}") && !ids[1]) throw new Error("Enter webhook ID and event ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{requisition_id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{requisition_id}", encodeURIComponent(ids[0] ?? "")).replace("{receipt_id}", encodeURIComponent(ids[0] ?? "")).replace("{landed_cost_id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
 }
 // Resource examples are schemas, never real customer records. Strip illustrative foreign keys
 // so a new transaction cannot silently target database row 1 from a copied template.
@@ -238,8 +238,8 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Export supplier invoices CSV",method:"GET",path:"/procurement/supplier-invoices/export.csv",download:true,filename:"procurement-supplier-invoices.csv"}
     ]),
     resource("landed-costs","Landed Cost Accounting","/procurement/landed-costs",undefined,undefined,[
-      {label:"Create landed-cost supplier bill and allocate to an inspected GRN",path:"/procurement/goods-receipts/{id}/landed-costs",body:json({invoice_number:"FREIGHT-001",invoice_date:"2026-11-19",due_date:"2026-12-19",reference:"Freight and import duty",amount:"1250.00",currency:"KES",allocation_basis:"value",inventory_asset_account_id:1,payable_control_account_id:2,idempotency_key:"landed-cost-001"})},
-      {label:"Capitalize after AP invoice approval and posting",path:"/procurement/landed-costs/{id}/capitalize"}
+      {label:"Create landed-cost supplier bill and allocate to an inspected GRN",path:"/procurement/goods-receipts/{receipt_id}/landed-costs",body:json({invoice_number:"FREIGHT-001",invoice_date:"2026-11-19",due_date:"2026-12-19",reference:"Freight and import duty",amount:"1250.00",currency:"KES",allocation_basis:"value",inventory_asset_account_id:1,payable_control_account_id:2,idempotency_key:"landed-cost-001"})},
+      {label:"Capitalize after AP invoice approval and posting",path:"/procurement/landed-costs/{landed_cost_id}/capitalize"}
     ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
