@@ -7,7 +7,6 @@ self-approve when no second member exists.
 """
 from calendar import monthrange
 import base64
-import hashlib
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
