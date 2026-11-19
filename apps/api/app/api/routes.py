@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pydantic import BaseModel, Field, field_validator
 import json, re, uuid, hashlib, secrets
 from decimal import Decimal
@@ -111,6 +112,102 @@ def list_organization_branches_for_admin(membership=Depends(active_membership), 
     require_permission(membership,"manage")
     rows=db.query(Branch).filter_by(organization_id=membership.organization_id).order_by(Branch.name).all()
     return [{"id":b.id,"code":b.code,"name":b.name,"address":b.address,"is_active":b.is_active} for b in rows]
+
+class BranchManagerAssignmentIn(BaseModel):
+    user_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.put("/branches/{branch_id}/manager")
+def assign_branch_manager(
+    branch_id: str,
+    payload: BranchManagerAssignmentIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Assign an active tenant member as the exclusive manager of one authorized branch."""
+    require_permission(membership, "manage")
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if not branch:
+        raise HTTPException(404, "Branch not found")
+    target = db.query(Membership).filter_by(
+        user_id=payload.user_id, organization_id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    account = db.get(User, payload.user_id) if target else None
+    if not target or not account or not account.is_active:
+        raise HTTPException(404, "Active organization member not found")
+    if target.role in {"org_admin", "owner", "organization_admin"}:
+        raise HTTPException(409, "Organization administrators cannot be narrowed into branch-manager assignments")
+    previous_role = target.role
+    previous_scope = target.branch_scope or "*"
+    # A branch manager receives access only to this branch. This deliberately
+    # replaces a broad or stale scope rather than silently granting all branches.
+    target.role = "branch_admin"
+    target.branch_scope = branch_id
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="organization.branch_manager_assigned", resource_type="branch",
+        resource_id=branch_id,
+        detail=f"manager_user_id={account.id};previous_role={previous_role};previous_scope={previous_scope};reason={payload.reason.strip()}",
+    ))
+    db.commit()
+    return {"branch_id": branch_id, "manager_user_id": account.id,
+            "manager_name": account.full_name, "role": target.role,
+            "branch_scope": target.branch_scope}
+
+
+@router.get("/branches/admin/report")
+def branch_administration_report(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Branch-scoped operational summary; no cross-branch rows escape membership scope."""
+    require_permission(membership, "read")
+    allowed = branch_scope_ids(membership, include_selected=False)
+    query = db.query(Branch).filter_by(organization_id=membership.organization_id)
+    if allowed is not None:
+        if not allowed:
+            return {"items": [], "total": 0}
+        query = query.filter(Branch.id.in_(allowed))
+    branches = query.order_by(Branch.name.asc()).all()
+    branch_ids = [item.id for item in branches]
+    record_counts = dict(
+        db.query(Record.branch_id, func.count(Record.id)).filter(
+            Record.organization_id == membership.organization_id,
+            Record.branch_id.in_(branch_ids),
+        ).group_by(Record.branch_id).all()
+    ) if branch_ids else {}
+    memberships = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+        Membership.role == "branch_admin",
+    ).all()
+    managers_by_branch = {branch_id: [] for branch_id in branch_ids}
+    for member, account in memberships:
+        scope = (member.branch_scope or "").strip()
+        if scope == "*":
+            # A wildcard manager is not treated as a branch-specific assignment.
+            continue
+        for assigned_branch in (part.strip() for part in scope.split(",") if part.strip()):
+            if assigned_branch in managers_by_branch and account.is_active:
+                managers_by_branch[assigned_branch].append({
+                    "user_id": account.id, "name": account.full_name, "email": account.email,
+                })
+    return {
+        "total": len(branches),
+        "items": [{
+            "id": branch.id, "code": branch.code, "name": branch.name,
+            "address": branch.address, "is_active": branch.is_active,
+            "record_count": int(record_counts.get(branch.id, 0)),
+            "managers": managers_by_branch.get(branch.id, []),
+        } for branch in branches],
+    }
+
 
 @router.get("/branches")
 def list_branches(membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -1219,6 +1316,17 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
     allowed=branch_scope_ids(membership)
     if allowed is not None:
         q=q.filter(ProcurementGoodsReceipt.branch_id.in_(allowed)) if allowed else q.filter(ProcurementGoodsReceipt.id==-1)
+    # Global lock order for procurement stock lifecycle: PO -> receipt -> receipt lines.
+    # Invoice matching and supplier returns take the same PO lock, preventing an
+    # invoice from racing accepted-quantity inspection or a supplier return.
+    receipt_ref=q.first()
+    if not receipt_ref:
+        raise HTTPException(404,"Goods receipt not found")
+    order_lock=db.query(ProcurementPurchaseOrder).filter_by(
+        id=receipt_ref.purchase_order_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order_lock:
+        raise HTTPException(404,"Purchase order not found")
     receipt=q.with_for_update().first()
     if not receipt:
         raise HTTPException(404,"Goods receipt not found")
@@ -1604,14 +1712,14 @@ def create_supplier_invoice(payload:SupplierInvoiceIn,membership=Depends(active_
     user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"create")
     supplier=db.query(ProcurementSupplier).filter_by(id=payload.supplier_id,organization_id=membership.organization_id,is_active=True).first()
-    order=db.query(ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id,organization_id=membership.organization_id,supplier_id=payload.supplier_id).first()
+    order=db.query(ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id,organization_id=membership.organization_id,supplier_id=payload.supplier_id).with_for_update().first()
     if not supplier or not order:raise HTTPException(404,"Supplier or purchase order not found")
     _procurement_branch_check(db,membership,order.branch_id)
     if order.status not in {"received","partially_received"}:raise HTTPException(409,"Only received purchase orders can be invoiced")
     if payload.currency!=order.currency:raise HTTPException(409,"Invoice currency must match the purchase order currency")
     subtotal=Decimal("0")
     for line in payload.lines:
-        po=db.query(ProcurementPurchaseOrderLine).filter_by(id=line.purchase_order_line_id,purchase_order_id=order.id,organization_id=membership.organization_id).first()
+        po=db.query(ProcurementPurchaseOrderLine).filter_by(id=line.purchase_order_line_id,purchase_order_id=order.id,organization_id=membership.organization_id).with_for_update().first()
         if not po:raise HTTPException(404,"Invoice line does not belong to this purchase order")
         if po.unit_cost!=line.unit_cost:raise HTTPException(409,"Invoice unit cost does not match purchase order")
         inspected=db.query(func.coalesce(func.sum(ProcurementGoodsReceiptLine.quantity_accepted),0)).join(
@@ -1645,7 +1753,16 @@ def create_supplier_invoice(payload:SupplierInvoiceIn,membership=Depends(active_
 def return_goods_to_supplier(receipt_id:int,payload:SupplierReturnIn,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
-    receipt=db.query(ProcurementGoodsReceipt).filter_by(id=receipt_id,organization_id=membership.organization_id).with_for_update().first()
+    receipt_ref=db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_id,organization_id=membership.organization_id).first()
+    if not receipt_ref:raise HTTPException(404,"Goods receipt not found")
+    # Match the PO -> receipt lock order used by inspection and invoice matching.
+    order=db.query(ProcurementPurchaseOrder).filter_by(
+        id=receipt_ref.purchase_order_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order:raise HTTPException(404,"Purchase order not found")
+    receipt=db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_id,organization_id=membership.organization_id).with_for_update().first()
     if not receipt:raise HTTPException(404,"Goods receipt not found")
     if receipt.status!="inspected":raise HTTPException(409,"Only inspected goods can be returned")
     _procurement_branch_check(db,membership,receipt.branch_id)
@@ -1664,9 +1781,8 @@ def return_goods_to_supplier(receipt_id:int,payload:SupplierReturnIn,membership=
             InventoryStockMovement.branch_id==receipt.branch_id).scalar() or Decimal("0")
         resulting_balance(Decimal(stock),-item.quantity)
         returned.append((row,item.quantity))
-    po=db.query(ProcurementPurchaseOrder).filter_by(id=receipt.purchase_order_id,organization_id=membership.organization_id).first()
     ret=ProcurementSupplierReturn(organization_id=membership.organization_id,goods_receipt_id=receipt.id,
-        supplier_id=po.supplier_id,return_number="RET-"+uuid.uuid4().hex[:14].upper(),status="posted",
+        supplier_id=order.supplier_id,return_number="RET-"+uuid.uuid4().hex[:14].upper(),status="posted",
         reason=payload.reason.strip(),credit_note_reference=payload.credit_note_reference.strip(),created_by=user.id)
     db.add(ret);db.flush()
     for row,qty in returned:
@@ -4376,3 +4492,87 @@ def list_school_learner_placements(learner_id: int,
             "reason": row.reason, "changed_by": row.changed_by})
     return {"learner_id": learner.id, "current_class_id": learner.class_id, "placements": results}
 
+
+
+class BranchManagerAssignmentIn(BaseModel):
+    user_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.put("/branches/{branch_id}/manager")
+def assign_branch_manager(
+    branch_id: str,
+    payload: BranchManagerAssignmentIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Assign one existing organization member as branch manager without widening tenant scope."""
+    require_permission(membership, "manage")
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if not branch:
+        raise HTTPException(404, "Active branch not found")
+    if not can_access_branch(membership, branch_id):
+        raise HTTPException(403, "Your membership cannot administer this branch")
+    target = db.query(Membership).filter_by(
+        organization_id=membership.organization_id, user_id=payload.user_id, is_active=True
+    ).with_for_update().first()
+    if not target:
+        raise HTTPException(404, "Active organization membership not found")
+    if target.role in {"org_admin", "owner", "organization_admin"}:
+        raise HTTPException(409, "Organization administrators cannot be demoted through branch assignment")
+    if target.role not in {"manager", "branch_admin"}:
+        raise HTTPException(422, "Only a manager or branch administrator can be assigned")
+    allowed = set()
+    if target.branch_scope.strip() != "*":
+        allowed = {value.strip() for value in target.branch_scope.split(",") if value.strip()}
+        if allowed and branch_id not in allowed:
+            raise HTTPException(409, "The member must first be granted access to this branch")
+    target.role = "branch_admin"
+    target.branch_scope = branch_id
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="organization.branch_manager_assigned", resource_type="branch",
+        resource_id=branch_id,
+        detail=f"manager_user_id={target.user_id};reason={payload.reason.strip()}",
+    ))
+    db.commit()
+    return {"branch_id": branch_id, "manager_user_id": target.user_id,
+            "membership_id": target.id, "role": target.role,
+            "branch_scope": target.branch_scope, "assigned": True}
+
+
+@router.get("/branches/{branch_id}/admin-report")
+def branch_administrative_report(
+    branch_id: str,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return branch-scoped operational record volumes; never aggregate other branches."""
+    require_permission(membership, "read")
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=membership.organization_id, is_active=True
+    ).first()
+    if not branch or not can_access_branch(membership, branch_id):
+        raise HTTPException(404, "Branch not found")
+    rows = db.query(
+        Record.module_key, Record.record_type, func.count(Record.id)
+    ).filter(
+        Record.organization_id == membership.organization_id,
+        Record.branch_id == branch_id,
+    ).group_by(Record.module_key, Record.record_type).order_by(
+        Record.module_key.asc(), Record.record_type.asc()
+    ).all()
+    return {
+        "branch": {"id": branch.id, "code": branch.code, "name": branch.name},
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "record_counts": [
+            {"module": module, "record_type": record_type, "count": int(count)}
+            for module, record_type, count in rows
+        ],
+        "total_records": sum(int(count) for _, _, count in rows),
+        "scope": "organization_and_branch",
+        "note": "Counts cover records stored in the shared Records registry; module-specific financial and operational totals require each module's reconciliation report.",
+    }

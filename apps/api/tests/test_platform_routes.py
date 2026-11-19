@@ -85,3 +85,13 @@ def test_invitation_branch_scope_requires_active_branch_in_same_organization():
         with pytest.raises(HTTPException):
             _validated_branch_scope(db, 1, "missing-branch")
     engine.dispose()
+
+def test_organization_notice_and_read_history_routes_registered():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/v1/workspace/notices" in paths
+    assert "post" in paths["/api/v1/workspace/notices"]
+    assert "/api/v1/notices/history" in paths
+    assert "/api/v1/notices/{notice_id}/read" in paths
+    assert "/api/v1/notices/read-all" in paths

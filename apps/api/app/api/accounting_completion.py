@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AccountingCreditNote, AccountingInvoice, AccountingInvoiceLine,
-    AccountingJournal, AccountingJournalLine, AccountingProcurementLink, AccountingRefund, AccountingFiscalPeriod,
-    AccountingInvoiceApproval, AuditEvent, Organization, ProcurementSupplierInvoice,
-    ProcurementSupplierInvoiceLine, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine,
+    AccountingAccount, AccountingBankStatementLine, AccountingCreditNote, AccountingInvoice,
+    AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
+    AccountingProcurementLink, AccountingRefund, AccountingFiscalPeriod, AccountingInvoiceApproval,
+    AuditEvent, Organization, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine,
+    ProcurementPurchaseOrder, ProcurementPurchaseOrderLine,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -24,6 +25,22 @@ from app.api.routes import (_accounting_make_journal, _accounting_assert_period_
 
 router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-completion"])
 CENT = Decimal("0.01")
+
+INDUSTRY_SOURCE_RECONCILIATION_FAMILIES = (
+    "school_fees", "healthcare_encounters", "pharmacy_dispensing",
+    "laboratory_orders", "sacco_loans", "property_rent",
+    "hotel_folios", "restaurant_consumption", "service_work_orders",
+)
+
+
+def industry_source_reconciliation_status() -> dict:
+    """Fail closed until every operational source has a verified ledger adapter."""
+    return {
+        family: {"status": "not_implemented", "checked": 0, "mismatches": []}
+        for family in INDUSTRY_SOURCE_RECONCILIATION_FAMILIES
+    }
+
+
 
 
 class ProcurementAPLineMapping(BaseModel):
@@ -636,4 +653,195 @@ def post_accounting_year_end_close(
         "journal_id": journal.id if journal else None,
         "journal_number": journal.journal_number if journal else None,
         "net_income": str(calculation["net_income"]), "closed_at": period.closed_at.isoformat(),
+    }
+
+
+@router.get("/industry-reconciliation")
+def accounting_industry_reconciliation(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Run shared ledger/subledger controls across industry workflows for one tenant."""
+    require_permission(membership, "read")
+    if start_date and end_date and end_date < start_date:
+        raise HTTPException(422, "End date must not precede start date")
+
+    allowed = branch_scope_ids(membership)
+    journal_query = db.query(AccountingJournal).filter_by(
+        organization_id=membership.organization_id, status="posted"
+    )
+    if start_date:
+        journal_query = journal_query.filter(
+            AccountingJournal.entry_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        )
+    if end_date:
+        journal_query = journal_query.filter(
+            AccountingJournal.entry_date <= datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+        )
+    if allowed is not None:
+        journal_query = journal_query.filter(AccountingJournal.branch_id.in_(allowed)) if allowed else journal_query.filter(False)
+    journals = journal_query.order_by(AccountingJournal.id).limit(10000).all()
+
+    journal_ids = [row.id for row in journals]
+    journal_totals = {}
+    if journal_ids:
+        journal_totals = {
+            row[0]: (Decimal(row[1] or 0), Decimal(row[2] or 0))
+            for row in db.query(
+                AccountingJournalLine.journal_id,
+                func.coalesce(func.sum(AccountingJournalLine.debit), 0),
+                func.coalesce(func.sum(AccountingJournalLine.credit), 0),
+            ).filter(
+                AccountingJournalLine.organization_id == membership.organization_id,
+                AccountingJournalLine.journal_id.in_(journal_ids),
+            ).group_by(AccountingJournalLine.journal_id).all()
+        }
+    unbalanced_journals = []
+    for journal in journals:
+        debit, credit = journal_totals.get(journal.id, (Decimal("0.00"), Decimal("0.00")))
+        if debit != credit or debit <= 0:
+            unbalanced_journals.append({
+                "journal_id": journal.id, "journal_number": journal.journal_number,
+                "reference": journal.reference, "debit_total": str(debit),
+                "credit_total": str(credit),
+            })
+
+    invoice_query = db.query(AccountingInvoice).filter(
+        AccountingInvoice.organization_id == membership.organization_id,
+        AccountingInvoice.status.in_(["posted", "partially_paid", "paid"]),
+    )
+    if start_date:
+        invoice_query = invoice_query.filter(
+            AccountingInvoice.issue_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        )
+    if end_date:
+        invoice_query = invoice_query.filter(
+            AccountingInvoice.issue_date <= datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+        )
+    if allowed is not None:
+        invoice_query = invoice_query.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else invoice_query.filter(False)
+    invoices = invoice_query.order_by(AccountingInvoice.id).limit(10000).all()
+    invoice_ids = [row.id for row in invoices]
+    payment_totals = {}
+    if invoice_ids:
+        payment_totals = {
+            row[0]: Decimal(row[1] or 0)
+            for row in db.query(
+                AccountingInvoicePayment.invoice_id,
+                func.coalesce(func.sum(AccountingInvoicePayment.amount), 0),
+            ).join(
+                AccountingJournal,
+                AccountingJournal.id == AccountingInvoicePayment.journal_id,
+            ).filter(
+                AccountingInvoicePayment.organization_id == membership.organization_id,
+                AccountingInvoicePayment.invoice_id.in_(invoice_ids),
+                AccountingJournal.status == "posted",
+            ).group_by(AccountingInvoicePayment.invoice_id).all()
+        }
+    invoice_payment_mismatches = []
+    for invoice in invoices:
+        recorded = Decimal(invoice.amount_paid or 0)
+        evidenced = payment_totals.get(invoice.id, Decimal("0.00"))
+        if recorded != evidenced or recorded < 0 or recorded > Decimal(invoice.total):
+            invoice_payment_mismatches.append({
+                "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+                "recorded_amount_paid": str(recorded), "posted_payment_total": str(evidenced),
+                "invoice_total": str(invoice.total),
+            })
+
+    source_invoice_query = db.query(ProcurementSupplierInvoice).filter(
+        ProcurementSupplierInvoice.organization_id == membership.organization_id,
+        ProcurementSupplierInvoice.status == "accounted",
+    )
+    if start_date:
+        source_invoice_query = source_invoice_query.filter(
+            ProcurementSupplierInvoice.invoice_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        )
+    if end_date:
+        source_invoice_query = source_invoice_query.filter(
+            ProcurementSupplierInvoice.invoice_date <= datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+        )
+    if allowed is not None:
+        source_invoice_query = source_invoice_query.join(
+            ProcurementPurchaseOrder,
+            ProcurementPurchaseOrder.id == ProcurementSupplierInvoice.purchase_order_id,
+        ).filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else source_invoice_query.filter(False)
+    source_invoices = source_invoice_query.order_by(ProcurementSupplierInvoice.id).limit(10000).all()
+    procurement_links = {
+        row.procurement_invoice_id: row
+        for row in db.query(AccountingProcurementLink).filter_by(
+            organization_id=membership.organization_id
+        ).all()
+    }
+    procurement_ap_mismatches = []
+    for source in source_invoices:
+        link = procurement_links.get(source.id)
+        ap = db.query(AccountingInvoice).filter_by(
+            id=link.accounting_invoice_id, organization_id=membership.organization_id
+        ).first() if link else None
+        expected = Decimal(source.subtotal) + Decimal(source.tax_total)
+        if not ap or ap.invoice_type != "payable" or ap.supplier_id != source.supplier_id or Decimal(ap.total) != expected:
+            procurement_ap_mismatches.append({
+                "supplier_invoice_id": source.id, "invoice_number": source.invoice_number,
+                "expected_ap_total": str(expected), "accounting_invoice_id": ap.id if ap else None,
+                "actual_ap_total": str(ap.total) if ap else None,
+            })
+
+    bank_query = db.query(AccountingBankStatementLine).filter_by(
+        organization_id=membership.organization_id
+    ).filter(AccountingBankStatementLine.matched_journal_line_id.is_(None))
+    if start_date:
+        bank_query = bank_query.filter(
+            AccountingBankStatementLine.transaction_date >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        )
+    if end_date:
+        bank_query = bank_query.filter(
+            AccountingBankStatementLine.transaction_date <= datetime.combine(end_date, time.max, tzinfo=timezone.utc)
+        )
+    if allowed is not None:
+        from app.core.models import AccountingBankStatement
+        bank_query = bank_query.join(
+            AccountingBankStatement,
+            AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        ).filter(AccountingBankStatement.branch_id.in_(allowed)) if allowed else bank_query.filter(False)
+    unmatched_bank_lines = bank_query.count()
+
+    blockers = []
+    if unbalanced_journals:
+        blockers.append({"check": "posted_journal_balance", "count": len(unbalanced_journals)})
+    if invoice_payment_mismatches:
+        blockers.append({"check": "invoice_payment_subledger", "count": len(invoice_payment_mismatches)})
+    if procurement_ap_mismatches:
+        blockers.append({"check": "procurement_ap_integration", "count": len(procurement_ap_mismatches)})
+    if unmatched_bank_lines:
+        blockers.append({"check": "bank_statement_matching", "count": unmatched_bank_lines})
+
+    # Do not report a green cross-industry close while any operational source
+    # family lacks an immutable source-to-ledger reconciliation adapter.
+    industry_source_adapters = industry_source_reconciliation_status()
+    blockers.append({
+        "check": "industry_source_reconciliation_adapters",
+        "count": len(industry_source_adapters),
+        "status": "incomplete",
+    })
+    return {
+        "organization_id": membership.organization_id,
+        "period": {"start_date": start_date.isoformat() if start_date else None,
+                   "end_date": end_date.isoformat() if end_date else None},
+        "checks": {
+            "posted_journals": {"checked": len(journals), "unbalanced": unbalanced_journals},
+            "posted_invoice_payment_subledgers": {"checked": len(invoices), "mismatches": invoice_payment_mismatches},
+            "procurement_ap_integrations": {"checked": len(source_invoices), "mismatches": procurement_ap_mismatches},
+            "bank_statement_lines": {"unmatched": unmatched_bank_lines},
+            "industry_source_reconciliation": industry_source_adapters,
+        },
+        "blockers": blockers,
+        "ready": not blockers,
+        "limitations": [
+            "This shared control verifies the common accounting ledger, invoice/payment subledger, procurement AP links and imported bank-statement matches.",
+            "Industry source reconciliation is an explicit blocking gate until every listed source family has an immutable source-to-ledger adapter and acceptance tests.",
+            "A clean result is not a substitute for PostgreSQL tenant-isolation tests or provider settlement confirmation.",
+        ],
     }

@@ -13,6 +13,17 @@ PROVIDERS = {
 }
 
 def public_provider_status():
-    return {name: {"enabled": v["enabled"], "configured": v["configured"],
-                   "status": "ready" if v["enabled"] and v["configured"] else "disabled" if not v["enabled"] else "missing_environment"}
-            for name, v in PROVIDERS.items()}
+    # Environment variables prove configuration only; they do not prove that
+    # the provider accepted credentials or that a live callback/settlement works.
+    return {name: {
+        "enabled": v["enabled"],
+        "configured": v["configured"],
+        "status": (
+            "configured_unverified" if v["enabled"] and v["configured"]
+            else "disabled" if not v["enabled"]
+            else "missing_environment"
+        ),
+        "verification": "not_verified",
+        "connectivity_status": "not_verified",
+        "connectivity_verified": False,
+    } for name, v in PROVIDERS.items()}
