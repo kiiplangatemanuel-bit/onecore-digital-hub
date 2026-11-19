@@ -173,3 +173,47 @@ class ProcurementDeliveryMilestone(Base):
         Index("ix_procurement_delivery_milestone_org_po", "organization_id", "purchase_order_id"),
         Index("ix_procurement_delivery_milestone_grn_line", "goods_receipt_line_id", unique=True),
     )
+
+
+class ProcurementLandedCost(Base):
+    """Supplier freight/duty/handling bill allocated to accepted GRN inventory."""
+    __tablename__ = "procurement_landed_costs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("procurement_suppliers.id"), index=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("procurement_purchase_orders.id"), index=True)
+    goods_receipt_id: Mapped[int] = mapped_column(ForeignKey("procurement_goods_receipts.id"), index=True)
+    accounting_invoice_id: Mapped[int] = mapped_column(ForeignKey("accounting_invoices.id"), unique=True)
+    reference: Mapped[str] = mapped_column(String(100))
+    invoice_number: Mapped[str] = mapped_column(String(80))
+    invoice_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="KES")
+    allocation_basis: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(24), default="pending_ap_approval")
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    capitalized_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    capitalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("ix_procurement_landed_cost_org_key", "organization_id", "idempotency_key", unique=True),
+        Index("ix_procurement_landed_cost_org_invoice", "organization_id", "invoice_number", unique=True),
+    )
+
+
+class ProcurementLandedCostAllocation(Base):
+    """Immutable allocation of a landed-cost bill to one inspected receipt batch."""
+    __tablename__ = "procurement_landed_cost_allocations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    landed_cost_id: Mapped[int] = mapped_column(ForeignKey("procurement_landed_costs.id"), index=True)
+    goods_receipt_line_id: Mapped[int] = mapped_column(ForeignKey("procurement_goods_receipt_lines.id"), index=True)
+    inventory_batch_id: Mapped[int] = mapped_column(ForeignKey("inventory_batches.id"), index=True)
+    accepted_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 3))
+    allocation_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("ix_procurement_landed_cost_allocation_line", "landed_cost_id", "goods_receipt_line_id", unique=True),
+    )
