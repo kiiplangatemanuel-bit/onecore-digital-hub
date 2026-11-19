@@ -3341,6 +3341,43 @@ def _record_paid_invoice_crm_attribution(db, invoice, payment_date, user):
     return True
 
 
+def _accounting_validate_payment_bank_evidence(db, membership, invoice, payment_account, payload):
+    if invoice.invoice_type == "payable" and payload.bank_statement_line_id is None:
+        raise HTTPException(409, "Supplier payments require an imported, unmatched bank statement line as payment evidence")
+    if payload.bank_statement_line_id is None:
+        return None
+    bank_line = db.query(AccountingBankStatementLine).filter_by(
+        id=payload.bank_statement_line_id,
+        organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not bank_line:
+        raise HTTPException(404, "Bank statement evidence line not found")
+    statement = db.query(AccountingBankStatement).filter_by(
+        id=bank_line.statement_id, organization_id=membership.organization_id,
+    ).with_for_update().first()
+    if not statement:
+        raise HTTPException(404, "Bank statement evidence not found")
+    if bank_line.bank_account_id != payment_account.id or statement.bank_account_id != payment_account.id:
+        raise HTTPException(422, "Payment account must match the bank account that supplied the statement evidence")
+    if bank_line.matched_journal_line_id is not None:
+        raise HTTPException(409, "Bank statement evidence has already been reconciled")
+    expected_amount = -payload.amount if invoice.invoice_type == "payable" else payload.amount
+    if Decimal(bank_line.amount) != expected_amount:
+        raise HTTPException(409, "Bank statement amount does not match the invoice payment direction and amount")
+    if bank_line.transaction_date.date() != payload.payment_date:
+        raise HTTPException(409, "Payment date does not match the bank statement evidence date")
+    if not payload.reference.strip() or bank_line.reference.strip().upper() != payload.reference.strip().upper():
+        raise HTTPException(409, "Payment reference must match the imported bank statement reference")
+    allowed = branch_scope_ids(membership)
+    if allowed is not None and (statement.branch_id is None or statement.branch_id not in allowed):
+        raise HTTPException(404, "Bank statement evidence not found")
+    if statement.branch_id and not can_access_branch(membership, statement.branch_id):
+        raise HTTPException(404, "Bank statement evidence not found")
+    if invoice.branch_id and statement.branch_id not in (None, invoice.branch_id):
+        raise HTTPException(409, "Bank statement evidence belongs to a different branch")
+    return bank_line
+
+
 @router.post("/accounting/invoices/{invoice_id}/payments",status_code=201)
 def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePaymentIn,
     membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -3356,13 +3393,17 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
         if (duplicate.invoice_id==invoice.id and duplicate.amount==payload.amount
                 and duplicate.payment_account_id==payload.payment_account_id
                 and duplicate.reference==payload.reference
+                and duplicate.bank_statement_line_id==payload.bank_statement_line_id
                 and duplicate.payment_date.date()==payload.payment_date):
-            return {"id":duplicate.id,"status":"already_applied","journal_id":duplicate.journal_id}
+            return {"id":duplicate.id,"status":"already_applied","journal_id":duplicate.journal_id,
+                    "bank_statement_line_id":duplicate.bank_statement_line_id}
         raise HTTPException(409,"Payment idempotency key was already used")
     balance=Decimal(invoice.total)-Decimal(invoice.amount_paid)
     if payload.amount>balance: raise HTTPException(422,"Payment exceeds outstanding invoice balance")
     payment_account=_accounting_get_accounts(db,membership.organization_id,[payload.payment_account_id])[payload.payment_account_id]
     if payment_account.account_type!="asset": raise HTTPException(422,"Payment account must be an asset account")
+    bank_evidence = _accounting_validate_payment_bank_evidence(
+        db, membership, invoice, payment_account, payload)
     if invoice.invoice_type=="receivable":
         journal_lines=[
             {"account_id":payment_account.id,"description":"Receipt "+invoice.invoice_number,"debit":payload.amount,"credit":Decimal("0")},
@@ -3373,9 +3414,24 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
             {"account_id":payment_account.id,"description":"Supplier payment "+invoice.invoice_number,"debit":Decimal("0"),"credit":payload.amount}]
     journal=_accounting_make_journal(db,membership,user,payload.payment_date, payload.reference,
         "Invoice settlement "+invoice.invoice_number,journal_lines,invoice.branch_id)
+    if bank_evidence is not None:
+        evidence_journal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=journal.id,
+            account_id=payment_account.id,
+        ).filter(
+            (AccountingJournalLine.debit == payload.amount)
+            if invoice.invoice_type == "receivable"
+            else (AccountingJournalLine.credit == payload.amount)
+        ).first()
+        if not evidence_journal_line:
+            raise HTTPException(500, "Could not link payment to its bank evidence line")
+        bank_evidence.matched_journal_line_id = evidence_journal_line.id
+        bank_evidence.matched_by = user.id
+        bank_evidence.matched_at = datetime.now(timezone.utc)
     payment=AccountingInvoicePayment(
         organization_id=membership.organization_id,invoice_id=invoice.id,payment_account_id=payment_account.id,
-        journal_id=journal.id,amount=payload.amount,
+        journal_id=journal.id,bank_statement_line_id=bank_evidence.id if bank_evidence else None,
+        amount=payload.amount,
         payment_date=datetime.combine(payload.payment_date,time.min,tzinfo=timezone.utc),
         reference=payload.reference,idempotency_key=payload.idempotency_key,created_by=user.id)
     db.add(payment);invoice.amount_paid=Decimal(invoice.amount_paid)+payload.amount
@@ -3390,7 +3446,7 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
         f"{payload.amount}:{payload.reference}")
     return {"id":payment.id,"status":invoice.status,"amount_paid":str(invoice.amount_paid),
         "balance":str(invoice.total-invoice.amount_paid),"journal_id":journal.id,
-        "crm_attribution_created":crm_attribution_created}
+        "crm_attribution_created":crm_attribution_created,"bank_statement_line_id":payment.bank_statement_line_id}
 
 
 @router.get("/accounting/aging")
