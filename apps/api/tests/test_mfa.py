@@ -313,13 +313,14 @@ def test_mfa_routes_are_registered_and_challenge_is_rate_limited():
 
 
 
-def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatch):
+@pytest.mark.parametrize("organization_mfa_required", [False, True])
+def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatch, organization_mfa_required):
     monkeypatch.setattr(settings, "mfa_encryption_key", mfa.Fernet.generate_key().decode())
     engine = _engine()
     with Session(engine) as db:
         user = _user(db)
         user.platform_role = "root_superadmin"
-        organization = Organization(name="MFA Tenant", slug="superadmin-mfa-tenant", owner_user_id=user.id, mfa_required=True)
+        organization = Organization(name="MFA Tenant", slug="superadmin-mfa-tenant", owner_user_id=user.id, mfa_required=organization_mfa_required)
         db.add(organization)
         db.flush()
         db.add(Membership(user_id=user.id, organization_id=organization.id, role="org_admin", is_active=True))
