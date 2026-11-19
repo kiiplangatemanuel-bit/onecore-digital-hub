@@ -741,3 +741,20 @@ def test_support_notification_targets_include_assignee_and_requester():
         requester=True,
     )
     assert {row.recipient_user_id for row in added} == {12, 34, 56}
+
+
+def test_support_verification_email_uses_readable_multiline_body(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api import support as support_api
+    captured = {}
+    monkeypatch.setattr(support_api.settings, "public_site_url", "https://onecore.co.ke")
+    monkeypatch.setattr(support_api, "_queue_support_email",
+        lambda db, ticket, subject, body, event_key, verification_id=None:
+            captured.update(body=body, subject=subject, event_key=event_key) or True)
+    ticket = SimpleNamespace(contact_name="Jane", ticket_number="OCS-123456789ABC")
+    verification = SimpleNamespace(id=7, last_error="")
+    assert support_api._queue_support_verification_email(ticket, "a"*54, verification, object())
+    assert "\\n" not in captured["body"]
+    assert "\n\n" in captured["body"]
+    assert "https://onecore.co.ke/support/verify#ticket=OCS-123456789ABC&token=" in captured["body"]
