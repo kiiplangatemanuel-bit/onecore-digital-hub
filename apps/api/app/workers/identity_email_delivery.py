@@ -179,11 +179,22 @@ def _write_heartbeat() -> None:
         logger.warning("Could not write identity email worker heartbeat")
 
 
+def _run_support_maintenance() -> tuple[int, int]:
+    """Run support email delivery and SLA scans from the existing worker process."""
+    from app.workers.support_email_outbox import run_support_email_outbox
+    from app.workers.support_sla_alerts import run_support_sla_alerts
+
+    delivered = run_support_email_outbox()
+    alerts = run_support_sla_alerts()
+    return delivered, alerts
+
+
 def _worker_loop() -> None:
     global _shutdown_requested
     from app.workers.workflow_escalation_scheduler import run_workflow_escalation_scheduler
 
     last_escalation_scan = 0.0
+    last_support_scan = 0.0
     while not _shutdown_requested:
         if time.monotonic() - last_escalation_scan >= 60:
             last_escalation_scan = time.monotonic()
@@ -193,6 +204,17 @@ def _worker_loop() -> None:
                     logger.info("Queued %s overdue workflow notifications", escalations)
             except Exception:
                 logger.exception("Workflow escalation scan failed")
+
+        if time.monotonic() - last_support_scan >= 30:
+            last_support_scan = time.monotonic()
+            try:
+                delivered, alerts = _run_support_maintenance()
+                if delivered:
+                    logger.info("Processed %s support email outbox messages", delivered)
+                if alerts:
+                    logger.info("Processed %s support SLA alert batches", alerts)
+            except Exception:
+                logger.exception("Support email/SLA maintenance iteration failed")
 
         try:
             processed = run_identity_email_worker()
