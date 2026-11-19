@@ -21,6 +21,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement
 from app.core.authorization import require_permission, can_access_branch, has_effective_permission, ALL_TENANT_MODULES
 from app.core.public_rate_limit import enforce_public_write_limit
+from app.services.ai_usage_policy import enforce_ai_access, enforce_platform_ai_access
 
 router = APIRouter(prefix="/api/v1/ai", tags=["onecore-ai"])
 log = logging.getLogger("onecore.ai")
@@ -79,6 +80,7 @@ def _audit(db, membership, user, action, resource_id, detail):
         action=action, resource_type="onecore_ai", resource_id=str(resource_id), detail=detail[:500]))
 
 def _assert_org_ai_feature(db, membership, feature_key: str):
+    enforce_ai_access(db, membership.organization_id)
     # AI is shared infrastructure, inherited from existing module access.
     accessible = any(
         has_effective_permission(db, membership, module, "read")
@@ -201,6 +203,7 @@ def public_ai_status(
     db: Session = Depends(get_db),
 ):
     """Expose public configuration and this browser's remaining guest allowance only."""
+    enforce_platform_ai_access(db)
     visitor_id = _verified_public_visitor_id(x_onecore_visitor)
     return {"configured": bool(_configured_providers()),
             "messages_remaining": _public_ai_messages_remaining(db, visitor_id),
@@ -216,6 +219,7 @@ def public_ai_chat(
 ):
     """Unauthenticated visitor help, isolated from tenant data and persistent history."""
     enforce_public_write_limit(request, "onecore-public-ai-chat")
+    enforce_platform_ai_access(db)
     providers = _configured_providers()
     if not providers:
         raise HTTPException(503, "OneCore AI visitor assistance is temporarily unavailable.")
