@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api, apiRequest, describeApiError } from "@/lib/api";
+import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
 
 type Feature = { key: string; name: string; available: boolean; enabled: boolean };
 type FeatureResponse = {
@@ -263,6 +264,8 @@ export function OneCoreAiPlatformPanel() {
         <Button className="mt-3" disabled={busy || supportQuestion.length<3} onClick={()=>answerSupport.mutate()}>Draft support answer</Button>
       </details>
     </section>}
+
+    <KnowledgeBasePanel audience="organization" />
 
     {output && <section className="rounded-xl border bg-muted/40 p-5"><div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">AI result</h3><Button variant="outline" size="sm" onClick={()=>setOutput("")}>Clear</Button></div><pre className="whitespace-pre-wrap break-words text-sm">{output}</pre></section>}
   </div>;
