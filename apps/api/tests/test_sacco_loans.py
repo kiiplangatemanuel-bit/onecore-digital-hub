@@ -690,7 +690,7 @@ def _active_loan_for_repayment(db: Session):
     db.flush()
     db.add(SaccoLoanAccountingMapping(
         organization_id=org.id, currency=org.currency,
-        cash_clearing_account_id=cash_account.id,
+        cash_clearing_account_id=mapping.cash_clearing_account_id,
         loan_principal_receivable_account_id=principal_account.id,
         loan_interest_income_account_id=interest_account.id,
         updated_by=requester.id,
