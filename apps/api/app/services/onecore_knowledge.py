@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 _TOKEN_RE = re.compile(r"[a-z0-9_./:-]{2,}", re.I)
-_CACHE: dict[str, Any] = {"mtime": None, "payload": None}
+_CACHE: dict[str, Any] = {"path": None, "mtime": None, "payload": None}
 
 
 def _index_path() -> Path:
@@ -26,7 +26,7 @@ def load_index() -> dict:
         stat = path.stat()
     except OSError:
         return {"version": 1, "chunks": [], "dossiers": {}}
-    if _CACHE["mtime"] == stat.st_mtime and _CACHE["payload"] is not None:
+    if _CACHE["path"] == str(path) and _CACHE["mtime"] == stat.st_mtime and _CACHE["payload"] is not None:
         return _CACHE["payload"]
     try:
         raw = gzip.open(path, "rt", encoding="utf-8").read() if path.suffix == ".gz" else path.read_text(encoding="utf-8")
@@ -35,7 +35,7 @@ def load_index() -> dict:
             return {"version": 1, "chunks": [], "dossiers": {}}
     except (OSError, ValueError, TypeError):
         return {"version": 1, "chunks": [], "dossiers": {}}
-    _CACHE.update(mtime=stat.st_mtime, payload=payload)
+    _CACHE.update(path=str(path), mtime=stat.st_mtime, payload=payload)
     return payload
 
 
