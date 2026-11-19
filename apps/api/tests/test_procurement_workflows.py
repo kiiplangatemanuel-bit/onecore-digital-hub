@@ -575,6 +575,8 @@ def test_supplier_csv_import_preview_validates_headers_rows_and_in_file_duplicat
     assert rows[0]["email"] == "buy@acme.co.ke"
     assert rows[0]["tax_pin"] == "P051234567X"
     assert any(error["field"] == "email" and error["row"] == 3 for error in errors)
+    bom_rows, bom_errors = _parse_supplier_import_csv("\\ufeffname,email,phone,tax_pin\\nAcme Supplies,bom@example.co.ke,+254700000001,P051234567Z\\n")
+    assert len(bom_rows) == 1 and not bom_errors
 
     rows, errors = _parse_supplier_import_csv("supplier,email\nAcme,buy@example.com\n")
     assert rows == []
