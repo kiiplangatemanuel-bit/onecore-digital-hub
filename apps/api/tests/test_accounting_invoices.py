@@ -241,7 +241,7 @@ def test_supplier_invoice_payment_requires_imported_bank_statement_evidence():
 
     invoice = SimpleNamespace(invoice_type="payable", branch_id=None)
     account = SimpleNamespace(id=3)
-    membership = SimpleNamespace(organization_id=4, branch_scope=None, _effective_permissions={"manage"})
+    membership = SimpleNamespace(organization_id=4, branch_scope="*", _effective_permissions={"manage"})
     payload = SimpleNamespace(bank_statement_line_id=None, amount=Decimal("125.00"),
                               payment_date=date(2026, 11, 19), reference="PAY-001")
     with pytest.raises(HTTPException) as missing:
