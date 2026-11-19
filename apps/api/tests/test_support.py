@@ -935,6 +935,37 @@ def test_public_support_http_create_verify_reply_and_token_isolation(support_htt
     assert replay.status_code == 410
 
 
+def test_public_reply_persists_when_notification_enqueue_fails(support_http_api, monkeypatch):
+    import app.api.support as support
+
+    api = support_http_api
+    created = api.client.post("/api/v1/support/public/tickets", json={
+        "subject": "Public reply notification test",
+        "category": "technical",
+        "message": "Please help with the public support form.",
+        "contact_name": "Public Requester",
+        "contact_email": "public.reply@example.test",
+    })
+    assert created.status_code == 201, created.text
+    ticket_number = created.json()["ticket_number"]
+    verified = api.client.post("/api/v1/support/public/tickets/verify", json={
+        "ticket_number": ticket_number, "token": api.issued_tokens[0],
+    })
+    assert verified.status_code == 200, verified.text
+
+    def fail_notifications(*args, **kwargs):
+        raise RuntimeError("simulated notification RLS rejection")
+
+    monkeypatch.setattr(support, "_queue_support_notifications", fail_notifications)
+    response = api.client.post(
+        f"/api/v1/support/public/tickets/{ticket_number}/messages",
+        headers={"X-Support-Access-Token": verified.json()["access_token"]},
+        json={"body": "Additional details for support."},
+    )
+    assert response.status_code == 201, response.text
+    assert any(message["body"] == "Additional details for support." for message in response.json()["messages"])
+
+
 def test_authenticated_support_http_create_read_reply_and_tenant_branch_isolation(support_http_api):
     api = support_http_api
     created = api.client.post("/api/v1/support/tickets", json={
