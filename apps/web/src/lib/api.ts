@@ -168,7 +168,7 @@ export async function apiUpload<T>(path: string, file: File, fields: Record<stri
 async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
-  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
+  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store", credentials: "omit" }));
 }
 /**
  * Render free instances may sleep between requests. Probe the public readiness
