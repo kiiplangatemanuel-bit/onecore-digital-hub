@@ -189,3 +189,21 @@ def test_accounting_bank_statement_csv_parser_handles_quoted_fields_and_rejects_
 
 def test_accounting_bank_statement_csv_import_route_is_registered():
     assert "/api/v1/accounting/bank-statements/import-csv" in app.openapi()["paths"]
+
+
+def test_bank_statement_reconcile_rejects_branchless_statement_for_branch_scoped_user():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    membership = SimpleNamespace(organization_id=8, branch_scope="branch-a")
+    statement = SimpleNamespace(branch_id=None)
+    class FakeQuery:
+        def filter_by(self, **kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return statement
+    class FakeDB:
+        def query(self, model): return FakeQuery()
+    with pytest.raises(HTTPException) as denied:
+        accounting_routes.reconcile_accounting_bank_statement(
+            22, membership=membership, user=SimpleNamespace(id=3), db=FakeDB()
+        )
+    assert denied.value.status_code == 404
