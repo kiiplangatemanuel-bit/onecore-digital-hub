@@ -63,6 +63,7 @@ from app.api.developer_api_keys import router as developer_api_keys_router
 from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
+from app.api.integration_registry import router as integration_registry_router
 from app.api.qa_tenants import router as qa_tenants_router
 from app.api.public_catalog import router as public_catalog_router
 from app.api.website import router as website_router
@@ -86,6 +87,7 @@ from app.core import finance_ops_models  # noqa: F401 - register FX and statutor
 from app.core import sacco_models  # noqa: F401 - register SACCO membership tables
 from app.core import sacco_loan_models  # noqa: F401 - register SACCO loan tables
 from app.core import platform_commerce_models  # noqa: F401 - register subscription and document tables
+from app.core import integration_registry_models  # noqa: F401 - register integration registry tables
 from app.api.finance_payroll_ops import router as finance_payroll_ops_router
 from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
@@ -338,6 +340,7 @@ app.include_router(developer_api_keys_router)
 app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
+app.include_router(integration_registry_router)
 app.include_router(qa_tenants_router)
 app.include_router(public_catalog_router)
 app.include_router(website_router)
