@@ -16,7 +16,7 @@ from app.core.database import get_db, SessionLocal
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine,
     AccountingInvoiceLine, AccountingCreditNote, AccountingCreditNoteLine, AccountingProcurementLink,
-    AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
+    AccountingBankStatement, AccountingBankStatementLine, ProcurementSupplier, ProcurementPurchaseOrder,
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
@@ -32,7 +32,7 @@ from app.core.security import current_user, set_provider_callback_token_context,
 from app.core.config import settings
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
-from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, audit
+from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, _accounting_validate_payment_bank_evidence, audit
 
 router = APIRouter(prefix="/api/v1/procurement", tags=["procurement-settlement-and-governance"])
 CENT = Decimal("0.01")
@@ -350,8 +350,13 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     if settlement.provider == "mpesa":
         if settlement.status != "provider_confirmed" or settlement.provider_reference != payload.provider_reference.strip():
             raise HTTPException(409, "M-Pesa settlement must have a verified successful B2C callback before posting")
-    elif settlement.status != "pending_verification":
-        raise HTTPException(409, "Only pending settlements can be verified")
+        if payload.bank_statement_line_id is not None:
+            raise HTTPException(422, "M-Pesa settlement evidence is supplied by the verified provider callback")
+    else:
+        if settlement.status != "pending_verification":
+            raise HTTPException(409, "Only pending settlements can be verified")
+        if payload.bank_statement_line_id is None:
+            raise HTTPException(409, "Bank and manual supplier settlements require an imported unmatched bank statement line")
     allocations = db.query(ProcurementSettlementAllocation).filter_by(
         organization_id=membership.organization_id, settlement_id=settlement.id
     ).order_by(ProcurementSettlementAllocation.invoice_id).all()
@@ -370,6 +375,23 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     ).first()
     if not cash or cash.account_type != "asset":
         raise HTTPException(409, "Settlement cash/bank account is no longer active")
+    bank_evidence = None
+    evidence_statement = None
+    if settlement.provider != "mpesa":
+        evidence_payload = type("SettlementBankEvidence", (), {
+            "bank_statement_line_id": payload.bank_statement_line_id,
+            "amount": Decimal(settlement.amount),
+            "payment_date": settlement.payment_date.date(),
+            "reference": payload.provider_reference,
+        })()
+        bank_evidence = _accounting_validate_payment_bank_evidence(
+            db, membership, invoices[0], cash, evidence_payload)
+        evidence_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_evidence.statement_id, organization_id=membership.organization_id,
+        ).first()
+        if evidence_statement and evidence_statement.branch_id is not None:
+            if any(invoice.branch_id != evidence_statement.branch_id for invoice in invoices):
+                raise HTTPException(409, "A branch bank statement can only settle invoices from that same branch")
     _accounting_assert_period_open(db, membership.organization_id, settlement.payment_date.date())
     lines = []
     for allocation in allocations:
@@ -391,6 +413,16 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         "Supplier settlement " + settlement.reference, lines,
         invoices[0].branch_id,
     )
+    if bank_evidence is not None:
+        evidence_journal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=journal.id, account_id=cash.id,
+        ).filter(AccountingJournalLine.credit == Decimal(settlement.amount)).first()
+        if not evidence_journal_line:
+            raise HTTPException(500, "Could not link supplier settlement to its bank evidence line")
+        bank_evidence.matched_journal_line_id = evidence_journal_line.id
+        bank_evidence.matched_by = user.id
+        bank_evidence.matched_at = datetime.now(timezone.utc)
+        settlement.bank_statement_line_id = bank_evidence.id
     for allocation in allocations:
         invoice = by_id[allocation.invoice_id]
         amount = Decimal(allocation.amount)
