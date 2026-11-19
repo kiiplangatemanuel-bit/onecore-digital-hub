@@ -391,8 +391,11 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
     shif_rate_amount = rounded(gross * dec(rules["shif_rate"]))
     shif = max(dec(rules.get("shif_minimum", "300.00")) if gross > ZERO else ZERO, shif_rate_amount)
     shif = rounded(shif)
-    housing_employee = rounded(gross * dec(rules["housing_levy_employee_rate"]))
-    housing_employer = rounded(gross * dec(rules["housing_levy_employer_rate"]))
+    # KRA defines AHL gross monthly salary as basic salary plus regular cash
+    # allowances. Exclude non-cash benefits, overtime and irregular one-off pay.
+    housing_levy_base = rounded(prorated_salary - unpaid_leave_deduction + sum(allowances.values(), ZERO))
+    housing_employee = rounded(housing_levy_base * dec(rules["housing_levy_employee_rate"]))
+    housing_employer = rounded(housing_levy_base * dec(rules["housing_levy_employer_rate"]))
     # KRA allowable employment-income deductions and tax reliefs are
     # controlled by the effective-dated approved rule set, never hardcoded.
     # Employee declarations are separately evidence-backed in tax_profile.
@@ -431,7 +434,7 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
         raise HTTPException(422, f"Payroll deductions exceed gross pay for employee {employee.employee_number}")
     return {"employee_id": employee.id, "employee_number": employee.employee_number,
             "employee_name": (employee.first_name + " " + employee.last_name).strip(),
-            "gross_pay": str(gross), "taxable_earnings": str(taxable_earnings),
+            "gross_pay": str(gross), "housing_levy_base": str(housing_levy_base), "taxable_earnings": str(taxable_earnings),
             "non_taxable_earnings": str(non_taxable_earnings), "taxable_pay": str(taxable), "paye": str(paye),
             "overtime_minutes": int(overtime_minutes), "overtime_earnings": str(overtime_earnings),
             "one_off_earnings": str(one_off_earnings), "one_off_deductions": str(one_off_deductions),
