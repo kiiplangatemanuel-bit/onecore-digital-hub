@@ -211,7 +211,10 @@ class AccountingAccount(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    __table_args__ = (Index("ix_accounting_account_org_code", "organization_id", "code", unique=True),)
+    __table_args__ = (
+        Index("ix_accounting_account_org_code", "organization_id", "code", unique=True),
+        CheckConstraint("normal_balance IN ('debit', 'credit')", name="ck_accounting_account_normal_balance"),
+    )
 
 
 class AccountingJournal(Base):
