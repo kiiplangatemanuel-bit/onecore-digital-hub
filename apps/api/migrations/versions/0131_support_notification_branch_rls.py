@@ -187,5 +187,8 @@ def downgrade() -> None:
         )
     """)
     op.execute("""
+        DROP FUNCTION IF EXISTS public.onecore_support_notification_recipient_allowed(bigint, bigint)
+    """)
+    op.execute("""
         DROP FUNCTION IF EXISTS public.onecore_support_ticket_branch_allowed(bigint)
     """)
