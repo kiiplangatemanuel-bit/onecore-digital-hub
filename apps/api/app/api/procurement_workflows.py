@@ -384,13 +384,29 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
             AccountingBankStatement.bank_account_id == cash.id,
             AccountingBankStatementLine.reference == reference,
             AccountingBankStatementLine.matched_journal_line_id.is_(None),
-            func.abs(AccountingBankStatementLine.amount) == Decimal(settlement.amount),
+            AccountingBankStatementLine.amount == -Decimal(settlement.amount),
         ).with_for_update().first()
         if not bank_evidence:
             raise HTTPException(
                 409,
-                "Supplier settlement requires an unmatched imported bank-statement line with the same account, reference and amount",
+                "Supplier settlement requires an unmatched imported bank-statement debit/outflow with the same account, reference and amount",
             )
+        # Lock and validate the parent statement as well as its line. This prevents
+        # settlement against a reconciled/closed statement or a line outside the
+        # settlement date and branch context.
+        bank_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_evidence.statement_id,
+            organization_id=membership.organization_id,
+        ).with_for_update().first()
+        if not bank_statement or bank_statement.status != "draft":
+            raise HTTPException(409, "Supplier settlement evidence must belong to an open draft bank statement")
+        transaction_day = bank_evidence.transaction_date.date()
+        if not (bank_statement.start_date.date() <= transaction_day <= bank_statement.end_date.date()):
+            raise HTTPException(409, "Bank evidence transaction falls outside its statement date range")
+        if transaction_day != settlement.payment_date.date():
+            raise HTTPException(409, "Bank evidence date does not match the supplier settlement date")
+        if bank_statement.branch_id != invoices[0].branch_id:
+            raise HTTPException(409, "Bank evidence branch does not match the supplier payable branch")
     _accounting_assert_period_open(db, membership.organization_id, settlement.payment_date.date())
     lines = []
     for allocation in allocations:
