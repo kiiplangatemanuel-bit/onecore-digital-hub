@@ -99,6 +99,24 @@ def _kind(domain: str, resource_type: str):
 # operational state machines. Domain overrides take precedence over the
 # generic resource lifecycle map.
 DOMAIN_TRANSITIONS = {
+    "services": {
+        "job_cards": {
+            "draft": {"assigned", "cancelled"},
+            "assigned": {"in_progress", "cancelled"},
+            "in_progress": {"awaiting_review", "on_hold"},
+            "awaiting_review": {"completed", "rework"},
+            "rework": {"in_progress"},
+            "on_hold": {"in_progress", "cancelled"},
+        },
+        "work_orders": {
+            "draft": {"assigned", "cancelled"},
+            "assigned": {"in_progress", "cancelled"},
+            "in_progress": {"awaiting_review", "on_hold"},
+            "awaiting_review": {"completed", "rework"},
+            "rework": {"in_progress"},
+            "on_hold": {"in_progress", "cancelled"},
+        },
+    },
     "hotel": {
         "reservations": {
             "draft": {"confirmed", "cancelled"},
