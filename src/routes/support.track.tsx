@@ -28,6 +28,11 @@ function TrackSupportTicket() {
     catch(error){setTicket(null);toast.error(describeApiError(error));}
     finally{setBusy(false);}
   }
+  async function downloadAttachment(id:number){
+    if(!ticket)return;
+    try{const result=await api.getPublicSupportAttachmentDownload(ticket.ticket_number,accessKey.trim(),id);window.location.assign(result.download_url);}
+    catch(error){toast.error(describeApiError(error));}
+  }
   async function uploadAttachment(){
     if(!ticket||!attachment)return;setBusy(true);
     try{
