@@ -112,8 +112,7 @@ def upgrade() -> None:
         DROP POLICY IF EXISTS support_notification_api_staff_insert
         ON public.support_notifications
     """)
-    op.execute("""
-        CREATE POLICY support_notification_api_insert
+    # Production may already contain this policy from a manually applied\n    # hotfix; make the Alembic upgrade safe to rerun in that state.\n    op.execute("""\n        DROP POLICY IF EXISTS support_notification_api_insert\n        ON public.support_notifications\n    """)\n    op.execute("""\n        CREATE POLICY support_notification_api_insert
         ON public.support_notifications
         FOR INSERT
         TO onecore_api
