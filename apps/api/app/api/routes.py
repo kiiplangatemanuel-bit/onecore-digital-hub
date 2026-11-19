@@ -455,8 +455,11 @@ def accounting_accounts(membership=Depends(active_membership), db: Session = Dep
     rows = db.query(AccountingAccount).filter_by(
         organization_id=membership.organization_id, is_active=True
     ).order_by(AccountingAccount.code).all()
-    return [{"id": a.id, "code": a.code, "name": a.name, "account_type": a.account_type}
-            for a in rows]
+    return [{"id": a.id, "code": a.code, "name": a.name, "account_type": a.account_type,
+             "category": a.category, "description": a.description,
+             "parent_account_id": a.parent_account_id, "normal_balance": a.normal_balance,
+             "allow_posting": a.allow_posting, "is_control_account": a.is_control_account,
+             "is_active": a.is_active} for a in rows]
 
 
 @router.post("/accounting/accounts", status_code=201)
@@ -469,9 +472,24 @@ def create_accounting_account(payload: AccountingAccountIn,
         organization_id=membership.organization_id, code=code
     ).first():
         raise HTTPException(409, "Account code already exists in this organization")
+    parent = None
+    if payload.parent_account_id is not None:
+        parent = db.query(AccountingAccount).filter_by(
+            id=payload.parent_account_id, organization_id=membership.organization_id, is_active=True
+        ).first()
+        if not parent:
+            raise HTTPException(404, "Parent account not found")
+        if parent.account_type != payload.account_type:
+            raise HTTPException(422, "Parent and child accounts must use the same account type")
+        if parent.allow_posting:
+            raise HTTPException(422, "Parent account must be configured as a non-posting summary account")
     row = AccountingAccount(organization_id=membership.organization_id, code=code,
-                            name=payload.name.strip(), account_type=payload.account_type,
-                            created_by=user.id)
+        name=payload.name.strip(), account_type=payload.account_type,
+        category=payload.category.strip().lower(), description=payload.description.strip(),
+        parent_account_id=parent.id if parent else None,
+        normal_balance=payload.normal_balance or ("debit" if payload.account_type in {"asset","expense"} else "credit"),
+        allow_posting=payload.allow_posting, is_control_account=payload.is_control_account,
+        created_by=user.id)
     db.add(row)
     try:
         db.commit()
@@ -481,7 +499,72 @@ def create_accounting_account(payload: AccountingAccountIn,
     db.refresh(row)
     audit(db, user.id, membership.organization_id, "accounting.account.created",
           "accounting_account", row.id)
-    return {"id": row.id, "code": row.code, "name": row.name, "account_type": row.account_type}
+    return {"id": row.id, "code": row.code, "name": row.name, "account_type": row.account_type,
+        "category": row.category, "description": row.description, "parent_account_id": row.parent_account_id,
+        "normal_balance": row.normal_balance, "allow_posting": row.allow_posting,
+        "is_control_account": row.is_control_account}
+
+
+@router.patch("/accounting/accounts/{account_id}")
+def update_accounting_account(account_id: int, payload: AccountingAccountUpdateIn,
+    membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
+    require_permission(membership, "manage")
+    row=db.query(AccountingAccount).filter_by(
+        id=account_id,organization_id=membership.organization_id).with_for_update().first()
+    if not row: raise HTTPException(404,"Account not found")
+    changes=payload.model_dump(exclude_unset=True)
+    if "code" in changes and changes["code"] is not None:
+        code=changes["code"].strip().upper()
+        duplicate=db.query(AccountingAccount).filter(
+            AccountingAccount.organization_id==membership.organization_id,
+            AccountingAccount.code==code,AccountingAccount.id!=row.id).first()
+        if duplicate: raise HTTPException(409,"Account code already exists in this organization")
+        row.code=code
+    if "account_type" in changes and changes["account_type"]!=row.account_type:
+        has_postings=db.query(AccountingJournalLine.id).filter_by(
+            organization_id=membership.organization_id,account_id=row.id).first()
+        if has_postings: raise HTTPException(409,"Account type cannot change after ledger activity exists")
+        row.account_type=changes["account_type"]
+    if "normal_balance" in changes and changes["normal_balance"]!=row.normal_balance:
+        has_postings=db.query(AccountingJournalLine.id).filter_by(
+            organization_id=membership.organization_id,account_id=row.id).first()
+        if has_postings: raise HTTPException(409,"Normal balance cannot change after ledger activity exists")
+        row.normal_balance=changes["normal_balance"]
+    if "parent_account_id" in changes:
+        parent_id=changes["parent_account_id"]
+        if parent_id==row.id: raise HTTPException(422,"An account cannot be its own parent")
+        parent=None
+        if parent_id is not None:
+            parent=db.query(AccountingAccount).filter_by(
+                id=parent_id,organization_id=membership.organization_id,is_active=True).first()
+            if not parent: raise HTTPException(404,"Parent account not found")
+            if parent.account_type!=row.account_type: raise HTTPException(422,"Parent and child accounts must use the same account type")
+            if parent.allow_posting: raise HTTPException(422,"Parent account must be a non-posting summary account")
+            ancestor=parent
+            seen={row.id}
+            while ancestor is not None:
+                if ancestor.id in seen: raise HTTPException(409,"Account hierarchy cannot contain a cycle")
+                seen.add(ancestor.id)
+                ancestor=db.get(AccountingAccount,ancestor.parent_account_id) if ancestor.parent_account_id else None
+                if ancestor and ancestor.organization_id!=membership.organization_id:
+                    raise HTTPException(422,"Account hierarchy cannot cross organizations")
+        row.parent_account_id=parent.id if parent else None
+    for key in ("name","category","description","allow_posting","is_control_account","is_active"):
+        if key in changes and changes[key] is not None:
+            setattr(row,key,changes[key].strip() if isinstance(changes[key],str) else changes[key])
+    if row.allow_posting and row.is_control_account:
+        raise HTTPException(422,"Control accounts cannot allow manual posting")
+    if row.allow_posting and db.query(AccountingAccount.id).filter_by(
+        organization_id=membership.organization_id,parent_account_id=row.id,is_active=True).first():
+        raise HTTPException(409,"An account with child accounts must remain a non-posting summary account")
+    db.add(AuditEvent(actor_user_id=user.id,organization_id=membership.organization_id,
+        action="accounting.account.updated",resource_type="accounting_account",
+        resource_id=str(row.id),detail="Chart-of-accounts metadata updated"))
+    db.commit()
+    return {"id":row.id,"code":row.code,"name":row.name,"account_type":row.account_type,
+        "category":row.category,"description":row.description,"parent_account_id":row.parent_account_id,
+        "normal_balance":row.normal_balance,"allow_posting":row.allow_posting,
+        "is_control_account":row.is_control_account,"is_active":row.is_active}
 
 
 @router.post("/accounting/journals", status_code=201)
@@ -523,6 +606,8 @@ def post_accounting_journal(payload: AccountingJournalIn,
     ).all()
     if {a.id for a in accounts} != account_ids:
         raise HTTPException(404, "Journal account not found")
+    if any(not a.allow_posting or a.is_control_account for a in accounts):
+        raise HTTPException(422, "Manual journals cannot post to summary or control accounts")
     journal = AccountingJournal(
         organization_id=membership.organization_id, branch_id=journal_branch_id,
         journal_number="JRN-" + uuid.uuid4().hex[:16].upper(),
