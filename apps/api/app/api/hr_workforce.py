@@ -396,7 +396,7 @@ def _employee_for_user(db, membership, user):
     # Self-service identity is deliberately matched by verified account email; never accept employee_id from the client.
     employee_query = db.query(HREmployee).filter(
         HREmployee.organization_id == membership.organization_id,
-        HREmployee.employment_status == "active",
+        HREmployee.employment_status.in_(("active", "on_probation", "on_leave")),
         HREmployee.email.ilike(user.email),
     )
     allowed = branch_scope_ids(membership)
