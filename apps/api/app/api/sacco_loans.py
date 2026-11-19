@@ -1918,13 +1918,20 @@ def reconcile_loan_portfolio_accounting(
             organization_id=membership.organization_id,
             application_id=application.id,
         ).order_by(SaccoLoanInstallment.installment_number.asc()).all()
-        allocations = db.query(SaccoLoanRepaymentAllocation).filter_by(
-            organization_id=membership.organization_id,
-            application_id=application.id,
-        ).all()
-
         verified_disbursements = [row for row in disbursements if row.status == "verified"]
         verified_repayments = [row for row in repayments if row.status == "verified"]
+        verified_repayment_ids = [row.id for row in verified_repayments]
+        allocations_query = db.query(SaccoLoanRepaymentAllocation).filter_by(
+            organization_id=membership.organization_id,
+            application_id=application.id,
+        )
+        if verified_repayment_ids:
+            allocations_query = allocations_query.filter(
+                SaccoLoanRepaymentAllocation.repayment_id.in_(verified_repayment_ids)
+            )
+        else:
+            allocations_query = allocations_query.filter(SaccoLoanRepaymentAllocation.id == -1)
+        allocations = allocations_query.all()
         pending_disbursements = [row for row in disbursements if row.status == "pending_verification"]
         pending_repayments = [row for row in repayments if row.status == "pending_verification"]
         issues = []
