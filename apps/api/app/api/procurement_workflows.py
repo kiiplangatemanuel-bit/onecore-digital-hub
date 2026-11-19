@@ -373,6 +373,11 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
             raise HTTPException(409, "Bank evidence must belong to an open draft bank statement")
         if bank_statement.bank_account_id != settlement.payment_account_id:
             raise HTTPException(409, "Bank evidence account does not match the settlement cash account")
+        if not can_access_branch(membership, bank_statement.branch_id):
+            raise HTTPException(404, "Bank evidence statement not found")
+        if not (bank_statement.start_date.date() <= bank_statement_line.transaction_date.date()
+                <= bank_statement.end_date.date()):
+            raise HTTPException(409, "Bank evidence transaction falls outside its statement date range")
         if bank_statement_line.matched_journal_line_id is not None:
             raise HTTPException(409, "Bank evidence line has already been matched")
         if bank_statement_line.reference.strip() != payload.provider_reference.strip():
