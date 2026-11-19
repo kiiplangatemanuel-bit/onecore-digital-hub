@@ -6,7 +6,7 @@ import pytest
 
 from app.core.database import Base
 from app.core.models import (
-    AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, Record, User,
+    AccountingAccount, AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, InventoryProduct, Membership, Organization, Record, User,
     OrganizationRolePermission, MembershipPermissionOverride, ProcurementSupplier,
 )
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
@@ -23,7 +23,7 @@ def _db():
         AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__, AccountingAccount.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
-        ProcurementSupplier.__table__,
+        ProcurementSupplier.__table__, InventoryProduct.__table__,
     ])
     return engine
 
@@ -165,6 +165,7 @@ def test_developer_api_key_routes_are_registered():
     assert "/api/v1/developer/v1/organization" in paths
     assert "/api/v1/developer/v1/procurement/suppliers" in paths
     assert "/api/v1/developer/v1/finance/accounts" in paths
+    assert "/api/v1/developer/v1/inventory/products" in paths
 
 
 def test_developer_api_key_cannot_be_managed_by_another_tenant():
@@ -491,4 +492,113 @@ def test_developer_documentation_advertises_finance_scope_only_after_endpoint_ex
     assert "finance:accounts:read" in response["supported_scopes"]
     assert response["finance_accounts_read_endpoint"] == (
         "GET /api/v1/developer/v1/finance/accounts"
+    )
+
+
+
+def test_inventory_product_scope_is_tenant_scoped_and_excludes_cost_and_stock(monkeypatch):
+    import app.api.developer_api_keys as developer_api
+    import app.core.tenancy as tenancy
+    import app.core.authorization as authorization
+
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Inventory Tenant", slug="inventory-tenant")
+        other = Organization(name="Other Inventory Tenant", slug="other-inventory-tenant")
+        db.add_all([org, other])
+        db.flush()
+        developer = _user(db, org, "inventory-dev@example.com", role="org_admin")
+        db.add_all([
+            InventoryProduct(
+                organization_id=org.id, sku="SKU-100", name="Visible Item",
+                description="Catalogue item", unit="each", sale_price="120.00",
+                cost_price="70.00", tax_rate="16.0000", is_active=True,
+                created_by=developer.id,
+            ),
+            InventoryProduct(
+                organization_id=other.id, sku="SKU-SECRET", name="Foreign Tenant Item",
+                description="Must not leak", unit="each", sale_price="999.00",
+                cost_price="1.00", tax_rate="0", is_active=True,
+                created_by=developer.id,
+            ),
+        ])
+        db.commit()
+        created = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="Inventory read",
+                environment="production", scopes=["inventory:products:read"],
+            ), developer, db,
+        )
+        monkeypatch.setattr(tenancy, "_has_active_module_entitlement", lambda *args: True)
+        monkeypatch.setattr(authorization, "has_effective_permission", lambda *args: True)
+        request = Request({
+            "type": "http", "method": "GET",
+            "path": "/api/v1/developer/v1/inventory/products",
+            "headers": [], "query_string": b"", "scheme": "https",
+            "server": ("api.example.com", 443), "client": ("127.0.0.1", 1234),
+        })
+        key = current_developer_api_key(request, created["secret"], db)
+        response = developer_api.developer_api_inventory_products(request, key, db)
+        assert response["count"] == 1
+        product = response["products"][0]
+        assert product["sku"] == "SKU-100"
+        assert product["sale_price"] == "120.00"
+        assert "cost_price" not in product
+        assert "quantity" not in product and "stock" not in product
+        assert "Foreign Tenant Item" not in str(response)
+        assert response["api_key"]["data_mode"] == "live"
+    engine.dispose()
+
+
+def test_inventory_product_endpoint_rejects_missing_scope_and_missing_entitlement(monkeypatch):
+    import app.api.developer_api_keys as developer_api
+    import app.core.tenancy as tenancy
+    import app.core.authorization as authorization
+
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Inventory Tenant", slug="inventory-tenant")
+        db.add(org)
+        db.flush()
+        developer = _user(db, org, "inventory-denied@example.com")
+        db.commit()
+        no_scope = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="No inventory scope",
+                scopes=["organization:read"],
+            ), developer, db,
+        )
+        key = db.query(DeveloperApiKey).filter_by(id=no_scope["id"]).one()
+        with pytest.raises(HTTPException) as denied_scope:
+            developer_api.developer_api_inventory_products(_api_request(), key, db)
+        assert denied_scope.value.status_code == 403
+        assert "inventory:products:read" in denied_scope.value.detail
+
+        with_scope = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="Inventory scope",
+                scopes=["inventory:products:read"],
+            ), developer, db,
+        )
+        scoped_key = db.query(DeveloperApiKey).filter_by(id=with_scope["id"]).one()
+        monkeypatch.setattr(tenancy, "_has_active_module_entitlement", lambda *args: False)
+        monkeypatch.setattr(authorization, "has_effective_permission", lambda *args: True)
+        with pytest.raises(HTTPException) as denied_entitlement:
+            developer_api.developer_api_inventory_products(_api_request(), scoped_key, db)
+        assert denied_entitlement.value.status_code == 403
+        assert "inventory read access" in denied_entitlement.value.detail
+    engine.dispose()
+
+
+def test_developer_documentation_advertises_inventory_scope_and_endpoint():
+    from app.api.developer_api_keys import developer_documentation
+    from types import SimpleNamespace
+
+    response = developer_documentation(
+        user=SimpleNamespace(id=1),
+        active=SimpleNamespace(role="developer"),
+    )
+    assert "inventory:products:read" in response["supported_scopes"]
+    assert response["inventory_products_read_endpoint"] == (
+        "GET /api/v1/developer/v1/inventory/products"
     )
