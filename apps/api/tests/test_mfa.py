@@ -378,6 +378,10 @@ def test_organization_mfa_policy_requires_enrollment_and_then_challenge():
             first = login(form, db)
             assert first["mfa_enrollment_required"] is True
             assert db.query(UserSession).filter_by(user_id=user.id).count() == 0
+            assert current_user_for_mfa_setup(token=first["access_token"], db=db).id == user.id
+            with pytest.raises(HTTPException) as setup_token_blocked:
+                current_user(token=first["access_token"], db=db)
+            assert setup_token_blocked.value.status_code == 401
 
             _enable(db, user)
             second = login(form, db)
@@ -403,7 +407,15 @@ def test_organization_mfa_disabled_preserves_password_login():
         assert result["token_type"] == "bearer"
         assert "mfa_required" not in result
         assert "mfa_enrollment_required" not in result
-        assert db.query(UserSession).filter_by(user_id=user.id).one().mfa_verified is False
+        session = db.query(UserSession).filter_by(user_id=user.id).one()
+        assert session.mfa_verified is False
+        # Enabling a tenant policy also protects already-issued password sessions.
+        organization.mfa_required = True
+        db.commit()
+        token = create_access_token(user.id, user.auth_version, session_id=session.id, expires_at=session.expires_at)
+        with pytest.raises(HTTPException) as newly_required:
+            current_user(token=token, db=db)
+        assert newly_required.value.status_code == 403
     engine.dispose()
 
 
