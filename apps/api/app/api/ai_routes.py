@@ -402,6 +402,15 @@ def _retrieve_org_ai_knowledge(db, organization_id: int, query: str, limit: int 
 
 
 
+
+def _repository_audience(db, membership, user: User) -> str:
+    if user.platform_role == "root_superadmin":
+        return "platform_internal"
+    if has_effective_permission(db, membership, "developer", "read"):
+        return "developer"
+    return "platform_public"
+
+
 def _retrieve_approved_platform_knowledge(db, query: str, user: User, limit: int = 4) -> list[dict]:
     """Retrieve only published platform articles allowed for the caller's audience."""
     terms = {term for term in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
@@ -442,7 +451,7 @@ def search_repository_knowledge(
     if not q.strip() or len(q) > 500:
         raise HTTPException(422, "Search query must contain 1 to 500 characters")
     providers = _configured_providers()
-    audience = "platform_internal" if user.platform_role == "root_superadmin" else "platform_public"
+    audience = _repository_audience(db, membership, user)
     results = retrieve_repository_knowledge(q, limit=12, provider=providers[0] if providers else None, audience=audience)
     _audit(db, membership, user, "onecore_ai.repository.search", "repository", f"results={len(results)}")
     db.commit()
@@ -502,7 +511,7 @@ def chat(payload:ChatIn,membership=Depends(active_membership),user:User=Depends(
     history=[r.data for r in previous if (r.data or {}).get("session_id")==session.id and (r.data or {}).get("user_id")==user.id]
     history.sort(key=lambda x:x.get("created_at",""));history=history[-MAX_HISTORY_MESSAGES:]
     knowledge = _retrieve_org_ai_knowledge(db, membership.organization_id, payload.prompt)
-    knowledge_audience = "platform_internal" if user.platform_role == "root_superadmin" else "platform_public"
+    knowledge_audience = _repository_audience(db, membership, user)
     repository_knowledge = retrieve_repository_knowledge(
         payload.prompt, limit=6, provider=providers[0], audience=knowledge_audience
     )
