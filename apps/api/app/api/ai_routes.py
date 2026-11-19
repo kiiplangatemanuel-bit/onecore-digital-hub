@@ -420,7 +420,7 @@ def _retrieve_approved_platform_knowledge(db, query: str, user: User, limit: int
         score = sum(3 if term in (row.title or "").lower() else 1 for term in terms if term in haystack)
         if score:
             ranked.append((score, row))
-    ranked.sort(key=lambda item: (item[0], item[1].updated_at or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+    ranked.sort(key=lambda item: (item[0], item[1].id), reverse=True)
     return [{
         "title": row.title, "content": (row.content or "")[:5000],
         "citation": f"Knowledge Base article #{row.id}",
