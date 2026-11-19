@@ -73,6 +73,9 @@ def test_hr_payroll_routes_are_registered():
         "/api/v1/payroll/rule-sets/{rule_set_id}/approve", "/api/v1/payroll/runs",
         "/api/v1/payroll/runs/{run_id}/submit", "/api/v1/payroll/runs/{run_id}/approve",
         "/api/v1/payroll/runs/{run_id}/mark-paid", "/api/v1/payroll/runs/{run_id}/payslips",
+        "/api/v1/payroll/runs/{run_id}/payslips/send",
+        "/api/v1/payroll/runs/{run_id}/payslips/email-status",
+        "/api/v1/payroll/runs/{run_id}/payslips/retry-email",
         "/api/v1/payroll/accounting-mapping", "/api/v1/payroll/runs/{run_id}/post-to-accounting",
         "/api/v1/payroll/runs/{run_id}/reverse-accounting-journal",
     }
