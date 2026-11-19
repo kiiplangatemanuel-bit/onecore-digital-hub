@@ -591,6 +591,67 @@ def list_supplier_settlements(supplier_id: int | None = Query(default=None, gt=0
     return visible
 
 
+@router.get("/supplier-settlements/{settlement_id}/bank-evidence")
+def supplier_settlement_bank_evidence(
+    settlement_id: int,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """List imported, unmatched statement outflows eligible to evidence a settlement."""
+    require_permission(membership, "read")
+    settlement = db.query(ProcurementSettlement).filter_by(
+        id=settlement_id, organization_id=membership.organization_id,
+        status="pending_verification",
+    ).first()
+    if not settlement or settlement.provider == "mpesa":
+        raise HTTPException(404, "Pending manual supplier settlement not found")
+    allocations = db.query(ProcurementSettlementAllocation, AccountingInvoice).join(
+        AccountingInvoice, AccountingInvoice.id == ProcurementSettlementAllocation.invoice_id
+    ).filter(
+        ProcurementSettlementAllocation.organization_id == membership.organization_id,
+        ProcurementSettlementAllocation.settlement_id == settlement.id,
+        AccountingInvoice.organization_id == membership.organization_id,
+    ).all()
+    if not allocations or any(not can_access_branch(membership, invoice.branch_id)
+                              for _, invoice in allocations):
+        raise HTTPException(404, "Pending manual supplier settlement not found")
+    branch_ids = {invoice.branch_id for _, invoice in allocations}
+    if len(branch_ids) != 1:
+        raise HTTPException(409, "Settlement allocations span multiple branches")
+    payment_day = settlement.payment_date.date()
+    expected_outflow = -Decimal(settlement.amount)
+    rows = db.query(AccountingBankStatementLine, AccountingBankStatement).join(
+        AccountingBankStatement,
+        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+    ).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatement.organization_id == membership.organization_id,
+        AccountingBankStatement.bank_account_id == settlement.payment_account_id,
+        AccountingBankStatement.branch_id == next(iter(branch_ids)),
+        AccountingBankStatement.status == "draft",
+        AccountingBankStatementLine.matched_journal_line_id.is_(None),
+        AccountingBankStatementLine.amount == expected_outflow,
+    ).order_by(AccountingBankStatementLine.transaction_date.desc(),
+               AccountingBankStatementLine.id.desc()).limit(100).all()
+    eligible = []
+    for line, statement in rows:
+        transaction_day = line.transaction_date.date()
+        if (statement.start_date.date() <= transaction_day <= statement.end_date.date()
+                and transaction_day == payment_day):
+            eligible.append({
+                "bank_statement_line_id": line.id,
+                "statement_id": statement.id,
+                "statement_reference": statement.statement_reference,
+                "transaction_date": transaction_day.isoformat(),
+                "reference": line.reference,
+                "amount": str(line.amount),
+                "currency": settlement.currency,
+                "bank_account_id": statement.bank_account_id,
+                "branch_id": statement.branch_id,
+            })
+    return eligible
+
+
 @router.get("/supplier-settlements/{settlement_id}/remittance")
 def supplier_remittance_advice(settlement_id: int, membership=Depends(active_membership),
                                 db: Session = Depends(get_db)):
