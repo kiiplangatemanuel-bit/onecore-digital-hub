@@ -56,6 +56,28 @@ def upgrade() -> None:
         GRANT SELECT (id, is_active, platform_role)
             ON TABLE public.users TO onecore_identity_email_worker
     """)
+    api_roles = set(bind.execute(sa.text("""
+        SELECT rolname FROM pg_roles WHERE rolname = 'onecore_api'
+    """)).scalars().all())
+    if api_roles:
+        op.execute("""
+            CREATE POLICY support_notification_api_staff_insert
+            ON public.support_notifications
+            FOR INSERT TO onecore_api
+            WITH CHECK (
+                EXISTS (
+                    SELECT 1 FROM public.users recipient
+                    WHERE recipient.id = recipient_user_id AND recipient.is_active = true
+                      AND recipient.platform_role IN ('root_superadmin', 'platform_admin', 'support_admin')
+                )
+                OR EXISTS (
+                    SELECT 1 FROM public.support_tickets ticket
+                    WHERE ticket.id = ticket_id
+                      AND (ticket.created_by_user_id = recipient_user_id
+                           OR ticket.assigned_to_user_id = recipient_user_id)
+                )
+            )
+        """)
     op.execute("""
         CREATE POLICY support_notification_worker_insert
         ON public.support_notifications
@@ -75,7 +97,7 @@ def upgrade() -> None:
                 OR EXISTS (
                     SELECT 1 FROM public.users recipient
                     WHERE recipient.id = recipient_user_id
-                      AND recipient.platform_role IN ('root_superadmin', 'platform_admin')
+                      AND recipient.platform_role IN ('root_superadmin', 'platform_admin', 'support_admin')
                 )
             )
         )
@@ -85,6 +107,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
+    op.execute("DROP POLICY IF EXISTS support_notification_api_staff_insert ON public.support_notifications")
     op.execute("DROP POLICY IF EXISTS support_notification_worker_insert ON public.support_notifications")
     op.execute("""
         REVOKE INSERT ON TABLE public.support_notifications FROM onecore_identity_email_worker;
