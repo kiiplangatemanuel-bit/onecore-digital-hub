@@ -46,6 +46,19 @@ def upgrade():
         "ix_procurement_goods_receipt_lines_inventory_batch_id",
         "procurement_goods_receipt_lines", ["inventory_batch_id"],
     )
+    # Existing inspected GRNs already use deterministic lot numbers. Backfill
+    # their exact receipt-line -> batch relationship before landed-cost APIs ship.
+    op.execute(sa.text("""
+        UPDATE procurement_goods_receipt_lines AS grl
+        SET inventory_batch_id = batch.id
+        FROM procurement_goods_receipts AS gr, inventory_batches AS batch
+        WHERE gr.id = grl.goods_receipt_id
+          AND batch.organization_id = grl.organization_id
+          AND batch.product_id = grl.product_id
+          AND batch.lot_number =
+              'GRN-' || CAST(gr.id AS VARCHAR) || '-LINE-' || CAST(grl.id AS VARCHAR)
+          AND grl.inventory_batch_id IS NULL
+    """))
     op.create_table(
         "procurement_landed_costs",
         sa.Column("id", sa.Integer(), primary_key=True),
