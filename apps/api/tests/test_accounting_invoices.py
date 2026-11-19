@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -7,6 +8,7 @@ from pydantic import ValidationError
 from app.core.models import AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, CRMCampaignAttribution
 from app.core.schemas import AccountingInvoiceIn, AccountingInvoicePaymentIn
 from app.main import app
+from app.api import routes as accounting_routes
 
 
 def test_ar_ap_invoice_contracts_require_valid_type_and_lines():
