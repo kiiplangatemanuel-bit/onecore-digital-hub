@@ -38,3 +38,11 @@ Extract SQLAlchemy models, Pydantic request/response models, Alembic revisions, 
 
 ## API answer policy
 Never fabricate endpoint names, payload fields, status codes or permission keys. If OpenAPI is not current or the endpoint is not found in code, state this and direct the developer to the relevant route/schema. Examples must use fake IDs and synthetic values.
+
+
+## OneCore AI knowledge endpoints
+- `GET /api/v1/ai/repository/search?q=...`: authenticated, membership-scoped repository search with source path, line range and commit citations.
+- `GET /api/v1/ai/hosting/diagnose?hostname=...`: authenticated, read-only DNS and TLS diagnostics; no DNS/provider mutations.
+- `POST /api/v1/ai/chat`: uses published platform KB articles and the versioned repository index; returns a `sources` metadata array.
+- `POST /api/v1/knowledge-base/platform/corrections`: Root Superadmin submits an unpublished evidence-backed correction.
+- `POST /api/v1/knowledge-base/platform/corrections/{id}/approve`: a different Root Superadmin approves and publishes the correction.

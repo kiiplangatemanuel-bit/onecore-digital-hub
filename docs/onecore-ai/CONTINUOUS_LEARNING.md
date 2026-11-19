@@ -33,3 +33,7 @@ Honor source deletion and tenant data lifecycle policies. Remove or tombstone de
 
 ## Metrics
 Track freshness lag, indexing coverage, parser errors, secret-scan findings, retrieval precision/recall, citation correctness, abstention quality, tenant leakage, unsafe-action refusal, answer usefulness, correction turnaround and regression rate.
+
+
+## Implemented approval path
+Platform corrections use `POST /api/v1/knowledge-base/platform/corrections` to create an unpublished internal draft with a source reference and evidence summary. A different Root Superadmin must call `POST /api/v1/knowledge-base/platform/corrections/{id}/approve`; the author cannot approve their own candidate. Submission and approval are audited. Only published platform articles are eligible for AI retrieval. Raw chats and unverified tickets are never auto-promoted.
