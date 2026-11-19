@@ -179,6 +179,8 @@ describe("workflow action path resolution for domain-specific IDs", () => {
       .toBe("/hr/workforce/candidates/41/interviews/42/outcome");
     expect(resolveWorkflowActionPath("/procurement/supplier-statements/{id}/lines/{line_id}/match", "51,52"))
       .toBe("/procurement/supplier-statements/51/lines/52/match");
+    expect(resolveWorkflowActionPath("/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome", "61,62"))
+      .toBe("/hr/workforce/candidates/61/interviews/62/outcome");
   });
 
   it("requires all path identifiers before issuing a request", () => {
