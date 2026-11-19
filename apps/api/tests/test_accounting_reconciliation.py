@@ -116,3 +116,36 @@ def test_shared_reconciliation_rejects_unposted_or_unbalanced_journal():
         result = reconcile_posted_journal(db, organization_id=org.id, journal_id=journal.id)
         assert result["matched"] is False and result["status"] == "journal_not_posted"
     engine.dispose()
+
+
+
+def test_shared_reconciliation_rejects_journal_lines_from_another_branch():
+    from types import SimpleNamespace
+    from app.core.models import AccountingAccount, AccountingJournal, AccountingJournalLine
+
+    journal = SimpleNamespace(id=9, status="posted", branch_id="branch-a")
+    line = SimpleNamespace(
+        branch_id="branch-b", account_id=3, debit=Decimal("10.00"), credit=Decimal("10.00")
+    )
+
+    class Query:
+        def __init__(self, model):
+            self.model = model
+        def filter_by(self, **kwargs):
+            return self
+        def filter(self, *args, **kwargs):
+            return self
+        def first(self):
+            return journal
+        def all(self):
+            return [line]
+
+    class DB:
+        def query(self, model):
+            return Query(model)
+
+    result = reconcile_posted_journal(
+        DB(), organization_id=1, journal_id=9, branch_id="branch-a"
+    )
+    assert result["matched"] is False
+    assert result["status"] == "line_branch_mismatch"
