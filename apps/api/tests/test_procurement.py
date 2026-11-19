@@ -231,3 +231,28 @@ def test_accounted_supplier_invoice_quantities_remain_reserved_against_double_bi
     code = source.read_text(encoding="utf-8")
     assert 'ProcurementSupplierInvoice.status.in_(["pending_match","matched","accounted"])' in code
 
+
+
+def test_procurement_quantity_mutations_share_purchase_order_lock_order():
+    """Invoice, inspection and return mutations serialize on the tenant-owned PO row."""
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py"
+    code = source.read_text(encoding="utf-8")
+
+    inspection = code.split('def inspect_goods_receipt(', 1)[1].split(
+        '@router.post("/procurement/goods-receipts/{receipt_id}/returns")', 1
+    )[0]
+    invoice = code.split('def create_supplier_invoice(', 1)[1].split(
+        '@router.post("/procurement/goods-receipts/{receipt_id}/returns")', 1
+    )[0]
+    returns = code.split('def return_goods_to_supplier(', 1)[1].split(
+        '@router.get("/procurement/supplier-performance")', 1
+    )[0]
+
+    assert "order_lock=db.query(ProcurementPurchaseOrder)" in inspection
+    assert ").with_for_update().first()" in inspection
+    assert "ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id" in invoice
+    assert ").with_for_update().first()" in invoice
+    assert "id=receipt_ref.purchase_order_id,organization_id=membership.organization_id" in returns
+    assert ").with_for_update().first()" in returns
+    assert "Only inspected goods can be returned" in returns
