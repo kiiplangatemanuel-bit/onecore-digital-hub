@@ -1320,3 +1320,11 @@ def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account()
 def test_sacco_loan_portfolio_reconciliation_route_is_registered():
     from app.main import app
     assert "/api/v1/sacco/loan-portfolio/general-ledger-reconciliation" in app.openapi()["paths"]
+
+
+def test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    web = (root / "apps/web/src/routes/app.$module.tsx").read_text(encoding="utf-8")
+    assert "/sacco/loan-accounting-mapping" in web
+    assert "/sacco/loan-portfolio/general-ledger-reconciliation" in web
