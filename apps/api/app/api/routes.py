@@ -112,6 +112,102 @@ def list_organization_branches_for_admin(membership=Depends(active_membership), 
     rows=db.query(Branch).filter_by(organization_id=membership.organization_id).order_by(Branch.name).all()
     return [{"id":b.id,"code":b.code,"name":b.name,"address":b.address,"is_active":b.is_active} for b in rows]
 
+class BranchManagerAssignmentIn(BaseModel):
+    user_id: int = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.put("/branches/{branch_id}/manager")
+def assign_branch_manager(
+    branch_id: str,
+    payload: BranchManagerAssignmentIn,
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Assign an active tenant member as the exclusive manager of one authorized branch."""
+    require_permission(membership, "manage")
+    branch = db.query(Branch).filter_by(
+        id=branch_id, organization_id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    if not branch:
+        raise HTTPException(404, "Branch not found")
+    target = db.query(Membership).filter_by(
+        user_id=payload.user_id, organization_id=membership.organization_id, is_active=True
+    ).with_for_update().first()
+    account = db.get(User, payload.user_id) if target else None
+    if not target or not account or not account.is_active:
+        raise HTTPException(404, "Active organization member not found")
+    if target.role in {"org_admin", "owner", "organization_admin"}:
+        raise HTTPException(409, "Organization administrators cannot be narrowed into branch-manager assignments")
+    previous_role = target.role
+    previous_scope = target.branch_scope or "*"
+    # A branch manager receives access only to this branch. This deliberately
+    # replaces a broad or stale scope rather than silently granting all branches.
+    target.role = "branch_admin"
+    target.branch_scope = branch_id
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=membership.organization_id,
+        action="organization.branch_manager_assigned", resource_type="branch",
+        resource_id=branch_id,
+        detail=f"manager_user_id={account.id};previous_role={previous_role};previous_scope={previous_scope};reason={payload.reason.strip()}",
+    ))
+    db.commit()
+    return {"branch_id": branch_id, "manager_user_id": account.id,
+            "manager_name": account.full_name, "role": target.role,
+            "branch_scope": target.branch_scope}
+
+
+@router.get("/branches/admin/report")
+def branch_administration_report(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Branch-scoped operational summary; no cross-branch rows escape membership scope."""
+    require_permission(membership, "read")
+    allowed = branch_scope_ids(membership, include_selected=False)
+    query = db.query(Branch).filter_by(organization_id=membership.organization_id)
+    if allowed is not None:
+        if not allowed:
+            return {"items": [], "total": 0}
+        query = query.filter(Branch.id.in_(allowed))
+    branches = query.order_by(Branch.name.asc()).all()
+    branch_ids = [item.id for item in branches]
+    record_counts = dict(
+        db.query(Record.branch_id, func.count(Record.id)).filter(
+            Record.organization_id == membership.organization_id,
+            Record.branch_id.in_(branch_ids),
+        ).group_by(Record.branch_id).all()
+    ) if branch_ids else {}
+    memberships = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(
+        Membership.organization_id == membership.organization_id,
+        Membership.is_active.is_(True),
+        Membership.role == "branch_admin",
+    ).all()
+    managers_by_branch = {branch_id: [] for branch_id in branch_ids}
+    for member, account in memberships:
+        scope = (member.branch_scope or "").strip()
+        if scope == "*":
+            # A wildcard manager is not treated as a branch-specific assignment.
+            continue
+        for assigned_branch in (part.strip() for part in scope.split(",") if part.strip()):
+            if assigned_branch in managers_by_branch and account.is_active:
+                managers_by_branch[assigned_branch].append({
+                    "user_id": account.id, "name": account.full_name, "email": account.email,
+                })
+    return {
+        "total": len(branches),
+        "items": [{
+            "id": branch.id, "code": branch.code, "name": branch.name,
+            "address": branch.address, "is_active": branch.is_active,
+            "record_count": int(record_counts.get(branch.id, 0)),
+            "managers": managers_by_branch.get(branch.id, []),
+        } for branch in branches],
+    }
+
+
 @router.get("/branches")
 def list_branches(membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
