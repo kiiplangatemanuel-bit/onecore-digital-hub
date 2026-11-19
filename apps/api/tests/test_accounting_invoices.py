@@ -194,7 +194,7 @@ def test_accounting_bank_statement_csv_import_route_is_registered():
 def test_bank_statement_reconcile_rejects_branchless_statement_for_branch_scoped_user():
     from types import SimpleNamespace
     from fastapi import HTTPException
-    membership = SimpleNamespace(organization_id=8, branch_scope="branch-a")
+    membership = SimpleNamespace(organization_id=8, branch_scope="branch-a", _effective_permissions={"manage"})
     statement = SimpleNamespace(branch_id=None)
     class FakeQuery:
         def filter_by(self, **kwargs): return self
