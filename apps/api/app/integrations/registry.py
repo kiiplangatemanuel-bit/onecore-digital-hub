@@ -24,6 +24,8 @@ def public_provider_status():
                 else "missing_environment"
             ),
             "verification": "not_verified",
+            "connectivity_status": "not_verified",
+            "connectivity_verified": False,
         }
         for name, v in PROVIDERS.items()
     }
