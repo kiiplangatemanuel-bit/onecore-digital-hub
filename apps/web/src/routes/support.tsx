@@ -73,7 +73,7 @@ function Support() {
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
+    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), phone: fd.get("phone"), topic, message: fd.get("message") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
     mutation.mutate({...parsed.data,module_key:moduleKey});
@@ -140,6 +140,7 @@ function Support() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
                   <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />
+                  <Field id="phone" label="Contact number (optional)" type="tel" autoComplete="tel" error={errors["phone"]} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="topic">Topic</Label>
