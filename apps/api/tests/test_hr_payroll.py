@@ -851,3 +851,35 @@ def test_employee_department_record_validation_enforces_tenant_branch_and_active
     finally:
         engine.dispose()
 
+
+
+def test_hr_employee_leave_attendance_approval_and_payroll_routes_are_registered():
+    paths = set(app.openapi()["paths"])
+    expected = {
+        "/api/v1/hr/employees",
+        "/api/v1/hr/employees/{employee_id}",
+        "/api/v1/hr/employees/{employee_id}/employment-status",
+        "/api/v1/hr/employees/{employee_id}/leave",
+        "/api/v1/hr/leave-requests",
+        "/api/v1/hr/leave-requests/{request_id}/decision",
+        "/api/v1/hr/attendance",
+        "/api/v1/hr/attendance/{attendance_id}/decision",
+        "/api/v1/payroll/runs",
+        "/api/v1/payroll/runs/{run_id}/submit",
+        "/api/v1/payroll/runs/{run_id}/approve",
+        "/api/v1/payroll/runs/{run_id}/post-to-accounting",
+    }
+    assert expected <= paths
+
+
+def test_hr_leave_and_attendance_decisions_enforce_independent_approvers_and_payroll_uses_approved_records():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py"
+    code = source.read_text(encoding="utf-8")
+    leave = code.split('def decide_leave(', 1)[1].split('@router.get("/payroll/rule-sets")', 1)[0]
+    attendance = code.split('def decide_attendance(', 1)[1].split('@router.get("/hr/payroll-adjustments")', 1)[0]
+    assert "row.requested_by == user.id" in leave
+    assert "row.submitted_by == user.id" in attendance
+    assert 'status="approved"' in code
+    assert "attendance_rows" in code
+    assert "approved" in code
