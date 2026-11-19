@@ -631,6 +631,7 @@ def test_grn_inspection_creates_receipt_cost_batch_only_for_unambiguous_branch_w
     handler = source[start:end]
     assert "InventoryBatch(" in handler
     assert "ProcurementPurchaseOrderLine" in handler
+    assert "ProcurementPurchaseOrderLine.purchase_order_id == receipt.purchase_order_id" in handler
     assert "unit_cost=po_line.unit_cost" in handler
     assert "quantity_on_hand=item.quantity_accepted" in handler
     assert 'batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"' in handler
