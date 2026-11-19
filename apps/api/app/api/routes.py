@@ -3462,6 +3462,64 @@ def close_accounting_period(period_id:int,membership=Depends(active_membership),
     return {"id":row.id,"code":row.code,"status":row.status,"closed_at":row.closed_at.isoformat()}
 
 
+@router.get("/accounting/budgets")
+def list_accounting_budgets(
+    fiscal_period_id: int | None = None,
+    status: str | None = Query(default=None, pattern=r"^(draft|approved)$"),
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    require_permission(membership, "read")
+    query = db.query(AccountingBudget, AccountingFiscalPeriod).join(
+        AccountingFiscalPeriod,
+        AccountingFiscalPeriod.id == AccountingBudget.fiscal_period_id,
+    ).filter(AccountingBudget.organization_id == membership.organization_id)
+    if fiscal_period_id is not None:
+        query = query.filter(AccountingBudget.fiscal_period_id == fiscal_period_id)
+    if status:
+        query = query.filter(AccountingBudget.status == status)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return []
+        outside_lines = db.query(AccountingBudgetLine.id).filter(
+            AccountingBudgetLine.organization_id == membership.organization_id,
+            AccountingBudgetLine.budget_id == AccountingBudget.id,
+            or_(AccountingBudgetLine.branch_id.is_(None),
+                ~AccountingBudgetLine.branch_id.in_(allowed)),
+        ).exists()
+        query = query.filter(~outside_lines)
+    rows = query.order_by(AccountingBudget.created_at.desc(), AccountingBudget.id.desc()).limit(200).all()
+    output = []
+    for budget, period in rows:
+        lines = db.query(AccountingBudgetLine, AccountingAccount).join(
+            AccountingAccount, AccountingAccount.id == AccountingBudgetLine.account_id,
+        ).filter(
+            AccountingBudgetLine.organization_id == membership.organization_id,
+            AccountingBudgetLine.budget_id == budget.id,
+            AccountingAccount.organization_id == membership.organization_id,
+        ).order_by(AccountingBudgetLine.id.asc()).all()
+        output.append({
+            "id": budget.id,
+            "name": budget.name,
+            "status": budget.status,
+            "fiscal_period_id": period.id,
+            "fiscal_period_code": period.code,
+            "start_date": period.start_date.date().isoformat(),
+            "end_date": period.end_date.date().isoformat(),
+            "line_count": len(lines),
+            "total": str(sum((Decimal(line.amount) for line, _account in lines), Decimal("0.00"))),
+            "approved_by": budget.approved_by,
+            "approved_at": budget.approved_at.isoformat() if budget.approved_at else None,
+            "lines": [{
+                "id": line.id, "account_id": account.id, "account_code": account.code,
+                "account_name": account.name, "branch_id": line.branch_id,
+                "amount": str(line.amount),
+            } for line, account in lines],
+        })
+    return output
+
+
 @router.post("/accounting/budgets",status_code=201)
 def create_accounting_budget(payload:AccountingBudgetIn,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
