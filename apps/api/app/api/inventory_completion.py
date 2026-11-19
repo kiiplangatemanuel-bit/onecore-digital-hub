@@ -364,6 +364,12 @@ def reserve_stock(payload:ReservationIn,membership=Depends(active_membership),us
     wh=get_warehouse(db,membership.organization_id,payload.warehouse_id,membership)
     if payload.expires_at.tzinfo is None: raise HTTPException(422,"expires_at must include a timezone")
     if payload.expires_at<=datetime.now(timezone.utc): raise HTTPException(422,"Reservation expiry must be in the future")
+    # Lock the tenant-owned product before checking idempotency or available stock.
+    # PostgreSQL serializes every reservation for this SKU on this row; rechecking
+    # after acquiring the lock prevents a concurrent replay from surfacing as a
+    # unique-constraint 500.
+    product=db.query(InventoryProduct).filter_by(id=payload.product_id,organization_id=membership.organization_id,is_active=True).with_for_update().first()
+    if not product: raise HTTPException(404,"Product not found")
     duplicate=db.query(InventoryReservation).filter_by(organization_id=membership.organization_id,idempotency_key=payload.idempotency_key).first()
     if duplicate:
         old_expiry=duplicate.expires_at if duplicate.expires_at.tzinfo else duplicate.expires_at.replace(tzinfo=timezone.utc)
@@ -371,14 +377,29 @@ def reserve_stock(payload:ReservationIn,membership=Depends(active_membership),us
         if (duplicate.product_id,duplicate.warehouse_id,duplicate.quantity,duplicate.source_type,duplicate.source_reference)!=(payload.product_id,wh.id,payload.quantity,payload.source_type,payload.source_reference) or old_expiry!=new_expiry:
             raise HTTPException(409,"Idempotency key reused with different reservation")
         return {"id":duplicate.id,"status":duplicate.status}
-    product=db.query(InventoryProduct).filter_by(id=payload.product_id,organization_id=membership.organization_id,is_active=True).with_for_update().first()
-    if not product: raise HTTPException(404,"Product not found")
     available=warehouse_qty(db,membership.organization_id,wh,payload.product_id)-active_reserved(db,membership.organization_id,wh.id,payload.product_id)
     if available < payload.quantity: raise HTTPException(409,"Insufficient available stock")
     row=InventoryReservation(organization_id=membership.organization_id,warehouse_id=wh.id,product_id=payload.product_id,
         source_type=payload.source_type,source_reference=payload.source_reference,quantity=payload.quantity.quantize(Q3),
         status="active",idempotency_key=payload.idempotency_key,expires_at=payload.expires_at,created_by=user.id)
-    db.add(row);db.flush();audit(db,user,membership.organization_id,"inventory.stock.reserved","inventory_reservation",row.id);db.commit()
+    db.add(row);db.flush();audit(db,user,membership.organization_id,"inventory.stock.reserved","inventory_reservation",row.id)
+    try:
+        db.commit()
+    except IntegrityError:
+        # A duplicate idempotency key can still race across different product
+        # locks. Resolve the winner deterministically instead of leaking a 500.
+        db.rollback()
+        duplicate=db.query(InventoryReservation).filter_by(
+            organization_id=membership.organization_id,
+            idempotency_key=payload.idempotency_key,
+        ).first()
+        if duplicate:
+            old_expiry=duplicate.expires_at if duplicate.expires_at.tzinfo else duplicate.expires_at.replace(tzinfo=timezone.utc)
+            new_expiry=payload.expires_at.astimezone(timezone.utc)
+            if (duplicate.product_id,duplicate.warehouse_id,duplicate.quantity,duplicate.source_type,duplicate.source_reference)!=(payload.product_id,wh.id,payload.quantity,payload.source_type,payload.source_reference) or old_expiry!=new_expiry:
+                raise HTTPException(409,"Idempotency key reused with different reservation")
+            return {"id":duplicate.id,"status":duplicate.status}
+        raise HTTPException(409,"Reservation conflicted with another inventory transaction; retry safely")
     return {"id":row.id,"status":row.status,"quantity":str(row.quantity),"expires_at":row.expires_at.isoformat()}
 
 
@@ -517,6 +538,14 @@ def issue_batches(payload:BatchIssueIn,membership=Depends(active_membership),use
 @router.post("/batches/{batch_id}/quarantine")
 def quarantine_batch(batch_id:int,reason:str=Query(min_length=3,max_length=300),membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    candidate=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).first()
+    if not candidate: raise HTTPException(404,"Batch not found")
+    product=db.query(InventoryProduct).filter_by(
+        id=candidate.product_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not product: raise HTTPException(404,"Batch not found")
+    # Keep the global inventory lock order product -> batch, matching stock issue
+    # and reservation operations and avoiding a batch/product lock inversion.
     row=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Batch not found")
     if row.status!="available": raise HTTPException(409,"Only available batches can be quarantined")
@@ -533,6 +562,12 @@ def quarantine_batch(batch_id:int,reason:str=Query(min_length=3,max_length=300),
 @router.patch("/batches/{batch_id}/status")
 def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    candidate=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).first()
+    if not candidate: raise HTTPException(404,"Batch not found")
+    product=db.query(InventoryProduct).filter_by(
+        id=candidate.product_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not product: raise HTTPException(404,"Batch not found")
     row=db.query(InventoryBatch).filter_by(id=batch_id,organization_id=membership.organization_id).with_for_update().first()
     if not row: raise HTTPException(404,"Batch not found")
     if row.status not in ("available","quarantined"): raise HTTPException(409,"Only available or quarantined batches can be dispositioned")
@@ -591,8 +626,14 @@ def approve_stocktake(stocktake_id:int,membership=Depends(active_membership),use
     if row.status!="pending_approval":raise HTTPException(409,"Stocktake is not awaiting approval")
     if row.created_by==user.id:raise HTTPException(403,"Maker cannot approve own stocktake")
     wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
-    lines=db.query(InventoryStocktakeLine).filter_by(organization_id=membership.organization_id,stocktake_id=row.id).all()
+    lines=db.query(InventoryStocktakeLine).filter_by(
+        organization_id=membership.organization_id,stocktake_id=row.id
+    ).order_by(InventoryStocktakeLine.product_id).all()
     for line in lines:
+        product=db.query(InventoryProduct).filter_by(
+            id=line.product_id,organization_id=membership.organization_id
+        ).with_for_update().first()
+        if not product: raise HTTPException(404,"Stocktake product not found")
         current_quantity=warehouse_qty(db,membership.organization_id,wh,line.product_id)
         if current_quantity != dec(line.expected_quantity):
             raise HTTPException(409,f"Stock changed after count for product {line.product_id}; recount before approval")
