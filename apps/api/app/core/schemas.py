@@ -353,6 +353,7 @@ class AccountingInvoicePaymentIn(BaseModel):
     payment_account_id: int = Field(gt=0)
     amount: Decimal = Field(gt=0, le=Decimal("9999999999999999"), multiple_of=Decimal("0.01"))
     payment_date: date
+    bank_statement_line_id: int | None = Field(default=None, gt=0)
     reference: str = Field(default="", max_length=120)
     idempotency_key: str = Field(min_length=8, max_length=100)
 
