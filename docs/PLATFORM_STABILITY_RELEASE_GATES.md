@@ -118,3 +118,14 @@ A release is not complete until all of the following are attached to the release
 - The latest frontend and backend GitHub Actions jobs failed before any steps executed. The Vercel preview check is blocked by the project's daily build quota. These are infrastructure/runner failures, not test passes.
 - Organization-admin query caches for integrations, billing, departments, notices, role permissions and member overrides must remain keyed by the active organization ID to prevent stale cross-tenant display after switching organizations.
 - No production data, schema, credentials, deployment, provider transaction or external integration was changed or fabricated during this inspection.
+
+
+### Organization MFA policy implementation
+
+- Organization MFA is an opt-in tenant policy stored on the organization record and defaults to disabled for existing tenants.
+- Organization Admin can change the setting through the existing organization profile/settings API. The endpoint remains protected by active organization membership and the `org_admin` role, and changes are recorded in organization audit history.
+- Customer sign-in checks active memberships for an organization requiring MFA. Members without an enrolled factor receive the existing restricted MFA-enrollment token; members with an enabled factor receive the existing single-use MFA challenge.
+- The existing platform-role MFA check and administrator login audience restrictions remain unchanged. No Superadmin MFA enrollment, challenge, recovery, or disable endpoint is changed by this feature.
+- Turning the organization requirement off does not remove users' personally enrolled MFA factors. It removes only the organization-level requirement; users who independently enabled MFA continue to use it.
+- The setting takes effect at the next sign-in. Existing authenticated sessions are not forcibly terminated by this change; session invalidation is a separate security rollout decision.
+- Required acceptance: verify default-off legacy login, enabled-policy enrollment, enabled-factor challenge, disabled-policy password login, tenant-boundary denial, and unchanged Superadmin MFA tests before release.
