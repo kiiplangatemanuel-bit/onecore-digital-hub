@@ -907,3 +907,13 @@ def test_goods_receipt_inspection_captures_valid_batch_expiry_date():
         GoodsReceiptInspectionLineIn(
             receipt_line_id=2, quantity_accepted="5", quantity_rejected="0", expiry_date="2020-01-01"
         )
+
+
+def test_landed_cost_migration_backfills_existing_grn_batch_links_and_enables_rls():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0110_inventory_landed_costs.py"
+    code = source.read_text(encoding="utf-8")
+    assert "SET inventory_batch_id = batch.id" in code
+    assert "'GRN-' || CAST(gr.id AS VARCHAR) || '-LINE-' || CAST(grl.id AS VARCHAR)" in code
+    assert '_tenant_rls("procurement_landed_costs")' in code
+    assert '_tenant_rls("procurement_landed_cost_allocations")' in code
