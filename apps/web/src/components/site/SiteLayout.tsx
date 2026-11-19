@@ -27,7 +27,7 @@ function OrganizationWorkspaceNavigation() {
     {label:"Users, roles & permissions",href:"/app/customer-admin",icon:Users},
     {label:"Permissions matrix",href:"/app/permissions",icon:Settings},
     {label:"Branches & departments",href:"/app/customer-admin#branches",icon:GitBranch},
-    {label:"Reports & analytics",href:"/app/reports",icon:ChartNoAxesCombined,enabled:modules.includes("reports")},
+    {label:"Reports & analytics",href:"/app/reports",icon:ChartNoAxesCombined,enabled:true},
     {label:"Organisation settings",href:"/app/customer-admin#settings",icon:Building2},
     {label:"Support centre",href:"/app/support",icon:LifeBuoy,enabled:true},
   ];
