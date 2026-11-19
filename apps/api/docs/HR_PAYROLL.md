@@ -3,7 +3,7 @@
 This implementation replaces the former HR/Payroll scaffold with the first database-backed domain slice.
 
 ## Implemented
-- Tenant- and branch-scoped employee profiles with unique employee numbers, department/job title, same-branch or organization-wide reporting-manager assignments with cycle prevention, monthly base salary, recurring allowance/benefit components, pension contribution, scheduled daily minutes and configured contractual workdays per month, optional employer-configured overtime multiplier and controlled draft/approval/active/probation/leave/suspension/resignation/termination/retirement/archive lifecycle.
+- Tenant- and branch-scoped employee profiles with unique employee numbers, a validated link to active organization department records, job title, same-branch or organization-wide reporting-manager assignments with cycle prevention, monthly base salary, recurring allowance/benefit components, pension contribution, scheduled daily minutes and configured contractual workdays per month, optional employer-configured overtime multiplier and controlled draft/approval/active/probation/leave/suspension/resignation/termination/retirement/archive lifecycle.
 - Employee directory responses mask base salary, recurring allowances/benefits, pension and overtime compensation from general manager, branch-administrator and accountant read roles; only designated HR, payroll and organization-administration roles receive compensation fields. Tax profiles have a separate role allowlist.
 - Leave requests with employee/branch ownership checks, decision audit events and requester-versus-approver separation.
 - Daily attendance submissions with timezone-aware clock timestamps, break and scheduled-minute validation, derived worked/overtime minutes, tenant/branch scope, idempotent retries, one record per employee/day, and independent HR approval/rejection.
@@ -58,7 +58,7 @@ This slice is not yet a production compliance certification. The calculation sup
 
 Approved offboarding stores a planned final working date before final payroll is calculated, so payroll prorates the final period without prematurely deactivating the employee. Completion requires a payroll run covering the final date, a paid/settled payment-batch item for positive net pay, leave-balance sign-off, asset-return evidence where applicable and final-document reference. Only then is the employee moved to resigned/terminated/retired and the matching organization membership deactivated; the shared user identity and other organization memberships are preserved.
 
-Before production use, OneCore must run the full migration chain through `0109_hr_employee_manager` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
+Before production use, OneCore must run the full migration chain through `0110_hr_employee_department` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
 
 
 ## Integration reconciliation (legacy HR PR #69)
