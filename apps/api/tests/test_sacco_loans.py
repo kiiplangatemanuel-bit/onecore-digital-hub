@@ -1264,3 +1264,36 @@ def test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_
     finally:
         db.close()
         engine.dispose()
+
+
+def test_sacco_application_reconciliation_checks_disbursement_and_installment_subledger():
+    from app.api.sacco_loans import (
+        _post_sacco_disbursement_to_general_ledger,
+        reconcile_loan_application_accounting,
+        reconcile_loan_disbursement_general_ledger,
+    )
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        disbursement = db.query(SaccoLoanDisbursement).filter_by(
+            organization_id=org.id, application_id=application.id, status="verified",
+        ).one()
+        membership = _membership(org.id, "sacco_auditor")
+        journal = _post_sacco_disbursement_to_general_ledger(
+            db, membership, requester, application, disbursement,
+        )
+        db.commit()
+        result = reconcile_loan_disbursement_general_ledger(
+            disbursement.id, membership=membership, db=db,
+        )
+        assert result["reconciled"] is True
+        loan_result = reconcile_loan_application_accounting(
+            application.id, membership=membership, db=db,
+        )
+        assert loan_result["status"] == "reconciled"
+        assert loan_result["principal_allocated"] == "0.00"
+        assert loan_result["verified_receipts"] == "0.00"
+    finally:
+        db.close()
+        engine.dispose()
