@@ -269,3 +269,17 @@ API:
 - `GET /api/v1/procurement/supplier-performance/delivery-analytics.csv`
 
 This measures recorded GRN receipt time; it is not carrier GPS tracking or independent third-party proof of delivery. Validate reporting against PostgreSQL staging data before release.
+
+
+
+## Procurement master-data and purchase-order CSV exports
+
+The API exposes read-only CSV exports for organization suppliers and purchase orders.
+
+- `GET /api/v1/procurement/suppliers/export.csv` exports supplier identity and contact/tax-reference fields for the active organization.
+- `GET /api/v1/procurement/orders/export.csv` exports one row per PO line (and one row for a PO with no lines), including supplier, branch, status, ordered/received quantities and unit cost.
+- Both exports require procurement read permission, enforce organization scoping, and cap a single response at 10,000 rows rather than silently returning a truncated file.
+- The PO export applies the member's branch scope in SQL before rows are returned.
+- Text values that could be interpreted as spreadsheet formulas are prefixed to prevent formula execution when opened in spreadsheet software.
+
+These are export-only endpoints; bulk import, validation preview, duplicate resolution and import audit are still outstanding.
