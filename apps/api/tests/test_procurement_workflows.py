@@ -895,3 +895,15 @@ def test_landed_cost_is_not_capitalized_until_linked_ap_invoice_is_posted():
     assert 'invoice.status not in {"posted", "partially_paid", "paid"}' in section
     assert 'landed.created_by == user.id' in section
     assert 'landed.status = "capitalized"' in section
+
+
+def test_goods_receipt_inspection_captures_valid_batch_expiry_date():
+    from app.core.schemas import GoodsReceiptInspectionLineIn
+    line = GoodsReceiptInspectionLineIn(
+        receipt_line_id=1, quantity_accepted="5", quantity_rejected="0", expiry_date="2027-12-31"
+    )
+    assert line.expiry_date.isoformat() == "2027-12-31"
+    with pytest.raises(ValidationError):
+        GoodsReceiptInspectionLineIn(
+            receipt_line_id=2, quantity_accepted="5", quantity_rejected="0", expiry_date="2020-01-01"
+        )
