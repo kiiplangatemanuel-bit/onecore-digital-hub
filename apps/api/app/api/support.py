@@ -195,7 +195,7 @@ def _queue_support_notifications(db: Session, ticket: SupportTicket, notificatio
     recipient_ids = set()
     if requester and ticket.created_by_user_id:
         recipient_ids.add(ticket.created_by_user_id)
-    if assigned_only and ticket.assigned_to_user_id:
+    if ticket.assigned_to_user_id:
         recipient_ids.add(ticket.assigned_to_user_id)
     if not assigned_only:
         staff = db.query(User.id).filter(
@@ -1251,6 +1251,15 @@ def update_support_ticket(
     ticket.updated_at = now
     _audit(db, user.id, ticket.organization_id, "support.ticket.updated", ticket,
            f"status={ticket.status};priority={ticket.priority};assigned_to={ticket.assigned_to_user_id}")
+    if ticket.assigned_to_user_id != previous_assignee_id and ticket.assigned_to_user_id:
+        _queue_support_notifications(db, ticket, "ticket_assigned", "Support ticket assigned",
+            ticket.ticket_number + " has been assigned to you.", assigned_only=True)
+    if ticket.status != previous_status:
+        _queue_support_notifications(db, ticket, "ticket_status_changed", "Support ticket status updated",
+            ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ".", requester=True)
+    if ticket.priority != previous_priority:
+        _queue_support_notifications(db, ticket, "ticket_priority_changed", "Support ticket priority updated",
+            ticket.ticket_number + " priority changed to " + ticket.priority + ".", requester=True)
     if ticket.created_by_user_id is None and payload.status != previous_status:
         queued = _queue_support_email(db, ticket, "OneCore support ticket status updated: " + ticket.ticket_number,
             "Your OneCore support ticket " + ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ". Sign in to your secure ticket tracking page to view details: " + settings.public_site_url.rstrip("/") + "/support/track",
