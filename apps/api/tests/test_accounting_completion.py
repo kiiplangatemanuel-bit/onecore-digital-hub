@@ -80,3 +80,47 @@ def test_cross_industry_reconciliation_cannot_report_ready_without_source_adapte
         "hotel_folios", "restaurant_consumption", "service_work_orders",
     ):
         assert family in source
+
+
+
+def test_industry_reconciliation_never_reports_ready_without_source_adapters(monkeypatch):
+    from app.api import accounting_completion as accounting
+
+    class Query:
+        def __init__(self, model=None):
+            self.model = model
+        def filter_by(self, **kwargs):
+            return self
+        def filter(self, *args, **kwargs):
+            return self
+        def join(self, *args, **kwargs):
+            return self
+        def order_by(self, *args, **kwargs):
+            return self
+        def limit(self, *args, **kwargs):
+            return self
+        def group_by(self, *args, **kwargs):
+            return self
+        def all(self):
+            return []
+        def count(self):
+            return 0
+
+    class DB:
+        def query(self, *models):
+            return Query(models[0] if models else None)
+
+    class Membership:
+        organization_id = 7001
+        branch_scope = "*"
+
+    monkeypatch.setattr(accounting, "require_permission", lambda *args: None)
+    monkeypatch.setattr(accounting, "branch_scope_ids", lambda *args: None)
+    result = accounting.accounting_industry_reconciliation(
+        start_date=None, end_date=None, membership=Membership(), db=DB(),
+    )
+    assert result["ready"] is False
+    adapters = result["checks"]["industry_source_reconciliation"]
+    assert len(adapters) == 9
+    assert all(value["status"] == "not_implemented" for value in adapters.values())
+    assert any(item["check"] == "industry_source_reconciliation_adapters" for item in result["blockers"])
