@@ -132,7 +132,6 @@ export const modules: Record<string, ModuleConfig> = {
     resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{branch_id:null,period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[],all_eligible:true,idempotency_key:"replace-with-unique-key"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll independently",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
-      {label:"Download combined payslip PDF",method:"GET",path:"/payroll/runs/{id}/payslips.pdf",download:true,filename:"onecore-payslips.pdf"},
       {label:"Send individual PDF payslips to employee account emails",method:"POST",path:"/payroll/runs/{id}/payslips/send"},
       {label:"View payslip email delivery status",method:"GET",path:"/payroll/runs/{id}/payslips/email-status"},
       {label:"Retry a failed payslip email (enter payslip ID)",method:"POST",path:"/payroll/runs/{id}/payslips/retry-email",body:json({payslip_id:0})},
@@ -884,6 +883,7 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
+      if (path.endsWith("/payslips/send") && !window.confirm("Send a separate confidential PDF payslip to every eligible employee with a linked, active OneCore account and email notifications enabled? Employees without a valid linked email will be skipped.")) return;
       if (action.csvImport) {
         const picker = document.createElement("input");
         picker.type = "file";
