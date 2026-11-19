@@ -57,3 +57,19 @@ def test_integration_registry_migration_is_additive_and_chained_to_current_head(
     assert "FORCE ROW LEVEL SECURITY" in migration
     assert "integration_assignments_platform_admin" in migration
     assert "DROP TABLE" in migration
+
+
+
+def test_platform_admin_has_integration_governance_permission():
+    from app.core.security import platform_permissions_for_role
+    permissions = platform_permissions_for_role("platform_admin")
+    assert "integrations.read" in permissions
+    assert "integrations.manage" in permissions
+
+
+def test_registry_migration_grants_only_registry_sequences():
+    from pathlib import Path
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0086_integration_registry.py").read_text()
+    assert "integration_providers_id_seq" in migration
+    assert "integration_verification_events_id_seq" in migration
+    assert "ON ALL SEQUENCES IN SCHEMA public" not in migration
