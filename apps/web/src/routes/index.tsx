@@ -56,7 +56,7 @@ function Home() {
       }
       description.setAttribute("content", tenantWebsite.data.brand.seo_description || tenantWebsite.data.brand.tagline || "");
       const faviconUrl = tenantWebsite.data.brand.favicon_url || "";
-      if (/^https?:\\/\\//i.test(faviconUrl)) {
+      if (/^https?:\/\//i.test(faviconUrl)) {
         let icon = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
         if (!icon) { icon = document.createElement("link"); icon.rel = "icon"; document.head.appendChild(icon); }
         icon.href = faviconUrl;
