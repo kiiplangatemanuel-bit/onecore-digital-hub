@@ -88,6 +88,7 @@ describe("workspace navigation", () => {
     expect(screen.getByText(/Select an organization/i)).toBeInTheDocument();
     expect(api.workspaceAccess).not.toHaveBeenCalled();
   });
+
   it("routes every organization workspace action to its dedicated page and hides duplicate business-module entries", async () => {
     window.sessionStorage.setItem("onecore_access_token", "tenant-token");
     window.sessionStorage.setItem("onecore_active_organization_id", "42");
