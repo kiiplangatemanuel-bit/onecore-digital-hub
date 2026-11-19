@@ -424,3 +424,8 @@ to the same API read permissions as the underlying report.
 - The finance workspace now offers guided cash-flow account/date filters and a tax-ledger workpaper filter. The tax endpoint remains a workpaper and is not a tax filing or KRA certification.
 
 These additions are code-level changes. PostgreSQL migrations, live Render worker execution, database-backed acceptance and finance sign-off remain pending until the staging database and worker credentials are available.
+
+
+### Mandatory invoice maker-checker posting
+
+Invoice posting now rejects both invoices with no approval record and invoices whose approval is pending or rejected. The only valid posting path is draft invoice → submit for approval → independent approval decision → post. The legacy static `/accounting` interface now follows the same sequence; it no longer offers direct posting of unsubmitted drafts.
