@@ -417,6 +417,13 @@ def test_organization_mfa_disabled_preserves_password_login():
         with pytest.raises(HTTPException) as newly_required:
             current_user(token=token, db=db)
         assert newly_required.value.status_code == 403
+
+        # Disabling the tenant policy takes effect immediately for existing
+        # password sessions. It does not revoke a user's separately enabled
+        # personal MFA factor or change privileged platform MFA requirements.
+        organization.mfa_required = False
+        db.commit()
+        assert current_user(token=token, db=db).id == user.id
     engine.dispose()
 
 
