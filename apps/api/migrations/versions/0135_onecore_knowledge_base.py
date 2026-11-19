@@ -39,7 +39,11 @@ def upgrade() -> None:
         op.execute("""DO $ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON knowledge_base_articles TO onecore_api; GRANT USAGE, SELECT ON SEQUENCE knowledge_base_articles_id_seq TO onecore_api; END IF; END $""")
         op.execute("""
             CREATE POLICY kb_article_select ON knowledge_base_articles FOR SELECT USING (
-                (audience = 'platform_public' AND status = 'published')
+                (audience IN ('platform_internal','platform_public') AND EXISTS (
+                    SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                    AND u.platform_role = 'root_superadmin'
+                ))
+                OR (audience = 'platform_public' AND status = 'published')
                 OR (organization_id IS NOT NULL AND organization_id::text = current_setting('app.organization_id', true)
                     AND status = 'published')
                 OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
@@ -47,11 +51,11 @@ def upgrade() -> None:
                         AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true AND m.role = 'org_admin'))
                 OR (audience = 'platform_internal' AND EXISTS (
                     SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
-                    AND u.platform_role IN ('root_superadmin','platform_admin')
+                    AND u.platform_role = 'root_superadmin'
                 ))
                 OR (audience = 'organization' AND organization_id::text = current_setting('app.organization_id', true)
                     AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id::text = current_setting('app.user_id', true)
-                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true))
+                        AND m.organization_id = knowledge_base_articles.organization_id AND m.is_active = true AND knowledge_base_articles.status = 'published'))
             )
         """)
         op.execute("""
