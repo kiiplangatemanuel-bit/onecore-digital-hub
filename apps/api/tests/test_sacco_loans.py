@@ -1328,3 +1328,52 @@ def test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation():
     web = (root / "apps/web/src/routes/app.$module.tsx").read_text(encoding="utf-8")
     assert "/sacco/loan-accounting-mapping" in web
     assert "/sacco/loan-portfolio/general-ledger-reconciliation" in web
+
+
+
+def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
+    from app.api.sacco_loans import (
+        reconcile_loan_portfolio_accounting, router,
+    )
+
+    assert any(
+        route.path == "/api/v1/sacco/loan-portfolio/accounting-reconciliation"
+        and "GET" in route.methods
+        for route in router.routes
+    )
+    engine, db = _database()
+    try:
+        creator, manager, _, org, borrower, _ = _seed(db, branch_id="branch-a")
+        product = _create_product(db, manager, org)
+        application = _create_application(
+            db, creator, org, borrower, product["id"]
+        )
+
+        visible = reconcile_loan_portfolio_accounting(
+            _membership(org.id, "sacco_auditor", "branch-a"), db
+        )
+        assert visible["totals"]["applications"] == 1
+        assert [row["application_id"] for row in visible["loans"]] == [
+            application["id"]
+        ]
+        assert visible["loans"][0]["branch_id"] == "branch-a"
+
+        other_branch = reconcile_loan_portfolio_accounting(
+            _membership(org.id, "sacco_auditor", "branch-b"), db
+        )
+        assert other_branch["totals"]["applications"] == 0
+        assert other_branch["loans"] == []
+
+        other_org = Organization(
+            name="Other SACCO", slug="other-sacco-portfolio-scope", currency="KES"
+        )
+        db.add(other_org)
+        db.commit()
+        other_tenant = reconcile_loan_portfolio_accounting(
+            _membership(other_org.id, "sacco_auditor"), db
+        )
+        assert other_tenant["totals"]["applications"] == 0
+        assert other_tenant["loans"] == []
+    finally:
+        db.close()
+        engine.dispose()
