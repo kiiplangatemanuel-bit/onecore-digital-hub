@@ -116,6 +116,7 @@ function SuperadminAIUsage(){
                   <SmallStat label="Remaining tokens" value={org.remaining_tokens==null?"Uncapped":org.remaining_tokens.toLocaleString()}/>
                 </div>
                 {org.reason&&<p className="text-xs text-amber-700">{org.reason}</p>}
+                {org.monthly_token_limit!==null&&org.monthly_token_limit>0&&org.tokens_this_month/org.monthly_token_limit>=0.8&&<p className="text-xs font-medium text-amber-700">{org.tokens_this_month/org.monthly_token_limit>=0.9?"90% usage warning":"80% usage warning"} · Monthly AI allowance is nearly exhausted.</p>}
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={edit.enabled} onChange={e=>setOrgEdits(s=>({...s,[org.organization_id]:{...edit,enabled:e.target.checked}}))} className="size-4"/>Allow AI for this organisation</label>
                   <label className="grid gap-1 text-sm">Monthly token allowance override <input type="number" min="0" step="1" value={edit.monthlyTokens} onChange={e=>setOrgEdits(s=>({...s,[org.organization_id]:{...edit,monthlyTokens:e.target.value}}))} placeholder="Use subscription/platform allowance" className="h-10 rounded-md border bg-background px-3"/></label>
