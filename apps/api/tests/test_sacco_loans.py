@@ -1303,7 +1303,7 @@ def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account()
         # A cash-clearing difference must be detected independently of the principal control.
         cash_line = db.query(AccountingJournalLine).filter_by(
             organization_id=org.id, journal_id=journal.id,
-            account_id=cash_account.id,
+            account_id=mapping.cash_clearing_account_id,
         ).one()
         cash_line.credit = Decimal("9999.99")
         db.flush()
