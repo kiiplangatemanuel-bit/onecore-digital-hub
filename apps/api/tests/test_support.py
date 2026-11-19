@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.database import Base
-from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User, AuditEvent
+from app.core.models import Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User, AuditEvent
 from app.core.schemas import SupportMessageIn, SupportTicketCreateIn
 from app.api.support import _create_ticket, _guest_ticket, _user_ticket
 
@@ -981,3 +981,44 @@ def test_authenticated_support_http_create_read_reply_and_tenant_branch_isolatio
         headers={"X-Organization-ID": str(api.org_a.id)},
     )
     assert foreign_list.status_code == 403
+
+
+
+def test_organization_support_ticket_sets_verified_tenant_and_branch_rls_context(monkeypatch):
+    from app.api import support
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportNotification.__table__,
+        AuditEvent.__table__,
+    ])
+    calls = []
+    monkeypatch.setattr(support, "set_verified_organization_context",
+                        lambda db, organization_id: calls.append(("organization", organization_id)))
+    monkeypatch.setattr(support, "set_verified_branch_scope",
+                        lambda db, branch_scope: calls.append(("branch_scope", branch_scope)))
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Support tenant", slug="support-tenant-rls")
+            user = User(email="support-rls@example.test", full_name="Support RLS", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+            branch = Branch(id="branch-support-rls", organization_id=org.id, code="SUP", name="Support branch")
+            membership = Membership(
+                user_id=user.id, organization_id=org.id, role="org_admin",
+                branch_scope=branch.id, is_active=True,
+            )
+            db.add_all([branch, membership])
+            db.commit()
+            payload = SupportTicketCreateIn(
+                subject="Branch-scoped support request", category="technical",
+                message="Verify branch context is bound before ticket insertion.",
+                contact_name=user.full_name, contact_email=user.email,
+                organization_id=org.id, branch_id=branch.id,
+            )
+            created = support.create_authenticated_ticket(payload, user=user, db=db)
+            assert created["branch_id"] == branch.id
+            assert calls == [("organization", org.id), ("branch_scope", branch.id)]
+    finally:
+        engine.dispose()
