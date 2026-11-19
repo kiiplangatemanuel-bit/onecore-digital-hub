@@ -111,7 +111,14 @@ def test_postgres_concurrent_reservations_never_oversell_one_product():
 
         def reserve(payload):
             with TestClient(app) as client:
-                return client.post("/api/v1/inventory/reservations", json=payload)
+                return client.post(
+                    "/api/v1/inventory/reservations",
+                    json=payload,
+                    headers={
+                        "X-Organization-ID": str(state["org_id"]),
+                        "X-Branch-ID": branch.id,
+                    },
+                )
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(reserve, payloads))
