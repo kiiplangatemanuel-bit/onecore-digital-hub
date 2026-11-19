@@ -1316,6 +1316,17 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
     allowed=branch_scope_ids(membership)
     if allowed is not None:
         q=q.filter(ProcurementGoodsReceipt.branch_id.in_(allowed)) if allowed else q.filter(ProcurementGoodsReceipt.id==-1)
+    # Global lock order for procurement stock lifecycle: PO -> receipt -> receipt lines.
+    # Invoice matching and supplier returns take the same PO lock, preventing an
+    # invoice from racing accepted-quantity inspection or a supplier return.
+    receipt_ref=q.first()
+    if not receipt_ref:
+        raise HTTPException(404,"Goods receipt not found")
+    order_lock=db.query(ProcurementPurchaseOrder).filter_by(
+        id=receipt_ref.purchase_order_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order_lock:
+        raise HTTPException(404,"Purchase order not found")
     receipt=q.with_for_update().first()
     if not receipt:
         raise HTTPException(404,"Goods receipt not found")
@@ -1701,14 +1712,14 @@ def create_supplier_invoice(payload:SupplierInvoiceIn,membership=Depends(active_
     user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"create")
     supplier=db.query(ProcurementSupplier).filter_by(id=payload.supplier_id,organization_id=membership.organization_id,is_active=True).first()
-    order=db.query(ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id,organization_id=membership.organization_id,supplier_id=payload.supplier_id).first()
+    order=db.query(ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id,organization_id=membership.organization_id,supplier_id=payload.supplier_id).with_for_update().first()
     if not supplier or not order:raise HTTPException(404,"Supplier or purchase order not found")
     _procurement_branch_check(db,membership,order.branch_id)
     if order.status not in {"received","partially_received"}:raise HTTPException(409,"Only received purchase orders can be invoiced")
     if payload.currency!=order.currency:raise HTTPException(409,"Invoice currency must match the purchase order currency")
     subtotal=Decimal("0")
     for line in payload.lines:
-        po=db.query(ProcurementPurchaseOrderLine).filter_by(id=line.purchase_order_line_id,purchase_order_id=order.id,organization_id=membership.organization_id).first()
+        po=db.query(ProcurementPurchaseOrderLine).filter_by(id=line.purchase_order_line_id,purchase_order_id=order.id,organization_id=membership.organization_id).with_for_update().first()
         if not po:raise HTTPException(404,"Invoice line does not belong to this purchase order")
         if po.unit_cost!=line.unit_cost:raise HTTPException(409,"Invoice unit cost does not match purchase order")
         inspected=db.query(func.coalesce(func.sum(ProcurementGoodsReceiptLine.quantity_accepted),0)).join(
@@ -1742,7 +1753,16 @@ def create_supplier_invoice(payload:SupplierInvoiceIn,membership=Depends(active_
 def return_goods_to_supplier(receipt_id:int,payload:SupplierReturnIn,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
-    receipt=db.query(ProcurementGoodsReceipt).filter_by(id=receipt_id,organization_id=membership.organization_id).with_for_update().first()
+    receipt_ref=db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_id,organization_id=membership.organization_id).first()
+    if not receipt_ref:raise HTTPException(404,"Goods receipt not found")
+    # Match the PO -> receipt lock order used by inspection and invoice matching.
+    order=db.query(ProcurementPurchaseOrder).filter_by(
+        id=receipt_ref.purchase_order_id,organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order:raise HTTPException(404,"Purchase order not found")
+    receipt=db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_id,organization_id=membership.organization_id).with_for_update().first()
     if not receipt:raise HTTPException(404,"Goods receipt not found")
     if receipt.status!="inspected":raise HTTPException(409,"Only inspected goods can be returned")
     _procurement_branch_check(db,membership,receipt.branch_id)
@@ -1761,9 +1781,8 @@ def return_goods_to_supplier(receipt_id:int,payload:SupplierReturnIn,membership=
             InventoryStockMovement.branch_id==receipt.branch_id).scalar() or Decimal("0")
         resulting_balance(Decimal(stock),-item.quantity)
         returned.append((row,item.quantity))
-    po=db.query(ProcurementPurchaseOrder).filter_by(id=receipt.purchase_order_id,organization_id=membership.organization_id).first()
     ret=ProcurementSupplierReturn(organization_id=membership.organization_id,goods_receipt_id=receipt.id,
-        supplier_id=po.supplier_id,return_number="RET-"+uuid.uuid4().hex[:14].upper(),status="posted",
+        supplier_id=order.supplier_id,return_number="RET-"+uuid.uuid4().hex[:14].upper(),status="posted",
         reason=payload.reason.strip(),credit_note_reference=payload.credit_note_reference.strip(),created_by=user.id)
     db.add(ret);db.flush()
     for row,qty in returned:
