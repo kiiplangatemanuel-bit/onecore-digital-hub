@@ -218,3 +218,15 @@ API paths:
 - `POST /api/v1/hr/workforce/offers/{offer_id}/withdraw`
 - `POST /api/v1/hr/workforce/candidates/{record_id}/hire`
 
+
+
+## Employee lifecycle, approvals, attendance and leave acceptance
+
+- Employee creation requires an authorized HR role and compensation visibility. Employee numbers, department, manager, branch and employment details are tenant/branch validated. General management roles receive masked compensation fields.
+- Employee status changes follow the explicit lifecycle transition table. New records move through draft and pending approval; the creator cannot approve their own activation. Resignation, termination and retirement require the separate offboarding workflow and final-pay controls before archival.
+- Leave requests are attached to an employee and branch, validate date range and days, reject overlapping pending/approved requests, and require a different user to approve or reject. The requester cannot approve their own leave.
+- Attendance submissions require an active employee, valid timezone-aware clock-in/out times, break and scheduled minutes, one record per employee/work date, and an idempotency key. Overtime is derived server-side and is available to payroll only after independent approval.
+- The organization workspace exposes employee profile/lifecycle actions, offboarding, leave decisions, attendance submission and attendance approval. Employee leave requests are submitted from the employee record action; the Leave Requests resource is the review queue.
+- Payroll calculation consumes approved attendance and approved unpaid leave only. Pending/rejected records do not change pay. Payroll rule sets and payroll runs retain separate maker-checker approval.
+
+Acceptance still requires two distinct organization users to exercise create/submit/approve/reject flows, branch/tenant negative tests, leave overlap concurrency, attendance duplicate submission, approved overtime/unpaid-leave payroll calculation, and staging UAT. This implementation records operational decisions; it does not replace local employment-law review or a signed contract repository.
