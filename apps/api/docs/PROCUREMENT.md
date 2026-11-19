@@ -293,6 +293,6 @@ These are export-only endpoints; bulk import, validation preview, duplicate reso
 - The preview normalizes email to lowercase and tax PIN to uppercase, validates required names, email and phone lengths, detects duplicate email/tax PIN values within the file and checks existing supplier identities in the active organization.
 - The preview returns row-level errors and up to 20 normalized rows. A preview is advisory; the import endpoint repeats all validation and duplicate checks.
 - `POST /api/v1/procurement/suppliers/import` creates the batch atomically. It locks the organization row and rechecks duplicates before inserting, so concurrent imports and manual supplier creation serialize through the same organization lock.
-- Any validation error or existing email/tax PIN duplicate rejects the entire batch. Successful imports produce one audit event. Manual supplier creation now applies the same email/tax PIN duplicate check and organization lock.
+- Any validation error or existing email/tax PIN duplicate rejects the entire batch. Successful imports produce one audit event. Manual supplier creation now applies the same email/tax PIN duplicate check and organization lock. The customer workspace provides a guided file picker, shows the validation result, and requires an explicit confirmation before the import request is sent.
 
 The import is intentionally supplier-master only; PO, invoice and GRN bulk imports remain separate work because they require foreign-key resolution and transaction-specific controls.
