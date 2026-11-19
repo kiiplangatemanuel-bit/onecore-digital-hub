@@ -57,6 +57,9 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/delivery-milestones",
         "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones",
         "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond",
+        "/api/v1/procurement/delivery-milestones/{milestone_id}/confirm-receipt",
+        "/api/v1/procurement/supplier-performance/delivery-analytics",
+        "/api/v1/procurement/supplier-performance/delivery-analytics.csv",
     }
     assert expected <= paths
 
@@ -456,3 +459,21 @@ def test_delivery_milestone_model_and_migration_contract():
     assert 'down_revision = "0106_procurement_amendments"' in source
     assert "def upgrade():" in source and "def downgrade():" in source
     assert "ENABLE ROW LEVEL SECURITY" in source and "FORCE ROW LEVEL SECURITY" in source
+
+
+def test_delivery_milestone_receipt_payload_requires_positive_grn_line():
+    from app.api.procurement_workflows import DeliveryMilestoneReceiptIn
+    assert DeliveryMilestoneReceiptIn(goods_receipt_line_id=3).goods_receipt_line_id == 3
+    with pytest.raises(ValidationError):
+        DeliveryMilestoneReceiptIn(goods_receipt_line_id=0)
+
+
+def test_delivery_receipt_evidence_migration_is_reversible_and_chained():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0108_procurement_delivery_receipt_evidence.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0108_procurement_delivery_receipt_evidence"' in source
+    assert 'down_revision = "0107_procurement_delivery_milestones"' in source
+    assert "goods_receipt_line_id" in source and "actual_received_at" in source
+    assert "unique=True" in source
+    assert "def upgrade():" in source and "def downgrade():" in source
