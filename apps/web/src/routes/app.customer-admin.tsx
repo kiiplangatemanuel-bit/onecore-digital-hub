@@ -100,7 +100,7 @@ function OrganizationAdmin() {
   return <SiteLayout><PageHero eyebrow="Organization administration" title="Set up your organization" intro="Configure branches, invite your team by email and manage access from one place." /><Section>
     <div className="mb-6 flex flex-wrap gap-3"><Link to="/app" className="text-sm font-semibold text-primary underline">← Workspace</Link><span className="text-sm text-muted-foreground">Organization ID: {orgId}</span></div>
     <div className="grid gap-6 lg:grid-cols-2 mb-8">
-      <section className="rounded-xl border bg-card p-5"><h2 className="text-lg font-semibold">Organization profile and settings</h2><p className="mt-1 text-sm text-muted-foreground">Update organization details within the selected tenant. The API records profile changes in the organization audit history.</p>
+      <section id="settings" className="scroll-mt-24 rounded-xl border bg-card p-5"><h2 className="text-lg font-semibold">Organization profile and settings</h2><p className="mt-1 text-sm text-muted-foreground">Update organization details within the selected tenant. The API records profile changes in the organization audit history.</p>
         {organization.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(organization.error)}</p>:<form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();saveProfile.mutate();}}>
           <label className="text-sm">Organization name<input required minLength={2} value={profileForm.name} onChange={event=>setProfileForm({...profileForm,name:event.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm">Industry<input required minLength={2} value={profileForm.industry} onChange={event=>setProfileForm({...profileForm,industry:event.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
@@ -121,7 +121,7 @@ function OrganizationAdmin() {
       <div className="rounded-xl border bg-card p-5"><Mail className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{activeInvites.length}</p><p className="text-sm text-muted-foreground">Pending invitations</p></div>
     </div>
     <div className="grid gap-6 lg:grid-cols-2">
-      <section className="rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><Building2 className="size-5 text-primary"/> Add a branch</h2><p className="mt-1 text-sm text-muted-foreground">Branches belong only to the selected organization.</p>
+      <section id="branches" className="scroll-mt-24 rounded-xl border bg-card p-5"><h2 className="flex items-center gap-2 text-lg font-semibold"><Building2 className="size-5 text-primary"/> Add a branch</h2><p className="mt-1 text-sm text-muted-foreground">Branches belong only to the selected organization.</p>
         <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();addBranch.mutate();}}>
           <label className="block text-sm font-medium">Branch code<input required minLength={2} maxLength={40} value={branchCode} onChange={e=>setBranchCode(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="block text-sm font-medium">Branch name<input required minLength={2} value={branchName} onChange={e=>setBranchName(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>

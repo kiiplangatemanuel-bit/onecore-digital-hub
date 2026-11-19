@@ -27,9 +27,9 @@ function OrganizationWorkspaceNavigation() {
     {label:"Users, roles & permissions",href:"/app/customer-admin",icon:Users},
     {label:"Permissions matrix",href:"/app/permissions",icon:Settings},
     {label:"Branches & departments",href:"/app/customer-admin#branches",icon:GitBranch},
-    {label:"Reports & analytics",href:"/app/reports",icon:ChartNoAxesCombined,enabled:modules.includes("reports")},
+    {label:"Reports & analytics",href:"/app/reports",icon:ChartNoAxesCombined,enabled:true},
     {label:"Organisation settings",href:"/app/customer-admin#settings",icon:Building2},
-    {label:"Support centre",href:"/app/support",icon:LifeBuoy,enabled:modules.includes("support") || true},
+    {label:"Support centre",href:"/app/support",icon:LifeBuoy,enabled:true},
   ];
   return <aside aria-label="Organisation workspace navigation" className="hidden w-64 shrink-0 border-r bg-card lg:block">
     <div className="sticky top-16 max-h-[calc(100vh-4rem)] overflow-y-auto p-4">
@@ -41,7 +41,7 @@ function OrganizationWorkspaceNavigation() {
       <p className="mb-2 flex items-center gap-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Blocks className="size-3.5"/> Business modules</p>
       {access.isPending ? <p className="px-3 py-2 text-xs text-muted-foreground">Loading enabled modules…</p> :
        access.isError ? <p role="alert" className="px-3 py-2 text-xs text-destructive">Modules could not be loaded.</p> :
-       modules.length ? <nav className="space-y-1">{modules.filter(key=>key!=="customer-admin"&&key!=="permissions"&&key!=="support").map(key=><a key={key} href={"/app/"+key} className="block rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">{moduleLabels[key]??key}</a>)}</nav> :
+       modules.length ? <nav className="space-y-1">{modules.filter(key=>!["customer-admin","permissions","support"].includes(key)).map(key=><a key={key} href={"/app/"+key} className="block rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">{moduleLabels[key]??key}</a>)}</nav> :
        <p className="px-3 py-2 text-xs text-muted-foreground">No business modules are assigned to this organisation.</p>}
     </div>
   </aside>;
