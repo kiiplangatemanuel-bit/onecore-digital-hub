@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import AuditEvent, CustomDomain, Membership, Organization, Record, User
-from app.core.security import current_user
+from app.core.security import current_user, set_verified_user_context, set_verified_organization_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission
 
@@ -55,6 +55,14 @@ def _record(db: Session, org_id: int, record_type: str):
 def _settings(db: Session, org_id: int):
     row = _record(db, org_id, SETTINGS_TYPE)
     return (row.data or {}) if row else {}
+
+def _require_feature(db: Session, organization_id: int, entitlement_key: str):
+    from app.api.platform_admin import tenant_entitlement_state
+    state = tenant_entitlement_state(db, organization_id, entitlement_key)
+    if not state.get("enabled"):
+        label = "custom domains" if entitlement_key == "custom-domain" else "white-label branding"
+        raise HTTPException(403, f"{label.capitalize()} is not enabled for this organisation's subscription")
+    return state
 
 
 class WebsiteSettingsIn(BaseModel):
@@ -104,6 +112,38 @@ def _page_payload(row: Record):
     }
 
 
+@router.get("/resolve-host")
+def resolve_website_host(
+    request: Request,
+    host: str | None = Query(default=None, min_length=1, max_length=253),
+    db: Session = Depends(get_db),
+):
+    """Public, non-sensitive branding lookup for a verified custom-domain login page."""
+    hostname = _host(host or request.headers.get("host", ""))
+    domain = db.query(CustomDomain).filter_by(
+        hostname=hostname, status="active", tls_status="active"
+    ).first()
+    if not domain:
+        raise HTTPException(404, "This domain is not active in OneCore")
+    org = db.query(Organization).filter_by(id=domain.organization_id, is_active=True).first()
+    if not org:
+        raise HTTPException(404, "Organisation is unavailable")
+    set_verified_organization_context(db, org.id)
+    _require_feature(db, org.id, "custom-domain")
+    branding_enabled = bool(_require_feature(db, org.id, "white-label-branding").get("enabled"))
+    settings = _settings(db, org.id) if branding_enabled else {}
+    return {
+        "custom_domain": True,
+        "brand": {
+            "name": str(settings.get("site_name") or org.name)[:160],
+            "logo_url": str(settings.get("logo_url") or "")[:1000],
+            "primary_color": str(settings.get("primary_color") or "#173b67"),
+            "accent_color": str(settings.get("accent_color") or "#e6a23c"),
+        },
+        "footer_attribution": "Powered by OneCore Technologies Ltd",
+    }
+
+
 @router.get("/host-context")
 def get_website_host_context(
     request: Request,
@@ -137,15 +177,20 @@ def get_website_host_context(
     ).first()
     if not membership:
         raise HTTPException(403, "Your account does not have access to this organization's staff portal")
+    set_verified_user_context(db, user.id)
+    set_verified_organization_context(db, organization.id)
+    _require_feature(db, organization.id, "custom-domain")
+    branding_enabled = bool(_require_feature(db, organization.id, "white-label-branding").get("enabled"))
+    brand_settings = _settings(db, organization.id) if branding_enabled else {}
     return {
         "custom_domain": True,
         "organization_id": organization.id,
         "organization_name": organization.name,
         "brand": {
-            "name": str((_settings(db, organization.id).get("site_name") or organization.name))[:160],
-            "logo_url": str(_settings(db, organization.id).get("logo_url") or "")[:1000],
-            "primary_color": str(_settings(db, organization.id).get("primary_color") or "#173b67"),
-            "accent_color": str(_settings(db, organization.id).get("accent_color") or "#e6a23c"),
+            "name": str((brand_settings.get("site_name") or organization.name))[:160],
+            "logo_url": str(brand_settings.get("logo_url") or "")[:1000],
+            "primary_color": str(brand_settings.get("primary_color") or "#173b67"),
+            "accent_color": str(brand_settings.get("accent_color") or "#e6a23c"),
         },
     }
 
@@ -172,6 +217,9 @@ def get_public_website(
     org = db.query(Organization).filter_by(id=domain.organization_id, is_active=True).first()
     if not org:
         raise HTTPException(404, "Website is unavailable")
+    set_verified_organization_context(db, org.id)
+    _require_feature(db, org.id, "custom-domain")
+    _require_feature(db, org.id, "white-label-branding")
     settings = _settings(db, org.id)
     if settings.get("published") is not True:
         raise HTTPException(404, "This website has not been published")
@@ -257,6 +305,7 @@ def get_website_admin(membership=Depends(active_membership), db: Session = Depen
 def save_website_settings(payload: WebsiteSettingsIn, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     _manage(membership)
+    _require_feature(db, membership.organization_id, "white-label-branding")
     row = _record(db, membership.organization_id, SETTINGS_TYPE)
     data = payload.model_dump()
     if row is None:
@@ -277,6 +326,7 @@ def save_website_settings(payload: WebsiteSettingsIn, membership=Depends(active_
 def create_website_page(payload: WebsitePageIn, membership=Depends(active_membership),
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
     _manage(membership)
+    _require_feature(db, membership.organization_id, "white-label-branding")
     existing = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key=MODULE,
         record_type=PAGE_TYPE, branch_id=None
@@ -298,6 +348,7 @@ def create_website_page(payload: WebsitePageIn, membership=Depends(active_member
 def update_website_page(page_id: int, payload: WebsitePageIn, membership=Depends(active_membership),
                         user: User = Depends(current_user), db: Session = Depends(get_db)):
     _manage(membership)
+    _require_feature(db, membership.organization_id, "white-label-branding")
     row = db.query(Record).filter_by(
         id=page_id, organization_id=membership.organization_id,
         module_key=MODULE, record_type=PAGE_TYPE, branch_id=None
@@ -339,7 +390,8 @@ def delete_website_page(page_id: int, membership=Depends(active_membership),
 def add_website_domain(payload: DomainIn, membership=Depends(active_membership),
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     _manage(membership)
-    if db.query(CustomDomain).filter_by(hostname=payload.hostname).first():
+    _require_feature(db, membership.organization_id, "custom-domain")
+    if db.query(CustomDomain).filter_by(hostname=payload.hostname).first()
         raise HTTPException(409, "This domain is already registered")
     row = CustomDomain(
         organization_id=membership.organization_id, hostname=payload.hostname,
@@ -354,16 +406,9 @@ def add_website_domain(payload: DomainIn, membership=Depends(active_membership),
     db.commit()
     return {
         "id": row.id, "hostname": row.hostname, "status": row.status,
-        "dns_records": [
-            ({"type": "A", "name": "@", "value": "76.76.21.21"}
-             if len(row.hostname.split(".")) == 2 or
-             (len(row.hostname.split(".")) == 3 and ".".join(row.hostname.split(".")[-2:]) in
-              {"co.ke", "or.ke", "ac.ke", "go.ke", "sc.ke", "me.ke", "com.au", "co.uk", "org.uk"})
-             else {"type": "CNAME", "name": row.hostname.split(".")[0], "value": "cname.vercel-dns.com"}),
-            {"type": "TXT", "name": f"_onecore-verification.{row.hostname}",
-             "value": f"onecore-verification={row.verification_token}"},
-        ],
-                "note": "Add these records at your domain registrar. TLS becomes available after the domain is attached to OneCore's Vercel project and certificate provisioning completes.",
+        "dns_records": [{"type": "TXT", "name": f"_onecore-verification.{row.hostname}",
+                         "value": f"onecore-verification={row.verification_token}"}],
+        "note": "Add the TXT ownership record. After verification, use the hosting-specific A/CNAME target shown in the OneCore Vercel project. Do not change existing MX or email records.",
     }
 
 
@@ -371,6 +416,7 @@ def add_website_domain(payload: DomainIn, membership=Depends(active_membership),
 def verify_website_domain(domain_id: int, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
     _manage(membership)
+    _require_feature(db, membership.organization_id, "custom-domain")
     row = db.query(CustomDomain).filter_by(
         id=domain_id, organization_id=membership.organization_id
     ).first()
@@ -387,7 +433,7 @@ def verify_website_domain(domain_id: int, membership=Depends(active_membership),
         raise HTTPException(409, "DNS verification record was not found yet; allow DNS propagation and retry")
     if f"onecore-verification={row.verification_token}" not in values:
         raise HTTPException(409, "The DNS TXT value does not match this domain's verification token")
-    row.status = "active"
+    row.status = "verified"
     row.verified_at = datetime.now(timezone.utc)
     row.tls_status = "pending_vercel"
     db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
@@ -395,7 +441,7 @@ def verify_website_domain(domain_id: int, membership=Depends(active_membership),
         detail=f"hostname={row.hostname};tls=pending_vercel"))
     db.commit()
     return {"verified": True, "status": row.status, "tls_status": row.tls_status,
-            "next_step": "Attach this domain to the OneCore Vercel project. Public HTTPS will work after Vercel provisions its certificate."}
+            "next_step": "Attach this hostname to the OneCore production Vercel project, apply the exact DNS target Vercel displays, wait for HTTPS certificate issuance, then ask Superadmin to activate it."}
 
 
 @router.delete("/domains/{domain_id}")
