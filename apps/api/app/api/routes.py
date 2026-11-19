@@ -944,11 +944,29 @@ def create_procurement_supplier(payload: ProcurementSupplierIn,
                                 membership=Depends(active_membership),
                                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_permission(membership, "create")
+    # Use the same organization-row lock as CSV import so manual creation and
+    # bulk import serialize duplicate checks against one another.
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id
+    ).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    normalized_email = str(payload.email).lower() if payload.email else None
+    normalized_tax_pin = payload.tax_pin.strip().upper()
+    duplicate_query = db.query(ProcurementSupplier).filter(
+        ProcurementSupplier.organization_id == membership.organization_id,
+        or_(
+            (func.lower(ProcurementSupplier.email) == normalized_email) if normalized_email else ProcurementSupplier.id == -1,
+            (func.upper(ProcurementSupplier.tax_pin) == normalized_tax_pin) if normalized_tax_pin else ProcurementSupplier.id == -1,
+        ),
+    )
+    if duplicate_query.first():
+        raise HTTPException(409, "A supplier with this email or tax PIN already exists")
     row = ProcurementSupplier(organization_id=membership.organization_id,
                               name=payload.name.strip(),
-                              email=str(payload.email).lower() if payload.email else None,
+                              email=normalized_email,
                               phone=payload.phone.strip() if payload.phone else None,
-                              tax_pin=payload.tax_pin.strip().upper(), created_by=user.id)
+                              tax_pin=normalized_tax_pin, created_by=user.id)
     db.add(row)
     db.commit()
     db.refresh(row)
