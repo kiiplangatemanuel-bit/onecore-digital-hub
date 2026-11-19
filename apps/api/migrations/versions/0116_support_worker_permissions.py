@@ -1,0 +1,96 @@
+"""Grant the existing identity worker narrowly scoped support queue access.
+
+Revision ID: 0116_support_worker_permissions
+Revises: 0115_accounting_journal_reversals
+"""
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0116_support_worker_permissions"
+down_revision = "0115_accounting_journal_reversals"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    roles = set(bind.execute(sa.text("""
+        SELECT rolname FROM pg_roles WHERE rolname = 'onecore_identity_email_worker'
+    """)).scalars().all())
+    if not roles:
+        # The existing Render worker cannot connect without this pre-provisioned
+        # role; keep the migration safe and let deployment validation report it.
+        return
+
+    op.execute("""
+        GRANT SELECT ON TABLE public.users TO onecore_identity_email_worker;
+        GRANT SELECT ON TABLE public.support_tickets TO onecore_identity_email_worker;
+        GRANT UPDATE (status, updated_at, response_sla_warning_at,
+                      response_sla_breached_at, resolution_sla_warning_at,
+                      resolution_sla_breached_at)
+            ON TABLE public.support_tickets TO onecore_identity_email_worker;
+        GRANT SELECT, UPDATE ON TABLE public.support_ticket_verifications
+            TO onecore_identity_email_worker;
+        GRANT SELECT, UPDATE ON TABLE public.support_email_outbox
+            TO onecore_identity_email_worker;
+        GRANT INSERT ON TABLE public.support_ticket_events
+            TO onecore_identity_email_worker;
+        GRANT INSERT ON TABLE public.support_notifications
+            TO onecore_identity_email_worker;
+        GRANT USAGE, SELECT ON SEQUENCE public.support_ticket_events_id_seq
+            TO onecore_identity_email_worker;
+        GRANT USAGE, SELECT ON SEQUENCE public.support_notifications_id_seq
+            TO onecore_identity_email_worker;
+    """)
+    op.execute("""
+        GRANT SELECT (id, is_active, platform_role)
+            ON TABLE public.users TO onecore_identity_email_worker
+    """)
+    op.execute("""
+        CREATE POLICY support_notification_worker_insert
+        ON public.support_notifications
+        FOR INSERT TO onecore_identity_email_worker
+        WITH CHECK (
+            EXISTS (
+                SELECT 1 FROM public.users recipient
+                WHERE recipient.id = recipient_user_id AND recipient.is_active = true
+            )
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.support_tickets ticket
+                    WHERE ticket.id = ticket_id
+                      AND (ticket.created_by_user_id = recipient_user_id
+                           OR ticket.assigned_to_user_id = recipient_user_id)
+                )
+                OR EXISTS (
+                    SELECT 1 FROM public.users recipient
+                    WHERE recipient.id = recipient_user_id
+                      AND recipient.platform_role IN ('root_superadmin', 'platform_admin')
+                )
+            )
+        )
+    """)
+
+
+def downgrade() -> None:
+    if op.get_bind().dialect.name != "postgresql":
+        return
+    op.execute("DROP POLICY IF EXISTS support_notification_worker_insert ON public.support_notifications")
+    op.execute("""
+        REVOKE INSERT ON TABLE public.support_notifications FROM onecore_identity_email_worker;
+        REVOKE INSERT ON TABLE public.support_ticket_events FROM onecore_identity_email_worker;
+        REVOKE SELECT, UPDATE ON TABLE public.support_email_outbox FROM onecore_identity_email_worker;
+        REVOKE SELECT, UPDATE ON TABLE public.support_ticket_verifications FROM onecore_identity_email_worker;
+        REVOKE UPDATE (status, updated_at, response_sla_warning_at,
+                       response_sla_breached_at, resolution_sla_warning_at,
+                       resolution_sla_breached_at)
+            ON TABLE public.support_tickets FROM onecore_identity_email_worker;
+        REVOKE SELECT ON TABLE public.support_tickets FROM onecore_identity_email_worker;
+        REVOKE SELECT ON TABLE public.users FROM onecore_identity_email_worker;
+        REVOKE USAGE, SELECT ON SEQUENCE public.support_ticket_events_id_seq
+            FROM onecore_identity_email_worker;
+        REVOKE USAGE, SELECT ON SEQUENCE public.support_notifications_id_seq
+            FROM onecore_identity_email_worker;
+    """)
