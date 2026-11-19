@@ -13,12 +13,14 @@ from app.core.models import (
     AccountingAccount, AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery, InventoryProduct,
     DeveloperWebhookEndpoint, Membership, Organization, ProcurementSupplier, User,
 )
+from app.core.hr_payroll_models import HREmployee
+from app.core.authorization import branch_scope_ids
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
-ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read", "finance:accounts:read", "inventory:products:read"}
+ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read", "finance:accounts:read", "inventory:products:read", "hr:employees:read"}
 
 
 class DeveloperApiKeyCreate(BaseModel):
@@ -141,6 +143,7 @@ def developer_documentation(
         "procurement_suppliers_read_endpoint": "GET /api/v1/developer/v1/procurement/suppliers",
         "finance_accounts_read_endpoint": "GET /api/v1/developer/v1/finance/accounts",
         "inventory_products_read_endpoint": "GET /api/v1/developer/v1/inventory/products",
+        "hr_employees_read_endpoint": "GET /api/v1/developer/v1/hr/employees",
         "integration_api_families": [
             {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
             {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
@@ -149,7 +152,7 @@ def developer_documentation(
             {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
         ],
         "current_api_key_scope_limit": "Scopes are enforced per developer API endpoint; only the documented read-only endpoints are available to API-key credentials.",
-        "scope_note": "Each module scope is checked independently at its endpoint. Procurement supplier reads require procurement entitlement and read permission; finance account reads require finance entitlement and read permission; inventory product reads require inventory entitlement and read permission. Sandbox keys receive synthetic data.",
+        "scope_note": "Each module scope is checked independently at its endpoint. Procurement supplier reads require procurement entitlement and read permission; finance account reads require finance entitlement and read permission; inventory product reads require inventory entitlement and read permission; HR employee reads require HR entitlement and read permission. Sandbox keys receive synthetic data.",
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
@@ -571,5 +574,78 @@ def developer_api_inventory_products(
     return {
         "products": products,
         "count": len(products),
+        "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
+    }
+
+
+
+@router.get("/v1/hr/employees")
+def developer_api_hr_employees(
+    request: Request,
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    """Read-only minimal employee directory; salary, contact and payroll data are excluded."""
+    if "hr:employees:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant hr:employees:read")
+
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+
+    membership = db.query(Membership).filter_by(
+        user_id=key.created_by_user_id,
+        organization_id=key.organization_id,
+        is_active=True,
+    ).first()
+    allowed_roles = {
+        "org_admin", "branch_admin", "manager", "accountant",
+        "hr_admin", "hr_manager", "payroll_manager",
+        "payroll_approver", "payroll_payment", "payroll_accounting",
+    }
+    if (
+        not membership
+        or membership.role not in allowed_roles
+        or not _has_active_module_entitlement(db, key.organization_id, "hr")
+        or not has_effective_permission(db, membership, "hr", "read")
+    ):
+        raise HTTPException(403, "API key owner no longer has HR read access")
+
+    if key.environment == "sandbox":
+        employees = [{
+            "id": "sandbox-employee-1", "employee_number": "DEMO-001",
+            "first_name": "Demo", "last_name": "Employee",
+            "department": "Operations", "job_title": "Sample Role",
+            "employment_type": "permanent", "employment_status": "active",
+            "branch_id": "sandbox-branch",
+        }]
+        data_mode = "synthetic"
+    else:
+        query = db.query(HREmployee).filter_by(organization_id=key.organization_id)
+        branch_ids = branch_scope_ids(membership)
+        if branch_ids is not None:
+            query = query.filter(HREmployee.branch_id.in_(branch_ids)) if branch_ids else query.filter(False)
+        rows = query.order_by(HREmployee.employee_number.asc(), HREmployee.id.asc()).limit(500).all()
+        employees = [{
+            "id": row.id,
+            "employee_number": row.employee_number,
+            "first_name": row.first_name,
+            "last_name": row.last_name,
+            "department": row.department,
+            "job_title": row.job_title,
+            "employment_type": row.employment_type,
+            "employment_status": row.employment_status,
+            "branch_id": row.branch_id,
+        } for row in rows]
+        data_mode = "live"
+
+    db.add(DeveloperApiKeyUsage(
+        api_key_id=key.id, organization_id=key.organization_id,
+        endpoint=request.url.path[:255], method=request.method, status_code=200,
+    ))
+    key.last_used_at = _now()
+    db.commit()
+    return {
+        "employees": employees,
+        "count": len(employees),
         "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
     }
