@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,11 @@ export function getWorkspaceDashboardState(activeOrg: string, isPending: boolean
 }
 
 function Workspace() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  return pathname === "/app" ? <WorkspaceDashboard /> : <Outlet />;
+}
+
+function WorkspaceDashboard() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
   const [activeBranch, setActiveBranch] = useState(getActiveBranchId() ?? "");
