@@ -18,10 +18,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 TEXT_SUFFIXES = {".md", ".mdx", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".toml", ".ini", ".sql", ".sh", ".txt"}
-EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", ".next", ".turbo", "vendor", "backups", "fixtures_private", "data", "generated"}
-EXCLUDED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "credentials.json", "secrets.json"}
+EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", ".next", ".turbo", "vendor", "backups", "fixtures_private", "data", "generated", "uploads", "customer_data", "logs", "tmp", "storage", ".cache"}
+EXCLUDED_NAMES = {".env", ".env.local", ".env.production", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "credentials.json", "secrets.json", "service-account.json"}
 SECRET_PATTERNS = [
-    re.compile(r"(?i)(api[_-]?key|secret|password|token|private[_-]?key)\s*([=:])\s*(['\"]?)[A-Za-z0-9_./+=:-]{12,}\3"),
+    re.compile(r"(?i)(api[_-]?key|service[_-]?role[_-]?key|access[_-]?key[_-]?id|secret|password|token|private[_-]?key|signing[_-]?key|encryption[_-]?key|database[_-]?url|connection[_-]?string)\s*([=:])\s*(['\"]?)[A-Za-z0-9_./+=:-]{12,}\3"),
+    re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[A-Za-z0-9._~+/-]{16,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
     re.compile(r"(?i)(postgres(?:ql)?://[^\s:'\"]+:)[^@\s:'\"]+(@)"),
 ]
