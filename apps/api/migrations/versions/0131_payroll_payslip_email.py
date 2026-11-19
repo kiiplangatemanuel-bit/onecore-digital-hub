@@ -26,7 +26,7 @@ def upgrade() -> None:
     op.execute("""
         CREATE POLICY identity_email_payroll_hr_select
         ON public.identity_email_deliveries
-        FOR SELECT TO onecore_api
+        FOR SELECT
         USING (
             purpose = 'payroll_payslip'
             AND EXISTS (
@@ -51,7 +51,7 @@ def upgrade() -> None:
     op.execute("""
         CREATE POLICY identity_email_payroll_hr_insert
         ON public.identity_email_deliveries
-        FOR INSERT TO onecore_api
+        FOR INSERT
         WITH CHECK (
             purpose = 'payroll_payslip'
             AND EXISTS (
