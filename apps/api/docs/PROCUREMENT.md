@@ -280,11 +280,11 @@ The API exposes read-only CSV exports for organization suppliers and purchase or
 - `GET /api/v1/procurement/orders/export.csv` exports one row per PO line (and one row for a PO with no lines), including supplier, branch, status, ordered/received quantities and unit cost.
 - `GET /api/v1/procurement/supplier-invoices/export.csv` exports supplier invoice headers and matched invoice-line quantities/prices, joined to the supplier and PO.
 - `GET /api/v1/procurement/goods-receipts/export.csv` exports GRN headers and line-level received, accepted and rejected quantities, including inspection timestamps and rejection reasons.
-- Both exports require procurement read permission, enforce organization scoping, and cap a single response at 10,000 rows rather than silently returning a truncated file.
-- The PO export applies the member's branch scope in SQL before rows are returned.
+- The exports require procurement read permission, enforce organization scoping, and cap a single response at 10,000 rows rather than silently returning a truncated file.
+- Branch scope is applied in SQL before rows are returned.
 - Text values that could be interpreted as spreadsheet formulas are prefixed to prevent formula execution when opened in spreadsheet software.
 
-These are export-only endpoints; bulk import, validation preview, duplicate resolution and import audit are still outstanding. The customer workspace now exposes authenticated download actions for the supplier, PO, invoice, GRN and delivery-analytics CSV endpoints.
+The customer workspace exposes authenticated download actions for supplier, PO, invoice, GRN and delivery-analytics CSV endpoints. Supplier-master CSV import is documented separately below; PO, invoice and GRN bulk imports remain outstanding.
 
 
 ## Supplier CSV import
@@ -296,3 +296,12 @@ These are export-only endpoints; bulk import, validation preview, duplicate reso
 - Any validation error or existing email/tax PIN duplicate rejects the entire batch. Successful imports produce one audit event. Manual supplier creation now applies the same email/tax PIN duplicate check and organization lock. The customer workspace provides a guided file picker, shows the validation result, and requires an explicit confirmation before the import request is sent.
 
 The import is intentionally supplier-master only; PO, invoice and GRN bulk imports remain separate work because they require foreign-key resolution and transaction-specific controls.
+
+
+## GRN receipt-cost layers (valuation foundation)
+
+When an inspected GRN belongs to a branch with exactly one active inventory warehouse, inspection now creates a receipt-linked inventory batch for each accepted GRN line. The batch records the accepted quantity and the corresponding purchase-order line unit cost; its lot reference is deterministic from the GRN and receipt-line IDs. The stock movement is linked to that same warehouse. Rejected quantities never create inventory batches or stock movements.
+
+The inspection response and audit detail report how many lines were batch-managed. To preserve existing GRN workflows, branches with zero or multiple active warehouses retain the legacy unbatched movement path rather than selecting a warehouse arbitrarily. Such receipts continue to use the existing product-cost fallback in inventory valuation and are not eligible for landed-cost capitalization until a warehouse is explicitly resolved.
+
+This is a valuation foundation only. Landed-cost allocation, capitalized-versus-consumed cost treatment, liability posting, reversals and PostgreSQL concurrency acceptance are still outstanding; no landed-cost journal is created by GRN inspection.
