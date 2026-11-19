@@ -79,7 +79,7 @@ Managers and organization administrators can cancel a draft or approved PO using
 The current mainline includes the requisition, PO approval, RFQ/quotation, supplier invoice matching, returns, AP integration, supplier settlement/remittance, supplier statement reconciliation, delegated approval, supplier portal and discrepancy/reconciliation workflows described below. Do not use the earlier "Remaining gaps" bullets as a current statement that those delivered features are absent.
 
 Still not evidenced as complete in the current repository:
-- PO amendments, supplier acknowledgement and scheduled delivery milestones. Controlled cancellation is now available only before any GRN or supplier invoice exists; downstream reversals remain deliberately blocked pending explicit accounting and stock reversal workflows.
+- Scheduled delivery milestones and supplier acknowledgement of delivery dates remain outstanding. Versioned PO amendment proposals and supplier acknowledgement are now implemented on the feature branch; see the amendment workflow below. Controlled cancellation remains available only before any GRN or supplier invoice exists.
 - Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
 - Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
 - Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
@@ -210,3 +210,23 @@ Branch: `feature/procurement-settlement-governance`; migration `0033_procurement
 - Supplier delivery updates are supplier-reported events, not GPS/carrier tracking. Email delivery of remittance advice and automated supplier notifications require configured outbound messaging and are not claimed here.
 - Invoice discrepancy records support auditable exception resolution; they do not silently rewrite supplier invoices or override price/quantity/tax controls.
 - Run migration upgrade, downgrade/re-upgrade, Python compilation, the full pytest suite, PostgreSQL concurrency tests and end-to-end provider/bank UAT before merge/deployment. Do not regard the branch as verified until its latest CI checks pass.
+
+
+## Versioned purchase-order amendments
+
+The amendment workflow is implemented on branch `feat/procurement-amendments-landed-cost-readiness`
+and is not considered released until migration, API, frontend and PostgreSQL acceptance pass.
+
+- An organization manager creates a versioned amendment against an approved, partially received or received PO. The proposal stores immutable before/after values and a reason; it does not immediately mutate the PO.
+- Supplier portal tokens must carry the explicit `acknowledge_amendments` scope. Suppliers can list proposals for their own POs and accept or reject each pending version. Rejection requires a reason.
+- A buyer manager can approve only a supplier-acknowledged amendment. Approval locks the PO and affected PO lines, verifies the proposal's before-values have not changed, and rechecks received and invoiced quantities before applying the amendment atomically.
+- A quantity cannot be reduced below quantities already received or invoiced. Unit cost cannot be changed after a supplier invoice exists for that PO line.
+- Concurrent pending amendments are rejected. All actions are tenant-scoped and branch-checked for organization users.
+
+API:
+- `POST /api/v1/procurement/orders/{order_id}/amendments`
+- `GET /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments`
+- `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond`
+- `POST /api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve`
+
+Migration: `0034_procurement_amendments`, reversible after `0033_procurement_workflows`.
