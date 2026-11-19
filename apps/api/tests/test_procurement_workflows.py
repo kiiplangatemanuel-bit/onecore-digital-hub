@@ -560,3 +560,52 @@ def test_procurement_transaction_csv_exports_are_registered_and_branch_scoped():
         assert branch_model in handler
         assert ".limit(10001)" in handler
         assert "len(rows) > 10000" in handler
+
+
+
+def test_supplier_csv_import_preview_validates_headers_rows_and_in_file_duplicates():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    csv_text = (
+        "name,email,phone,tax_pin\n"
+        "Acme Supplies,BUY@ACME.CO.KE,+254700000001,P051234567X\n"
+        "Second Supplier,buy@acme.co.ke,+254700000002,P051234567Y\n"
+    )
+    rows, errors = _parse_supplier_import_csv(csv_text)
+    assert len(rows) == 2
+    assert rows[0]["email"] == "buy@acme.co.ke"
+    assert rows[0]["tax_pin"] == "P051234567X"
+    assert any(error["field"] == "email" and error["row"] == 3 for error in errors)
+
+    rows, errors = _parse_supplier_import_csv("supplier,email\nAcme,buy@example.com\n")
+    assert rows == []
+    assert errors[0]["field"] == "header"
+
+
+def test_supplier_csv_import_rejects_invalid_email_and_overlong_phone():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    rows, errors = _parse_supplier_import_csv(
+        "name,email,phone,tax_pin\nAcme Supplies,not-an-email,123,PIN123\n"
+    )
+    assert len(rows) == 1
+    assert {error["field"] for error in errors} == {"email", "phone"}
+
+
+def test_supplier_csv_import_routes_are_registered_and_atomic_under_org_lock():
+    from pathlib import Path
+    from app.api.procurement_workflows import router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/suppliers/import/preview" in paths
+    assert "/api/v1/procurement/suppliers/import" in paths
+    root = Path(__file__).resolve().parents[1]
+    workflows = (root / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = workflows.index('def import_supplier_csv(')
+    end = workflows.index('\n\n', workflows.index('return {"created_count"', start))
+    handler = workflows[start:end]
+    assert ".with_for_update()" in handler
+    assert "_supplier_import_db_duplicates" in handler
+    assert "db.flush()" in handler
+    assert "procurement.suppliers.imported" in handler
+    routes = (root / "app" / "api" / "routes.py").read_text(encoding="utf-8")
+    manual = routes[routes.index('def create_procurement_supplier('):]
+    assert ".with_for_update()" in manual
+    assert "A supplier with this email or tax PIN already exists" in manual
