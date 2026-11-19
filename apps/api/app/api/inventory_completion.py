@@ -1,13 +1,15 @@
 """Inventory completion APIs: warehouse logistics, reservations, batches, stocktakes, pricing and controls."""
 from datetime import datetime, timedelta, timezone, date
+import hmac
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from uuid import uuid4
 from pydantic import BaseModel, Field, field_validator, model_validator
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Header
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.models import User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
@@ -890,6 +892,123 @@ def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(
     return {"method":method,"currency":"organization_currency","items":out,
         "total_value":str(total_value.quantize(MONEY,rounding=ROUND_HALF_UP))}
 
+
+@router.post("/jobs/expire")
+def run_inventory_expiry_job(
+    x_onecore_job_token: str = Header(default="", alias="X-OneCore-Job-Token"),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Trusted scheduled task: expire reservations and remove expired lots from sellable stock."""
+    configured = settings.inventory_expiry_job_token.strip()
+    if not configured:
+        raise HTTPException(503, "Inventory expiry automation is not configured")
+    if not hmac.compare_digest(x_onecore_job_token, configured):
+        raise HTTPException(401, "Invalid inventory job credential")
+    require_permission(membership, "manage")
+    now = datetime.now(timezone.utc)
+    reservation_query = db.query(InventoryReservation).join(
+        InventoryWarehouse, InventoryWarehouse.id == InventoryReservation.warehouse_id
+    ).filter(
+        InventoryReservation.organization_id == membership.organization_id,
+        InventoryReservation.status == "active",
+        InventoryReservation.expires_at <= now,
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        reservation_query = reservation_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else reservation_query.filter(False)
+    expired_reservations = reservation_query.with_for_update(skip_locked=True).all()
+    for reservation in expired_reservations:
+        reservation.status = "expired"
+
+    # Preserve the global stock lock order (product, then batch) used by issues and dispositions.
+    batch_query = db.query(InventoryBatch).join(
+        InventoryWarehouse, InventoryWarehouse.id == InventoryBatch.warehouse_id
+    ).filter(
+        InventoryBatch.organization_id == membership.organization_id,
+        InventoryBatch.status == "available",
+        InventoryBatch.quantity_on_hand > 0,
+        InventoryBatch.expiry_date.is_not(None),
+        InventoryBatch.expiry_date <= now,
+    )
+    if allowed is not None:
+        batch_query = batch_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else batch_query.filter(False)
+    expired_candidates = batch_query.order_by(InventoryBatch.product_id, InventoryBatch.id).all()
+    expired_batches = 0
+    expired_quantity = Decimal("0")
+    for candidate in expired_candidates:
+        product = db.query(InventoryProduct).filter_by(
+            id=candidate.product_id, organization_id=membership.organization_id, is_active=True
+        ).with_for_update().first()
+        if not product:
+            continue
+        batch = db.query(InventoryBatch).filter_by(
+            id=candidate.id, organization_id=membership.organization_id, status="available"
+        ).with_for_update(skip_locked=True).first()
+        if not batch or dec(batch.quantity_on_hand) <= 0:
+            continue
+        expiry = batch.expiry_date if batch.expiry_date.tzinfo else batch.expiry_date.replace(tzinfo=timezone.utc)
+        if expiry > now:
+            continue
+        warehouse = get_warehouse(db, membership.organization_id, batch.warehouse_id, membership)
+        quantity = dec(batch.quantity_on_hand)
+        db.add(InventoryStockMovement(
+            organization_id=membership.organization_id, product_id=batch.product_id,
+            branch_id=warehouse.branch_id, warehouse_id=warehouse.id, quantity_delta=-quantity,
+            movement_type="batch_disposition", reference=f"batch:{batch.id}:expired",
+            idempotency_key=f"batch-{batch.id}-disposition", created_by=user.id,
+        ))
+        batch.status = "expired"
+        expired_batches += 1
+        expired_quantity += quantity
+        audit(db, user, membership.organization_id, "inventory.batch.expired_automatically",
+              "inventory_batch", batch.id, f"quantity:{quantity};expiry:{expiry.date().isoformat()}")
+    audit(db, user, membership.organization_id, "inventory.expiry_job.completed",
+          "inventory_expiry_job", membership.organization_id,
+          f"reservations:{len(expired_reservations)};batches:{expired_batches};quantity:{expired_quantity}")
+    db.commit()
+    return {
+        "reservations_expired": len(expired_reservations),
+        "batches_expired": expired_batches,
+        "expired_quantity_removed_from_sellable_stock": str(expired_quantity.quantize(Q3)),
+        "completed_at": now.isoformat(),
+    }
+
+
+@router.get("/reconciliation")
+def inventory_stock_reconciliation(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    """Compare append-only warehouse stock ledger balances with available batch quantities."""
+    require_permission(membership, "read")
+    warehouses = db.query(InventoryWarehouse).filter_by(
+        organization_id=membership.organization_id, is_active=True
+    ).order_by(InventoryWarehouse.id).all()
+    products = db.query(InventoryProduct).filter_by(
+        organization_id=membership.organization_id, is_active=True
+    ).order_by(InventoryProduct.id).all()
+    rows = []
+    for warehouse in warehouses:
+        if not can_access_branch(membership, warehouse.branch_id):
+            continue
+        for product in products:
+            ledger_quantity = stock_balance(db, membership.organization_id, product.id, warehouse)
+            batch_quantity = db.query(func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0)).filter_by(
+                organization_id=membership.organization_id, warehouse_id=warehouse.id,
+                product_id=product.id, status="available",
+            ).scalar() or Decimal("0")
+            batch_quantity = dec(batch_quantity)
+            unbatched_quantity = ledger_quantity - batch_quantity
+            rows.append({
+                "warehouse_id": warehouse.id, "branch_id": warehouse.branch_id,
+                "product_id": product.id, "sku": product.sku,
+                "ledger_quantity": str(ledger_quantity.quantize(Q3)),
+                "available_batch_quantity": str(batch_quantity.quantize(Q3)),
+                "unbatched_quantity": str(unbatched_quantity.quantize(Q3)),
+                "status": "reconcile" if unbatched_quantity < 0 else ("unbatched_stock" if unbatched_quantity > 0 else "balanced"),
+            })
+    exceptions = sum(1 for item in rows if item["status"] == "reconcile")
+    return {"items": rows, "item_count": len(rows), "batch_ledger_exceptions": exceptions,
+            "status": "attention_required" if exceptions else "balanced_with_legacy_unbatched_stock"}
 
 @router.get("/dashboard")
 def inventory_dashboard(membership=Depends(active_membership),db:Session=Depends(get_db)):
