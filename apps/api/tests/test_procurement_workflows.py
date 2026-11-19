@@ -26,6 +26,7 @@ def test_procurement_workflow_routes_are_registered():
     expected = {
         "/api/v1/procurement/supplier-settlements",
         "/api/v1/procurement/supplier-settlements/{settlement_id}/verify",
+        "/api/v1/procurement/supplier-settlements/{settlement_id}/bank-evidence",
         "/api/v1/procurement/supplier-settlements/{settlement_id}/remittance",
         "/api/v1/procurement/supplier-settlements/callbacks/b2c/result/{token}",
         "/api/v1/procurement/supplier-settlements/callbacks/b2c/timeout/{token}",
