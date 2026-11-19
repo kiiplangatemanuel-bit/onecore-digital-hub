@@ -72,7 +72,7 @@ def assert_approval_actor(membership, user_id, creator_id, submitter_id, resourc
 
 def require_payroll_action(membership, action):
     allowed={
-        "prepare":{"org_admin","payroll_manager"},
+        "prepare":{"org_admin","hr_admin","hr_manager","payroll_manager"},
         "approve":{"org_admin","payroll_approver"},
         "pay":{"org_admin","payroll_payment"},
         "accounting":{"org_admin","payroll_accounting"},
