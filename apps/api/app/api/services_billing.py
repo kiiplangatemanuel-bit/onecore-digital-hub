@@ -753,7 +753,9 @@ def invoice_completed_service_work(
             tax_total += line_tax
     except (TypeError, ValueError, ArithmeticError, InvalidOperation):
         raise HTTPException(422, "Service invoice lines require valid quantities, prices, revenue and tax accounts")
-    if len(account_ids) != 1 + len({row[0] for row in prepared}) + len({row[1] for row in prepared if row[1]}):
+    revenue_ids = {row[0] for row in prepared}
+    tax_ids = {row[1] for row in prepared if row[1]}
+    if control in revenue_ids or control in tax_ids or revenue_ids.intersection(tax_ids):
         raise HTTPException(422, "Service invoice control, revenue and tax accounts must be distinct")
     accounts = _accounting_get_accounts(db, membership.organization_id, account_ids)
     if accounts[control].account_type != "asset":
