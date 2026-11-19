@@ -71,6 +71,7 @@ class SettlementCreateIn(BaseModel):
 
 class SettlementVerifyIn(BaseModel):
     provider_reference: str = Field(min_length=2, max_length=120)
+    bank_statement_line_id: int | None = Field(default=None, gt=0)
     verification_note: str = Field(default="", max_length=500)
 
 
@@ -376,10 +377,13 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         # imported, still-unmatched statement line for this exact bank account,
         # reference and amount before posting the supplier payout.
         reference = payload.provider_reference.strip()
+        if payload.bank_statement_line_id is None:
+            raise HTTPException(422, "Select an eligible imported bank-statement line before verifying a manual supplier settlement")
         bank_evidence = db.query(AccountingBankStatementLine).join(
             AccountingBankStatement,
             AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
         ).filter(
+            AccountingBankStatementLine.id == payload.bank_statement_line_id,
             AccountingBankStatementLine.organization_id == membership.organization_id,
             AccountingBankStatement.bank_account_id == cash.id,
             AccountingBankStatementLine.reference == reference,
