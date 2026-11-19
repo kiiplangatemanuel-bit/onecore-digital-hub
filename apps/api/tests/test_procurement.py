@@ -172,6 +172,11 @@ def test_procurement_completion_payloads_enforce_supplier_and_line_integrity():
         lines=[{"purchase_order_line_id": 1, "quantity": "2", "unit_cost": "10"}])
     assert invoice.lines[0].quantity == Decimal("2")
     with pytest.raises(ValidationError):
+        SupplierInvoiceIn(supplier_id=1, purchase_order_id=1,
+            invoice_number="INV-DUP-LINE", invoice_date=date.today(),
+            lines=[{"purchase_order_line_id": 1, "quantity": "2", "unit_cost": "10"},
+                   {"purchase_order_line_id": 1, "quantity": "2", "unit_cost": "10"}])
+    with pytest.raises(ValidationError):
         SupplierReturnIn(reason="Damaged items", lines=[
             {"receipt_line_id": 1, "quantity": "1"},
             {"receipt_line_id": 1, "quantity": "2"}])
@@ -231,3 +236,81 @@ def test_accounted_supplier_invoice_quantities_remain_reserved_against_double_bi
     code = source.read_text(encoding="utf-8")
     assert 'ProcurementSupplierInvoice.status.in_(["pending_match","matched","accounted"])' in code
 
+
+
+def test_procurement_quantity_mutations_share_purchase_order_lock_order():
+    """Invoice, inspection and return mutations serialize on the tenant-owned PO row."""
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py"
+    code = source.read_text(encoding="utf-8")
+
+    inspection = code.split('def inspect_goods_receipt(', 1)[1].split(
+        '@router.post("/procurement/goods-receipts/{receipt_id}/returns")', 1
+    )[0]
+    invoice = code.split('def create_supplier_invoice(', 1)[1].split(
+        '@router.post("/procurement/goods-receipts/{receipt_id}/returns")', 1
+    )[0]
+    returns = code.split('def return_goods_to_supplier(', 1)[1].split(
+        '@router.get("/procurement/supplier-performance")', 1
+    )[0]
+
+    assert "order_lock=db.query(ProcurementPurchaseOrder)" in inspection
+    assert ").with_for_update().first()" in inspection
+    assert "ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id" in invoice
+    assert ").with_for_update().first()" in invoice
+    assert "id=receipt_ref.purchase_order_id,organization_id=membership.organization_id" in returns
+    assert ").with_for_update().first()" in returns
+    assert "Only inspected goods can be returned" in returns
+
+
+
+def test_supplier_invoice_matching_enforces_exact_price_and_cumulative_partial_grn_quantities():
+    """The matcher accepts staged partial invoices only up to accepted GRN quantity."""
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py"
+    code = source.read_text(encoding="utf-8")
+    invoice = code.split('def create_supplier_invoice(', 1)[1].split(
+        '@router.post("/procurement/goods-receipts/{receipt_id}/returns")', 1
+    )[0]
+
+    # Price variance policy is currently strict zero-tolerance: an invoice must
+    # match the approved PO unit price exactly; no silent tolerance is applied.
+    assert "if po.unit_cost!=line.unit_cost" in invoice
+    assert "Invoice unit cost does not match purchase order" in invoice
+
+    # Partial deliveries are accumulated across inspected GRNs. Each partial
+    # invoice consumes accepted, non-returned quantities and previous invoices
+    # (including AP-integrated/accounted invoices) continue to consume quantity.
+    assert "func.sum(ProcurementGoodsReceiptLine.quantity_accepted)" in invoice
+    assert 'ProcurementGoodsReceipt.status=="inspected"' in invoice
+    assert 'ProcurementSupplierInvoice.status.in_(["pending_match","matched","accounted"])' in invoice
+    assert "func.sum(ProcurementSupplierInvoiceLine.quantity)" in invoice
+    assert "func.sum(ProcurementSupplierReturnLine.quantity)" in invoice
+    assert "line.quantity>inspected-prior-returned" in invoice
+    assert "with_for_update().first()" in invoice
+    assert "ProcurementPurchaseOrderLine" in invoice
+
+    # The order row is the common serialization point across inspection,
+    # supplier returns and invoice matching; line rows are locked as well.
+    assert "ProcurementPurchaseOrder).filter_by(id=payload.purchase_order_id" in invoice
+    assert "ProcurementPurchaseOrderLine).filter_by" in invoice
+
+
+def test_procurement_release_gate_covers_variance_partial_and_postgres_race_cases():
+    from pathlib import Path
+
+    gate = Path(__file__).resolve().parents[3] / "docs" / "INVENTORY_PROCUREMENT_POS_RELEASE_GATE.md"
+    source = gate.read_text(encoding="utf-8").lower()
+    required_cases = (
+        "partial delivery",
+        "partial invoice",
+        "price variance",
+        "quantity variance",
+        "concurrent invoice",
+        "bank-statement",
+        "positive",
+        "negative",
+    )
+    for case in required_cases:
+        assert case in source

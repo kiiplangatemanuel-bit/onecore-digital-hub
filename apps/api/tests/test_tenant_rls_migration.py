@@ -63,3 +63,22 @@ def test_crm_provider_and_unsubscribe_callbacks_are_tenant_scoped():
     assert "app.crm_delivery_provider_message_id" in source
     assert "provider_message_id = NULLIF(current_setting" in source
     assert "app.crm_unsubscribe_token_hash" in source
+
+
+def test_production_readiness_covers_every_loaded_tenant_owned_model_table():
+    from app.main import _tenant_owned_model_table_names
+    required = _tenant_owned_model_table_names()
+    # Representative tables span the major industry and shared ledger domains.
+    assert {
+        "school_learners", "healthcare_resources", "healthcare_accounting_postings",
+        "inventory_products", "procurement_settlements", "accounting_invoices",
+        "pos_sales", "sacco_loan_repayments",
+    } <= required
+
+
+def test_production_readiness_unions_model_tables_with_critical_security_tables():
+    from pathlib import Path
+    source = (Path(__file__).parents[1] / "app" / "main.py").read_text()
+    assert "_tenant_owned_model_table_names()" in source
+    assert "set(required_tables) | metadata_tenant_tables" in source
+    assert "relrowsecurity" in source and "relforcerowsecurity" in source

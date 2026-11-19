@@ -15,10 +15,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User,
+    AuditEvent, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SystemNotice, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn
-from app.core.security import current_user, require_platform_admin, require_platform_permission
+from app.core.security import current_user, require_platform_permission
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
@@ -439,8 +439,19 @@ def reply_my_ticket(
         raise HTTPException(409, "This ticket is closed. Open a new ticket for further assistance.")
     db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
                           author_name=user.full_name or user.email, body=payload.body.strip()))
+    db.flush()
     ticket.status = "open" if ticket.status == "waiting_on_customer" else ticket.status
     ticket.updated_at = datetime.now(timezone.utc)
+    db.add(SystemNotice(
+        organization_id=None,
+        title=f"New reply on support ticket {ticket.ticket_number}",
+        message=f"{user.full_name or user.email} replied to {ticket.subject}.",
+        severity="info",
+        audience={"platform_roles": ["root_superadmin", "support_admin"], "support_ticket_id": ticket.id},
+        status="published",
+        starts_at=datetime.now(timezone.utc),
+        created_by=user.id,
+    ))
     _audit(db, user.id, ticket.organization_id, "support.ticket.replied", ticket)
     db.commit()
     return _ticket_out(ticket, db, include_messages=True)
@@ -481,7 +492,7 @@ def download_ticket_attachment(
 @router.post("/admin/tickets/{ticket_number}/attachments/{attachment_id}/scan")
 def scan_support_attachment(
     ticket_number: str, attachment_id: int,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
 ):
     from app.services.support_scanner import scan_s3_attachment
 
@@ -515,7 +526,7 @@ def scan_support_attachment(
 @router.patch("/admin/tickets/{ticket_number}/attachments/{attachment_id}/scan")
 def set_support_attachment_scan_result(
     ticket_number: str, attachment_id: int, payload: SupportAttachmentScanResult,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.manage")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -537,7 +548,7 @@ def set_support_attachment_scan_result(
 @router.get("/admin/tickets/{ticket_number}/attachments/{attachment_id}/download")
 def download_support_attachment_admin(
     ticket_number: str, attachment_id: int,
-    user: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_platform_permission("support.read")), db: Session = Depends(get_db),
 ):
     ticket = db.query(SupportTicket).filter_by(ticket_number=ticket_number).first()
     if not ticket:
@@ -589,9 +600,22 @@ def reply_as_support(
         raise HTTPException(404, "Support ticket not found")
     db.add(SupportMessage(ticket_id=ticket.id, author_user_id=user.id,
                           author_name=user.full_name or user.email, body=payload.body.strip(), is_staff=True))
+    db.flush()
     if ticket.status == "open":
         ticket.status = "in_progress"
     ticket.updated_at = datetime.now(timezone.utc)
+    if ticket.created_by_user_id is not None:
+        db.add(SystemNotice(
+            organization_id=None,
+            title=f"Support replied to ticket {ticket.ticket_number}",
+            message=f"Our support team replied to {ticket.subject}. Open your support conversation to view the response.",
+            severity="info",
+            audience={"user_ids": [ticket.created_by_user_id], "support_ticket_id": ticket.id},
+            status="published",
+            starts_at=datetime.now(timezone.utc),
+            created_by=user.id,
+            approved_by=user.id,
+        ))
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
     db.commit()
     return _ticket_out(ticket, db, include_messages=True)

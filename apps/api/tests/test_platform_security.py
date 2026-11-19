@@ -702,3 +702,5 @@ def test_catalogue_publication_routes_require_independent_approval_and_rejection
     assert "/api/v1/admin/platform/modules/{module_id}/publish" in routes
     assert "/api/v1/admin/platform/modules/{module_id}/publish-approval" in routes
     assert "/api/v1/admin/platform/modules/{module_id}/publish-rejection" in routes
+    assert "/api/v1/admin/platform/maintenance-windows/{window_id}" in routes
+    assert "/api/v1/admin/platform/maintenance-windows/{window_id}/complete" in routes
