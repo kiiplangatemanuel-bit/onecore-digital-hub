@@ -310,7 +310,7 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         assert visible_records == {record_a_id}
 
         visible_industry_records = set(connection.execute(
-            text("SELECT id FROM records WHERE id = ANY(:ids)"),
+            text("SELECT id FROM records WHERE id = ANY(CAST(:ids AS integer[]))"),
             {"ids": industry_probe_ids_a + industry_probe_ids_b},
         ).scalars().all())
         assert visible_industry_records == set(industry_probe_ids_a)
