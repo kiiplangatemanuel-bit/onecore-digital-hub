@@ -1570,7 +1570,7 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
                     raise HTTPException(409,"Receipt line no longer matches its purchase-order product")
                 batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"
                 if receipt_warehouse:
-                    db.add(InventoryBatch(
+                    batch = InventoryBatch(
                         organization_id=membership.organization_id,
                         warehouse_id=receipt_warehouse.id,
                         product_id=row.product_id,
@@ -1578,7 +1578,10 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
                         quantity_on_hand=item.quantity_accepted,
                         unit_cost=po_line.unit_cost,
                         status="available",
-                    ))
+                    )
+                    db.add(batch)
+                    db.flush()
+                    row.inventory_batch_id = batch.id
                     batch_managed_lines += 1
                 db.add(InventoryStockMovement(
                     organization_id=membership.organization_id,product_id=row.product_id,
