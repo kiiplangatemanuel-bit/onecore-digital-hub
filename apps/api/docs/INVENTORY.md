@@ -102,3 +102,11 @@ The extended inventory API adds:
 - Legacy branch-level movements without a warehouse are attributed to the sole active warehouse at that branch. Where a branch has multiple warehouses, opening stock must be assigned through controlled warehouse opening-balance movements before warehouse-level availability is reliable.
 - Provider/carrier GPS tracking is not included; transfer tracking references are entered by staff.
 - Validate costing policy, tax treatment, serial/lot regulatory requirements, concurrency and performance with PostgreSQL production-like data before go-live.
+
+
+## Costing method behavior correction
+
+The valuation endpoint method parameter is applied to batch-managed stock:
+- FIFO values the remaining newest receipt layers when legacy, non-batch issues have reduced ledger quantity (the oldest layers are treated as consumed first).
+- Weighted average calculates a quantity-weighted unit cost across available receipt layers and applies it to the remaining batch-managed quantity.
+- Unbatched/legacy quantity continues to use the product configured cost price. This is a valuation policy, not a GL posting; landed-cost capitalization remains a separate procurement release item.
