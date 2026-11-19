@@ -41,7 +41,7 @@ function TrackSupportTicket() {
       if(!uploaded.ok)throw new Error("The private file upload failed. Check storage configuration and try again.");
       await api.completePublicSupportAttachment(ticket.ticket_number,accessKey.trim(),intent.id);
       const data=await api.readPublicSupportTicket(ticket.ticket_number,accessKey.trim()) as Ticket;
-      setTicket(data);setAttachment(null);toast.success("Attachment uploaded and submitted for security scanning.");
+      setTicket(data);setAttachment(null);toast.success(data.attachments?.find(item=>item.id===intent.id)?.status==="available"?"Attachment uploaded and passed security scanning.":"Attachment uploaded and quarantined until security scanning is complete.");
     }catch(error){toast.error(error instanceof Error?error.message:describeApiError(error));}
     finally{setBusy(false);}
   }
