@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { LogOut, Building2, UserRound, Clock3, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -15,11 +15,6 @@ export const Route = createFileRoute("/app")({
 });
 
 function Workspace() {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  return pathname === "/app" ? <WorkspaceDashboard /> : <Outlet />;
-}
-
-function WorkspaceDashboard() {
   const token = getAccessToken();
   const [activeOrg, setActiveOrg] = useState(getActiveOrganizationId() ?? "");
   const brandedStaffHost = typeof window !== "undefined" && window.location.hostname.toLowerCase().startsWith("staff.");
