@@ -757,7 +757,7 @@ function ModulePage() {
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
-        window.URL.revokeObjectURL(url);
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
         toast.success("CSV export downloaded");
         return;
       }
