@@ -195,9 +195,13 @@ const modules: Record<string, ModuleConfig> = {
     resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
-      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})},\n      {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})}
+      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})},
+      {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})}
     ]),
-    resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[\n      {label:"Approve supplier-accepted amendment",path:"/procurement/purchase-order-amendments/{id}/approve"}\n    ]),\n    resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
+    resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[
+      {label:"Approve supplier-accepted amendment",path:"/procurement/purchase-order-amendments/{id}/approve"}
+    ]),
+    resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
       {label:"Compare supplier quotations",method:"GET",path:"/procurement/rfqs/{id}/comparison"},
       {label:"Award quotation and create draft PO",path:"/procurement/rfqs/{id}/quotes/{line_id}/award"}
     ]),
