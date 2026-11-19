@@ -261,7 +261,7 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
     if setup_only:
         # A setup token is deliberately accepted only by the three MFA setup
         # endpoints that depend on current_user_for_mfa_setup. It cannot be used
-        # as a normal OneCore API bearer token or by a non-privileged account.
+        # as a normal OneCore API bearer token or by an account without an active MFA requirement.
         if not (platform_role_requires_mfa(user.platform_role) or tenant_mfa_required):
             raise error
         factor = db.query(UserMFAFactor).filter(
