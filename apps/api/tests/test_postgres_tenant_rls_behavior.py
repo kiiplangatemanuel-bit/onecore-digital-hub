@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
@@ -707,7 +707,7 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
         # An assigned multi-branch membership may see both assigned branches.
         with engine.begin() as connection:
             connection.execute(
-                __import__("sqlalchemy").update(Membership)
+                update(Membership)
                 .where(Membership.user_id == user_a, Membership.organization_id == org_a)
                 .values(branch_scope=f"{branch_a1},{branch_a2}")
             )
