@@ -31,7 +31,9 @@ describe("guided multi-line workflow forms", () => {
       const url = String(input);
       const data = url.endsWith("/branches")
         ? [{ id: "branch-uuid-001", code: "HQ", name: "Head Office" }]
-        : [{ id: 17, employee_number: "MGR-017", first_name: "Morgan", last_name: "Manager" }];
+        : url.endsWith("/workflows/departments")
+          ? [{ id: 31, code: "FIN", name: "Finance" }]
+          : [{ id: 17, employee_number: "MGR-017", first_name: "Morgan", last_name: "Manager" }];
       return Promise.resolve(new Response(JSON.stringify(data), {
         status: 200, headers: { "Content-Type": "application/json" },
       }));
@@ -40,16 +42,21 @@ describe("guided multi-line workflow forms", () => {
     const onChange = vi.fn();
     render(<GuidedPayloadForm value={JSON.stringify({
       branch_id: null,
+      department_record_id: null,
       manager_employee_id: null,
     })} onChange={onChange} />);
 
     const branch = screen.getByLabelText("Branch Id");
+    const department = screen.getByLabelText("Department Record Id");
     const manager = screen.getByLabelText("Manager Employee Id");
     await waitFor(() => expect(screen.getByRole("option", { name: "HQ · Head Office" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("option", { name: "FIN · Finance" })).toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("option", { name: "MGR-017 · Morgan · Manager" })).toBeInTheDocument());
 
     fireEvent.change(branch, { target: { value: "branch-uuid-001" } });
     expect(JSON.parse(onChange.mock.calls.at(-1)![0]).branch_id).toBe("branch-uuid-001");
+    fireEvent.change(department, { target: { value: "31" } });
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0]).department_record_id).toBe(31);
     fireEvent.change(manager, { target: { value: "17" } });
     expect(JSON.parse(onChange.mock.calls.at(-1)![0]).manager_employee_id).toBe(17);
     fireEvent.change(manager, { target: { value: "" } });
