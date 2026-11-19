@@ -337,7 +337,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
         "notices.read", "notices.create", "notices.publish", "audit.read",
-        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
+        "integrations.read", "integrations.manage", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
     },
     "security_admin": {
         "dashboard.read", "identity.users.read", "identity.roles.read",
