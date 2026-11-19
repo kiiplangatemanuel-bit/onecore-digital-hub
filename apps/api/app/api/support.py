@@ -279,7 +279,16 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         ticket_id=ticket.id, author_user_id=user.id if user else None,
         author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False,
     ))
-    _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
+    if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Use a narrowly-scoped SECURITY DEFINER writer. The function verifies
+        # the exact uncommitted ticket number + guest hash before inserting the
+        # public-ticket audit event, avoiding fragile GUC-based INSERT RLS.
+        db.execute(
+            text("SELECT public.onecore_insert_public_support_audit(:ticket_number, :token_hash)"),
+            {"ticket_number": ticket.ticket_number, "token_hash": guest_token_hash},
+        )
+    else:
+        _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
     # Commit the customer's ticket, first message, and audit record before
     # attempting notification delivery. Notification RLS/provider failures
     # must never roll back a valid support request.
