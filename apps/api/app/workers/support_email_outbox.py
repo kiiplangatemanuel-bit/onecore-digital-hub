@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -51,7 +51,7 @@ def process_due_support_email_outbox(db: Session, now: datetime | None = None, l
             row.sent_at = now
             row.last_error = ""
             if row.verification_id:
-                verification = db.query(SupportTicketVerification).filter_by(id=row.verification_id).first()
+                verification = db.query(SupportTicketVerification).options(load_only(SupportTicketVerification.id, SupportTicketVerification.last_sent_at, SupportTicketVerification.last_error)).filter_by(id=row.verification_id).first()
                 if verification:
                     verification.last_sent_at = now
                     verification.last_error = ""
