@@ -566,6 +566,28 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         assert reconciliation["status"] == "reconciled"
         assert reconciliation["outstanding"] == "660.00"
 
+        # Invoice-to-ledger reconciliation must fail closed if the journal
+        # reference or an individual journal line's branch is altered.
+        original_reference = journal.reference
+        journal.reference = "UNRELATED-SERVICE-JOURNAL"
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "exception"
+        journal.reference = original_reference
+        first_journal_line = journal_lines[0]
+        original_branch = first_journal_line.branch_id
+        first_journal_line.branch_id = "unexpected-service-branch"
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "exception"
+        first_journal_line.branch_id = original_branch
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "reconciled"
+
         amendment = create_service_contract_amendment(
             contract.id,
             {"amount": "1500.00", "end_date": "2027-12-31", "reason": "Annual contract rate revision"},
