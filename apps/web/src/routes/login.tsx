@@ -109,9 +109,16 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     !browserHostname.endsWith(".onecore.co.ke") && !browserHostname.endsWith(".vercel.app");
   const tenantHostBrand = useQuery({
     queryKey:["tenant-login-brand",browserHostname],
-    queryFn:()=>publicApiRequest<{custom_domain:boolean;brand:{name:string;logo_url:string;primary_color:string;accent_color:string};footer_attribution:string}>("/website/resolve-host?host="+encodeURIComponent(browserHostname)),
+    queryFn:()=>publicApiRequest<{custom_domain:boolean;brand:{name:string;logo_url:string;favicon_url?:string;primary_color:string;accent_color:string};footer_attribution:string}>("/website/resolve-host?host="+encodeURIComponent(browserHostname)),
     enabled:isTenantDomain,retry:false,staleTime:60_000,
   });
+  useEffect(()=>{
+    const faviconUrl=tenantHostBrand.data?.brand?.favicon_url||"";
+    if(!/^https?:\\/\\//i.test(faviconUrl))return;
+    let icon=document.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
+    if(!icon){icon=document.createElement("link");icon.rel="icon";document.head.appendChild(icon);}
+    icon.href=faviconUrl;
+  },[tenantHostBrand.data]);
   const tenantHostContext = useQuery({
     queryKey:["tenant-login-host-context",browserHostname],
     queryFn:()=>apiRequest<{custom_domain:boolean;organization_id:number;organization_name:string}>("/website/host-context"),
