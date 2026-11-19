@@ -1,13 +1,13 @@
 """Persist verified bank evidence for supplier settlement instructions.
 
-Revision ID: 0118_procurement_settlement_bank_evidence
-Revises: 0117_invoice_payment_bank_evidence
+Revision ID: 0124_procurement_settlement_bank_evidence
+Revises: 0123_invoice_payment_bank_evidence
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0118_procurement_settlement_bank_evidence"
-down_revision = "0117_invoice_payment_bank_evidence"
+revision = "0124_procurement_settlement_bank_evidence"
+down_revision = "0123_invoice_payment_bank_evidence"
 branch_labels = None
 depends_on = None
 

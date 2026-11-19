@@ -1,13 +1,13 @@
 """Add immutable journal reversal linkage.
 
-Revision ID: 0115_accounting_journal_reversals
-Revises: 0114_bank_statement_reference_integrity
+Revision ID: 0121_accounting_journal_reversals
+Revises: 0120_bank_statement_reference_integrity
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0115_accounting_journal_reversals"
-down_revision = "0114_bank_statement_reference_integrity"
+revision = "0121_accounting_journal_reversals"
+down_revision = "0120_bank_statement_reference_integrity"
 branch_labels = None
 depends_on = None
 

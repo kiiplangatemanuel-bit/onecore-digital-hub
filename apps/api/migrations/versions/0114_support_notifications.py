@@ -1,13 +1,13 @@
 """Persist support inbox notifications.
 
-Revision ID: 0108_support_notifications
-Revises: 0107_support_verification_sla_history
+Revision ID: 0114_support_notifications
+Revises: 0113_support_verification_sla_history
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0108_support_notifications"
-down_revision = "0107_support_verification_sla_history"
+revision = "0114_support_notifications"
+down_revision = "0113_support_verification_sla_history"
 branch_labels = None
 depends_on = None
 

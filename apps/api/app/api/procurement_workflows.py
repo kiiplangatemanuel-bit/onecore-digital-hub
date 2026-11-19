@@ -1,4 +1,7 @@
 from datetime import date, datetime, time, timezone, timedelta
+import csv
+import io
+import re
 from urllib.parse import urljoin
 
 from fastapi import Request
@@ -7,7 +10,8 @@ import hashlib
 import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field, model_validator
+from fastapi.responses import Response
+from pydantic import BaseModel, Field, model_validator, field_validator
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,21 +25,28 @@ from app.core.models import (
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
     ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, MpesaPaymentIntent, MpesaRefundIntent,
-    Record, Membership, User,
+    Record, Membership, User, Organization,
 )
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
-    ProcurementSupplierStatement, ProcurementSupplierStatementLine,
+    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
 )
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
-from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, _accounting_validate_payment_bank_evidence, audit
+from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, _procurement_branch_check, audit
 
 router = APIRouter(prefix="/api/v1/procurement", tags=["procurement-settlement-and-governance"])
 CENT = Decimal("0.01")
+
+
+
+
+
+class SupplierCsvImportIn(BaseModel):
+    csv_text: str = Field(min_length=1, max_length=1_000_000)
 
 
 class SettlementAllocationIn(BaseModel):
@@ -167,7 +178,6 @@ def _settlement_response(row):
         "currency": row.currency, "provider": row.provider, "provider_reference": row.provider_reference,
         "provider_phone": ("••••" + row.provider_phone_number[-4:]) if row.provider_phone_number else "",
         "reference": row.reference, "status": row.status, "journal_id": row.journal_id,
-        "bank_statement_line_id": row.bank_statement_line_id,
         "payment_date": row.payment_date.date().isoformat(),
     }
 
@@ -360,11 +370,8 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
             raise HTTPException(409, "M-Pesa settlement must have a verified successful B2C callback before posting")
         if payload.bank_statement_line_id is not None:
             raise HTTPException(422, "M-Pesa settlement evidence is supplied by the verified provider callback")
-    else:
-        if settlement.status != "pending_verification":
-            raise HTTPException(409, "Only pending settlements can be verified")
-        if payload.bank_statement_line_id is None:
-            raise HTTPException(409, "Bank and manual supplier settlements require an imported unmatched bank statement line")
+    elif settlement.status != "pending_verification":
+        raise HTTPException(409, "Only pending settlements can be verified")
     allocations = db.query(ProcurementSettlementAllocation).filter_by(
         organization_id=membership.organization_id, settlement_id=settlement.id
     ).order_by(ProcurementSettlementAllocation.invoice_id).all()
@@ -378,37 +385,58 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     by_id = {x.id: x for x in invoices}
     if set(by_id) != set(invoice_ids):
         raise HTTPException(409, "An allocated AP invoice is no longer available")
-    allowed_branches = branch_scope_ids(membership)
-    for invoice in by_id.values():
-        if allowed_branches is not None and (invoice.branch_id is None or invoice.branch_id not in allowed_branches):
-            raise HTTPException(404, "An allocated AP invoice is outside your branch scope")
-        if invoice.branch_id and not can_access_branch(membership, invoice.branch_id):
-            raise HTTPException(404, "An allocated AP invoice is outside your branch scope")
-    invoice_branches = {invoice.branch_id for invoice in by_id.values()}
-    if len(invoice_branches) > 1:
-        raise HTTPException(409, "Create separate supplier settlements for each branch to preserve branch-level ledger balancing")
     cash = db.query(AccountingAccount).filter_by(
         id=settlement.payment_account_id, organization_id=membership.organization_id, is_active=True
     ).first()
     if not cash or cash.account_type != "asset":
         raise HTTPException(409, "Settlement cash/bank account is no longer active")
     bank_evidence = None
-    evidence_statement = None
     if settlement.provider != "mpesa":
-        evidence_payload = type("SettlementBankEvidence", (), {
-            "bank_statement_line_id": payload.bank_statement_line_id,
-            "amount": Decimal(settlement.amount),
-            "payment_date": settlement.payment_date.date(),
-            "reference": payload.provider_reference,
-        })()
-        bank_evidence = _accounting_validate_payment_bank_evidence(
-            db, membership, invoices[0], cash, evidence_payload)
-        evidence_statement = db.query(AccountingBankStatement).filter_by(
-            id=bank_evidence.statement_id, organization_id=membership.organization_id,
-        ).first()
-        if evidence_statement and evidence_statement.branch_id is not None:
-            if any(invoice.branch_id != evidence_statement.branch_id for invoice in invoices):
-                raise HTTPException(409, "A branch bank statement can only settle invoices from that same branch")
+        # A user-entered reference is not proof of payment. Require a previously
+        # imported, still-unmatched statement line for this exact bank account,
+        # reference and amount before posting the supplier payout.
+        reference = payload.provider_reference.strip()
+        if payload.bank_statement_line_id is None:
+            raise HTTPException(422, "Select an eligible imported bank-statement line before verifying a manual supplier settlement")
+        bank_evidence = db.query(AccountingBankStatementLine).join(
+            AccountingBankStatement,
+            AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        ).filter(
+            AccountingBankStatementLine.id == payload.bank_statement_line_id,
+            AccountingBankStatementLine.organization_id == membership.organization_id,
+            AccountingBankStatement.bank_account_id == cash.id,
+            AccountingBankStatementLine.reference == reference,
+            AccountingBankStatementLine.matched_journal_line_id.is_(None),
+            AccountingBankStatementLine.amount == -Decimal(settlement.amount),
+        ).with_for_update().first()
+        if not bank_evidence:
+            raise HTTPException(
+                409,
+                "Supplier settlement requires an unmatched imported bank-statement debit/outflow with the same account, reference and amount",
+            )
+        # Lock and validate the parent statement as well as its line. This prevents
+        # settlement against a reconciled/closed statement or a line outside the
+        # settlement date and branch context.
+        bank_statement = db.query(AccountingBankStatement).filter_by(
+            id=bank_evidence.statement_id,
+            organization_id=membership.organization_id,
+        ).with_for_update().first()
+        if not bank_statement or bank_statement.status != "draft":
+            raise HTTPException(409, "Supplier settlement evidence must belong to an open draft bank statement")
+        transaction_day = bank_evidence.transaction_date.date()
+        if not (bank_statement.start_date.date() <= transaction_day <= bank_statement.end_date.date()):
+            raise HTTPException(409, "Bank evidence transaction falls outside its statement date range")
+        if transaction_day != settlement.payment_date.date():
+            raise HTTPException(409, "Bank evidence date does not match the supplier settlement date")
+        payable_branch_ids = {invoice.branch_id for invoice in invoices}
+        if len(payable_branch_ids) != 1:
+            raise HTTPException(409, "A single supplier settlement cannot span multiple payable branches")
+        payable_branch_id = next(iter(payable_branch_ids))
+        if any(invoice.branch_id and not can_access_branch(membership, invoice.branch_id)
+               for invoice in invoices):
+            raise HTTPException(404, "Supplier payable invoice not found")
+        if bank_statement.branch_id != payable_branch_id:
+            raise HTTPException(409, "Bank evidence branch does not match the supplier payable branch")
     _accounting_assert_period_open(db, membership.organization_id, settlement.payment_date.date())
     lines = []
     for allocation in allocations:
@@ -431,12 +459,17 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
         invoices[0].branch_id,
     )
     if bank_evidence is not None:
-        evidence_journal_line = db.query(AccountingJournalLine).filter_by(
-            organization_id=membership.organization_id, journal_id=journal.id, account_id=cash.id,
-        ).filter(AccountingJournalLine.credit == Decimal(settlement.amount)).first()
-        if not evidence_journal_line:
-            raise HTTPException(500, "Could not link supplier settlement to its bank evidence line")
-        bank_evidence.matched_journal_line_id = evidence_journal_line.id
+        cash_journal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id,
+            journal_id=journal.id,
+            account_id=cash.id,
+        ).filter(
+            AccountingJournalLine.credit == Decimal(settlement.amount),
+            AccountingJournalLine.debit == Decimal("0.00"),
+        ).with_for_update().first()
+        if not cash_journal_line:
+            raise HTTPException(409, "Posted supplier cash journal does not match the imported bank evidence")
+        bank_evidence.matched_journal_line_id = cash_journal_line.id
         bank_evidence.matched_by = user.id
         bank_evidence.matched_at = datetime.now(timezone.utc)
         settlement.bank_statement_line_id = bank_evidence.id
@@ -483,10 +516,9 @@ def _supplier_b2c_callback(db: Session, token: str, body: dict, timeout: bool = 
     if not settlement:
         return False
     set_verified_organization_context(db, settlement.organization_id)
-    # The settlement record is organization-scoped (it has no branch_id), but
-    # its allocation workflow constrains each settlement to one branch. The
-    # callback token binds this transaction to that single settlement before
-    # using tenant-wide scope for the provider callback.
+    # The settlement record is organization-scoped (it has no branch_id) and
+    # may allocate to invoices in multiple branches. The callback token binds
+    # this transaction to that single settlement before using tenant-wide scope.
     set_verified_branch_scope(db, "*")
     result = body.get("Result") or body
     conversation = str(result.get("ConversationID") or "")
@@ -589,6 +621,67 @@ def list_supplier_settlements(supplier_id: int | None = Query(default=None, gt=0
         if all(can_access_branch(membership, branch_id) for (branch_id,) in allocated):
             visible.append(_settlement_response(row))
     return visible
+
+
+@router.get("/supplier-settlements/{settlement_id}/bank-evidence")
+def supplier_settlement_bank_evidence(
+    settlement_id: int,
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """List imported, unmatched statement outflows eligible to evidence a settlement."""
+    require_permission(membership, "read")
+    settlement = db.query(ProcurementSettlement).filter_by(
+        id=settlement_id, organization_id=membership.organization_id,
+        status="pending_verification",
+    ).first()
+    if not settlement or settlement.provider == "mpesa":
+        raise HTTPException(404, "Pending manual supplier settlement not found")
+    allocations = db.query(ProcurementSettlementAllocation, AccountingInvoice).join(
+        AccountingInvoice, AccountingInvoice.id == ProcurementSettlementAllocation.invoice_id
+    ).filter(
+        ProcurementSettlementAllocation.organization_id == membership.organization_id,
+        ProcurementSettlementAllocation.settlement_id == settlement.id,
+        AccountingInvoice.organization_id == membership.organization_id,
+    ).all()
+    if not allocations or any(not can_access_branch(membership, invoice.branch_id)
+                              for _, invoice in allocations):
+        raise HTTPException(404, "Pending manual supplier settlement not found")
+    branch_ids = {invoice.branch_id for _, invoice in allocations}
+    if len(branch_ids) != 1:
+        raise HTTPException(409, "Settlement allocations span multiple branches")
+    payment_day = settlement.payment_date.date()
+    expected_outflow = -Decimal(settlement.amount)
+    rows = db.query(AccountingBankStatementLine, AccountingBankStatement).join(
+        AccountingBankStatement,
+        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+    ).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatement.organization_id == membership.organization_id,
+        AccountingBankStatement.bank_account_id == settlement.payment_account_id,
+        AccountingBankStatement.branch_id == next(iter(branch_ids)),
+        AccountingBankStatement.status == "draft",
+        AccountingBankStatementLine.matched_journal_line_id.is_(None),
+        AccountingBankStatementLine.amount == expected_outflow,
+    ).order_by(AccountingBankStatementLine.transaction_date.desc(),
+               AccountingBankStatementLine.id.desc()).limit(100).all()
+    eligible = []
+    for line, statement in rows:
+        transaction_day = line.transaction_date.date()
+        if (statement.start_date.date() <= transaction_day <= statement.end_date.date()
+                and transaction_day == payment_day):
+            eligible.append({
+                "bank_statement_line_id": line.id,
+                "statement_id": statement.id,
+                "statement_reference": statement.statement_reference,
+                "transaction_date": transaction_day.isoformat(),
+                "reference": line.reference,
+                "amount": str(line.amount),
+                "currency": settlement.currency,
+                "bank_account_id": statement.bank_account_id,
+                "branch_id": statement.branch_id,
+            })
+    return eligible
 
 
 @router.get("/supplier-settlements/{settlement_id}/remittance")
@@ -993,7 +1086,7 @@ def create_supplier_portal_token(payload: PortalTokenIn, membership=Depends(acti
     row = ProcurementSupplierPortalToken(
         organization_id=membership.organization_id, supplier_id=supplier.id,
         token_hash=hashlib.sha256(raw.encode()).hexdigest(),
-        scopes={"read_purchase_orders": True, "read_invoices": True, "read_rfqs": True, "delivery_updates": True},
+        scopes={"read_purchase_orders": True, "read_invoices": True, "read_rfqs": True, "delivery_updates": True, "acknowledge_amendments": True},
         expires_at=expires, created_by=user.id,
     )
     db.add(row)
@@ -1812,3 +1905,886 @@ def procurement_accounting_reconciliation(start_date: date | None = None, end_da
         "blockers": blockers, "ready": not blockers,
         "note": "Reconciliation checks source invoice gross totals, posted supplier credits, AP net balances, settlement allocations, AP payment records, posted cash journals and bank statement journal-line matches. External bank-feed completeness still depends on the configured statement import process.",
     }
+
+
+
+class PurchaseOrderAmendmentLineIn(BaseModel):
+    line_id: int = Field(gt=0)
+    quantity_ordered: Decimal | None = Field(default=None, gt=0, le=Decimal("999999999999"), multiple_of=Decimal("0.001"))
+    unit_cost: Decimal | None = Field(default=None, gt=0, le=Decimal("9999999999999999"), multiple_of=CENT)
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.quantity_ordered is None and self.unit_cost is None:
+            raise ValueError("Each amendment line must change quantity or unit cost")
+        return self
+
+
+class PurchaseOrderAmendmentIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+    lines: list[PurchaseOrderAmendmentLineIn] = Field(min_length=1, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value):
+        value = value.strip()
+        if len(value) < 5:
+            raise ValueError("Amendment reason must contain at least five non-space characters")
+        return value
+
+    @model_validator(mode="after")
+    def unique_lines(self):
+        ids = [x.line_id for x in self.lines]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each purchase-order line may be amended only once")
+        return self
+
+
+class SupplierAmendmentResponseIn(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def rejection_note_required(self):
+        if self.decision == "reject" and len(self.note.strip()) < 5:
+            raise ValueError("A supplier rejection requires a reason of at least five characters")
+        return self
+
+
+@router.post("/orders/{order_id}/amendments", status_code=201)
+def create_purchase_order_amendment(order_id: int, payload: PurchaseOrderAmendmentIn,
+                                    membership=Depends(active_membership),
+                                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Create an immutable, versioned PO change proposal; no PO values change until supplier and buyer approval."""
+    require_permission(membership, "manage")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order not found")
+    if order.status not in {"approved", "partially_received", "received"}:
+        raise HTTPException(409, "Only approved purchase orders can be amended")
+    pending = db.query(ProcurementPurchaseOrderAmendment).filter(
+        ProcurementPurchaseOrderAmendment.organization_id == membership.organization_id,
+        ProcurementPurchaseOrderAmendment.purchase_order_id == order.id,
+        ProcurementPurchaseOrderAmendment.status.in_(["pending_supplier_acknowledgement", "supplier_acknowledged"]),
+    ).first()
+    if pending:
+        raise HTTPException(409, "Resolve the existing purchase-order amendment before creating another")
+    lines = db.query(ProcurementPurchaseOrderLine).filter(
+        ProcurementPurchaseOrderLine.organization_id == membership.organization_id,
+        ProcurementPurchaseOrderLine.purchase_order_id == order.id,
+        ProcurementPurchaseOrderLine.id.in_([x.line_id for x in payload.lines]),
+    ).order_by(ProcurementPurchaseOrderLine.id).with_for_update().all()
+    if len(lines) != len(payload.lines):
+        raise HTTPException(404, "One or more purchase-order lines were not found")
+    changes = []
+    for requested in payload.lines:
+        line = next(x for x in lines if x.id == requested.line_id)
+        new_quantity = requested.quantity_ordered if requested.quantity_ordered is not None else Decimal(line.quantity_ordered)
+        new_cost = requested.unit_cost if requested.unit_cost is not None else Decimal(line.unit_cost)
+        if new_quantity == Decimal(line.quantity_ordered) and new_cost == Decimal(line.unit_cost):
+            raise HTTPException(422, "Amendment line does not change the current purchase-order values")
+        if new_quantity < Decimal(line.quantity_received):
+            raise HTTPException(409, "Amended quantity cannot be below quantity already received")
+        if requested.unit_cost is not None and Decimal(line.quantity_received) > 0:
+            raise HTTPException(409, "Unit cost cannot be amended after any goods have been received for this line")
+        invoiced = db.query(func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)).join(
+            ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+        ).filter(
+            ProcurementSupplierInvoice.organization_id == membership.organization_id,
+            ProcurementSupplierInvoice.purchase_order_id == order.id,
+            ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ProcurementSupplierInvoice.status.in_(["pending_match", "matched", "accounted"]),
+        ).scalar() or Decimal("0")
+        if new_quantity < Decimal(invoiced):
+            raise HTTPException(409, "Amended quantity cannot be below an already invoiced quantity")
+        if requested.unit_cost is not None:
+            prior_invoice = db.query(ProcurementSupplierInvoiceLine.id).join(
+                ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+            ).filter(
+                ProcurementSupplierInvoice.organization_id == membership.organization_id,
+                ProcurementSupplierInvoice.purchase_order_id == order.id,
+                ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ).first()
+            if prior_invoice:
+                raise HTTPException(409, "Unit cost cannot be amended after a supplier invoice exists for this line")
+        changes.append({
+            "line_id": line.id, "before_quantity": str(line.quantity_ordered),
+            "before_unit_cost": str(line.unit_cost), "quantity_ordered": str(new_quantity),
+            "unit_cost": str(new_cost),
+        })
+    current_version = db.query(func.coalesce(func.max(ProcurementPurchaseOrderAmendment.amendment_number), 0)).filter_by(
+        organization_id=membership.organization_id, purchase_order_id=order.id
+    ).scalar() or 0
+    amendment = ProcurementPurchaseOrderAmendment(
+        organization_id=membership.organization_id, purchase_order_id=order.id,
+        amendment_number=current_version + 1, reason=payload.reason.strip(), changes=changes,
+        status="pending_supplier_acknowledgement", created_by=user.id,
+    )
+    db.add(amendment)
+    db.commit()
+    audit(db, user.id, membership.organization_id, "procurement.purchase_order.amendment_created",
+          "purchase_order_amendment", amendment.id, f"order:{order.id};version:{amendment.amendment_number}")
+    return {"id": amendment.id, "purchase_order_id": order.id,
+            "amendment_number": amendment.amendment_number, "status": amendment.status,
+            "changes": changes}
+
+
+@router.get("/supplier-portal/purchase-orders/{order_id}/amendments")
+def supplier_portal_purchase_order_amendments(order_id: int,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("acknowledge_amendments", False):
+        raise HTTPException(403, "Supplier portal token lacks amendment acknowledgement scope")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    rows = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        organization_id=access.organization_id, purchase_order_id=order.id
+    ).order_by(ProcurementPurchaseOrderAmendment.amendment_number.desc()).all()
+    return [{"id": x.id, "amendment_number": x.amendment_number, "reason": x.reason,
+             "changes": x.changes, "status": x.status, "supplier_response_note": x.supplier_response_note,
+             "created_at": x.created_at.isoformat()} for x in rows]
+
+
+@router.post("/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond")
+def supplier_portal_respond_to_purchase_order_amendment(order_id: int, amendment_id: int,
+        payload: SupplierAmendmentResponseIn,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("acknowledge_amendments", False):
+        raise HTTPException(403, "Supplier portal token lacks amendment acknowledgement scope")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).with_for_update().first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    amendment = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        id=amendment_id, organization_id=access.organization_id, purchase_order_id=order.id
+    ).with_for_update().first()
+    if not amendment or amendment.status != "pending_supplier_acknowledgement":
+        raise HTTPException(409, "Pending supplier amendment not found")
+    amendment.status = "supplier_acknowledged" if payload.decision == "accept" else "supplier_rejected"
+    amendment.supplier_response_note = payload.note.strip()
+    amendment.supplier_responded_at = datetime.now(timezone.utc)
+    amendment.supplier_responded_by = access.created_by
+    db.commit()
+    audit(db, access.created_by, access.organization_id, "procurement.purchase_order.amendment_supplier_response",
+          "purchase_order_amendment", amendment.id, f"supplier:{supplier.id};decision:{payload.decision}")
+    return {"id": amendment.id, "purchase_order_id": order.id, "status": amendment.status}
+
+
+@router.get("/purchase-order-amendments")
+def list_purchase_order_amendments(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    query = db.query(ProcurementPurchaseOrderAmendment).filter_by(organization_id=membership.organization_id)
+    rows = query.order_by(ProcurementPurchaseOrderAmendment.id.desc()).limit(200).all()
+    result = []
+    for amendment in rows:
+        order = db.query(ProcurementPurchaseOrder).filter_by(
+            id=amendment.purchase_order_id, organization_id=membership.organization_id
+        ).first()
+        if order and can_access_branch(membership, order.branch_id):
+            result.append({"id": amendment.id, "purchase_order_id": order.id,
+                           "order_number": order.order_number, "amendment_number": amendment.amendment_number,
+                           "reason": amendment.reason, "changes": amendment.changes,
+                           "status": amendment.status, "supplier_response_note": amendment.supplier_response_note,
+                           "created_at": amendment.created_at.isoformat()})
+    return result
+
+
+@router.post("/purchase-order-amendments/{amendment_id}/approve")
+def approve_purchase_order_amendment_by_id(amendment_id: int, membership=Depends(active_membership),
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    amendment = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        id=amendment_id, organization_id=membership.organization_id
+    ).first()
+    if not amendment:
+        raise HTTPException(404, "Purchase order amendment not found")
+    return approve_purchase_order_amendment(amendment.purchase_order_id, amendment.id, membership, user, db)
+
+
+@router.post("/orders/{order_id}/amendments/{amendment_id}/approve")
+def approve_purchase_order_amendment(order_id: int, amendment_id: int,
+        membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Apply a supplier-accepted amendment after rechecking received and invoiced quantities under row locks."""
+    require_permission(membership, "manage")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    amendment = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        id=amendment_id, organization_id=membership.organization_id, purchase_order_id=order_id
+    ).with_for_update().first()
+    if not order or not amendment or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order amendment not found")
+    if order.status not in {"approved", "partially_received", "received"}:
+        raise HTTPException(409, "Purchase order is no longer in an amendable state")
+    if amendment.status != "supplier_acknowledged":
+        raise HTTPException(409, "Supplier acknowledgement is required before buyer approval")
+    for change in sorted(amendment.changes, key=lambda x: x["line_id"]):
+        line = db.query(ProcurementPurchaseOrderLine).filter_by(
+            id=change["line_id"], organization_id=membership.organization_id, purchase_order_id=order.id
+        ).with_for_update().first()
+        if not line:
+            raise HTTPException(409, "An amended purchase-order line no longer exists")
+        if str(line.quantity_ordered) != change["before_quantity"] or str(line.unit_cost) != change["before_unit_cost"]:
+            raise HTTPException(409, "Purchase-order line changed after amendment proposal; create a new amendment")
+        new_quantity, new_cost = Decimal(change["quantity_ordered"]), Decimal(change["unit_cost"])
+        if new_quantity < Decimal(line.quantity_received):
+            raise HTTPException(409, "Amended quantity is below quantity already received")
+        if new_cost != Decimal(line.unit_cost) and Decimal(line.quantity_received) > 0:
+            raise HTTPException(409, "Cannot change unit cost after goods have been received")
+        invoiced = db.query(func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)).join(
+            ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+        ).filter(
+            ProcurementSupplierInvoice.organization_id == membership.organization_id,
+            ProcurementSupplierInvoice.purchase_order_id == order.id,
+            ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ProcurementSupplierInvoice.status.in_(["pending_match", "matched", "accounted"]),
+        ).scalar() or Decimal("0")
+        if new_quantity < Decimal(invoiced):
+            raise HTTPException(409, "Amended quantity is below quantity already invoiced")
+        if new_cost != Decimal(line.unit_cost):
+            prior_invoice = db.query(ProcurementSupplierInvoiceLine.id).join(
+                ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+            ).filter(
+                ProcurementSupplierInvoice.organization_id == membership.organization_id,
+                ProcurementSupplierInvoice.purchase_order_id == order.id,
+                ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ).first()
+            if prior_invoice:
+                raise HTTPException(409, "Cannot change unit cost after a supplier invoice exists")
+        line.quantity_ordered = new_quantity
+        line.unit_cost = new_cost
+    amendment.status = "approved"
+    amendment.approved_by = user.id
+    amendment.approved_at = datetime.now(timezone.utc)
+    db.commit()
+    audit(db, user.id, membership.organization_id, "procurement.purchase_order.amendment_approved",
+          "purchase_order_amendment", amendment.id, f"order:{order.id};version:{amendment.amendment_number}")
+    return {"id": amendment.id, "purchase_order_id": order.id,
+            "amendment_number": amendment.amendment_number, "status": amendment.status}
+
+
+class DeliveryMilestoneLineIn(BaseModel):
+    purchase_order_line_id: int = Field(gt=0)
+    quantity_expected: Decimal = Field(gt=0, multiple_of=Decimal("0.001"), le=Decimal("999999999999"))
+    expected_delivery_at: datetime
+
+    @field_validator("expected_delivery_at")
+    @classmethod
+    def delivery_date_must_be_aware_and_future(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Expected delivery date must include a timezone")
+        if value <= datetime.now(timezone.utc):
+            raise ValueError("Expected delivery date must be in the future")
+        return value
+
+
+class DeliveryMilestonesIn(BaseModel):
+    lines: list[DeliveryMilestoneLineIn] = Field(min_length=1, max_length=200)
+
+
+class SupplierDeliveryMilestoneResponseIn(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def rejection_reason_required(self):
+        if self.decision == "reject" and len(self.note.strip()) < 5:
+            raise ValueError("A rejection requires a reason of at least five characters")
+        return self
+
+
+@router.post("/orders/{order_id}/delivery-milestones", status_code=201)
+def create_delivery_milestones(order_id: int, payload: DeliveryMilestonesIn,
+        membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order not found")
+    _procurement_branch_check(db, membership, order.branch_id)
+    if order.status not in {"approved", "partially_received", "received"}:
+        raise HTTPException(409, "Delivery milestones require an approved purchase order")
+    lines = db.query(ProcurementPurchaseOrderLine).filter_by(
+        organization_id=membership.organization_id, purchase_order_id=order.id
+    ).order_by(ProcurementPurchaseOrderLine.id).with_for_update().all()
+    by_id = {line.id: line for line in lines}
+    requested = {}
+    for item in payload.lines:
+        if item.purchase_order_line_id not in by_id:
+            raise HTTPException(404, "A delivery milestone line does not belong to this purchase order")
+        requested[item.purchase_order_line_id] = requested.get(item.purchase_order_line_id, Decimal("0")) + item.quantity_expected
+    for line_id, quantity in requested.items():
+        line = by_id[line_id]
+        scheduled = db.query(func.coalesce(func.sum(ProcurementDeliveryMilestone.quantity_expected), 0)).filter(
+            ProcurementDeliveryMilestone.organization_id == membership.organization_id,
+            ProcurementDeliveryMilestone.purchase_order_line_id == line_id,
+            ProcurementDeliveryMilestone.status.in_(["awaiting_supplier_acknowledgement", "supplier_acknowledged"]),
+        ).scalar() or Decimal("0")
+        outstanding = Decimal(line.quantity_ordered) - Decimal(line.quantity_received) - Decimal(scheduled)
+        if quantity > outstanding:
+            raise HTTPException(409, f"Scheduled quantity exceeds outstanding PO quantity for line {line_id}")
+    next_number = (db.query(func.coalesce(func.max(ProcurementDeliveryMilestone.milestone_number), 0)).filter_by(
+        organization_id=membership.organization_id, purchase_order_id=order.id
+    ).scalar() or 0) + 1
+    created = []
+    try:
+        for offset, item in enumerate(payload.lines):
+            row = ProcurementDeliveryMilestone(
+                organization_id=membership.organization_id, purchase_order_id=order.id,
+                purchase_order_line_id=item.purchase_order_line_id, milestone_number=next_number + offset,
+                quantity_expected=item.quantity_expected, expected_delivery_at=item.expected_delivery_at,
+                status="awaiting_supplier_acknowledgement", created_by=user.id,
+            )
+            db.add(row)
+            created.append(row)
+        db.flush()
+        audit(db, user.id, membership.organization_id, "procurement.delivery_milestones.created",
+              "purchase_order", order.id, f"milestones:{len(created)}")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return [{"id": row.id, "milestone_number": row.milestone_number,
+             "purchase_order_line_id": row.purchase_order_line_id,
+             "quantity_expected": str(row.quantity_expected),
+             "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status} for row in created]
+
+
+@router.get("/delivery-milestones")
+def list_delivery_milestones(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    query = db.query(ProcurementDeliveryMilestone, ProcurementPurchaseOrder).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementDeliveryMilestone.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementDeliveryMilestone.organization_id),
+    ).filter(ProcurementDeliveryMilestone.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementPurchaseOrder.id == -1
+        )
+    rows = query.order_by(
+        ProcurementDeliveryMilestone.expected_delivery_at.asc(),
+        ProcurementDeliveryMilestone.id.asc(),
+    ).limit(500).all()
+    return [{
+        "id": row.id, "purchase_order_id": order.id, "order_number": order.order_number,
+        "milestone_number": row.milestone_number, "purchase_order_line_id": row.purchase_order_line_id,
+        "quantity_expected": str(row.quantity_expected),
+        "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
+        "supplier_note": row.supplier_note,
+        "supplier_responded_at": row.supplier_responded_at.isoformat() if row.supplier_responded_at else None,
+    } for row, order in rows]
+
+
+@router.get("/supplier-portal/purchase-orders/{order_id}/delivery-milestones")
+def supplier_portal_delivery_milestones(order_id: int,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("delivery_updates", False):
+        raise HTTPException(403, "Supplier portal token lacks delivery update scope")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    rows = db.query(ProcurementDeliveryMilestone).filter_by(
+        organization_id=access.organization_id, purchase_order_id=order.id
+    ).order_by(ProcurementDeliveryMilestone.milestone_number).all()
+    return [{"id": row.id, "milestone_number": row.milestone_number,
+             "purchase_order_line_id": row.purchase_order_line_id,
+             "quantity_expected": str(row.quantity_expected),
+             "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
+             "supplier_note": row.supplier_note} for row in rows]
+
+
+@router.post("/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond")
+def supplier_portal_respond_to_delivery_milestone(order_id: int, milestone_id: int,
+        payload: SupplierDeliveryMilestoneResponseIn,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("delivery_updates", False):
+        raise HTTPException(403, "Supplier portal token lacks delivery update scope")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).with_for_update().first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    row = db.query(ProcurementDeliveryMilestone).filter_by(
+        id=milestone_id, organization_id=access.organization_id, purchase_order_id=order.id
+    ).with_for_update().first()
+    if not row or row.status != "awaiting_supplier_acknowledgement":
+        raise HTTPException(409, "Pending delivery milestone not found")
+    row.status = "supplier_acknowledged" if payload.decision == "accept" else "supplier_rejected"
+    row.supplier_note = payload.note.strip()
+    row.supplier_responded_at = datetime.now(timezone.utc)
+    row.supplier_responded_by = access.created_by
+    audit(db, access.created_by, access.organization_id, "procurement.delivery_milestone.supplier_response",
+          "procurement_delivery_milestone", row.id, f"supplier:{supplier.id};decision:{payload.decision}")
+    db.commit()
+    return {"id": row.id, "purchase_order_id": order.id, "status": row.status,
+            "supplier_note": row.supplier_note}
+
+
+class DeliveryMilestoneReceiptIn(BaseModel):
+    goods_receipt_line_id: int = Field(gt=0)
+
+
+@router.post("/delivery-milestones/{milestone_id}/confirm-receipt")
+def confirm_delivery_milestone_receipt(milestone_id: int, payload: DeliveryMilestoneReceiptIn,
+        membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    milestone = db.query(ProcurementDeliveryMilestone).filter_by(
+        id=milestone_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not milestone:
+        raise HTTPException(404, "Delivery milestone not found")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=milestone.purchase_order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order not found")
+    _procurement_branch_check(db, membership, order.branch_id)
+    if milestone.status != "supplier_acknowledged":
+        raise HTTPException(409, "Supplier must acknowledge the delivery milestone before receipt confirmation")
+    receipt_line = db.query(ProcurementGoodsReceiptLine).filter_by(
+        id=payload.goods_receipt_line_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not receipt_line:
+        raise HTTPException(404, "Goods receipt line not found")
+    receipt = db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_line.goods_receipt_id, organization_id=membership.organization_id,
+        purchase_order_id=order.id, status="inspected",
+    ).first()
+    if not receipt or receipt_line.purchase_order_line_id != milestone.purchase_order_line_id:
+        raise HTTPException(409, "Receipt line must belong to this purchase order line and be fully inspected")
+    if Decimal(receipt_line.quantity_received) != Decimal(milestone.quantity_expected):
+        raise HTTPException(409, "Goods receipt delivered quantity must exactly match the scheduled milestone quantity")
+    if Decimal(receipt_line.quantity_accepted) != Decimal(milestone.quantity_expected):
+        raise HTTPException(409, "Only a fully accepted goods receipt can complete this delivery milestone")
+    if milestone.goods_receipt_line_id is not None:
+        raise HTTPException(409, "Delivery milestone already has receipt evidence")
+    duplicate = db.query(ProcurementDeliveryMilestone).filter(
+        ProcurementDeliveryMilestone.organization_id == membership.organization_id,
+        ProcurementDeliveryMilestone.goods_receipt_line_id == receipt_line.id,
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "Goods receipt line is already linked to another delivery milestone")
+    milestone.goods_receipt_line_id = receipt_line.id
+    milestone.actual_received_at = receipt.created_at
+    milestone.status = "completed"
+    audit(db, user.id, membership.organization_id, "procurement.delivery_milestone.receipt_confirmed",
+          "procurement_delivery_milestone", milestone.id,
+          f"goods_receipt:{receipt.id};receipt_line:{receipt_line.id}")
+    db.commit()
+    return {"id": milestone.id, "status": milestone.status,
+            "actual_received_at": milestone.actual_received_at.isoformat(),
+            "goods_receipt_id": receipt.id, "goods_receipt_line_id": receipt_line.id}
+
+
+def _supplier_delivery_analytics(membership, db):
+    query = db.query(ProcurementDeliveryMilestone, ProcurementPurchaseOrder, ProcurementSupplier).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementDeliveryMilestone.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementDeliveryMilestone.organization_id),
+    ).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementPurchaseOrder.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementPurchaseOrder.organization_id),
+    ).filter(
+        ProcurementDeliveryMilestone.organization_id == membership.organization_id,
+        ProcurementDeliveryMilestone.status == "completed",
+        ProcurementDeliveryMilestone.actual_received_at.is_not(None),
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(ProcurementPurchaseOrder.id == -1)
+    aggregates = {}
+    for milestone, order, supplier in query.order_by(ProcurementDeliveryMilestone.actual_received_at).all():
+        bucket = aggregates.setdefault(supplier.id, {
+            "supplier_id": supplier.id, "supplier": supplier.name, "completed_milestones": 0,
+            "on_time_milestones": 0, "late_milestones": 0, "expected_quantity": Decimal("0"),
+            "received_quantity": Decimal("0"), "total_variance_days": 0.0,
+        })
+        expected = milestone.expected_delivery_at
+        actual = milestone.actual_received_at
+        if expected.tzinfo is None:
+            expected = expected.replace(tzinfo=timezone.utc)
+        if actual.tzinfo is None:
+            actual = actual.replace(tzinfo=timezone.utc)
+        variance = (actual - expected).total_seconds() / 86400
+        bucket["completed_milestones"] += 1
+        bucket["on_time_milestones"] += int(variance <= 0)
+        bucket["late_milestones"] += int(variance > 0)
+        bucket["expected_quantity"] += Decimal(milestone.quantity_expected)
+        bucket["received_quantity"] += Decimal(milestone.quantity_expected)
+        bucket["total_variance_days"] += variance
+    result = []
+    for row in aggregates.values():
+        count = row["completed_milestones"]
+        result.append({
+            "supplier_id": row["supplier_id"], "supplier": row["supplier"],
+            "completed_milestones": count, "on_time_milestones": row["on_time_milestones"],
+            "late_milestones": row["late_milestones"],
+            "on_time_rate_percent": round(row["on_time_milestones"] * 100 / count, 2) if count else 0,
+            "expected_quantity": str(row["expected_quantity"]),
+            "accepted_quantity": str(row["received_quantity"]),
+            "average_variance_days": round(row["total_variance_days"] / count, 2) if count else 0,
+        })
+    return result
+
+
+@router.get("/supplier-performance/delivery-analytics")
+def supplier_delivery_analytics(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    return _supplier_delivery_analytics(membership, db)
+
+
+@router.get("/supplier-performance/delivery-analytics.csv")
+def export_supplier_delivery_analytics(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = _supplier_delivery_analytics(membership, db)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["supplier_id", "supplier", "completed_milestones", "on_time_milestones",
+                     "late_milestones", "on_time_rate_percent", "expected_quantity",
+                     "accepted_quantity", "average_variance_days"])
+    for row in rows:
+        writer.writerow([row[key] for key in ["supplier_id", "supplier", "completed_milestones",
+            "on_time_milestones", "late_milestones", "on_time_rate_percent", "expected_quantity",
+            "accepted_quantity", "average_variance_days"]])
+    return Response(
+        content=output.getvalue(), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="supplier-delivery-analytics.csv"'},
+    )
+
+
+
+def _procurement_csv_cell(value):
+    """Prevent spreadsheet formula execution while preserving exported text."""
+    text_value = "" if value is None else str(value)
+    if text_value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text_value
+    return text_value
+
+
+
+
+def _parse_supplier_import_csv(csv_text: str):
+    required = ["name", "email", "phone", "tax_pin"]
+    try:
+        reader = csv.DictReader(io.StringIO(csv_text, newline=""))
+        headers = reader.fieldnames or []
+        if headers:
+            headers[0] = headers[0].lstrip("\ufeff")
+        if headers != required:
+            return [], [{"row": 1, "field": "header", "message": "CSV header must be exactly: name,email,phone,tax_pin"}]
+        rows, errors, seen = [], [], {}
+        for row_number, raw in enumerate(reader, start=2):
+            if row_number > 501:
+                errors.append({"row": row_number, "field": "file", "message": "Maximum import size is 500 suppliers"})
+                break
+            if raw is None or None in raw:
+                errors.append({"row": row_number, "field": "row", "message": "Row has more columns than the header"})
+                continue
+            name = (raw.get("name") or "").strip()
+            email = (raw.get("email") or "").strip().lower() or None
+            phone = (raw.get("phone") or "").strip() or None
+            tax_pin = (raw.get("tax_pin") or "").strip().upper()
+            if not any((name, email, phone, tax_pin)):
+                continue
+            if len(name) < 2 or len(name) > 180:
+                errors.append({"row": row_number, "field": "name", "message": "Name must contain 2 to 180 characters"})
+            if email and (len(email) > 320 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)):
+                errors.append({"row": row_number, "field": "email", "message": "Email address is invalid"})
+            if phone and (len(phone) < 7 or len(phone) > 32):
+                errors.append({"row": row_number, "field": "phone", "message": "Phone must contain 7 to 32 characters"})
+            if len(tax_pin) > 24:
+                errors.append({"row": row_number, "field": "tax_pin", "message": "Tax PIN exceeds 24 characters"})
+            for key, value in (("email", email), ("tax_pin", tax_pin or None)):
+                if value:
+                    token = (key, value.casefold())
+                    if token in seen:
+                        errors.append({"row": row_number, "field": key, "message": f"Duplicate {key} in CSV (first seen on row {seen[token]})"})
+                    else:
+                        seen[token] = row_number
+            rows.append({"row": row_number, "name": name, "email": email, "phone": phone, "tax_pin": tax_pin})
+        if not rows:
+            errors.append({"row": 2, "field": "file", "message": "CSV contains no supplier rows"})
+        return rows, errors
+    except csv.Error:
+        return [], [{"row": 1, "field": "file", "message": "CSV could not be parsed"}]
+
+
+def _supplier_import_db_duplicates(db: Session, organization_id: int, rows: list[dict]):
+    emails = {row["email"] for row in rows if row["email"]}
+    pins = {row["tax_pin"] for row in rows if row["tax_pin"]}
+    existing = db.query(ProcurementSupplier).filter(
+        ProcurementSupplier.organization_id == organization_id,
+        or_(
+            func.lower(ProcurementSupplier.email).in_(emails) if emails else ProcurementSupplier.id == -1,
+            func.upper(ProcurementSupplier.tax_pin).in_(pins) if pins else ProcurementSupplier.id == -1,
+        ),
+    ).all()
+    email_set = {row.email.lower() for row in existing if row.email}
+    pin_set = {row.tax_pin.upper() for row in existing if row.tax_pin}
+    return [
+        {"row": row["row"], "field": "email", "message": "Email already belongs to an existing supplier"}
+        for row in rows if row["email"] and row["email"] in email_set
+    ] + [
+        {"row": row["row"], "field": "tax_pin", "message": "Tax PIN already belongs to an existing supplier"}
+        for row in rows if row["tax_pin"] and row["tax_pin"] in pin_set
+    ]
+
+
+@router.post("/suppliers/import/preview")
+def preview_supplier_csv_import(payload: SupplierCsvImportIn, membership=Depends(active_membership),
+                                db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    rows, errors = _parse_supplier_import_csv(payload.csv_text)
+    if rows:
+        errors.extend(_supplier_import_db_duplicates(db, membership.organization_id, rows))
+    return {
+        "valid": not errors, "row_count": len(rows), "errors": errors,
+        "preview": [
+            {"row": row["row"], "name": row["name"], "email": row["email"],
+             "phone": row["phone"], "tax_pin": row["tax_pin"]}
+            for row in rows[:20]
+        ],
+        "preview_truncated": len(rows) > 20,
+    }
+
+
+@router.post("/suppliers/import", status_code=201)
+def import_supplier_csv(payload: SupplierCsvImportIn, membership=Depends(active_membership),
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    rows, errors = _parse_supplier_import_csv(payload.csv_text)
+    if errors:
+        raise HTTPException(422, {"message": "Supplier CSV validation failed", "errors": errors})
+    # Serialize import batches for the same organization and recheck duplicates under the lock.
+    organization = db.query(Organization).filter_by(id=membership.organization_id).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    errors = _supplier_import_db_duplicates(db, membership.organization_id, rows)
+    if errors:
+        raise HTTPException(409, {"message": "Supplier CSV contains existing suppliers", "errors": errors})
+    created = []
+    try:
+        for row in rows:
+            supplier = ProcurementSupplier(
+                organization_id=membership.organization_id, name=row["name"], email=row["email"],
+                phone=row["phone"], tax_pin=row["tax_pin"], created_by=user.id,
+            )
+            db.add(supplier)
+            created.append(supplier)
+        db.flush()
+        audit(db, user.id, membership.organization_id, "procurement.suppliers.imported",
+              "procurement_supplier_import", len(created), f"rows={len(created)}")
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Supplier import conflicted with an existing record; preview again") from exc
+    return {"created_count": len(created), "supplier_ids": [row.id for row in created], "status": "imported"}
+\n\n@router.get("/suppliers/export.csv")
+def export_procurement_suppliers(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export organization-owned supplier master data without exposing other tenants."""
+    require_permission(membership, "read")
+    rows = db.query(ProcurementSupplier).filter(
+        ProcurementSupplier.organization_id == membership.organization_id
+    ).order_by(ProcurementSupplier.name.asc(), ProcurementSupplier.id.asc()).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Supplier export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["supplier_id", "name", "email", "phone", "tax_pin", "is_active", "created_at"])
+    for row in rows:
+        writer.writerow([
+            row.id, _procurement_csv_cell(row.name), _procurement_csv_cell(row.email),
+            _procurement_csv_cell(row.phone), _procurement_csv_cell(row.tax_pin),
+            "true" if row.is_active else "false",
+            row.created_at.isoformat() if row.created_at else "",
+        ])
+    return Response(
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-suppliers.csv"'},
+    )
+
+
+@router.get("/orders/export.csv")
+def export_procurement_purchase_orders(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export PO lines as a tenant- and branch-scoped flat CSV for reconciliation."""
+    require_permission(membership, "read")
+    query = db.query(ProcurementPurchaseOrder, ProcurementSupplier, ProcurementPurchaseOrderLine).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementPurchaseOrder.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementPurchaseOrder.organization_id),
+    ).outerjoin(
+        ProcurementPurchaseOrderLine,
+        (ProcurementPurchaseOrderLine.purchase_order_id == ProcurementPurchaseOrder.id) &
+        (ProcurementPurchaseOrderLine.organization_id == ProcurementPurchaseOrder.organization_id),
+    ).filter(ProcurementPurchaseOrder.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementPurchaseOrder.id == -1
+        )
+    rows = query.order_by(
+        ProcurementPurchaseOrder.created_at.desc(), ProcurementPurchaseOrder.id.desc(),
+        ProcurementPurchaseOrderLine.id.asc(),
+    ).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Purchase-order export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "purchase_order_id", "order_number", "supplier_id", "supplier_name", "branch_id",
+        "status", "currency", "created_at", "purchase_order_line_id", "product_id",
+        "quantity_ordered", "quantity_received", "unit_cost",
+    ])
+    for order, supplier, line in rows:
+        writer.writerow([
+            order.id, _procurement_csv_cell(order.order_number), supplier.id,
+            _procurement_csv_cell(supplier.name), order.branch_id or "", order.status,
+            order.currency, order.created_at.isoformat() if order.created_at else "",
+            line.id if line else "", line.product_id if line else "",
+            str(line.quantity_ordered) if line else "",
+            str(line.quantity_received) if line else "",
+            str(line.unit_cost) if line else "",
+        ])
+    return Response(
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-purchase-orders.csv"'},
+    )
+
+
+
+@router.get("/supplier-invoices/export.csv")
+def export_procurement_supplier_invoices(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export supplier invoice headers and line details within the caller's branch scope."""
+    require_permission(membership, "read")
+    query = db.query(
+        ProcurementSupplierInvoice, ProcurementSupplier, ProcurementPurchaseOrder,
+        ProcurementSupplierInvoiceLine,
+    ).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementSupplierInvoice.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementSupplierInvoice.organization_id),
+    ).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementSupplierInvoice.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementSupplierInvoice.organization_id),
+    ).outerjoin(
+        ProcurementSupplierInvoiceLine,
+        (ProcurementSupplierInvoiceLine.invoice_id == ProcurementSupplierInvoice.id) &
+        (ProcurementSupplierInvoiceLine.organization_id == ProcurementSupplierInvoice.organization_id),
+    ).filter(ProcurementSupplierInvoice.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementPurchaseOrder.id == -1
+        )
+    rows = query.order_by(
+        ProcurementSupplierInvoice.created_at.desc(), ProcurementSupplierInvoice.id.desc(),
+        ProcurementSupplierInvoiceLine.id.asc(),
+    ).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Supplier-invoice export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "supplier_invoice_id", "invoice_number", "supplier_id", "supplier_name",
+        "purchase_order_id", "order_number", "branch_id", "invoice_date", "currency",
+        "status", "subtotal", "tax_total", "invoice_line_id", "purchase_order_line_id",
+        "quantity", "unit_cost",
+    ])
+    for invoice, supplier, order, line in rows:
+        writer.writerow([
+            invoice.id, _procurement_csv_cell(invoice.invoice_number), supplier.id,
+            _procurement_csv_cell(supplier.name), order.id,
+            _procurement_csv_cell(order.order_number), order.branch_id or "",
+            invoice.invoice_date.isoformat() if invoice.invoice_date else "", invoice.currency,
+            invoice.status, str(invoice.subtotal), str(invoice.tax_total),
+            line.id if line else "", line.purchase_order_line_id if line else "",
+            str(line.quantity) if line else "", str(line.unit_cost) if line else "",
+        ])
+    return Response(
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-supplier-invoices.csv"'},
+    )
+
+
+@router.get("/goods-receipts/export.csv")
+def export_procurement_goods_receipts(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export GRN inspection quantities with organization and branch isolation."""
+    require_permission(membership, "read")
+    query = db.query(
+        ProcurementGoodsReceipt, ProcurementPurchaseOrder, ProcurementSupplier,
+        ProcurementGoodsReceiptLine,
+    ).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementGoodsReceipt.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementGoodsReceipt.organization_id),
+    ).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementPurchaseOrder.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementGoodsReceipt.organization_id),
+    ).outerjoin(
+        ProcurementGoodsReceiptLine,
+        (ProcurementGoodsReceiptLine.goods_receipt_id == ProcurementGoodsReceipt.id) &
+        (ProcurementGoodsReceiptLine.organization_id == ProcurementGoodsReceipt.organization_id),
+    ).filter(ProcurementGoodsReceipt.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementGoodsReceipt.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementGoodsReceipt.id == -1
+        )
+    rows = query.order_by(
+        ProcurementGoodsReceipt.created_at.desc(), ProcurementGoodsReceipt.id.desc(),
+        ProcurementGoodsReceiptLine.id.asc(),
+    ).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Goods-receipt export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "goods_receipt_id", "receipt_number", "purchase_order_id", "order_number",
+        "supplier_id", "supplier_name", "branch_id", "status", "received_at",
+        "inspected_at", "receipt_line_id", "purchase_order_line_id", "product_id",
+        "quantity_received", "quantity_accepted", "quantity_rejected", "rejection_reason",
+    ])
+    for receipt, order, supplier, line in rows:
+        writer.writerow([
+            receipt.id, _procurement_csv_cell(receipt.receipt_number), order.id,
+            _procurement_csv_cell(order.order_number), supplier.id,
+            _procurement_csv_cell(supplier.name), receipt.branch_id or "", receipt.status,
+            receipt.created_at.isoformat() if receipt.created_at else "",
+            receipt.inspected_at.isoformat() if receipt.inspected_at else "",
+            line.id if line else "", line.purchase_order_line_id if line else "",
+            line.product_id if line else "", str(line.quantity_received) if line else "",
+            str(line.quantity_accepted) if line else "", str(line.quantity_rejected) if line else "",
+            _procurement_csv_cell(line.rejection_reason) if line else "",
+        ])
+    return Response(
+        content="\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-goods-receipts.csv"'},
+    )

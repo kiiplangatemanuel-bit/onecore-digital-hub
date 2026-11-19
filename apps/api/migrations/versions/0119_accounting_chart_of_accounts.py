@@ -1,13 +1,13 @@
 """Add chart-of-accounts hierarchy and posting metadata.
 
-Revision ID: 0113_accounting_chart_of_accounts
-Revises: 0112_support_email_outbox
+Revision ID: 0119_accounting_chart_of_accounts
+Revises: 0118_support_email_outbox
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0113_accounting_chart_of_accounts"
-down_revision = "0112_support_email_outbox"
+revision = "0119_accounting_chart_of_accounts"
+down_revision = "0118_support_email_outbox"
 branch_labels = None
 depends_on = None
 

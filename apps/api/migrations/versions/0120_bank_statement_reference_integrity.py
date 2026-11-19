@@ -1,13 +1,13 @@
 """Persist bank account identity on statement lines for cross-import deduplication.
 
-Revision ID: 0114_bank_statement_reference_integrity
-Revises: 0113_accounting_chart_of_accounts
+Revision ID: 0120_bank_statement_reference_integrity
+Revises: 0119_accounting_chart_of_accounts
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0114_bank_statement_reference_integrity"
-down_revision = "0113_accounting_chart_of_accounts"
+revision = "0120_bank_statement_reference_integrity"
+down_revision = "0119_accounting_chart_of_accounts"
 branch_labels = None
 depends_on = None
 

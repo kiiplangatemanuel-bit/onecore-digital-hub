@@ -1,13 +1,13 @@
 """Create encrypted retryable support email delivery outbox.
 
-Revision ID: 0112_support_email_outbox
-Revises: 0111_support_sla_alerts
+Revision ID: 0118_support_email_outbox
+Revises: 0117_support_sla_alerts
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0112_support_email_outbox"
-down_revision = "0111_support_sla_alerts"
+revision = "0118_support_email_outbox"
+down_revision = "0117_support_sla_alerts"
 branch_labels = None
 depends_on = None
 

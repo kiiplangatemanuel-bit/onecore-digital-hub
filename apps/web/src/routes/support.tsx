@@ -43,18 +43,9 @@ function Support() {
   const configured = isApiConfigured();
   const [errors, setErrors] = useState<FieldErrors>({});
   const [topic, setTopic] = useState("");
-  const [moduleKey,setModuleKey] = useState("general");
-  const [recoveryEmail,setRecoveryEmail] = useState("");
-  const [recoveryReference,setRecoveryReference] = useState("");
-  const [recoverySent,setRecoverySent] = useState(false);
-  const [reopenReason,setReopenReason] = useState("");
-  const [feedbackRating,setFeedbackRating] = useState(5);
-  const [feedbackComment,setFeedbackComment] = useState("");
   const [ticketNumber, setTicketNumber] = useState("");
   const [accessToken, setAccessToken] = useState("");
   const [reply, setReply] = useState("");
-  const [guestAttachmentFile, setGuestAttachmentFile] = useState<File|null>(null);
-  const [attachmentBusy, setAttachmentBusy] = useState(false);
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -63,7 +54,6 @@ function Support() {
     mutationFn: ({ number, token }: { number: string; token: string }) => api.getPublicSupportTicket(number, token),
     onError: (e) => toast.error(describeApiError(e)),
   });
-  const resendMutation = useMutation({mutationFn:({number,email}:{number:string;email:string})=>api.resendPublicSupportVerification(number,email),onSuccess:()=>{setRecoverySent(true);toast.success("If the ticket and email match, verification instructions have been sent.");},onError:e=>toast.error(describeApiError(e))});
   const replyMutation = useMutation({
     mutationFn: ({ number, token, message }: { number: string; token: string; message: string }) =>
       api.replyPublicSupportTicket(number, token, message),
@@ -75,13 +65,12 @@ function Support() {
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), phone: fd.get("phone"), topic, message: fd.get("message") });
+    const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
-    mutation.mutate({...parsed.data,module_key:moduleKey});
+    mutation.mutate(parsed.data);
   };
 
-  const onRecover = (e:FormEvent<HTMLFormElement>)=>{e.preventDefault();if(!recoveryReference.trim()||!recoveryEmail.trim())return;resendMutation.mutate({number:recoveryReference.trim(),email:recoveryEmail.trim()});};
   const onLookup = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!ticketNumber.trim() || accessToken.trim().length < 32) {
@@ -92,40 +81,6 @@ function Support() {
     lookupMutation.mutate({ number: ticketNumber.trim(), token: accessToken.trim() });
   };
 
-  const uploadGuestAttachment = async () => {
-    if(!guestTicket||!guestAttachmentFile)return;
-    if(guestAttachmentFile.size>10*1024*1024){toast.error("Attachments must be 10 MB or smaller.");return;}
-    if(!["application/pdf","image/jpeg","image/png","text/plain","text/csv"].includes(guestAttachmentFile.type)){toast.error("Upload a PDF, JPG, PNG, TXT or CSV file.");return;}
-    setAttachmentBusy(true);
-    try{
-      await api.createPublicSupportAttachment(guestTicket.ticket_number,accessToken,guestAttachmentFile);
-      setGuestAttachmentFile(null);
-      replyMutation.reset();
-      await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
-      toast.success("Attachment uploaded and submitted for security scanning.");
-    }catch(error){toast.error(describeApiError(error));}
-    finally{setAttachmentBusy(false);}
-  };
-  const onPublicFeedback = async (e:FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    try {
-      await api.submitPublicSupportFeedback(ticketNumber.trim(),accessToken.trim(),feedbackRating,feedbackComment.trim());
-      replyMutation.reset();
-      await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
-      toast.success("Thank you for your feedback.");
-    } catch(error) { toast.error(describeApiError(error)); }
-  };
-  const onPublicReopen = async (e:FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if(reopenReason.trim().length<5)return;
-    try {
-      await api.reopenPublicSupportTicket(ticketNumber.trim(),accessToken.trim(),reopenReason.trim());
-      setReopenReason("");
-      replyMutation.reset();
-      await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
-      toast.success("Your ticket has been reopened.");
-    } catch(error) { toast.error(describeApiError(error)); }
-  };
   const onReply = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (reply.trim().length < 2) return toast.error("Your reply must contain at least 2 characters.");
@@ -162,7 +117,7 @@ function Support() {
                 {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
                   <p className="text-sm font-semibold">Your ticket reference</p>
                   <p className="font-mono text-sm">{mutation.data.ticket_number}</p>
-                  {mutation.data.verification_required ? <><p className="text-sm">We received your request. Check <strong>{(mutation.variables as any)?.email ?? "your email"}</strong> for a secure verification link. Your conversation remains private until you verify ownership.</p><p className="mt-2 text-xs text-muted-foreground">Ticket reference: <span className="font-mono">{mutation.data.ticket_number}</span></p><Link className="text-primary underline" to="/support/verify">Open verification page</Link></> : mutation.data.access_token && <>
+                  {mutation.data.access_token && <>
                     <p className="text-sm font-semibold">Your private access key</p>
                     <p className="break-all rounded-md bg-background p-3 font-mono text-xs">{mutation.data.access_token}</p>
                     <p className="text-xs leading-5 text-muted-foreground">This key is shown only once. Keep it private: anyone with it can read and reply to this ticket. Use it in the ticket lookup section below.</p>
@@ -176,7 +131,6 @@ function Support() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field id="name" label="Full name" autoComplete="name" error={errors["name"]} />
                   <Field id="email" label="Email" type="email" autoComplete="email" error={errors["email"]} />
-                  <Field id="phone" label="Contact number (optional)" type="tel" autoComplete="tel" error={errors["phone"]} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="topic">Topic</Label>
@@ -187,7 +141,6 @@ function Support() {
                   {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
                 </div>
                 <TextareaField id="message" label="How can we help?" rows={6} error={errors["message"]} />
-                <p className="text-xs text-muted-foreground">To protect private files, verify your email first, then upload supporting attachments from your ticket tracker.</p>
                 <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                   {mutation.isPending ? "Sending…" : "Send request"}
                 </Button>
@@ -203,7 +156,7 @@ function Support() {
                 <p className="mt-1 text-sm text-muted-foreground">Enter the ticket reference and private access key you received when you submitted your request.</p>
               </div>
             </div>
-            <form onSubmit={onRecover} className="mt-5 space-y-3 rounded-lg border border-dashed p-3"><p className="text-sm font-medium">Lost your access key or need to verify your email?</p><div className="grid gap-3 sm:grid-cols-2"><input aria-label="Recovery ticket reference" placeholder="Ticket reference" value={recoveryReference} onChange={e=>setRecoveryReference(e.target.value)} className={controlClass}/><input aria-label="Recovery email" type="email" placeholder="Requester email" value={recoveryEmail} onChange={e=>setRecoveryEmail(e.target.value)} className={controlClass}/></div><Button type="submit" variant="outline" disabled={!configured||resendMutation.isPending}> {resendMutation.isPending?"Sending…":"Send verification / recover access"}</Button>{recoverySent&&<p className="text-xs text-muted-foreground">If the reference and email match, a secure link will arrive shortly.</p>}</form>\n            <form onSubmit={onLookup} className="mt-5 space-y-4">
+            <form onSubmit={onLookup} className="mt-5 space-y-4">
               {!configured && <ApiPendingNotice feature="Guest ticket lookup and replies" />}
               <div className="space-y-1.5">
                 <Label htmlFor="guest-ticket-number">Ticket reference</Label>
@@ -241,15 +194,8 @@ function Support() {
                     </article>
                   ))}
                 </div>
-                {!!guestTicket.attachments?.length&&<div className="mt-4 rounded-lg border p-3"><h4 className="text-sm font-semibold">Attachments</h4>{guestTicket.attachments.map(file=><div key={file.id} className="mt-2 flex items-center justify-between gap-2 text-xs"><span>{file.file_name} · {file.status.replaceAll("_"," ")}</span>{file.status==="available"&&<button className="text-primary underline" onClick={async()=>{try{const result=await api.downloadPublicSupportAttachment(guestTicket.ticket_number,accessToken,file.id);window.open(result.download_url,"_blank","noopener,noreferrer");}catch(error){toast.error(describeApiError(error));}}}>Download</button>}</div>)}</div>}
-                {!["resolved","closed","rejected"].includes(guestTicket.status)&&<div className="mt-4 space-y-3 rounded-lg border p-4"><h4 className="text-sm font-semibold">Add a supporting attachment</h4><p className="text-xs text-muted-foreground">PDF, JPG, PNG, TXT or CSV · maximum 10 MB. Files remain private until security scanning completes.</p><input type="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.csv,application/pdf,image/jpeg,image/png,text/plain,text/csv" onChange={event=>setGuestAttachmentFile(event.target.files?.[0]??null)} className="block w-full text-xs"/><Button type="button" variant="outline" disabled={!guestAttachmentFile||attachmentBusy} onClick={uploadGuestAttachment}>{attachmentBusy?"Uploading and scanning…":"Upload attachment"}</Button></div>}
-                {["resolved", "closed", "rejected"].includes(guestTicket.status) ? (
-                  <div className="mt-5 space-y-4 rounded-lg border p-4">
-                    <p className="text-sm text-muted-foreground">This ticket is {guestTicket.status}. Feedback and reopening are subject to the support policy.</p>
-                    {["resolved","closed"].includes(guestTicket.status)&&!guestTicket.feedback_rating&&<form onSubmit={onPublicFeedback} className="space-y-3"><h4 className="font-semibold">Rate your support experience</h4><label className="block text-sm">Rating<select value={feedbackRating} onChange={event=>setFeedbackRating(Number(event.target.value))} className={controlClass}>{[5,4,3,2,1].map(value=><option key={value} value={value}>{value} / 5</option>)}</select></label><label className="block text-sm">Feedback (optional)<textarea rows={3} maxLength={2000} value={feedbackComment} onChange={event=>setFeedbackComment(event.target.value)} className={textAreaClass}/></label><Button type="submit" variant="outline">Submit feedback</Button></form>}
-                    {guestTicket.feedback_rating&&<p className="text-sm text-muted-foreground">Your feedback rating: {guestTicket.feedback_rating}/5</p>}
-                    {["resolved","closed"].includes(guestTicket.status)&&<form onSubmit={onPublicReopen} className="space-y-3 border-t pt-4"><h4 className="font-semibold">Need more help?</h4><label className="block text-sm">Reason for reopening<textarea required minLength={5} maxLength={2000} value={reopenReason} onChange={event=>setReopenReason(event.target.value)} className={textAreaClass}/></label><Button type="submit" variant="outline" disabled={reopenReason.trim().length<5}>Request reopening</Button></form>}
-                  </div>
+                {["resolved", "closed"].includes(guestTicket.status) ? (
+                  <p className="mt-5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">This ticket is closed. Please submit a new request if you need further assistance.</p>
                 ) : (
                   <form onSubmit={onReply} className="mt-5 space-y-3">
                     <Label htmlFor="guest-ticket-reply">Your reply</Label>
@@ -265,8 +211,6 @@ function Support() {
                   setTicketNumber("");
                   setAccessToken("");
                   setReply("");
-                  setReopenReason("");
-                  setFeedbackComment("");
                 }}>Look up another ticket</Button>
               </div>
             )}

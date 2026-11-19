@@ -1,13 +1,13 @@
 """Add private internal notes to support conversations.
 
-Revision ID: 0106_support_internal_notes
-Revises: 0105_pos_peripheral_delivery_retry_lease
+Revision ID: 0112_support_internal_notes
+Revises: 0111_procurement_delivery_receipt_evidence
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0106_support_internal_notes"
-down_revision = "0105_pos_peripheral_delivery_retry_lease"
+revision = "0112_support_internal_notes"
+down_revision = "0111_procurement_delivery_receipt_evidence"
 branch_labels = None
 depends_on = None
 

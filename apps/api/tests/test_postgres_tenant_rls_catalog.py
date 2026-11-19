@@ -96,6 +96,61 @@ def test_account_global_identity_tables_are_backend_only_with_forced_rls():
 
 
 
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="PostgreSQL catalog/RLS test")
+def test_global_published_notices_are_visible_only_through_recipient_scoped_api_policy():
+    with engine.connect() as connection:
+        row = connection.execute(text("""
+            SELECT p.polcmd, pg_get_expr(p.polqual, p.polrelid) AS policy_expression,
+                   c.relrowsecurity, c.relforcerowsecurity,
+                   has_table_privilege('onecore_api', 'public.system_notices', 'SELECT') AS api_can_select
+            FROM pg_policy p
+            JOIN pg_class c ON c.oid = p.polrelid
+            WHERE p.polrelid = 'public.system_notices'::regclass
+              AND p.polname = 'system_notice_global_published_read'
+        """)).mappings().one_or_none()
+
+    assert row is not None, "Expected the global notice recipient RLS policy"
+    assert row["polcmd"] == "r"
+    assert row["relrowsecurity"] is True and row["relforcerowsecurity"] is True
+    assert row["api_can_select"] is True
+    expression = row["policy_expression"] or ""
+    assert "app.user_id" in expression
+    assert "user_ids" in expression
+    assert "platform_roles" in expression
+
+
+
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="PostgreSQL catalog/RLS test")
+def test_support_admin_and_two_way_reply_notifications_have_scoped_rls_policies():
+    expected = {
+        "support_ticket_support_admin_read",
+        "support_ticket_support_admin_update",
+        "support_message_support_admin_insert",
+        "support_attachment_support_admin_update",
+        "system_notice_support_user_reply_insert",
+        "system_notice_support_staff_reply_insert",
+        "audit_event_support_admin_insert",
+    }
+    with engine.connect() as connection:
+        rows = connection.execute(text("""
+            SELECT p.polname, p.polcmd, pg_get_expr(p.polqual, p.polrelid) AS using_expression,
+                   pg_get_expr(p.polwithcheck, p.polrelid) AS check_expression
+            FROM pg_policy p
+            WHERE p.polname = ANY(:policy_names)
+        """), {"policy_names": sorted(expected)}).mappings().all()
+
+    assert {row["polname"] for row in rows} == expected
+    expressions = " ".join(
+        f"{row['using_expression'] or ''} {row['check_expression'] or ''}"
+        for row in rows
+    )
+    assert "support_admin" in expressions
+    assert "support_ticket_id" in expressions
+    assert "user_ids" in expressions
+    assert "platform_roles" in expressions
+
+
+
 def test_supabase_data_api_roles_exist_in_postgres_ci():
     with engine.connect() as connection:
         roles = set(connection.execute(text("""

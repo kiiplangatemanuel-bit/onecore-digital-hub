@@ -1,13 +1,13 @@
 """Support ownership verification, SLA timestamps and ticket event history.
 
-Revision ID: 0107_support_verification_sla_history
-Revises: 0106_support_internal_notes
+Revision ID: 0113_support_verification_sla_history
+Revises: 0112_support_internal_notes
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0107_support_verification_sla_history"
-down_revision = "0106_support_internal_notes"
+revision = "0113_support_verification_sla_history"
+down_revision = "0112_support_internal_notes"
 branch_labels = None
 depends_on = None
 

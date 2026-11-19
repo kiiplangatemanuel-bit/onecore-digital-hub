@@ -410,9 +410,9 @@ def test_internal_support_note_endpoint_is_registered():
 
 def test_internal_note_migration_is_chained_after_current_head():
     from pathlib import Path
-    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0106_support_internal_notes.py"
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0112_support_internal_notes.py"
     source = migration.read_text()
-    assert 'revision = "0106_support_internal_notes"' in source
+    assert 'revision = "0112_support_internal_notes"' in source
     assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
     assert '"is_internal"' in source
 
@@ -553,10 +553,10 @@ def test_support_module_and_branch_payload_fields_are_optional_and_validated():
 
 def test_support_branch_and_module_migration_is_chained():
     from pathlib import Path
-    migration=Path(__file__).parents[1]/"migrations"/"versions"/"0110_support_module_branch_scope.py"
+    migration=Path(__file__).parents[1]/"migrations"/"versions"/"0116_support_module_branch_scope.py"
     source=migration.read_text()
-    assert 'revision = "0110_support_module_branch_scope"' in source
-    assert 'down_revision = "0109_support_feedback_reopen"' in source
+    assert 'revision = "0116_support_module_branch_scope"' in source
+    assert 'down_revision = "0115_support_feedback_reopen"' in source
     assert "onecore_branch_scope_restrictive" in source
 
 

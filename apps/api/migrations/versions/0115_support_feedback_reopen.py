@@ -1,13 +1,13 @@
 """Add support requester feedback and controlled reopening metadata.
 
-Revision ID: 0109_support_feedback_reopen
-Revises: 0108_support_notifications
+Revision ID: 0115_support_feedback_reopen
+Revises: 0114_support_notifications
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0109_support_feedback_reopen"
-down_revision = "0108_support_notifications"
+revision = "0115_support_feedback_reopen"
+down_revision = "0114_support_notifications"
 branch_labels = None
 depends_on = None
 

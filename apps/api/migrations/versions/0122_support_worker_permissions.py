@@ -1,13 +1,13 @@
 """Grant the existing worker narrow support queue access and align support-admin RLS.
 
-Revision ID: 0116_support_worker_permissions
-Revises: 0115_accounting_journal_reversals
+Revision ID: 0122_support_worker_permissions
+Revises: 0121_accounting_journal_reversals
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0116_support_worker_permissions"
-down_revision = "0115_accounting_journal_reversals"
+revision = "0122_support_worker_permissions"
+down_revision = "0121_accounting_journal_reversals"
 branch_labels = None
 depends_on = None
 

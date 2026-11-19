@@ -478,6 +478,15 @@ async def platform_security_middleware(request, call_next):
 def health():
     return {"status": "ok", "service": "onecore-api"}
 
+def _tenant_owned_model_table_names():
+    """Return every loaded SQLAlchemy table carrying an organization_id."""
+    from app.core.database import Base
+    return {
+        name for name, table in Base.metadata.tables.items()
+        if "organization_id" in table.c
+    }
+
+
 def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
@@ -501,6 +510,10 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     if not role or role["is_superuser"] or role["bypasses_rls"]:
         raise RuntimeError("Production database role must be a non-superuser NOBYPASSRLS role")
 
+    # In addition to the explicit critical-table list, require RLS for every
+    # tenant-owned SQLAlchemy model loaded by the application. This keeps newly
+    # added industry/subledger tables from silently escaping the readiness gate.
+    metadata_tenant_tables = _tenant_owned_model_table_names()
     required_tables = (
         "portal_workflow_records", "support_tickets", "support_messages",
         "support_attachments", "support_ticket_verifications", "support_ticket_events",
@@ -531,7 +544,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "payroll_payment_batch_items", "payroll_bank_statement_lines",
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "subscription_change_requests", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.
@@ -539,6 +552,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
+    required_tables = tuple(sorted(set(required_tables) | metadata_tenant_tables))
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
         stage_callback("rls_catalog_check")

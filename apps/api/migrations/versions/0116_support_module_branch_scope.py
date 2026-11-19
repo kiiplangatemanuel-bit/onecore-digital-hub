@@ -1,13 +1,13 @@
 """Add affected module/branch fields and enforce support branch isolation.
 
-Revision ID: 0110_support_module_branch_scope
-Revises: 0109_support_feedback_reopen
+Revision ID: 0116_support_module_branch_scope
+Revises: 0115_support_feedback_reopen
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0110_support_module_branch_scope"
-down_revision = "0109_support_feedback_reopen"
+revision = "0116_support_module_branch_scope"
+down_revision = "0115_support_feedback_reopen"
 branch_labels = None
 depends_on = None
 

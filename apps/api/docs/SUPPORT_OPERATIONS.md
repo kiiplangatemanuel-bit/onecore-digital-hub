@@ -12,7 +12,7 @@ The existing `onecore-identity-email-worker` Render worker also schedules suppor
 
 The support outbox stores encrypted payloads and retries provider failures with bounded backoff. A successful provider acceptance is recorded with the provider message ID; it is not represented as final mailbox delivery. SLA scans persist warning/breach events and in-app notifications and automatically escalate eligible overdue tickets.
 
-Migration `0116_support_worker_permissions` grants the existing `onecore_identity_email_worker` PostgreSQL role narrowly scoped support permissions:
+Migration `0122_support_worker_permissions` grants the existing `onecore_identity_email_worker` PostgreSQL role narrowly scoped support permissions:
 - Read only the user identity/role fields needed to identify an active platform support actor.
 - Read operational support ticket fields and update only status, activity timestamp and SLA markers.
 - Read verification rows but update only delivery timestamps/error fields.
@@ -44,4 +44,4 @@ A missing provider key or staging credential does not justify leaving code paths
 
 ## Support administrator access
 
-The `support_admin` platform role has `support.read` and `support.manage` API permissions. Migration `0116_support_worker_permissions` adds corresponding narrowly scoped RLS policies for ticket inbox/detail reads and updates, staff replies/internal notes, event history, verification resend, attachment handling, email outbox retry and support notifications. The normal API permission checks and `onecore_api` branch-scope restrictive policies still apply. The support worker role is separately granted only the operational columns needed for outbox delivery and SLA processing.
+The `support_admin` platform role has `support.read` and `support.manage` API permissions. Migration `0122_support_worker_permissions` adds corresponding narrowly scoped RLS policies for ticket inbox/detail reads and updates, staff replies/internal notes, event history, verification resend, attachment handling, email outbox retry and support notifications. The normal API permission checks and `onecore_api` branch-scope restrictive policies still apply. The support worker role is separately granted only the operational columns needed for outbox delivery and SLA processing.

@@ -1,13 +1,13 @@
 """Require bank evidence linkage for supplier invoice settlement records.
 
-Revision ID: 0117_invoice_payment_bank_evidence
-Revises: 0116_support_worker_permissions
+Revision ID: 0123_invoice_payment_bank_evidence
+Revises: 0122_support_worker_permissions
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0117_invoice_payment_bank_evidence"
-down_revision = "0116_support_worker_permissions"
+revision = "0123_invoice_payment_bank_evidence"
+down_revision = "0122_support_worker_permissions"
 branch_labels = None
 depends_on = None
 

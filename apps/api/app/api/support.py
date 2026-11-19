@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import (
-    AuditEvent, Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User,
+    AuditEvent, Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SystemNotice, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn, SupportReopenIn, SupportFeedbackIn
 from app.core.security import current_user, require_platform_admin, require_platform_permission
@@ -680,6 +680,12 @@ def reply_public_ticket(
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, None, ticket.organization_id, "support.ticket.replied", ticket)
     _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
+    db.add(SystemNotice(
+        organization_id=None, title=f"New reply on support ticket {ticket.ticket_number}",
+        message=f"{user.full_name or user.email} replied to {ticket.subject}.",
+        severity="info", audience={"platform_roles": ["root_superadmin", "support_admin"], "support_ticket_id": ticket.id},
+        status="published", starts_at=datetime.now(timezone.utc), created_by=user.id,
+    ))
     db.commit()
     _set_guest_context(db, x_support_access_token)
     return _ticket_out(ticket, db, include_messages=True)
@@ -1179,6 +1185,13 @@ def reply_as_support(
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
     _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
+    if ticket.created_by_user_id is not None:
+        db.add(SystemNotice(
+            organization_id=None, title=f"Support replied to ticket {ticket.ticket_number}",
+            message=f"Our support team replied to {ticket.subject}. Open your support conversation to view the response.",
+            severity="info", audience={"user_ids": [ticket.created_by_user_id], "support_ticket_id": ticket.id},
+            status="published", starts_at=datetime.now(timezone.utc), created_by=user.id, approved_by=user.id,
+        ))
     if ticket.created_by_user_id is None:
         queued = _queue_support_email(db, ticket, "OneCore support replied to " + ticket.ticket_number,
             "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support",

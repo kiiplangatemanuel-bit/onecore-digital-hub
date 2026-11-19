@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
-    ProcurementSupplierStatement, ProcurementSupplierStatementLine,
+    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
 )
 from app.main import app
 
@@ -19,6 +19,7 @@ def test_procurement_workflow_tables_are_registered():
     assert ProcurementInvoiceDiscrepancy.__tablename__ == "procurement_invoice_discrepancies"
     assert ProcurementSupplierStatement.__tablename__ == "procurement_supplier_statements"
     assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"
+    assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
 
 
 def test_procurement_workflow_routes_are_registered():
@@ -26,6 +27,7 @@ def test_procurement_workflow_routes_are_registered():
     expected = {
         "/api/v1/procurement/supplier-settlements",
         "/api/v1/procurement/supplier-settlements/{settlement_id}/verify",
+        "/api/v1/procurement/supplier-settlements/{settlement_id}/bank-evidence",
         "/api/v1/procurement/supplier-settlements/{settlement_id}/remittance",
         "/api/v1/procurement/supplier-settlements/callbacks/b2c/result/{token}",
         "/api/v1/procurement/supplier-settlements/callbacks/b2c/timeout/{token}",
@@ -46,6 +48,19 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/resolve",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/auto-resolve",
         "/api/v1/procurement/accounting-reconciliation",
+        "/api/v1/procurement/orders/{order_id}/amendments",
+        "/api/v1/procurement/purchase-order-amendments",
+        "/api/v1/procurement/purchase-order-amendments/{amendment_id}/approve",
+        "/api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond",
+        "/api/v1/procurement/orders/{order_id}/delivery-milestones",
+        "/api/v1/procurement/delivery-milestones",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond",
+        "/api/v1/procurement/delivery-milestones/{milestone_id}/confirm-receipt",
+        "/api/v1/procurement/supplier-performance/delivery-analytics",
+        "/api/v1/procurement/supplier-performance/delivery-analytics.csv",
     }
     assert expected <= paths
 
@@ -268,23 +283,28 @@ def _procurement_settlement_session():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.core.database import Base
-    from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine)
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent,
+        AccountingBankStatement, AccountingBankStatementLine,
+    )
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         AccountingAccount.__table__, AccountingInvoice.__table__,
-        AccountingInvoicePayment.__table__, AccountingJournal.__table__, AccountingJournalLine.__table__,
-        AccountingBankStatement.__table__, AccountingBankStatementLine.__table__, AuditEvent.__table__,
+        AccountingInvoicePayment.__table__, AuditEvent.__table__,
+        AccountingBankStatement.__table__, AccountingBankStatementLine.__table__,
         ProcurementSettlement.__table__, ProcurementSettlementAllocation.__table__,
     ])
     return sessionmaker(bind=engine)()
 
 
-def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatch):
+def test_manual_supplier_settlement_requires_independent_bank_statement_evidence(monkeypatch):
     from datetime import datetime
     from types import SimpleNamespace
     import app.api.procurement_workflows as workflows
-    from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine)
+    from app.core.models import AccountingAccount, AccountingInvoice
     from app.api.procurement_workflows import SettlementVerifyIn
+    from fastapi import HTTPException
+
     db = _procurement_settlement_session()
     payable = AccountingAccount(
         id=11, organization_id=1, code="2100", name="Accounts payable",
@@ -312,65 +332,23 @@ def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatc
         id=51, organization_id=1, settlement_id=41, invoice_id=21,
         amount=Decimal("100.00"),
     )
-    statement = AccountingBankStatement(
-        id=60, organization_id=1, bank_account_id=12, branch_id=None,
-        statement_reference="BANK-STMT-60", start_date=datetime(2026, 11, 1),
-        end_date=datetime(2026, 11, 30), opening_balance=Decimal("200.00"),
-        closing_balance=Decimal("100.00"), status="imported", created_by=1,
-    )
-    evidence = AccountingBankStatementLine(
-        id=61, organization_id=1, statement_id=60, bank_account_id=12, line_number=1,
-        transaction_date=datetime(2026, 11, 8), description="Supplier transfer",
-        reference="BANK-REF-VERIFIED-41", amount=Decimal("-100.00"),
-    )
-    db.add_all([payable, bank, invoice, settlement, allocation, statement, evidence])
+    db.add_all([payable, bank, invoice, settlement, allocation])
     db.commit()
     monkeypatch.setattr(workflows, "_accounting_assert_period_open", lambda *args, **kwargs: None)
-    def make_journal(session, membership, user, entry_date, reference, memo, lines, branch_id):
-        journal = AccountingJournal(
-            id=71, organization_id=1, branch_id=branch_id, journal_number="JV-71",
-            reference=reference, memo=memo, status="posted",
-            entry_date=datetime.combine(entry_date, datetime.min.time()),
-            created_by=user.id, posted_by=user.id, posted_at=datetime(2026, 11, 8),
-        )
-        session.add(journal)
-        session.flush()
-        for item in lines:
-            session.add(AccountingJournalLine(
-                organization_id=1, journal_id=journal.id, account_id=item["account_id"],
-                branch_id=item.get("branch_id", branch_id), description=item["description"],
-                debit=item["debit"], credit=item["credit"],
-            ))
-        session.flush()
-        return journal
-    monkeypatch.setattr(workflows, "_accounting_make_journal", make_journal)
     membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
-    user = SimpleNamespace(id=2)
-    result = workflows.verify_supplier_settlement(
-        41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41", bank_statement_line_id=61),
-        membership, user, db,
-    )
+    user = SimpleNamespace(id=1)
+
+    with pytest.raises(HTTPException) as error:
+        workflows.verify_supplier_settlement(
+            41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41"),
+            membership, user, db,
+        )
+    assert error.value.status_code == 409
+    assert "bank-statement line" in error.value.detail
     db.refresh(invoice)
     db.refresh(settlement)
-    db.refresh(allocation)
-    payments = db.query(AccountingInvoicePayment).filter_by(organization_id=1, invoice_id=21).all()
-    assert result["status"] == "settled"
-    assert settlement.status == "settled"
-    assert settlement.journal_id == 71
-    assert settlement.bank_statement_line_id == 61
-    db.refresh(evidence)
-    assert evidence.matched_journal_line_id is not None
-    assert invoice.amount_paid == Decimal("100.00")
-    assert invoice.status == "paid"
-    assert allocation.accounting_payment_id == payments[0].id
-    assert len(payments) == 1
-    # An idempotent retry must not create a second AP payment.
-    retry = workflows.verify_supplier_settlement(
-        41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41"),
-        membership, user, db,
-    )
-    assert retry["status"] == "already_settled"
-    assert db.query(AccountingInvoicePayment).filter_by(organization_id=1, invoice_id=21).count() == 1
+    assert settlement.status == "pending_verification"
+    assert invoice.amount_paid == Decimal("0.00")
     db.close()
 
 
@@ -411,6 +389,447 @@ def test_supplier_statement_reconciliation_requires_all_lines_and_balanced_closi
     retry = workflows.reconcile_supplier_statement(81, membership, user, db)
     assert retry["status"] == "already_reconciled"
     db.close()
+
+
+
+def test_purchase_order_amendment_payload_requires_unique_changed_lines():
+    from app.api.procurement_workflows import PurchaseOrderAmendmentIn, SupplierAmendmentResponseIn
+    amendment = PurchaseOrderAmendmentIn(
+        reason="Supplier revised the confirmed delivery quantity",
+        lines=[{"line_id": 7, "quantity_ordered": "12.000"},
+               {"line_id": 8, "unit_cost": "125.50"}],
+    )
+    assert len(amendment.lines) == 2
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(
+            reason="Duplicate amendment line",
+            lines=[{"line_id": 7, "quantity_ordered": "12"},
+                   {"line_id": 7, "unit_cost": "125"}],
+        )
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="No actual changes", lines=[{"line_id": 7}])
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="     ", lines=[{"line_id": 9, "quantity_ordered": "1"}])
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="Precision test", lines=[{"line_id": 9, "quantity_ordered": "1.0001"}])
+    with pytest.raises(ValidationError):
+        SupplierAmendmentResponseIn(decision="reject", note="no")
+
+
+def test_purchase_order_amendment_migration_is_reversible_and_chained():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0106_procurement_amendments.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0106_procurement_amendments"' in source
+    assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
+    assert 'def upgrade():' in source and 'def downgrade():' in source
+    assert '"procurement_purchase_order_amendments"' in source
+
+
+def test_delivery_milestone_payload_requires_timezone_future_date_and_valid_rejection():
+    from datetime import datetime, timedelta, timezone
+    from app.api.procurement_workflows import DeliveryMilestonesIn, SupplierDeliveryMilestoneResponseIn
+    valid = DeliveryMilestonesIn(lines=[{
+        "purchase_order_line_id": 4,
+        "quantity_expected": "2.500",
+        "expected_delivery_at": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+    }])
+    assert valid.lines[0].quantity_expected == Decimal("2.500")
+    with pytest.raises(ValidationError):
+        DeliveryMilestonesIn(lines=[{
+            "purchase_order_line_id": 4, "quantity_expected": "1",
+            "expected_delivery_at": "2026-12-01T10:00:00",
+        }])
+    with pytest.raises(ValidationError):
+        SupplierDeliveryMilestoneResponseIn(decision="reject", note="no")
+
+
+def test_delivery_milestone_model_and_migration_contract():
+    from app.core.procurement_workflow_models import ProcurementDeliveryMilestone
+    from pathlib import Path
+    assert ProcurementDeliveryMilestone.__tablename__ == "procurement_delivery_milestones"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0107_procurement_delivery_milestones.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0107_procurement_delivery_milestones"' in source
+    assert 'down_revision = "0106_procurement_amendments"' in source
+    assert "def upgrade():" in source and "def downgrade():" in source
+    assert "ENABLE ROW LEVEL SECURITY" in source and "FORCE ROW LEVEL SECURITY" in source
+
+
+def test_delivery_milestone_receipt_payload_requires_positive_grn_line():
+    from app.api.procurement_workflows import DeliveryMilestoneReceiptIn
+    assert DeliveryMilestoneReceiptIn(goods_receipt_line_id=3).goods_receipt_line_id == 3
+    with pytest.raises(ValidationError):
+        DeliveryMilestoneReceiptIn(goods_receipt_line_id=0)
+
+
+def test_delivery_receipt_evidence_migration_is_reversible_and_chained():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0108_procurement_delivery_receipt_evidence.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0108_procurement_delivery_receipt_evidence"' in source
+    assert 'down_revision = "0107_procurement_delivery_milestones"' in source
+    assert "goods_receipt_line_id" in source and "actual_received_at" in source
+    assert "unique=True" in source
+    assert "def upgrade():" in source and "def downgrade():" in source
+
+
+def test_delivery_milestone_listing_joins_orders_and_filters_branch_scope_before_limit():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def list_delivery_milestones(')
+    end = source.index('@router.get("/supplier-portal/purchase-orders/{order_id}/delivery-milestones")', start)
+    handler = source[start:end]
+    assert ".join(" in handler
+    assert "branch_scope_ids(membership)" in handler
+    assert "ProcurementPurchaseOrder.branch_id.in_(allowed)" in handler
+    assert "for row, order in rows" in handler
+    assert "db.query(ProcurementPurchaseOrder)" not in handler
+
+
+def test_delivery_receipt_confirmation_rechecks_active_branch_access():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def confirm_delivery_milestone_receipt(')
+    end = source.index('def _supplier_delivery_analytics(', start)
+    handler = source[start:end]
+    assert "_procurement_branch_check(db, membership, order.branch_id)" in handler
+
+    schedule_start = source.index('def create_delivery_milestones(')
+    schedule_end = source.index('@router.get("/delivery-milestones")', schedule_start)
+    assert "_procurement_branch_check(db, membership, order.branch_id)" in source[schedule_start:schedule_end]
+
+
+
+def test_procurement_csv_exports_are_registered_and_spreadsheet_safe():
+    from app.api.procurement_workflows import _procurement_csv_cell, router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/suppliers/export.csv" in paths
+    assert "/api/v1/procurement/orders/export.csv" in paths
+    assert _procurement_csv_cell("=HYPERLINK(\"https://example.invalid\")").startswith("'")
+    assert _procurement_csv_cell("+SUM(A1:A2)").startswith("'")
+    assert _procurement_csv_cell("Supplier Ltd") == "Supplier Ltd"
+    assert _procurement_csv_cell(None) == ""
+
+
+def test_procurement_order_csv_export_enforces_branch_scope_and_bounded_rows():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def export_procurement_purchase_orders(')
+    end = source.index('\n\n', source.index('return Response(', start))
+    handler = source[start:end]
+    assert "branch_scope_ids(membership)" in handler
+    assert "ProcurementPurchaseOrder.branch_id.in_(allowed)" in handler
+    assert ".limit(10001)" in handler
+    assert "len(rows) > 10000" in handler
+
+
+def test_supplier_csv_export_is_tenant_scoped_and_bounded():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def export_procurement_suppliers(')
+    end = source.index('\n\n', source.index('return Response(', start))
+    handler = source[start:end]
+    assert "ProcurementSupplier.organization_id == membership.organization_id" in handler
+    assert ".limit(10001)" in handler
+    assert "len(rows) > 10000" in handler
+
+
+
+def test_procurement_transaction_csv_exports_are_registered_and_branch_scoped():
+    from pathlib import Path
+    from app.api.procurement_workflows import router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/supplier-invoices/export.csv" in paths
+    assert "/api/v1/procurement/goods-receipts/export.csv" in paths
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    for name, branch_model in [
+        ("export_procurement_supplier_invoices", "ProcurementPurchaseOrder.branch_id.in_(allowed)"),
+        ("export_procurement_goods_receipts", "ProcurementGoodsReceipt.branch_id.in_(allowed)"),
+    ]:
+        start = source.index(f"def {name}(")
+        end = source.index("\n\n", source.index("return Response(", start))
+        handler = source[start:end]
+        assert "require_permission(membership, \"read\")" in handler
+        assert "branch_scope_ids(membership)" in handler
+        assert branch_model in handler
+        assert ".limit(10001)" in handler
+        assert "len(rows) > 10000" in handler
+
+
+
+def test_supplier_csv_import_preview_validates_headers_rows_and_in_file_duplicates():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    csv_text = (
+        "name,email,phone,tax_pin\n"
+        "Acme Supplies,BUY@ACME.CO.KE,+254700000001,P051234567X\n"
+        "Second Supplier,buy@acme.co.ke,+254700000002,P051234567Y\n"
+    )
+    rows, errors = _parse_supplier_import_csv(csv_text)
+    assert len(rows) == 2
+    assert rows[0]["email"] == "buy@acme.co.ke"
+    assert rows[0]["tax_pin"] == "P051234567X"
+    assert any(error["field"] == "email" and error["row"] == 3 for error in errors)
+    bom_rows, bom_errors = _parse_supplier_import_csv("\\ufeffname,email,phone,tax_pin\\nAcme Supplies,bom@example.co.ke,+254700000001,P051234567Z\\n")
+    assert len(bom_rows) == 1 and not bom_errors
+
+    rows, errors = _parse_supplier_import_csv("supplier,email\nAcme,buy@example.com\n")
+    assert rows == []
+    assert errors[0]["field"] == "header"
+
+
+def test_supplier_csv_import_rejects_invalid_email_and_overlong_phone():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    rows, errors = _parse_supplier_import_csv(
+        "name,email,phone,tax_pin\nAcme Supplies,not-an-email,123,PIN123\n"
+    )
+    assert len(rows) == 1
+    assert {error["field"] for error in errors} == {"email", "phone"}
+
+
+def test_supplier_csv_import_routes_are_registered_and_atomic_under_org_lock():
+    from pathlib import Path
+    from app.api.procurement_workflows import router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/suppliers/import/preview" in paths
+    assert "/api/v1/procurement/suppliers/import" in paths
+    root = Path(__file__).resolve().parents[1]
+    workflows = (root / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = workflows.index('def import_supplier_csv(')
+    end = workflows.index('\n\n', workflows.index('return {"created_count"', start))
+    handler = workflows[start:end]
+    assert ".with_for_update()" in handler
+    assert "_supplier_import_db_duplicates" in handler
+    assert "db.flush()" in handler
+    assert "procurement.suppliers.imported" in handler
+    routes = (root / "app" / "api" / "routes.py").read_text(encoding="utf-8")
+    manual = routes[routes.index('def create_procurement_supplier('):]
+    assert ".with_for_update()" in manual
+    assert "A supplier with this email or tax PIN already exists" in manual
+
+
+
+def test_supplier_csv_import_enforces_500_supplier_limit():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    lines = ["name,email,phone,tax_pin"]
+    lines.extend(f"Supplier {i},supplier{i}@example.co.ke,+254700000001,PIN{i}" for i in range(501))
+    rows, errors = _parse_supplier_import_csv("\\n".join(lines))
+    assert len(rows) == 500
+    assert any(error["field"] == "file" and "500" in error["message"] for error in errors)
+
+
+def test_grn_inspection_creates_receipt_cost_batch_only_for_unambiguous_branch_warehouse():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py").read_text(encoding="utf-8")
+    start = source.index('def inspect_goods_receipt(')
+    end = source.index('@router.get("/procurement/orders/{order_id}")', start)
+    handler = source[start:end]
+    assert "InventoryBatch(" in handler
+    assert "ProcurementPurchaseOrderLine" in handler
+    assert "ProcurementPurchaseOrderLine.purchase_order_id == receipt.purchase_order_id" in handler
+    assert "unit_cost=po_line.unit_cost" in handler
+    assert "quantity_on_hand=item.quantity_accepted" in handler
+    assert 'batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"' in handler
+    assert 'len(branch_warehouses) == 1' in handler
+    assert 'warehouse_id=receipt_warehouse.id if receipt_warehouse else None' in handler
+    assert '"batch_managed_lines":batch_managed_lines' in handler
+    assert 'batch_management":"single_branch_warehouse" if receipt_warehouse else "legacy_unbatched"' in handler
+    assert 'idempotency_key="grn-accepted-"+str(row.id)' in handler
+
+
+
+def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(monkeypatch):
+    """Positive evidence path: exact imported debit is linked to the posted cash journal."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import app.api.procurement_workflows as workflows
+    from app.api.procurement_workflows import SettlementVerifyIn
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AccountingInvoicePayment,
+        AccountingBankStatement, AccountingBankStatementLine,
+        AccountingJournal, AccountingJournalLine,
+    )
+
+    db = _procurement_settlement_session()
+    # The helper creates the accounting evidence and payment tables; add journal
+    # tables because the production path posts and then links the cash journal line.
+    AccountingJournal.__table__.create(db.bind, checkfirst=True)
+    AccountingJournalLine.__table__.create(db.bind, checkfirst=True)
+
+    payable = AccountingAccount(
+        id=11, organization_id=1, code="2100", name="Accounts payable",
+        account_type="liability", created_by=1,
+    )
+    bank = AccountingAccount(
+        id=12, organization_id=1, code="1000", name="Operating bank",
+        account_type="asset", created_by=1,
+    )
+    invoice = AccountingInvoice(
+        id=21, organization_id=1, invoice_type="payable", supplier_id=31,
+        invoice_number="SUP-INV-21", issue_date=datetime(2026, 11, 1),
+        due_date=datetime(2026, 11, 30), currency="KES", control_account_id=11,
+        subtotal=Decimal("100.00"), tax_total=Decimal("0.00"),
+        total=Decimal("100.00"), amount_paid=Decimal("0.00"),
+        status="posted", created_by=1,
+    )
+    settlement = ProcurementSettlement(
+        id=41, organization_id=1, supplier_id=31, payment_account_id=12,
+        amount=Decimal("100.00"), currency="KES", provider="bank_transfer",
+        provider_reference="", reference="SUP-PAY-41", status="pending_verification",
+        payment_date=datetime(2026, 11, 8), idempotency_key="settlement-positive-0041",
+        created_by=1,
+    )
+    allocation = ProcurementSettlementAllocation(
+        id=51, organization_id=1, settlement_id=41, invoice_id=21,
+        amount=Decimal("100.00"),
+    )
+    statement = AccountingBankStatement(
+        id=61, organization_id=1, bank_account_id=12, branch_id=None,
+        statement_reference="BANK-STMT-61",
+        start_date=datetime(2026, 11, 1), end_date=datetime(2026, 11, 30),
+        opening_balance=Decimal("1000.00"), closing_balance=Decimal("900.00"),
+        status="draft", created_by=1,
+    )
+    evidence = AccountingBankStatementLine(
+        id=71, organization_id=1, statement_id=61, line_number=1,
+        transaction_date=datetime(2026, 11, 8), description="Supplier transfer",
+        reference="BANK-TRACE-41", amount=Decimal("-100.00"),
+    )
+    db.add_all([payable, bank, invoice, settlement, allocation, statement, evidence])
+    db.commit()
+
+    def post_journal(session, membership, user, entry_date, reference, memo, lines, branch_id):
+        journal = AccountingJournal(
+            id=91, organization_id=membership.organization_id, branch_id=branch_id,
+            journal_number="JRN-SUP-91", reference=reference, memo=memo,
+            status="posted", entry_date=datetime.combine(entry_date, datetime.min.time()),
+            created_by=user.id, posted_by=user.id, posted_at=datetime.now(timezone.utc),
+        )
+        session.add(journal)
+        session.flush()
+        for item in lines:
+            session.add(AccountingJournalLine(
+                organization_id=membership.organization_id, journal_id=journal.id,
+                account_id=item["account_id"], branch_id=branch_id,
+                description=item["description"], debit=item["debit"], credit=item["credit"],
+            ))
+        session.flush()
+        return journal
+
+    monkeypatch.setattr(workflows, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflows, "_accounting_make_journal", post_journal)
+    membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
+    user = SimpleNamespace(id=2)
+
+    result = workflows.verify_supplier_settlement(
+        41, SettlementVerifyIn(
+            provider_reference="BANK-TRACE-41",
+            bank_statement_line_id=71,
+            verification_note="Confirmed against imported bank statement",
+        ), membership, user, db,
+    )
+
+    db.refresh(invoice)
+    db.refresh(settlement)
+    db.refresh(evidence)
+    assert result["status"] == "settled"
+    assert settlement.status == "settled"
+    assert settlement.provider_reference == "BANK-TRACE-41"
+    assert settlement.journal_id == 91
+    assert settlement.bank_statement_line_id == 71
+    assert invoice.amount_paid == Decimal("100.00")
+    assert invoice.status == "paid"
+    assert evidence.matched_journal_line_id is not None
+    assert evidence.matched_by == user.id
+    cash_line = db.query(AccountingJournalLine).filter_by(
+        id=evidence.matched_journal_line_id, organization_id=1, journal_id=91,
+        account_id=12,
+    ).one()
+    assert cash_line.credit == Decimal("100.00")
+    assert cash_line.debit == Decimal("0.00")
+
+    # A replay is idempotent and cannot create a second AP payment or journal.
+    replay = workflows.verify_supplier_settlement(
+        41, SettlementVerifyIn(provider_reference="BANK-TRACE-41"),
+        membership, user, db,
+    )
+    assert replay["status"] == "already_settled"
+    assert db.query(AccountingInvoicePayment).filter_by(
+        organization_id=1, invoice_id=21,
+    ).count() == 1
+    assert db.query(AccountingJournal).filter_by(organization_id=1).count() == 1
+    db.close()
+
+
+
+@pytest.mark.parametrize(
+    ("matched", "closing", "expected_detail"),
+    [
+        (False, Decimal("150.00"), "All supplier statement lines must be matched"),
+        (True, Decimal("151.00"), "opening/closing balances do not reconcile"),
+    ],
+)
+def test_supplier_statement_reconciliation_rejects_unmatched_or_unbalanced_statement(
+    matched, closing, expected_detail
+):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import app.api.procurement_workflows as workflows
+    from app.core.models import AuditEvent
+    from app.core.database import Base
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        ProcurementSupplierStatement.__table__, ProcurementSupplierStatementLine.__table__,
+        AuditEvent.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    statement = ProcurementSupplierStatement(
+        id=181, organization_id=1, supplier_id=31, statement_reference="STAT-181",
+        start_date=datetime(2026, 11, 1), end_date=datetime(2026, 11, 30),
+        opening_balance=Decimal("100.00"), closing_balance=closing,
+        status="open", created_by=1,
+    )
+    line = ProcurementSupplierStatementLine(
+        id=182, organization_id=1, statement_id=181, line_number=1,
+        transaction_date=datetime(2026, 11, 8), description="Supplier payment",
+        reference="PAY-181", amount=Decimal("50.00"),
+        matched_payment_id=91 if matched else None, matched_by=1 if matched else None,
+    )
+    db.add_all([statement, line])
+    db.commit()
+    membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
+    user = SimpleNamespace(id=1)
+
+    with pytest.raises(HTTPException) as error:
+        workflows.reconcile_supplier_statement(181, membership, user, db)
+    assert error.value.status_code == 409
+    assert expected_detail in str(error.value.detail)
+    db.refresh(statement)
+    assert statement.status == "open"
+    db.close()
+
+
+def test_supplier_statement_payment_and_settlement_matching_prevents_double_counting():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py"
+    code = source.read_text(encoding="utf-8")
+    matcher = code.split('def match_supplier_statement_line(', 1)[1].split(
+        '@router.post("/supplier-statements/{statement_id}/reconcile")', 1
+    )[0]
+    assert "payment_in_matched_batch" in matcher
+    assert "allocation_payment_ids" in matcher
+    assert "individually_matched" in matcher
+    assert "duplicate_target" in matcher
+    assert "target.supplier_id == statement.supplier_id" in matcher
+    assert "Decimal(target.amount) != abs(Decimal(line.amount))" in matcher
+    assert "target.payment_date.date() < statement.start_date.date()" in matcher
+    assert "target.payment_date.date() > statement.end_date.date()" in matcher
+
 
 
 def test_supplier_settlement_creator_cannot_verify_own_payment():
