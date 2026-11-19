@@ -5,11 +5,11 @@ import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Downlo
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
+import { apiRequest, apiUpload, apiDownloadCsv, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Action = { label: string; method?: string; path: string; body?: string };
+type Action = { label: string; method?: string; path: string; body?: string; download?: boolean; filename?: string; csvImport?: boolean };
 type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
@@ -193,23 +193,30 @@ export const modules: Record<string, ModuleConfig> = {
     resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
   ]},
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
-    resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
+    resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""},[{label:"Import suppliers from CSV (validate then confirm)",method:"POST",path:"/procurement/suppliers/import/preview",csvImport:true},{label:"Export suppliers CSV",method:"GET",path:"/procurement/suppliers/export.csv",download:true,filename:"procurement-suppliers.csv"}]),
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
+      {label:"Export purchase orders CSV",method:"GET",path:"/procurement/orders/export.csv",download:true,filename:"procurement-purchase-orders.csv"},
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
-      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})}
+      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})},
+      {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})},
+      {label:"Schedule supplier delivery milestones",path:"/procurement/orders/{id}/delivery-milestones",body:json({lines:[{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-10T09:00:00+03:00"},{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-17T09:00:00+03:00"}]})}
     ]),
+    resource("delivery-milestones","Supplier Delivery Milestones","/procurement/delivery-milestones",undefined,undefined,[{label:"Confirm inspected goods receipt",path:"/procurement/delivery-milestones/{id}/confirm-receipt",body:json({goods_receipt_line_id:1})}]),
+    resource("delivery-analytics","Supplier On-time Delivery Analytics","/procurement/supplier-performance/delivery-analytics",undefined,undefined,[{label:"Export delivery analytics CSV",method:"GET",path:"/procurement/supplier-performance/delivery-analytics.csv",download:true,filename:"supplier-delivery-analytics.csv"}]),
+    resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[{label:"Approve supplier-accepted amendment",path:"/procurement/purchase-order-amendments/{id}/approve"}]),
     resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
       {label:"Compare supplier quotations",method:"GET",path:"/procurement/rfqs/{id}/comparison"},
       {label:"Award quotation and create draft PO",path:"/procurement/rfqs/{id}/quotes/{line_id}/award"}
     ]),
     resource("supplier-invoices","Supplier Invoice Matching","/procurement/supplier-invoices","/procurement/supplier-invoices",{supplier_id:1,purchase_order_id:1,invoice_number:"SUP-INV-001",invoice_date:"2026-11-14",currency:"KES",tax_total:"0",lines:[{purchase_order_line_id:1,quantity:"1",unit_cost:"1000"}]},[
-      {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"}
+      {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"},
+      {label:"Export supplier invoices CSV",method:"GET",path:"/procurement/supplier-invoices/export.csv",download:true,filename:"procurement-supplier-invoices.csv"}
     ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
     ]),
-    resource("receipts","Goods Receipts","/procurement/goods-receipts"),
+    resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[{label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}]),
     resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify against selected bank evidence",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:null,verification_note:""})}]),
     resource("supplier-statements","Supplier Statements","/procurement/supplier-statements","/procurement/supplier-statements",{supplier_id:1,statement_reference:"STMT-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Supplier statement line",reference:"STMT-LINE-001",amount:"1000.00"}]},[{label:"Match supplier statement line",path:"/procurement/supplier-statements/{id}/lines/{line_id}/match",body:json({invoice_id:1})},{label:"Reconcile supplier statement",path:"/procurement/supplier-statements/{id}/reconcile"}]),
     resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
@@ -766,6 +773,47 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
+      if (action.csvImport) {
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.accept = ".csv,text/csv";
+        picker.onchange = async () => {
+          const file = picker.files?.[0];
+          if (!file) return;
+          try {
+            if (file.size > 1_000_000) throw new Error("Supplier CSV must be no larger than 1 MB");
+            const csv_text = await file.text();
+            const preview = await apiRequest<{valid:boolean;row_count:number;errors:Array<{row:number;field:string;message:string}>}>(
+              "/procurement/suppliers/import/preview", {method:"POST",body:{csv_text}},
+            );
+            setResultText(json(preview));
+            if (!preview.valid) {
+              toast.error(`Supplier CSV has ${preview.errors.length} validation issue(s). Review the preview before importing.`);
+              return;
+            }
+            if (!window.confirm(`Import ${preview.row_count} supplier(s) into this organisation? This action cannot be automatically undone.`)) return;
+            const result = await apiRequest<unknown>("/procurement/suppliers/import", {method:"POST",body:{csv_text}});
+            setResultText(json(result));
+            toast.success("Supplier CSV imported");
+            await refresh();
+          } catch (error) { toast.error(describeApiError(error)); }
+        };
+        picker.click();
+        return;
+      }
+      if (action.download) {
+        const blob = await apiDownloadCsv(path);
+        const url = window.URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = action.filename ?? "onecore-export.csv";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+        toast.success("CSV export downloaded");
+        return;
+      }
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();

@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
-    ProcurementSupplierStatement, ProcurementSupplierStatementLine,
+    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
 )
 from app.main import app
 
@@ -19,6 +19,7 @@ def test_procurement_workflow_tables_are_registered():
     assert ProcurementInvoiceDiscrepancy.__tablename__ == "procurement_invoice_discrepancies"
     assert ProcurementSupplierStatement.__tablename__ == "procurement_supplier_statements"
     assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"
+    assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
 
 
 def test_procurement_workflow_routes_are_registered():
@@ -47,6 +48,19 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/resolve",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/auto-resolve",
         "/api/v1/procurement/accounting-reconciliation",
+        "/api/v1/procurement/orders/{order_id}/amendments",
+        "/api/v1/procurement/purchase-order-amendments",
+        "/api/v1/procurement/purchase-order-amendments/{amendment_id}/approve",
+        "/api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond",
+        "/api/v1/procurement/orders/{order_id}/delivery-milestones",
+        "/api/v1/procurement/delivery-milestones",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond",
+        "/api/v1/procurement/delivery-milestones/{milestone_id}/confirm-receipt",
+        "/api/v1/procurement/supplier-performance/delivery-analytics",
+        "/api/v1/procurement/supplier-performance/delivery-analytics.csv",
     }
     assert expected <= paths
 
@@ -375,6 +389,252 @@ def test_supplier_statement_reconciliation_requires_all_lines_and_balanced_closi
     retry = workflows.reconcile_supplier_statement(81, membership, user, db)
     assert retry["status"] == "already_reconciled"
     db.close()
+
+
+
+def test_purchase_order_amendment_payload_requires_unique_changed_lines():
+    from app.api.procurement_workflows import PurchaseOrderAmendmentIn, SupplierAmendmentResponseIn
+    amendment = PurchaseOrderAmendmentIn(
+        reason="Supplier revised the confirmed delivery quantity",
+        lines=[{"line_id": 7, "quantity_ordered": "12.000"},
+               {"line_id": 8, "unit_cost": "125.50"}],
+    )
+    assert len(amendment.lines) == 2
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(
+            reason="Duplicate amendment line",
+            lines=[{"line_id": 7, "quantity_ordered": "12"},
+                   {"line_id": 7, "unit_cost": "125"}],
+        )
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="No actual changes", lines=[{"line_id": 7}])
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="     ", lines=[{"line_id": 9, "quantity_ordered": "1"}])
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="Precision test", lines=[{"line_id": 9, "quantity_ordered": "1.0001"}])
+    with pytest.raises(ValidationError):
+        SupplierAmendmentResponseIn(decision="reject", note="no")
+
+
+def test_purchase_order_amendment_migration_is_reversible_and_chained():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0106_procurement_amendments.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0106_procurement_amendments"' in source
+    assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
+    assert 'def upgrade():' in source and 'def downgrade():' in source
+    assert '"procurement_purchase_order_amendments"' in source
+
+
+def test_delivery_milestone_payload_requires_timezone_future_date_and_valid_rejection():
+    from datetime import datetime, timedelta, timezone
+    from app.api.procurement_workflows import DeliveryMilestonesIn, SupplierDeliveryMilestoneResponseIn
+    valid = DeliveryMilestonesIn(lines=[{
+        "purchase_order_line_id": 4,
+        "quantity_expected": "2.500",
+        "expected_delivery_at": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+    }])
+    assert valid.lines[0].quantity_expected == Decimal("2.500")
+    with pytest.raises(ValidationError):
+        DeliveryMilestonesIn(lines=[{
+            "purchase_order_line_id": 4, "quantity_expected": "1",
+            "expected_delivery_at": "2026-12-01T10:00:00",
+        }])
+    with pytest.raises(ValidationError):
+        SupplierDeliveryMilestoneResponseIn(decision="reject", note="no")
+
+
+def test_delivery_milestone_model_and_migration_contract():
+    from app.core.procurement_workflow_models import ProcurementDeliveryMilestone
+    from pathlib import Path
+    assert ProcurementDeliveryMilestone.__tablename__ == "procurement_delivery_milestones"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0107_procurement_delivery_milestones.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0107_procurement_delivery_milestones"' in source
+    assert 'down_revision = "0106_procurement_amendments"' in source
+    assert "def upgrade():" in source and "def downgrade():" in source
+    assert "ENABLE ROW LEVEL SECURITY" in source and "FORCE ROW LEVEL SECURITY" in source
+
+
+def test_delivery_milestone_receipt_payload_requires_positive_grn_line():
+    from app.api.procurement_workflows import DeliveryMilestoneReceiptIn
+    assert DeliveryMilestoneReceiptIn(goods_receipt_line_id=3).goods_receipt_line_id == 3
+    with pytest.raises(ValidationError):
+        DeliveryMilestoneReceiptIn(goods_receipt_line_id=0)
+
+
+def test_delivery_receipt_evidence_migration_is_reversible_and_chained():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0108_procurement_delivery_receipt_evidence.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0108_procurement_delivery_receipt_evidence"' in source
+    assert 'down_revision = "0107_procurement_delivery_milestones"' in source
+    assert "goods_receipt_line_id" in source and "actual_received_at" in source
+    assert "unique=True" in source
+    assert "def upgrade():" in source and "def downgrade():" in source
+
+
+def test_delivery_milestone_listing_joins_orders_and_filters_branch_scope_before_limit():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def list_delivery_milestones(')
+    end = source.index('@router.get("/supplier-portal/purchase-orders/{order_id}/delivery-milestones")', start)
+    handler = source[start:end]
+    assert ".join(" in handler
+    assert "branch_scope_ids(membership)" in handler
+    assert "ProcurementPurchaseOrder.branch_id.in_(allowed)" in handler
+    assert "for row, order in rows" in handler
+    assert "db.query(ProcurementPurchaseOrder)" not in handler
+
+
+def test_delivery_receipt_confirmation_rechecks_active_branch_access():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def confirm_delivery_milestone_receipt(')
+    end = source.index('def _supplier_delivery_analytics(', start)
+    handler = source[start:end]
+    assert "_procurement_branch_check(db, membership, order.branch_id)" in handler
+
+    schedule_start = source.index('def create_delivery_milestones(')
+    schedule_end = source.index('@router.get("/delivery-milestones")', schedule_start)
+    assert "_procurement_branch_check(db, membership, order.branch_id)" in source[schedule_start:schedule_end]
+
+
+
+def test_procurement_csv_exports_are_registered_and_spreadsheet_safe():
+    from app.api.procurement_workflows import _procurement_csv_cell, router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/suppliers/export.csv" in paths
+    assert "/api/v1/procurement/orders/export.csv" in paths
+    assert _procurement_csv_cell("=HYPERLINK(\"https://example.invalid\")").startswith("'")
+    assert _procurement_csv_cell("+SUM(A1:A2)").startswith("'")
+    assert _procurement_csv_cell("Supplier Ltd") == "Supplier Ltd"
+    assert _procurement_csv_cell(None) == ""
+
+
+def test_procurement_order_csv_export_enforces_branch_scope_and_bounded_rows():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def export_procurement_purchase_orders(')
+    end = source.index('\n\n', source.index('return Response(', start))
+    handler = source[start:end]
+    assert "branch_scope_ids(membership)" in handler
+    assert "ProcurementPurchaseOrder.branch_id.in_(allowed)" in handler
+    assert ".limit(10001)" in handler
+    assert "len(rows) > 10000" in handler
+
+
+def test_supplier_csv_export_is_tenant_scoped_and_bounded():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = source.index('def export_procurement_suppliers(')
+    end = source.index('\n\n', source.index('return Response(', start))
+    handler = source[start:end]
+    assert "ProcurementSupplier.organization_id == membership.organization_id" in handler
+    assert ".limit(10001)" in handler
+    assert "len(rows) > 10000" in handler
+
+
+
+def test_procurement_transaction_csv_exports_are_registered_and_branch_scoped():
+    from pathlib import Path
+    from app.api.procurement_workflows import router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/supplier-invoices/export.csv" in paths
+    assert "/api/v1/procurement/goods-receipts/export.csv" in paths
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    for name, branch_model in [
+        ("export_procurement_supplier_invoices", "ProcurementPurchaseOrder.branch_id.in_(allowed)"),
+        ("export_procurement_goods_receipts", "ProcurementGoodsReceipt.branch_id.in_(allowed)"),
+    ]:
+        start = source.index(f"def {name}(")
+        end = source.index("\n\n", source.index("return Response(", start))
+        handler = source[start:end]
+        assert "require_permission(membership, \"read\")" in handler
+        assert "branch_scope_ids(membership)" in handler
+        assert branch_model in handler
+        assert ".limit(10001)" in handler
+        assert "len(rows) > 10000" in handler
+
+
+
+def test_supplier_csv_import_preview_validates_headers_rows_and_in_file_duplicates():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    csv_text = (
+        "name,email,phone,tax_pin\n"
+        "Acme Supplies,BUY@ACME.CO.KE,+254700000001,P051234567X\n"
+        "Second Supplier,buy@acme.co.ke,+254700000002,P051234567Y\n"
+    )
+    rows, errors = _parse_supplier_import_csv(csv_text)
+    assert len(rows) == 2
+    assert rows[0]["email"] == "buy@acme.co.ke"
+    assert rows[0]["tax_pin"] == "P051234567X"
+    assert any(error["field"] == "email" and error["row"] == 3 for error in errors)
+    bom_rows, bom_errors = _parse_supplier_import_csv("\\ufeffname,email,phone,tax_pin\\nAcme Supplies,bom@example.co.ke,+254700000001,P051234567Z\\n")
+    assert len(bom_rows) == 1 and not bom_errors
+
+    rows, errors = _parse_supplier_import_csv("supplier,email\nAcme,buy@example.com\n")
+    assert rows == []
+    assert errors[0]["field"] == "header"
+
+
+def test_supplier_csv_import_rejects_invalid_email_and_overlong_phone():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    rows, errors = _parse_supplier_import_csv(
+        "name,email,phone,tax_pin\nAcme Supplies,not-an-email,123,PIN123\n"
+    )
+    assert len(rows) == 1
+    assert {error["field"] for error in errors} == {"email", "phone"}
+
+
+def test_supplier_csv_import_routes_are_registered_and_atomic_under_org_lock():
+    from pathlib import Path
+    from app.api.procurement_workflows import router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/suppliers/import/preview" in paths
+    assert "/api/v1/procurement/suppliers/import" in paths
+    root = Path(__file__).resolve().parents[1]
+    workflows = (root / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    start = workflows.index('def import_supplier_csv(')
+    end = workflows.index('\n\n', workflows.index('return {"created_count"', start))
+    handler = workflows[start:end]
+    assert ".with_for_update()" in handler
+    assert "_supplier_import_db_duplicates" in handler
+    assert "db.flush()" in handler
+    assert "procurement.suppliers.imported" in handler
+    routes = (root / "app" / "api" / "routes.py").read_text(encoding="utf-8")
+    manual = routes[routes.index('def create_procurement_supplier('):]
+    assert ".with_for_update()" in manual
+    assert "A supplier with this email or tax PIN already exists" in manual
+
+
+
+def test_supplier_csv_import_enforces_500_supplier_limit():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    lines = ["name,email,phone,tax_pin"]
+    lines.extend(f"Supplier {i},supplier{i}@example.co.ke,+254700000001,PIN{i}" for i in range(501))
+    rows, errors = _parse_supplier_import_csv("\\n".join(lines))
+    assert len(rows) == 500
+    assert any(error["field"] == "file" and "500" in error["message"] for error in errors)
+
+
+def test_grn_inspection_creates_receipt_cost_batch_only_for_unambiguous_branch_warehouse():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "routes.py").read_text(encoding="utf-8")
+    start = source.index('def inspect_goods_receipt(')
+    end = source.index('@router.get("/procurement/orders/{order_id}")', start)
+    handler = source[start:end]
+    assert "InventoryBatch(" in handler
+    assert "ProcurementPurchaseOrderLine" in handler
+    assert "ProcurementPurchaseOrderLine.purchase_order_id == receipt.purchase_order_id" in handler
+    assert "unit_cost=po_line.unit_cost" in handler
+    assert "quantity_on_hand=item.quantity_accepted" in handler
+    assert 'batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"' in handler
+    assert 'len(branch_warehouses) == 1' in handler
+    assert 'warehouse_id=receipt_warehouse.id if receipt_warehouse else None' in handler
+    assert '"batch_managed_lines":batch_managed_lines' in handler
+    assert 'batch_management":"single_branch_warehouse" if receipt_warehouse else "legacy_unbatched"' in handler
+    assert 'idempotency_key="grn-accepted-"+str(row.id)' in handler
 
 
 

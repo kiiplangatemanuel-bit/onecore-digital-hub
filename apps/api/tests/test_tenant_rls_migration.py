@@ -65,6 +65,26 @@ def test_crm_provider_and_unsubscribe_callbacks_are_tenant_scoped():
     assert "app.crm_unsubscribe_token_hash" in source
 
 
+def test_post_rls_purchase_order_amendment_table_has_forced_tenant_policy():
+    source = (Path(__file__).parents[1] / "migrations" / "versions" / "0109_procurement_amendments.py").read_text()
+    assert 'revision = "0109_procurement_amendments"' in source
+    assert "ALTER TABLE procurement_purchase_order_amendments ENABLE ROW LEVEL SECURITY" in source
+    assert "ALTER TABLE procurement_purchase_order_amendments FORCE ROW LEVEL SECURITY" in source
+    assert "CREATE POLICY tenant_scope_access ON procurement_purchase_order_amendments" in source
+    assert "m.is_active = true" in source
+    assert "public.onecore_is_platform_admin()" in source
+
+
+def test_post_rls_delivery_milestone_table_has_forced_tenant_policy():
+    source = (Path(__file__).parents[1] / "migrations" / "versions" / "0110_procurement_delivery_milestones.py").read_text()
+    assert 'revision = "0110_procurement_delivery_milestones"' in source
+    assert "ALTER TABLE procurement_delivery_milestones ENABLE ROW LEVEL SECURITY" in source
+    assert "ALTER TABLE procurement_delivery_milestones FORCE ROW LEVEL SECURITY" in source
+    assert "CREATE POLICY tenant_scope_access ON procurement_delivery_milestones" in source
+    assert "m.is_active = true" in source
+    assert "public.onecore_is_platform_admin()" in source
+
+
 def test_production_readiness_covers_every_loaded_tenant_owned_model_table():
     from app.main import _tenant_owned_model_table_names
     required = _tenant_owned_model_table_names()
