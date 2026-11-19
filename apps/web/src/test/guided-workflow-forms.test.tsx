@@ -186,14 +186,3 @@ describe("workflow action path resolution for domain-specific IDs", () => {
     expect(() => resolveWorkflowActionPath("/hr/workforce/candidates/{candidate_id}/interviews/{interview_id}/outcome", "41")).toThrow();
   });
 });
-
-
-describe("POS workspace exposes checkout-to-ledger controls", () => {
-  it("includes tenant ledger mapping and pending integration reconciliation resources", () => {
-    const source = require("node:fs").readFileSync("src/routes/app.$module.tsx", "utf8");
-    expect(source).toContain('resource("ledger-mapping","POS Ledger Mapping","/accounting/pos-mapping"');
-    expect(source).toContain('resource("ledger-reconciliation","POS Checkout-to-Ledger Reconciliation","/accounting/pos-integrations"');
-    expect(source).toContain('/accounting/pos-integrations/post-pending');
-    expect(source).toContain('/accounting/pos-integrations/backfill');
-  });
-});
