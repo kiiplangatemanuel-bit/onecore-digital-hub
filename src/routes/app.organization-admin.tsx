@@ -184,16 +184,16 @@ function OrganizationIntegrationAdmin() {
 
 function OrganizationBillingAdmin() {
   const client=useQueryClient();
-  const plans=useQuery({queryKey:["org-billing-plans"],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),retry:false});
-  const subscriptions=useQuery({queryKey:["org-billing-subscriptions"],queryFn:()=>apiRequest<OrganizationSubscription[]>("/subscriptions/current"),retry:false});
-  const payments=useQuery({queryKey:["org-billing-payments"],queryFn:()=>apiRequest<OrganizationSubscriptionPayment[]>("/subscriptions/payments"),retry:false});
-  const changeRequests=useQuery({queryKey:["org-billing-change-requests"],queryFn:()=>apiRequest<Array<Record<string,unknown>>>("/subscriptions/change-requests"),retry:false});
+  const plans=useQuery({queryKey:["org-billing-plans",orgId],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),enabled:!!orgId,retry:false});
+  const subscriptions=useQuery({queryKey:["org-billing-subscriptions",orgId],queryFn:()=>apiRequest<OrganizationSubscription[]>("/subscriptions/current"),enabled:!!orgId,retry:false});
+  const payments=useQuery({queryKey:["org-billing-payments",orgId],queryFn:()=>apiRequest<OrganizationSubscriptionPayment[]>("/subscriptions/payments"),enabled:!!orgId,retry:false});
+  const changeRequests=useQuery({queryKey:["org-billing-change-requests",orgId],queryFn:()=>apiRequest<Array<Record<string,unknown>>>("/subscriptions/change-requests"),enabled:!!orgId,retry:false});
   const [selectedPlan,setSelectedPlan]=useState("");
   const [changePlan,setChangePlan]=useState("");
   const [changeReason,setChangeReason]=useState("Organisation plan change request");
   const [method,setMethod]=useState("mpesa");
   const [reference,setReference]=useState("");
-  const refresh=()=>Promise.all([client.invalidateQueries({queryKey:["org-billing-plans"]}),client.invalidateQueries({queryKey:["org-billing-subscriptions"]}),client.invalidateQueries({queryKey:["org-billing-payments"]}),client.invalidateQueries({queryKey:["org-billing-change-requests"]})]);
+  const refresh=()=>Promise.all([client.invalidateQueries({queryKey:["org-billing-plans",orgId]}),client.invalidateQueries({queryKey:["org-billing-subscriptions",orgId]}),client.invalidateQueries({queryKey:["org-billing-payments",orgId]}),client.invalidateQueries({queryKey:["org-billing-change-requests",orgId]})]);
   const start=useMutation({mutationFn:()=>apiRequest("/subscriptions",{method:"POST",body:{plan_id:Number(selectedPlan),auto_renew:false}}),onSuccess:async()=>{toast.success("Subscription request created; payment is not yet confirmed");setSelectedPlan("");await refresh();},onError:error=>toast.error(describeApiError(error))});
   const current=subscriptions.data?.find(item=>["pending_payment","active","trialing","past_due"].includes(item.status));
   const cancelSubscription=useMutation({mutationFn:()=>apiRequest("/subscriptions/"+current?.id+"/cancel",{method:"POST",body:{}}),onSuccess:async()=>{toast.success("Subscription cancellation recorded");await refresh();},onError:error=>toast.error(describeApiError(error))});
@@ -213,14 +213,15 @@ function OrganizationBillingAdmin() {
 type OrganizationDepartment = {id:number;name:string;code:string;description?:string;branch_id:string|null;manager_user_ids:number[];is_active:boolean;created_at:string};
 function OrganizationDepartmentAdmin({branches,members}:{branches:Branch[];members:Member[]}) {
   const client=useQueryClient();
-  const departments=useQuery({queryKey:["org-admin-departments"],queryFn:()=>apiRequest<OrganizationDepartment[]>("/workflows/departments?include_inactive=true"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const departments=useQuery({queryKey:["org-admin-departments",orgId],queryFn:()=>apiRequest<OrganizationDepartment[]>("/workflows/departments?include_inactive=true"),enabled:!!orgId,retry:false});
   const [name,setName]=useState("");
   const [code,setCode]=useState("");
   const [description,setDescription]=useState("");
   const [branchId,setBranchId]=useState("");
   const [managerIds,setManagerIds]=useState<number[]>([]);
   const eligibleManagers=members.filter(member=>member.is_active&&member.user_is_active&&["org_admin","branch_admin","manager","hr_admin","hr_manager"].includes(member.role));
-  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-departments"]});
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-departments",orgId]});
   const create=useMutation({
     mutationFn:()=>apiRequest<OrganizationDepartment>("/workflows/departments",{method:"POST",body:{name:name.trim(),code:code.trim().toUpperCase(),description:description.trim(),branch_id:branchId||null,manager_user_ids:managerIds}}),
     onSuccess:()=>{toast.success("Department created");setName("");setCode("");setDescription("");setBranchId("");setManagerIds([]);void refresh();},
@@ -250,14 +251,15 @@ function OrganizationDepartmentAdmin({branches,members}:{branches:Branch[];membe
 type OrganizationNoticeHistoryItem = {id:number;title:string;message:string;severity:string;created_at:string;is_read:boolean;organization_id:number|null};
 function OrganizationNotifications({members}:{members:Member[]}) {
   const client=useQueryClient();
-  const history=useQuery({queryKey:["org-admin-notice-history"],queryFn:()=>apiRequest<{items:OrganizationNoticeHistoryItem[]}>("/notices/history?status=all&limit=100"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const history=useQuery({queryKey:["org-admin-notice-history",orgId],queryFn:()=>apiRequest<{items:OrganizationNoticeHistoryItem[]}>("/notices/history?status=all&limit=100"),enabled:!!orgId,retry:false});
   const [title,setTitle]=useState("");
   const [message,setMessage]=useState("");
   const [severity,setSeverity]=useState("info");
   const [recipientIds,setRecipientIds]=useState<string[]>([]);
   const publish=useMutation({
     mutationFn:()=>apiRequest("/workspace/notices",{method:"POST",body:{title:title.trim(),message:message.trim(),severity,user_ids:recipientIds.map(Number)}}),
-    onSuccess:async()=>{toast.success("Organization notification published");setTitle("");setMessage("");setSeverity("info");setRecipientIds([]);await Promise.all([client.invalidateQueries({queryKey:["org-admin-notice-history"]}),client.invalidateQueries({queryKey:["site-notices"]})]);},
+    onSuccess:async()=>{toast.success("Organization notification published");setTitle("");setMessage("");setSeverity("info");setRecipientIds([]);await Promise.all([client.invalidateQueries({queryKey:["org-admin-notice-history",orgId]}),client.invalidateQueries({queryKey:["site-notices"]})]);},
     onError:error=>toast.error(describeApiError(error)),
   });
   const toggleRecipient=(id:number,checked:boolean)=>setRecipientIds(current=>checked?[...new Set([...current,String(id)])]:current.filter(value=>value!==String(id)));
@@ -276,8 +278,9 @@ function OrganizationNotifications({members}:{members:Member[]}) {
 
 function OrganizationPermissionControls({members}:{members:Member[]}) {
   const client=useQueryClient();
-  const roles=useQuery({queryKey:["org-admin-role-permissions"],queryFn:()=>apiRequest<Array<{role:string;permissions:Record<string,boolean>}>>("/workspace/permissions/roles"),retry:false});
-  const overrides=useQuery({queryKey:["org-admin-member-overrides"],queryFn:()=>apiRequest<Array<{membership_id:number;user_id:number;role:string;permission_key:string;allowed:boolean;reason:string}>>("/workspace/permissions/overrides"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const roles=useQuery({queryKey:["org-admin-role-permissions",orgId],queryFn:()=>apiRequest<Array<{role:string;permissions:Record<string,boolean>}>>("/workspace/permissions/roles"),enabled:!!orgId,retry:false});
+  const overrides=useQuery({queryKey:["org-admin-member-overrides",orgId],queryFn:()=>apiRequest<Array<{membership_id:number;user_id:number;role:string;permission_key:string;allowed:boolean;reason:string}>>("/workspace/permissions/overrides"),enabled:!!orgId,retry:false});
   const [selectedRole,setSelectedRole]=useState("staff");
   const [selectedModule,setSelectedModule]=useState("finance");
   const [roleEdits,setRoleEdits]=useState<Record<string,boolean>>({});
@@ -291,17 +294,17 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
   const memberChoices=members.filter(member=>member.is_active&&member.user_is_active&&member.role!=="org_admin");
   const saveRole=useMutation({
     mutationFn:()=>apiRequest(`/workspace/permissions/roles/${selectedRole}`,{method:"PUT",body:{permissions:permissionKeys.map(permission_key=>({permission_key,allowed:roleEdits[permission_key]??false}))}}),
-    onSuccess:async()=>{toast.success("Role permission matrix saved");await client.invalidateQueries({queryKey:["org-admin-role-permissions"]});},
+    onSuccess:async()=>{toast.success("Role permission matrix saved");await client.invalidateQueries({queryKey:["org-admin-role-permissions",orgId]});},
     onError:error=>toast.error(describeApiError(error)),
   });
   const saveOverride=useMutation({
     mutationFn:()=>apiRequest(`/workspace/permissions/memberships/${memberId}/overrides/${encodeURIComponent(permissionKey)}`,{method:"PUT",body:{allowed:overrideAllowed,reason:overrideReason}}),
-    onSuccess:async()=>{toast.success("Individual permission override saved");await client.invalidateQueries({queryKey:["org-admin-member-overrides"]});},
+    onSuccess:async()=>{toast.success("Individual permission override saved");await client.invalidateQueries({queryKey:["org-admin-member-overrides",orgId]});},
     onError:error=>toast.error(describeApiError(error)),
   });
   async function removeOverride(row:{membership_id:number;permission_key:string}) {
     if(!window.confirm(`Remove the ${row.permission_key} override for this member?`))return;
-    try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides"]});}
+    try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides",orgId]});}
     catch(error){toast.error(describeApiError(error));}
   }
   useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];if(first)setSelectedModule(first.split(".")[0]);}},[roleRow?.role,roleRow?.permissions]);
