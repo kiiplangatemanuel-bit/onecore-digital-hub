@@ -3755,7 +3755,7 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
     db.add(statement);db.flush()
     for index,item in enumerate(payload.lines,1):
         db.add(AccountingBankStatementLine(organization_id=membership.organization_id,
-            statement_id=statement.id,line_number=index,
+            statement_id=statement.id,bank_account_id=payload.bank_account_id,line_number=index,
             transaction_date=datetime.combine(item.transaction_date,time.min,tzinfo=timezone.utc),
             description=item.description.strip(),reference=item.reference,amount=item.amount))
     try: db.commit()
