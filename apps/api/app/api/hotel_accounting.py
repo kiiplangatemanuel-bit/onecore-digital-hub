@@ -255,9 +255,11 @@ def _reconcile_hotel_folio(db, membership, folio):
         journal = db.query(AccountingJournal).filter_by(
             id=journal_id, organization_id=membership.organization_id,
         ).first()
+        expected_date = entry.get("effective_date")
         if (not journal or journal.status != "posted"
                 or journal.branch_id != folio.branch_id
-                or journal.reference != f"HF-{folio.id}-{key[:80]}"):
+                or journal.reference != f"HF-{folio.id}-{key[:80]}"
+                or (expected_date and journal.entry_date.date().isoformat() != expected_date)):
             issues.append({"entry": index, "reason": "source_journal_link_invalid"})
         else:
             lines = db.query(AccountingJournalLine).filter_by(
@@ -265,7 +267,14 @@ def _reconcile_hotel_folio(db, membership, folio):
             ).all()
             debit = sum((Decimal(line.debit) for line in lines), Decimal("0.00"))
             credit = sum((Decimal(line.credit) for line in lines), Decimal("0.00"))
-            if len(lines) != 2 or debit != amount or credit != amount:
+            line_branches_match = all(line.branch_id == folio.branch_id for line in lines)
+            distinct_accounts = len({line.account_id for line in lines}) == len(lines)
+            valid_sides = all(
+                (Decimal(line.debit) > 0) != (Decimal(line.credit) > 0)
+                for line in lines
+            )
+            if (len(lines) != 2 or debit != amount or credit != amount
+                    or not line_branches_match or not distinct_accounts or not valid_sides):
                 issues.append({"entry": index, "reason": "journal_amount_or_balance_mismatch"})
         kind = entry.get("entry_type")
         if kind == "charge":
