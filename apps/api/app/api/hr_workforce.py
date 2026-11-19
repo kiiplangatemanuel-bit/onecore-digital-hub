@@ -14,9 +14,9 @@ from app.core.database import get_db
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.models import AuditEvent, User, Organization, Membership
+from app.core.models import AuditEvent, User, Organization, Membership, Record
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, PayrollRun, PayrollPayslip, PayrollPaymentBatchItem
-from app.api.hr_payroll import LeaveIn, EmployeeIn
+from app.api.hr_payroll import LeaveIn, EmployeeIn, _validate_employee_manager, _validate_employee_department
 from app.core.hr_workforce_models import HRWorkforceRecord, HRInterview, HRInterviewPanelist, HRInterviewEvaluation, HRInterviewEvaluationScore, HROnboardingTask, HROffer
 from app.api.hr_payroll import require_hr_read, require_hr_write, branch_or_404, is_single_member_organization
 
@@ -1121,9 +1121,27 @@ def hire_candidate(record_id: int,payload: HireFromAcceptedOfferIn,membership=De
     branch_or_404(db,membership,branch_id)
     offer_employment_type={"permanent":"permanent","fixed_term":"contract",
         "probationary":"contract","temporary":"contract","casual":"casual"}[accepted_offer.employment_type]
+    manager_employee_id = accepted_offer.reporting_manager_employee_id
+    _validate_employee_manager(db, membership.organization_id, branch_id, manager_employee_id)
+    department_record = None
+    if accepted_offer.department:
+        department_candidates = db.query(Record).filter_by(
+            organization_id=membership.organization_id, module_key="hr", record_type="department"
+        ).all()
+        department_record = next((
+            item for item in department_candidates
+            if (item.data or {}).get("is_active", True)
+            and str((item.data or {}).get("name", "")).strip().casefold() == accepted_offer.department.strip().casefold()
+            and item.branch_id in {None, branch_id}
+        ), None)
+    if department_record:
+        _validate_employee_department(db, membership.organization_id, branch_id, department_record.id)
     employee=HREmployee(organization_id=membership.organization_id,branch_id=branch_id,
       employee_number=payload.employee_number,first_name=payload.first_name,last_name=payload.last_name,
-      email=payload.email,phone=payload.phone,department=accepted_offer.department,job_title=accepted_offer.position,
+      email=payload.email,phone=payload.phone,
+      department=(department_record.data or {}).get("name", accepted_offer.department) if department_record else accepted_offer.department,
+      department_record_id=department_record.id if department_record else None,
+      manager_employee_id=manager_employee_id, job_title=accepted_offer.position,
       employment_type=offer_employment_type,hire_date=datetime.combine(payload.hire_date,datetime.min.time(),tzinfo=timezone.utc),
       base_salary=accepted_offer.salary,currency=accepted_offer.currency,
       recurring_allowances={k:str(v) for k,v in payload.recurring_allowances.items()},
@@ -1206,7 +1224,7 @@ def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
     if payload.reporting_manager_employee_id is not None:
         manager=db.query(HREmployee).filter_by(id=payload.reporting_manager_employee_id,
             organization_id=membership.organization_id,employment_status="active").first()
-        if not manager or manager.branch_id != branch_id or not can_access_branch(membership,manager.branch_id):
+        if not manager or manager.branch_id not in {None, branch_id} or not can_access_branch(membership,manager.branch_id):
             raise HTTPException(404,"Reporting manager not found")
     pending=db.query(HROffer).filter_by(organization_id=membership.organization_id,
         candidate_record_id=candidate.id,status="pending_acceptance").first()
