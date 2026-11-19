@@ -36,5 +36,7 @@ Do not upgrade a status because a feature appears in a menu, catalogue, migratio
 - `src/`: frontend source of truth; `apps/web/` is synchronized deployment mirror.
 - `render.yaml`, `render.ai-worker.yaml`, `vercel.json`, `.github/workflows/`.
 
+- [Runtime operations](RUNTIME_OPERATIONS.md) — crawler commands, runtime endpoints, correction approvals and evaluation.
+
 ## Operating rule
 Use this pack as the knowledge schema and curated overview. Runtime answers must retrieve current indexed repository sources and authorized tenant knowledge, cite them, and disclose gaps. Do not treat these documents as a substitute for source code, migrations, test output or deployment evidence.
