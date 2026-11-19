@@ -103,3 +103,46 @@ def test_organization_mfa_setting_is_scoped_to_the_active_tenant_membership():
             assert second.mfa_required is False
     finally:
         engine.dispose()
+
+def test_organization_mfa_ignores_inactive_memberships_and_inactive_organizations():
+    from app.core.security import organization_requires_mfa
+
+    engine = _engine()
+    try:
+        with Session(engine) as db:
+            user = User(
+                email="inactive-member@example.com",
+                full_name="Inactive Member",
+                password_hash=hash_password("password"),
+            )
+            db.add(user)
+            db.flush()
+            organization = Organization(
+                name="Policy Tenant",
+                slug="policy-tenant-inactive-check",
+                owner_user_id=user.id,
+                mfa_required=True,
+                is_active=True,
+            )
+            db.add(organization)
+            db.flush()
+            membership = Membership(
+                user_id=user.id,
+                organization_id=organization.id,
+                role="staff",
+                is_active=False,
+            )
+            db.add(membership)
+            db.commit()
+
+            assert organization_requires_mfa(db, user.id) is False
+
+            membership.is_active = True
+            db.commit()
+            assert organization_requires_mfa(db, user.id) is True
+
+            organization.is_active = False
+            db.commit()
+            assert organization_requires_mfa(db, user.id) is False
+    finally:
+        engine.dispose()
