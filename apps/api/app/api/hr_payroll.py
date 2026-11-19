@@ -302,16 +302,32 @@ def payroll_adjustment_out(row):
     }
 
 
-def employee_out(x):
-    return {"id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None, "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None, "planned_termination_status": x.planned_termination_status, "branch_id": x.branch_id, "employee_number": x.employee_number,
-            "first_name": x.first_name, "last_name": x.last_name, "email": x.email,
-            "phone": x.phone, "department": x.department, "job_title": x.job_title, "manager_employee_id": x.manager_employee_id,
-            "employment_type": x.employment_type, "employment_status": x.employment_status,
-            "hire_date": x.hire_date.date().isoformat(), "base_salary": str(x.base_salary),
-            "currency": x.currency, "recurring_allowances": x.recurring_allowances,
-            "recurring_benefits": x.recurring_benefits, "pension_contribution": str(x.pension_contribution), "scheduled_minutes_per_day": x.scheduled_minutes_per_day,
-            "scheduled_workdays_per_month": str(x.scheduled_workdays_per_month) if x.scheduled_workdays_per_month is not None else None,
-            "overtime_multiplier": str(x.overtime_multiplier) if x.overtime_multiplier is not None else None}
+def can_view_employee_compensation(membership) -> bool:
+    return (membership.role or "").lower() in {
+        "org_admin", "hr_admin", "hr_manager",
+        "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+    }
+
+
+def employee_out(x, include_compensation=True):
+    data = {
+        "id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None,
+        "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None,
+        "planned_termination_status": x.planned_termination_status, "branch_id": x.branch_id,
+        "employee_number": x.employee_number, "first_name": x.first_name, "last_name": x.last_name,
+        "email": x.email, "phone": x.phone, "department": x.department, "job_title": x.job_title,
+        "manager_employee_id": x.manager_employee_id, "employment_type": x.employment_type,
+        "employment_status": x.employment_status, "hire_date": x.hire_date.date().isoformat(),
+        "currency": x.currency, "scheduled_minutes_per_day": x.scheduled_minutes_per_day,
+        "scheduled_workdays_per_month": str(x.scheduled_workdays_per_month) if x.scheduled_workdays_per_month is not None else None,
+    }
+    if include_compensation:
+        data.update({
+            "base_salary": str(x.base_salary), "recurring_allowances": x.recurring_allowances,
+            "recurring_benefits": x.recurring_benefits, "pension_contribution": str(x.pension_contribution),
+            "overtime_multiplier": str(x.overtime_multiplier) if x.overtime_multiplier is not None else None,
+        })
+    return data
 
 
 def _assert_complete_statutory_rules(rules, source_evidence=None):
@@ -461,7 +477,7 @@ def list_employees(membership=Depends(active_membership), db: Session=Depends(ge
     require_hr_read(membership)
     q = db.query(HREmployee).filter_by(organization_id=membership.organization_id)
     q = scoped(q, HREmployee, membership)
-    return [employee_out(x) for x in q.order_by(HREmployee.employee_number).limit(limit).all()]
+    return [employee_out(x, include_compensation=can_view_employee_compensation(membership)) for x in q.order_by(HREmployee.employee_number).limit(limit).all()]
 
 
 @router.post("/hr/employees", status_code=201)
