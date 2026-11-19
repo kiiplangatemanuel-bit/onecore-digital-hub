@@ -950,9 +950,12 @@ def _post_sacco_disbursement_to_general_ledger(
             id=disbursement.general_ledger_journal_id,
             organization_id=membership.organization_id,
         ).first()
-        if journal:
+        if (journal and journal.status == "posted"
+                and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
+                and journal.branch_id == application.branch_id
+                and journal.entry_date.date() == disbursement.value_date):
             return journal
-        raise HTTPException(409, "SACCO disbursement has a broken general-ledger journal link")
+        raise HTTPException(409, "SACCO disbursement has a broken or mismatched general-ledger journal link")
 
     if disbursement.amount != application.principal:
         raise HTTPException(409, "Verified disbursement does not equal the approved loan principal")
@@ -1047,9 +1050,12 @@ def _post_sacco_repayment_to_general_ledger(
             id=repayment.general_ledger_journal_id,
             organization_id=membership.organization_id,
         ).first()
-        if journal:
+        if (journal and journal.status == "posted"
+                and journal.reference == f"SACCO-LOAN-REPAYMENT-{repayment.id}"
+                and journal.branch_id == application.branch_id
+                and journal.entry_date.date() == repayment.value_date):
             return journal
-        raise HTTPException(409, "SACCO repayment has a broken general-ledger journal link")
+        raise HTTPException(409, "SACCO repayment has a broken or mismatched general-ledger journal link")
 
     mapping = db.query(SaccoLoanAccountingMapping).filter_by(
         organization_id=membership.organization_id
@@ -1615,7 +1621,8 @@ def reconcile_loan_repayment_general_ledger(
         actual[line.account_id] = (debit + line.debit, credit + line.credit)
 
     expected_reference = f"SACCO-LOAN-REPAYMENT-{repayment.id}"
-    line_branches_match = all(line.branch_id == application.branch_id for line in gl_lines)
+    line_branches_match = (all(line.branch_id == application.branch_id for line in gl_lines)
+                           and all(line.branch_id == application.branch_id for line in subledger))
     subledger_balanced = (
         bool(subledger)
         and subledger_debits == repayment.amount
@@ -1627,7 +1634,9 @@ def reconcile_loan_repayment_general_ledger(
         and sum((line.credit for line in gl_lines), Decimal("0.00")) == repayment.amount
     )
     matches = (
-        bool(mapping)
+        bool(mapping) and mapping.currency == repayment.currency
+        and len(set([mapping.cash_clearing_account_id, mapping.loan_principal_receivable_account_id,
+                     mapping.loan_interest_income_account_id])) == 3
         and subledger_balanced
         and general_ledger_balanced
         and bool(expected)
@@ -1721,12 +1730,23 @@ def reconcile_loan_disbursement_general_ledger(
             debit + line.debit, credit + line.credit,
         )
 
-    matches = bool(mapping) and bool(gl_lines) and expected == actual
-    matches = matches and journal.status == "posted"
-    matches = matches and journal.branch_id == application.branch_id
-    matches = matches and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
-    matches = matches and disbursement.amount == application.principal
-    matches = matches and journal.entry_date.date() == disbursement.value_date
+    matches = (
+        bool(mapping) and mapping.currency == disbursement.currency
+        and len(set([
+            mapping.cash_clearing_account_id,
+            mapping.loan_principal_receivable_account_id,
+            mapping.loan_interest_income_account_id,
+        ])) == 3
+        and len(gl_lines) == 2 and expected == actual
+        and sum((line.debit for line in gl_lines), Decimal("0.00")) == disbursement.amount
+        and sum((line.credit for line in gl_lines), Decimal("0.00")) == disbursement.amount
+        and all(line.branch_id == application.branch_id for line in gl_lines)
+        and journal.status == "posted"
+        and journal.branch_id == application.branch_id
+        and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
+        and disbursement.amount == application.principal
+        and journal.entry_date.date() == disbursement.value_date
+    )
     return {
         "disbursement_id": disbursement.id,
         "general_ledger_journal_id": journal.id,
