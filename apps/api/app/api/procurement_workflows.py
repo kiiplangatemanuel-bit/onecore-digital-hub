@@ -24,7 +24,7 @@ from app.core.models import (
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
     ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, MpesaPaymentIntent, MpesaRefundIntent,
-    Record, Membership, User,
+    Record, Membership, User, Organization,
 )
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
@@ -41,7 +41,12 @@ router = APIRouter(prefix="/api/v1/procurement", tags=["procurement-settlement-a
 CENT = Decimal("0.01")
 
 
-class SettlementAllocationIn(BaseModel):
+
+
+
+class SupplierCsvImportIn(BaseModel):
+    csv_text: str = Field(min_length=1, max_length=1_000_000)
+\n\nclass SettlementAllocationIn(BaseModel):
     invoice_id: int = Field(gt=0)
     amount: Decimal = Field(gt=0, multiple_of=CENT, le=Decimal("9999999999999999"))
 
@@ -2335,7 +2340,123 @@ def _procurement_csv_cell(value):
     return text_value
 
 
-@router.get("/suppliers/export.csv")
+
+
+def _parse_supplier_import_csv(csv_text: str):
+    required = ["name", "email", "phone", "tax_pin"]
+    try:
+        reader = csv.DictReader(io.StringIO(csv_text, newline=""))
+        headers = reader.fieldnames or []
+        if headers != required:
+            return [], [{"row": 1, "field": "header", "message": "CSV header must be exactly: name,email,phone,tax_pin"}]
+        rows, errors, seen = [], [], {}
+        for row_number, raw in enumerate(reader, start=2):
+            if row_number > 502:
+                errors.append({"row": row_number, "field": "file", "message": "Maximum import size is 500 suppliers"})
+                break
+            if raw is None or None in raw:
+                errors.append({"row": row_number, "field": "row", "message": "Row has more columns than the header"})
+                continue
+            name = (raw.get("name") or "").strip()
+            email = (raw.get("email") or "").strip().lower() or None
+            phone = (raw.get("phone") or "").strip() or None
+            tax_pin = (raw.get("tax_pin") or "").strip().upper()
+            if not any((name, email, phone, tax_pin)):
+                continue
+            if len(name) < 2 or len(name) > 180:
+                errors.append({"row": row_number, "field": "name", "message": "Name must contain 2 to 180 characters"})
+            if email and (len(email) > 320 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)):
+                errors.append({"row": row_number, "field": "email", "message": "Email address is invalid"})
+            if phone and (len(phone) < 7 or len(phone) > 32):
+                errors.append({"row": row_number, "field": "phone", "message": "Phone must contain 7 to 32 characters"})
+            if len(tax_pin) > 24:
+                errors.append({"row": row_number, "field": "tax_pin", "message": "Tax PIN exceeds 24 characters"})
+            for key, value in (("email", email), ("tax_pin", tax_pin or None)):
+                if value:
+                    token = (key, value.casefold())
+                    if token in seen:
+                        errors.append({"row": row_number, "field": key, "message": f"Duplicate {key} in CSV (first seen on row {seen[token]})"})
+                    else:
+                        seen[token] = row_number
+            rows.append({"row": row_number, "name": name, "email": email, "phone": phone, "tax_pin": tax_pin})
+        if not rows:
+            errors.append({"row": 2, "field": "file", "message": "CSV contains no supplier rows"})
+        return rows, errors
+    except csv.Error:
+        return [], [{"row": 1, "field": "file", "message": "CSV could not be parsed"}]
+
+
+def _supplier_import_db_duplicates(db: Session, organization_id: int, rows: list[dict]):
+    emails = {row["email"] for row in rows if row["email"]}
+    pins = {row["tax_pin"] for row in rows if row["tax_pin"]}
+    existing = db.query(ProcurementSupplier).filter(
+        ProcurementSupplier.organization_id == organization_id,
+        ProcurementSupplier.is_active == True,
+        or_(
+            func.lower(ProcurementSupplier.email).in_(emails) if emails else ProcurementSupplier.id == -1,
+            func.upper(ProcurementSupplier.tax_pin).in_(pins) if pins else ProcurementSupplier.id == -1,
+        ),
+    ).all()
+    email_set = {row.email.lower() for row in existing if row.email}
+    pin_set = {row.tax_pin.upper() for row in existing if row.tax_pin}
+    return [
+        {"row": row["row"], "field": "email", "message": "Email already belongs to an active supplier"}
+        for row in rows if row["email"] and row["email"] in email_set
+    ] + [
+        {"row": row["row"], "field": "tax_pin", "message": "Tax PIN already belongs to an active supplier"}
+        for row in rows if row["tax_pin"] and row["tax_pin"] in pin_set
+    ]
+
+
+@router.post("/suppliers/import/preview")
+def preview_supplier_csv_import(payload: SupplierCsvImportIn, membership=Depends(active_membership),
+                                db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    rows, errors = _parse_supplier_import_csv(payload.csv_text)
+    if not errors:
+        errors.extend(_supplier_import_db_duplicates(db, membership.organization_id, rows))
+    return {
+        "valid": not errors, "row_count": len(rows), "errors": errors,
+        "preview": [
+            {"row": row["row"], "name": row["name"], "email": row["email"],
+             "phone": row["phone"], "tax_pin": row["tax_pin"]}
+            for row in rows[:20]
+        ],
+        "preview_truncated": len(rows) > 20,
+    }
+
+
+@router.post("/suppliers/import", status_code=201)
+def import_supplier_csv(payload: SupplierCsvImportIn, membership=Depends(active_membership),
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    rows, errors = _parse_supplier_import_csv(payload.csv_text)
+    if errors:
+        raise HTTPException(422, {"message": "Supplier CSV validation failed", "errors": errors})
+    # Serialize import batches for the same organization and recheck duplicates under the lock.
+    organization = db.query(Organization).filter_by(id=membership.organization_id).with_for_update().first()
+    if not organization:
+        raise HTTPException(404, "Organization not found")
+    errors = _supplier_import_db_duplicates(db, membership.organization_id, rows)
+    if errors:
+        raise HTTPException(409, {"message": "Supplier CSV contains existing suppliers", "errors": errors})
+    created = []
+    try:
+        for row in rows:
+            supplier = ProcurementSupplier(
+                organization_id=membership.organization_id, name=row["name"], email=row["email"],
+                phone=row["phone"], tax_pin=row["tax_pin"], created_by=user.id,
+            )
+            db.add(supplier)
+            created.append(supplier)
+        db.flush()
+        audit(db, user.id, membership.organization_id, "procurement.suppliers.imported",
+              "procurement_supplier_import", len(created), f"rows={len(created)}")
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Supplier import conflicted with an existing record; preview again") from exc
+    return {"created_count": len(created), "supplier_ids": [row.id for row in created], "status": "imported"}
+\n\n@router.get("/suppliers/export.csv")
 def export_procurement_suppliers(
     membership=Depends(active_membership),
     db: Session=Depends(get_db),
