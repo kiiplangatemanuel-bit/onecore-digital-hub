@@ -297,6 +297,14 @@ export const api = {
     const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
     return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/feedback`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({rating,comment}),cache:"no-store"}));
   },
+  createPublicSupportAttachment: async (ticket_number:string,token:string,file:File) => {
+    const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
+    const headers={Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()};
+    const intent=parseResponse<{id:number;upload_url:string;method:"PUT";required_headers:Record<string,string>}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments`,{method:"POST",headers,body:JSON.stringify({file_name:file.name,content_type:file.type,size_bytes:file.size}),cache:"no-store"}));
+    const upload=await fetch(intent.upload_url,{method:intent.method,headers:intent.required_headers,body:file});
+    if(!upload.ok)throw new ApiError("Private attachment upload failed. Check storage configuration and try again.",upload.status);
+    return parseResponse<Record<string,unknown>>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${intent.id}/complete`,{method:"POST",headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
+  },
   downloadPublicSupportAttachment: async (ticket_number:string,token:string,id:number) => {
     const base=getApiBaseUrl(); if(!base) throw new ApiNotConfiguredError();
     return parseResponse<{download_url:string;expires_in:number}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/attachments/${id}/download`,{headers:{Accept:"application/json","X-Support-Access-Token":token.trim()},cache:"no-store"}));
