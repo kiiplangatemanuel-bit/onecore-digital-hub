@@ -161,7 +161,11 @@ export function SiteHeader() {
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
             {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
-              <DropdownMenu><DropdownMenuTrigger className="inline-flex items-center gap-1 ${linkBase}">My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-y-auto">{modules.length?modules.map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":"/app/"+key}>{moduleLabels[key]??key}</a></DropdownMenuItem>):<div className="px-3 py-3 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</div>}</DropdownMenuContent></DropdownMenu>
+              <DropdownMenu><DropdownMenuTrigger className="inline-flex items-center gap-1 ${linkBase}">My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-y-auto">
+                <DropdownMenuItem asChild><a href="/app/support">Support centre · Raise a ticket</a></DropdownMenuItem>
+                {modules.filter(key=>key!=="support").map(key=><DropdownMenuItem key={key} asChild><a href={"/app/"+key}>{moduleLabels[key]??key}</a></DropdownMenuItem>)}
+                {!modules.length && <div className="px-3 py-3 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No business modules are assigned to this organization."}</div>}
+              </DropdownMenuContent></DropdownMenu>
             </>}
             <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4"/>Log out</Button>
           </div>}
