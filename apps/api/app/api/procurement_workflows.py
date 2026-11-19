@@ -66,7 +66,7 @@ class AutoAPIntegrationIn(BaseModel):
 
 
 class LandedCostCreateIn(BaseModel):
-    invoice_number: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z0-9._/-]+$")
+    invoice_number: str = Field(min_length=2, max_length=55, pattern=r"^[A-Za-z0-9._/-]+$")
     invoice_date: date
     due_date: date
     reference: str = Field(min_length=2, max_length=100)
@@ -83,6 +83,12 @@ class LandedCostCreateIn(BaseModel):
     def valid_dates(self):
         if self.due_date < self.invoice_date:
             raise ValueError("Landed-cost due date cannot precede invoice date")
+        if self.amount + self.tax_total > Decimal("9999999999999999.99"):
+            raise ValueError("Landed-cost invoice total exceeds the supported accounting range")
+        if self.tax_total > 0 and not self.tax_account_id:
+            raise ValueError("A tax account is required when landed-cost tax is supplied")
+        if self.tax_total == 0 and self.tax_account_id:
+            raise ValueError("A tax account must be omitted when landed-cost tax is zero")
         return self
 
 
@@ -1486,9 +1492,17 @@ def create_landed_cost(receipt_id: int, payload: LandedCostCreateIn,
         existing_invoice = db.query(AccountingInvoice).filter_by(
             id=existing.accounting_invoice_id, organization_id=membership.organization_id
         ).first()
+        existing_line = db.query(AccountingInvoiceLine).filter_by(
+            organization_id=membership.organization_id, invoice_id=existing.accounting_invoice_id
+        ).first() if existing_invoice else None
         if (existing.goods_receipt_id != receipt_id or existing.invoice_number != payload.invoice_number.strip()
-                or Decimal(existing.amount) != payload.amount or existing.allocation_basis != payload.allocation_basis
-                or not existing_invoice or Decimal(existing_invoice.tax_total) != payload.tax_total):
+                or existing.reference != payload.reference.strip() or Decimal(existing.amount) != payload.amount
+                or existing.allocation_basis != payload.allocation_basis or existing.currency != payload.currency
+                or existing.invoice_date.date() != payload.invoice_date or existing.due_date.date() != payload.due_date
+                or not existing_invoice or Decimal(existing_invoice.tax_total) != payload.tax_total
+                or existing_invoice.control_account_id != payload.payable_control_account_id
+                or not existing_line or existing_line.account_id != payload.inventory_asset_account_id
+                or existing_line.tax_account_id != payload.tax_account_id):
             raise HTTPException(409, "Landed-cost idempotency key was used with different data")
         return {"id": existing.id, "accounting_invoice_id": existing.accounting_invoice_id,
                 "status": existing.status, "result": "already_exists"}
