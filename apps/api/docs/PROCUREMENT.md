@@ -308,3 +308,14 @@ When an inspected GRN belongs to a branch with exactly one active inventory ware
 The inspection response and audit detail report how many lines were batch-managed. To preserve existing GRN workflows, branches with zero or multiple active warehouses retain the legacy unbatched movement path rather than selecting a warehouse arbitrarily. Such receipts continue to use the existing product-cost fallback in inventory valuation and are not eligible for landed-cost capitalization until a warehouse is explicitly resolved.
 
 This is a valuation foundation only. Landed-cost allocation, capitalized-versus-consumed cost treatment, liability posting, reversals and PostgreSQL concurrency acceptance are still outstanding; no landed-cost journal is created by GRN inspection.
+
+
+## Landed-cost capitalization workflow
+
+Inspected accepted GRN lines are linked to their exact inventory batches. A landed-cost document (freight, duty, insurance or handling) is created against an inspected GRN using value-, quantity- or equal-weight allocation. The endpoint creates a supplier AP draft with the inventory asset account as its debit mapping and a pending maker-checker approval. It does not capitalize inventory while the AP bill is still a draft.
+
+After the normal accounting invoice approval workflow posts the linked AP bill, a different authorized manager calls `POST /api/v1/procurement/landed-costs/{id}/capitalize`. Capitalized allocation amounts follow the original receipt batch and are prorated against remaining batch quantity in both FIFO and weighted-average inventory valuation. Replays are idempotent; the landed-cost total must equal the sum of its allocation rows.
+
+Routes: `POST /api/v1/procurement/goods-receipts/{receipt_id}/landed-costs`, `GET /api/v1/procurement/landed-costs`, and `POST /api/v1/procurement/landed-costs/{landed_cost_id}/capitalize`.
+
+The migration `0110_inventory_landed_costs` adds receipt-to-batch linkage and tenant-RLS-protected landed-cost headers and allocations. This initial slice requires a single active warehouse on the GRN branch (the current GRN batch-management rule) and base-currency supplier bills. Tax treatment for freight/duty bills and staging reconciliation against the general ledger remain acceptance checks.
