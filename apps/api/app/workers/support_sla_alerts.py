@@ -61,6 +61,19 @@ def process_due_support_sla_alerts(db: Session, now: datetime | None = None) -> 
                                "resolution", resolution_due.isoformat()))
         if not alerts:
             continue
+        if ticket.status not in {"escalated", "waiting_on_customer"} and any(
+            event_type == "sla_breach" for event_type, _title, _target, _due in alerts
+        ):
+            previous_status = ticket.status
+            ticket.status = "escalated"
+            ticket.updated_at = now
+            db.add(SupportTicketEvent(
+                ticket_id=ticket.id, actor_user_id=None, event_type="status",
+                previous_value=previous_status, new_value="escalated",
+                reason="Automatic escalation after a configured support SLA breach",
+            ))
+            alerts.append(("sla_escalation", "Support ticket automatically escalated",
+                           "escalation", now.isoformat()))
         recipients = set(admin_ids)
         if ticket.assigned_to_user_id:
             recipients.add(ticket.assigned_to_user_id)
