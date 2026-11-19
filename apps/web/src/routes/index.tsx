@@ -28,7 +28,7 @@ const steps = [
 ];
 
 type PublicTenantWebsite = {
-  brand: { name: string; tagline: string; logo_url: string; primary_color: string; accent_color: string; font_family: string; contact_email: string; contact_phone: string; address: string; about: string; social_links: Record<string, string>; seo_title: string; seo_description: string };
+  brand: { name: string; tagline: string; logo_url: string; favicon_url?: string; primary_color: string; accent_color: string; font_family: string; contact_email: string; contact_phone: string; address: string; about: string; social_links: Record<string, string>; seo_title: string; seo_description: string };
   pages: Array<{ id: number; slug: string; title: string; summary: string; body: string; page_type: string; published: boolean; sort_order: number }>;
   footer_attribution?: string;
 };
@@ -55,6 +55,12 @@ function Home() {
         document.head.appendChild(description);
       }
       description.setAttribute("content", tenantWebsite.data.brand.seo_description || tenantWebsite.data.brand.tagline || "");
+      const faviconUrl = tenantWebsite.data.brand.favicon_url || "";
+      if (/^https?:\\/\\//i.test(faviconUrl)) {
+        let icon = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
+        if (!icon) { icon = document.createElement("link"); icon.rel = "icon"; document.head.appendChild(icon); }
+        icon.href = faviconUrl;
+      }
     }
   }, [platformHost, tenantWebsite.data]);
   if (!platformHost) {
