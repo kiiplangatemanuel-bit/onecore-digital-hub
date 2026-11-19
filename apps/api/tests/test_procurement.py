@@ -172,6 +172,11 @@ def test_procurement_completion_payloads_enforce_supplier_and_line_integrity():
         lines=[{"purchase_order_line_id": 1, "quantity": "2", "unit_cost": "10"}])
     assert invoice.lines[0].quantity == Decimal("2")
     with pytest.raises(ValidationError):
+        SupplierInvoiceIn(supplier_id=1, purchase_order_id=1,
+            invoice_number="INV-DUP-LINE", invoice_date=date.today(),
+            lines=[{"purchase_order_line_id": 1, "quantity": "2", "unit_cost": "10"},
+                   {"purchase_order_line_id": 1, "quantity": "2", "unit_cost": "10"}])
+    with pytest.raises(ValidationError):
         SupplierReturnIn(reason="Damaged items", lines=[
             {"receipt_line_id": 1, "quantity": "1"},
             {"receipt_line_id": 1, "quantity": "2"}])
