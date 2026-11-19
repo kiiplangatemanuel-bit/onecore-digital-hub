@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -23,7 +23,14 @@ def process_due_support_sla_alerts(db: Session, now: datetime | None = None) -> 
     warning_cutoff = now + timedelta(minutes=settings.support_sla_warning_minutes)
     active_statuses = ("open", "assigned", "in_progress", "waiting_on_customer",
                        "waiting_on_internal", "escalated", "reopened")
-    tickets = db.query(SupportTicket).filter(
+    tickets = db.query(SupportTicket).options(load_only(
+        SupportTicket.id, SupportTicket.branch_id, SupportTicket.ticket_number,
+        SupportTicket.subject, SupportTicket.status, SupportTicket.assigned_to_user_id,
+        SupportTicket.created_by_user_id, SupportTicket.first_response_at,
+        SupportTicket.response_due_at, SupportTicket.sla_due_at, SupportTicket.updated_at,
+        SupportTicket.response_sla_warning_at, SupportTicket.response_sla_breached_at,
+        SupportTicket.resolution_sla_warning_at, SupportTicket.resolution_sla_breached_at,
+    )).filter(
         SupportTicket.status.in_(active_statuses),
         or_(
             SupportTicket.first_response_at.is_(None) & SupportTicket.response_due_at.isnot(None),
