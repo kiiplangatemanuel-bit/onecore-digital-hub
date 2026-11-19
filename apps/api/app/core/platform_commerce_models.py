@@ -1,7 +1,7 @@
 """Platform subscriptions, private document metadata and controlled payment records."""
 from datetime import datetime, timezone
 from decimal import Decimal
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -64,8 +64,8 @@ class SubscriptionChangeRequest(Base):
         CheckConstraint("status IN ('pending_review','approved','rejected','canceled')", name="ck_subscription_change_status"),
         Index("ix_subscription_change_org_status", "organization_id", "status"),
         Index("uq_subscription_change_pending_org", "organization_id", unique=True,
-              sqlite_where=__import__("sqlalchemy").text("status = 'pending_review'"),
-              postgresql_where=__import__("sqlalchemy").text("status = 'pending_review'")),
+              sqlite_where=text("status = 'pending_review'"),
+              postgresql_where=text("status = 'pending_review'")),
     )
 
 
