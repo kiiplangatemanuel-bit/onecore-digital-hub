@@ -53,8 +53,8 @@ def upgrade() -> None:
         "accounting_bank_statement_lines",
         ["organization_id", "bank_account_id", "transaction_date", "reference"],
         unique=True,
-        postgresql_where=sa.text("reference <> ''"),
-        sqlite_where=sa.text("reference <> ''"),
+        postgresql_where=sa.text("trim(reference) <> ''"),
+        sqlite_where=sa.text("trim(reference) <> ''"),
     )
 
 
