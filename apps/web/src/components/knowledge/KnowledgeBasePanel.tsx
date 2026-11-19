@@ -22,6 +22,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [status,setStatus] = useState("draft");
   const [visibility,setVisibility] = useState("platform_internal");
   const [busy,setBusy] = useState(false);
+  const [editingId,setEditingId] = useState<number|null>(null);
   const [mode,setMode] = useState("");
   const [reason,setReason] = useState("");
 
@@ -58,14 +59,21 @@ export function KnowledgeBasePanel({ audience }:Props) {
     setBusy(true);
     try {
       const body={title,summary,content,category,tags:tags.split(",").map(x=>x.trim()).filter(Boolean),status};
-      await apiRequest(platform?base+"/articles"+(visibility==="platform_public"?"?audience=platform_public":"?audience=platform_internal"):base+"/articles",{
-        method:"POST",body
-      });
-      toast.success("Knowledge article saved");
-      setTitle("");setSummary("");setContent("");setTags("");setStatus("draft");
+      const target = platform ? base+"/articles"+(editingId?"/"+editingId:"")+(visibility==="platform_public"?"?audience=platform_public":"?audience=platform_internal") : base+"/articles"+(editingId?"/"+editingId:"");
+      await apiRequest(target,{method:editingId?"PATCH":"POST",body});
+      toast.success(editingId?"Knowledge article updated":"Knowledge article saved");
+      setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");setStatus("draft");
       await refresh();
     } catch(error) { toast.error(describeApiError(error)); }
     finally { setBusy(false); }
+  };
+  const editArticle = (item:Article) => {
+    setEditingId(item.id);setTitle(item.title);setSummary(item.summary||"");
+    setContent(item.content||"");setCategory(item.category||"general");
+    setTags((item.tags||[]).join(", "));setStatus(item.status);
+    setVisibility(item.audience==="platform_public"?"platform_public":"platform_internal");
+    setSelected(null);
+    window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
   };
   const archive = async (id:number) => {
     if(!window.confirm("Archive this knowledge article? It will no longer appear in search."))return;
@@ -111,10 +119,10 @@ export function KnowledgeBasePanel({ audience }:Props) {
         <textarea required minLength={30} maxLength={50000} rows={5} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write verified guidance, procedures, FAQs or instructions…" className="w-full rounded-md border bg-background p-3"/>
         <div className="flex flex-wrap items-center gap-3"><select value={status} onChange={e=>setStatus(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="draft">Save as draft</option><option value="published">Publish</option></select>
           {platform&&<select value={visibility} onChange={e=>setVisibility(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="platform_internal">Superadmin internal</option><option value="platform_public">Public to authenticated users</option></select>}
-          <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>Save article</Button>
+          <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>{editingId?"Update article":"Save article"}</Button>{editingId&&<Button type="button" variant="outline" onClick={()=>{setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");}}>Cancel edit</Button>}
         </div>
       </form>
-      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div>)}</div>
+      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
     </section>
   </div>;
 }
