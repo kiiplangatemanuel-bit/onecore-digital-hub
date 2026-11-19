@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.schemas import AccountingInvoicePaymentIn
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
     AccountingJournal, AccountingJournalLine, AuditEvent, CRMContact, Organization, Record, User,
@@ -16,7 +17,7 @@ from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.api.industry_workflows import _assert_industry_branch, _validate_initial_linked_relationship
-from app.api.routes import _accounting_get_accounts, _accounting_make_journal
+from app.api.routes import _accounting_get_accounts, _accounting_make_journal, record_accounting_invoice_payment
 
 router = APIRouter(prefix="/api/v1/services", tags=["services billing"])
 CENT = Decimal("0.01")
@@ -912,3 +913,22 @@ def reconcile_service_work_invoice(
         "status": "reconciled" if not issues else "exception",
         "reconciled": not issues, "issues": issues,
     }
+
+
+@router.post("/{source_kind}/{source_id}/payment")
+def record_service_work_payment(
+    source_kind: str, source_id: int, payload: AccountingInvoicePaymentIn,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "create")
+    if source_kind not in {"job-cards", "work-orders"}:
+        raise HTTPException(404, "Service payment source must be a job card or work order")
+    kind = "job_cards" if source_kind == "job-cards" else "work_orders"
+    source = _record(db, membership, source_id, kind)
+    invoice_id = (source.data or {}).get("accounting_invoice_id")
+    if not invoice_id:
+        raise HTTPException(409, "Complete service work must be invoiced before payment")
+    return record_accounting_invoice_payment(
+        int(invoice_id), payload, membership=membership, user=user, db=db,
+    )
