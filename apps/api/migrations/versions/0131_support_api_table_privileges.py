@@ -33,15 +33,19 @@ def upgrade() -> None:
         GRANT SELECT, INSERT, UPDATE
             ON TABLE public.support_ticket_verifications,
                      public.support_notifications
-            TO {role_list};
+            TO {role_list}
+    """)
+    op.execute(f"""
         GRANT SELECT, INSERT
             ON TABLE public.support_ticket_events
-            TO {role_list};
+            TO {role_list}
+    """)
+    op.execute(f"""
         GRANT USAGE, SELECT
             ON SEQUENCE public.support_ticket_verifications_id_seq,
                           public.support_notifications_id_seq,
                           public.support_ticket_events_id_seq
-            TO {role_list};
+            TO {role_list}
     """)
 
 
@@ -60,14 +64,17 @@ def downgrade() -> None:
         REVOKE SELECT, INSERT, UPDATE
             ON TABLE public.support_ticket_verifications,
                      public.support_notifications
-            FROM {role_list};
+            FROM {role_list}
+    """)
+    op.execute(f"""
         REVOKE SELECT, INSERT
             ON TABLE public.support_ticket_events
-            FROM {role_list};
+            FROM {role_list}
+    """)
+    op.execute(f"""
         REVOKE USAGE, SELECT
             ON SEQUENCE public.support_ticket_verifications_id_seq,
                           public.support_notifications_id_seq,
-                          public.support_attachments_id_seq,
                           public.support_ticket_events_id_seq
-            FROM {role_list};
+            FROM {role_list}
     """)
