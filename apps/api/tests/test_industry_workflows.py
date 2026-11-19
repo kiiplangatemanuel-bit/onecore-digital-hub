@@ -1306,6 +1306,10 @@ def test_hotel_folio_reconciliation_route_is_registered():
     from app.main import app
     assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in app.openapi()["paths"]
 
+def test_restaurant_order_accounting_reconciliation_route_is_registered():
+    from app.main import app
+    assert "/api/v1/restaurant/orders/{order_id}/accounting-reconciliation" in app.openapi()["paths"]
+
 
 def test_hotel_folio_frontend_uses_accounting_and_reconciliation_endpoints():
     from pathlib import Path
