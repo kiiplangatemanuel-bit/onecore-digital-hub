@@ -538,3 +538,25 @@ def test_supplier_csv_export_is_tenant_scoped_and_bounded():
     assert "ProcurementSupplier.organization_id == membership.organization_id" in handler
     assert ".limit(10001)" in handler
     assert "len(rows) > 10000" in handler
+
+
+
+def test_procurement_transaction_csv_exports_are_registered_and_branch_scoped():
+    from pathlib import Path
+    from app.api.procurement_workflows import router
+    paths = {route.path for route in router.routes}
+    assert "/api/v1/procurement/supplier-invoices/export.csv" in paths
+    assert "/api/v1/procurement/goods-receipts/export.csv" in paths
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py").read_text(encoding="utf-8")
+    for name, branch_model in [
+        ("export_procurement_supplier_invoices", "ProcurementPurchaseOrder.branch_id.in_(allowed)"),
+        ("export_procurement_goods_receipts", "ProcurementGoodsReceipt.branch_id.in_(allowed)"),
+    ]:
+        start = source.index(f"def {name}(")
+        end = source.index("\n\n", source.index("return Response(", start))
+        handler = source[start:end]
+        assert "require_permission(membership, \"read\")" in handler
+        assert "branch_scope_ids(membership)" in handler
+        assert branch_model in handler
+        assert ".limit(10001)" in handler
+        assert "len(rows) > 10000" in handler
