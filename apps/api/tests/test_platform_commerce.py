@@ -187,8 +187,14 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
             platform_admin, db,
         )
         assert expired_review["subscription_status"] == "active"
-        assert row.starts_at > datetime(2020, 1, 1, tzinfo=timezone.utc)
-        assert row.ends_at > datetime.now(timezone.utc)
+        renewed_start = row.starts_at
+        renewed_end = row.ends_at
+        if renewed_start.tzinfo is None:
+            renewed_start = renewed_start.replace(tzinfo=timezone.utc)
+        if renewed_end.tzinfo is None:
+            renewed_end = renewed_end.replace(tzinfo=timezone.utc)
+        assert renewed_start > datetime(2020, 1, 1, tzinfo=timezone.utc)
+        assert renewed_end > datetime.now(timezone.utc)
         assert _has_active_module_entitlement(db, org.id, "school") is True
 
         # A rejected renewal must not revoke an already-paid active term.
