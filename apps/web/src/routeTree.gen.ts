@@ -180,6 +180,7 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/superadmin-ai-usage': typeof SuperadminAIUsageRoute
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
@@ -208,6 +209,7 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
 }
 export interface FileRoutesById {
+  '/superadmin-ai-usage': typeof SuperadminAIUsageRoute
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
@@ -272,6 +274,7 @@ export interface FileRouteTypes {
     | '/products/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/superadmin-ai-usage'
     | '/admin'
     | '/admin/login'
     | '/superadmin'
