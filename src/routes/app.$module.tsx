@@ -55,7 +55,7 @@ const modules: Record<string, ModuleConfig> = {
     ])
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
-    resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
+    resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset",category:"cash_and_cash_equivalents",description:"Operating bank account",parent_account_id:null,normal_balance:"debit",allow_posting:true,is_control_account:false},[{label:"Update account metadata",method:"PATCH",path:"/accounting/accounts/{id}",body:json({category:"cash_and_cash_equivalents",description:"Operating bank account",parent_account_id:null,normal_balance:"debit",allow_posting:true,is_control_account:false,is_active:true})}]),
     resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]}),
     resource("budgets","Budget Setup & Performance","/accounting/fiscal-periods","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
