@@ -2324,3 +2324,90 @@ def export_supplier_delivery_analytics(membership=Depends(active_membership), db
         content=output.getvalue(), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="supplier-delivery-analytics.csv"'},
     )
+
+
+
+def _procurement_csv_cell(value):
+    """Prevent spreadsheet formula execution while preserving exported text."""
+    text_value = "" if value is None else str(value)
+    if text_value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text_value
+    return text_value
+
+
+@router.get("/suppliers/export.csv")
+def export_procurement_suppliers(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export organization-owned supplier master data without exposing other tenants."""
+    require_permission(membership, "read")
+    rows = db.query(ProcurementSupplier).filter(
+        ProcurementSupplier.organization_id == membership.organization_id
+    ).order_by(ProcurementSupplier.name.asc(), ProcurementSupplier.id.asc()).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Supplier export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["supplier_id", "name", "email", "phone", "tax_pin", "is_active", "created_at"])
+    for row in rows:
+        writer.writerow([
+            row.id, _procurement_csv_cell(row.name), _procurement_csv_cell(row.email),
+            _procurement_csv_cell(row.phone), _procurement_csv_cell(row.tax_pin),
+            "true" if row.is_active else "false",
+            row.created_at.isoformat() if row.created_at else "",
+        ])
+    return Response(
+        content="\\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-suppliers.csv"'},
+    )
+
+
+@router.get("/orders/export.csv")
+def export_procurement_purchase_orders(
+    membership=Depends(active_membership),
+    db: Session=Depends(get_db),
+):
+    """Export PO lines as a tenant- and branch-scoped flat CSV for reconciliation."""
+    require_permission(membership, "read")
+    query = db.query(ProcurementPurchaseOrder, ProcurementSupplier, ProcurementPurchaseOrderLine).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementPurchaseOrder.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementPurchaseOrder.organization_id),
+    ).outerjoin(
+        ProcurementPurchaseOrderLine,
+        (ProcurementPurchaseOrderLine.purchase_order_id == ProcurementPurchaseOrder.id) &
+        (ProcurementPurchaseOrderLine.organization_id == ProcurementPurchaseOrder.organization_id),
+    ).filter(ProcurementPurchaseOrder.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementPurchaseOrder.id == -1
+        )
+    rows = query.order_by(
+        ProcurementPurchaseOrder.created_at.desc(), ProcurementPurchaseOrder.id.desc(),
+        ProcurementPurchaseOrderLine.id.asc(),
+    ).limit(10001).all()
+    if len(rows) > 10000:
+        raise HTTPException(413, "Purchase-order export exceeds 10,000 rows; narrow the export before retrying")
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "purchase_order_id", "order_number", "supplier_id", "supplier_name", "branch_id",
+        "status", "currency", "created_at", "purchase_order_line_id", "product_id",
+        "quantity_ordered", "quantity_received", "unit_cost",
+    ])
+    for order, supplier, line in rows:
+        writer.writerow([
+            order.id, _procurement_csv_cell(order.order_number), supplier.id,
+            _procurement_csv_cell(supplier.name), order.branch_id or "", order.status,
+            order.currency, order.created_at.isoformat() if order.created_at else "",
+            line.id if line else "", line.product_id if line else "",
+            str(line.quantity_ordered) if line else "",
+            str(line.quantity_received) if line else "",
+            str(line.unit_cost) if line else "",
+        ])
+    return Response(
+        content="\\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="procurement-purchase-orders.csv"'},
+    )
