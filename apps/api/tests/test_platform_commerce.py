@@ -133,6 +133,16 @@ def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verif
         assert created["status"] == "pending_verification"
         replay = submit_subscription_payment(subscription["id"], payload, membership, admin, db)
         assert replay["idempotent_replay"] is True
+        with pytest.raises(HTTPException) as concurrent_pending:
+            submit_subscription_payment(
+                subscription["id"],
+                SubscriptionPaymentIn(
+                    method="bank_transfer", external_reference="BANK-SECOND-REF",
+                    idempotency_key="subscription-pay-0002",
+                ),
+                membership, admin, db,
+            )
+        assert concurrent_pending.value.status_code == 409
         row = db.query(OrganizationSubscription).filter_by(id=subscription["id"]).one()
         assert row.status == "pending_payment"
         assert _has_active_module_entitlement(db, org.id, "school") is False
