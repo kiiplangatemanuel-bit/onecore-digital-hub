@@ -1,0 +1,31 @@
+version: 1
+repository: kiiplangatemanuel-bit/onecore-digital-hub
+status_policy: ../onecore-ai/README.md
+modules:
+  - {id: identity, name: Identity and access, audience: platform_and_tenant, dependencies: [organizations, branches, roles, permissions, audit], status: verified_implemented}
+  - {id: organizations, name: Organizations and branches, audience: platform_and_tenant, dependencies: [identity, subscriptions, audit], status: documented_contract}
+  - {id: crm, name: CRM and sales, audience: tenant, dependencies: [customers, products, campaigns, billing], status: documented_contract}
+  - {id: finance, name: Finance and accounting, audience: tenant, dependencies: [chart_of_accounts, journals, periods, approvals, audit], status: partially_implemented}
+  - {id: billing, name: Billing and invoicing, audience: tenant, dependencies: [customers, subscriptions, payments, finance], status: documented_contract}
+  - {id: subscriptions, name: Subscription management, audience: platform_and_tenant, dependencies: [plans, entitlements, payments], status: documented_contract}
+  - {id: payments, name: Payments and reconciliation, audience: tenant, dependencies: [billing, provider_adapters, finance, audit], status: partially_implemented}
+  - {id: hr, name: Human resources, audience: tenant, dependencies: [employees, branches, permissions, documents], status: documented_contract}
+  - {id: payroll, name: Payroll and statutory remittance, audience: tenant, dependencies: [hr, payroll_rules, approvals, payments, finance], status: partially_implemented}
+  - {id: inventory, name: Inventory and warehouses, audience: tenant, dependencies: [products, warehouses, procurement, pos, finance], status: documented_contract}
+  - {id: procurement, name: Procurement and suppliers, audience: tenant, dependencies: [suppliers, inventory, approvals, finance, payments], status: documented_contract}
+  - {id: pos, name: Point of sale, audience: tenant, dependencies: [products, inventory, shifts, payments, finance], status: documented_contract}
+  - {id: school, name: School and education, audience: tenant, dependencies: [students, guardians, attendance, fees, finance], status: partially_implemented}
+  - {id: hospital, name: Hospital and healthcare, audience: tenant_restricted, dependencies: [patients, clinical_access, appointments, pharmacy, laboratory, billing], status: partially_implemented}
+  - {id: pharmacy, name: Pharmacy, audience: tenant_restricted, dependencies: [prescriptions, dispensing, inventory, procurement, billing], status: partially_implemented}
+  - {id: laboratory, name: Laboratory, audience: tenant_restricted, dependencies: [orders, specimens, results, clinical_access, billing], status: partially_implemented}
+  - {id: sacco, name: SACCO and microfinance, audience: tenant, dependencies: [members, savings, loans, repayments, finance, approvals], status: partially_implemented}
+  - {id: property, name: Property management, audience: tenant, dependencies: [properties, units, leases, rent, payments, finance], status: partially_implemented}
+  - {id: hotel, name: Hotel and hospitality, audience: tenant, dependencies: [rooms, reservations, folios, housekeeping, payments, finance], status: partially_implemented}
+  - {id: restaurant, name: Restaurant operations, audience: tenant, dependencies: [menu, orders, kitchen, inventory, pos, payments], status: partially_implemented}
+  - {id: services, name: Services and work orders, audience: tenant, dependencies: [customers, jobs, technicians, billing, inventory, finance], status: partially_implemented}
+  - {id: documents, name: Documents and files, audience: tenant, dependencies: [identity, storage, malware_scanning, audit], status: documented_contract}
+  - {id: workflows, name: Workflow and approvals, audience: platform_and_tenant, dependencies: [identity, permissions, notifications, audit], status: partially_implemented}
+  - {id: support, name: Support and knowledge base, audience: platform_and_tenant, dependencies: [identity, tenant_scope, audit], status: partially_implemented}
+  - {id: developer, name: Developer API and webhooks, audience: tenant, dependencies: [identity, api_keys, scopes, webhooks, audit], status: documented_contract}
+  - {id: platform_admin, name: Platform administration, audience: platform_restricted, dependencies: [privileged_identity, mfa, audit, subscriptions], status: documented_contract}
+  - {id: ai, name: OneCore AI, audience: platform_and_tenant, dependencies: [ai_gateway, knowledge, usage, approvals, audit], status: partially_implemented}
