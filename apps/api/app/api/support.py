@@ -723,8 +723,14 @@ def reply_public_ticket(
     ticket.status = "open" if ticket.status == "waiting_on_customer" else ticket.status
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, None, ticket.organization_id, "support.ticket.replied", ticket)
-    _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
+    # Persist the requester message independently from best-effort notification delivery.
     db.commit()
+    try:
+        _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Support notification enqueue failed after public reply %s", ticket.ticket_number)
     _set_guest_context(db, x_support_access_token)
     return _ticket_out(ticket, db, include_messages=True)
 
@@ -1222,7 +1228,6 @@ def reply_as_support(
         ticket.status = "in_progress"
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
-    _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
     if ticket.created_by_user_id is not None:
         db.add(SystemNotice(
             organization_id=None, title=f"Support replied to ticket {ticket.ticket_number}",
@@ -1232,12 +1237,20 @@ def reply_as_support(
         ))
     if ticket.created_by_user_id is None:
         queued = _queue_support_email(db, ticket, "OneCore support replied to " + ticket.ticket_number,
-            "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support",
+            "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Open your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support",
             "reply-" + str(ticket.id) + "-" + uuid.uuid4().hex)
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
             previous_value="", new_value="queued" if queued else "blocked_missing_encryption_key",
             reason="Encrypted support email queued for asynchronous provider delivery"))
+    # Commit the actual staff reply, audit event and requester delivery outbox first.
+    # Notification RLS failures must never roll back a reply already written by support.
     db.commit()
+    try:
+        _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Support notification enqueue failed after staff reply %s", ticket.ticket_number)
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 
