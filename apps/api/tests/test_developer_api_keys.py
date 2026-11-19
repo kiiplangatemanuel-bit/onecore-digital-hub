@@ -329,9 +329,10 @@ def test_procurement_supplier_scope_is_issued_and_endpoint_is_read_only_and_tena
             "headers": [], "query_string": b"", "scheme": "https",
             "server": ("api.example.com", 443), "client": ("127.0.0.1", 1234),
         })
-        monkeypatch.setattr(developer_api, "_has_active_module_entitlement", lambda *args: True)
-        monkeypatch.setattr(developer_api, "has_effective_permission", lambda *args: True)
-        monkeypatch.setattr(developer_api, "_now", lambda: developer_api.datetime.now(developer_api.timezone.utc))
+        import app.core.tenancy as tenancy
+        import app.core.authorization as authorization
+        monkeypatch.setattr(tenancy, "_has_active_module_entitlement", lambda *args: True)
+        monkeypatch.setattr(authorization, "has_effective_permission", lambda *args: True)
         # The sandbox must return synthetic supplier fixtures, never tenant rows.
         db.add(ProcurementSupplier(
             organization_id=org.id, name="CONFIDENTIAL Supplier",
