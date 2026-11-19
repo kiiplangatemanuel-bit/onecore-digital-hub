@@ -2941,3 +2941,171 @@ def require_tenant_entitlement(entitlement_key: str):
             raise HTTPException(403, detail={"code": "ENTITLEMENT_REQUIRED", "entitlement": entitlement_key, "source": state["source"]})
         return state
     return dependency
+
+
+class OrganizationLegalComplianceIn(BaseModel):
+    legal_name: str = Field(min_length=2, max_length=200)
+    trading_name: str = Field(default="", max_length=200)
+    business_type: str = Field(min_length=2, max_length=100)
+    registration_number: str = Field(min_length=2, max_length=100)
+    tax_pin: str = Field(default="", max_length=100)
+    vat_number: str = Field(default="", max_length=100)
+    registered_address: str = Field(min_length=5, max_length=500)
+    incorporation_date: str | None = Field(default=None, max_length=10)
+    compliance_notes: str = Field(default="", max_length=1000)
+    evidence_file_ids: list[int] = Field(default_factory=list, max_length=20)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("legal_name", "trading_name", "business_type", "registration_number",
+                     "tax_pin", "vat_number", "registered_address", "compliance_notes", "reason", mode="before")
+    @classmethod
+    def trim_legal_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+@router.get("/organizations/{organization_id}/legal-compliance")
+def get_organization_legal_compliance(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    record = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_key="organization_legal_compliance",
+    ).first()
+    data = dict(record.data or {}) if record else {}
+    return {
+        "organization_id": organization_id,
+        "profile": {key: value for key, value in data.items() if key not in {"verified_by_user_id"}},
+        "verification_status": data.get("verification_status", "not_submitted"),
+        "verified_at": data.get("verified_at"),
+        "verified_by_user_id": data.get("verified_by_user_id"),
+        "updated_at": record.updated_at.isoformat() if record else None,
+    }
+
+
+@router.put("/organizations/{organization_id}/legal-compliance")
+def update_organization_legal_compliance(
+    organization_id: int,
+    payload: OrganizationLegalComplianceIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    from datetime import date
+    if payload.incorporation_date:
+        try:
+            date.fromisoformat(payload.incorporation_date)
+        except ValueError as exc:
+            raise HTTPException(422, "incorporation_date must use YYYY-MM-DD") from exc
+    evidence_ids = sorted(set(payload.evidence_file_ids))
+    if len(evidence_ids) != len(payload.evidence_file_ids) or any(value <= 0 for value in evidence_ids):
+        raise HTTPException(422, "Evidence file IDs must be unique positive integers")
+    # Evidence references must resolve to this tenant's managed files. Never accept arbitrary URLs.
+    if evidence_ids:
+        from app.core.platform_commerce_models import ManagedFile
+        found = {row.id for row in db.query(ManagedFile).filter(
+            ManagedFile.organization_id == organization_id,
+            ManagedFile.id.in_(evidence_ids), ManagedFile.deleted_at.is_(None),
+        ).all()}
+        if found != set(evidence_ids):
+            raise HTTPException(422, "One or more evidence files do not belong to this organization")
+    record = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_key="organization_legal_compliance",
+    ).with_for_update().first()
+    previous = dict(record.data or {}) if record else {}
+    data = payload.model_dump(exclude={"reason"})
+    data.update({
+        "verification_status": "pending_review",
+        "verified_at": None,
+        "verified_by_user_id": None,
+        "updated_by_user_id": user.id,
+    })
+    if record is None:
+        record = Record(organization_id=organization_id, module_key="customer-admin",
+                        record_key="organization_legal_compliance", record_type="legal_compliance",
+                        branch_id=None, created_by=user.id, data=data)
+        db.add(record)
+    else:
+        record.data = data
+    _audit(db, user, organization_id, "platform.organization_legal_compliance_submitted",
+           "organization_legal_compliance", organization_id,
+           f"previous_status={previous.get('verification_status', 'not_submitted')};reason={payload.reason}")
+    db.commit()
+    return {"organization_id": organization_id, "verification_status": "pending_review",
+            "updated": True}
+
+
+class OrganizationLegalComplianceReviewIn(BaseModel):
+    decision: Literal["verified", "rejected", "requires_changes"]
+    note: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/organizations/{organization_id}/legal-compliance/review")
+def review_organization_legal_compliance(
+    organization_id: int,
+    payload: OrganizationLegalComplianceReviewIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    record = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_key="organization_legal_compliance",
+    ).with_for_update().first()
+    if record is None:
+        raise HTTPException(404, "Legal/compliance submission not found")
+    data = dict(record.data or {})
+    if data.get("verification_status") != "pending_review":
+        raise HTTPException(409, "Only pending legal/compliance submissions can be reviewed")
+    data.update({
+        "verification_status": payload.decision,
+        "verified_at": datetime.now(timezone.utc).isoformat() if payload.decision == "verified" else None,
+        "verified_by_user_id": user.id,
+        "verification_note": payload.note.strip(),
+    })
+    record.data = data
+    _audit(db, user, organization_id, f"platform.organization_legal_compliance_{payload.decision}",
+           "organization_legal_compliance", organization_id, payload.note.strip())
+    db.commit()
+    return {"organization_id": organization_id, "verification_status": payload.decision,
+            "verified_by_user_id": user.id, "updated": True}
+
+
+@router.get("/organizations/page")
+def page_platform_organizations(
+    q: str = Query(default="", max_length=120),
+    active: bool | None = None,
+    industry: str | None = Query(default=None, max_length=100),
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Organization)
+    if q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(or_(Organization.name.ilike(term), Organization.slug.ilike(term)))
+    if active is not None:
+        query = query.filter(Organization.is_active.is_(active))
+    if industry and industry.strip():
+        query = query.filter(Organization.industry == industry.strip())
+    if created_from:
+        query = query.filter(Organization.created_at >= created_from)
+    if created_to:
+        query = query.filter(Organization.created_at <= created_to)
+    total = query.count()
+    rows = query.order_by(Organization.created_at.desc(), Organization.id.desc()).offset(offset).limit(limit).all()
+    member_counts = dict(db.query(Membership.organization_id, func.count(Membership.id)).filter(
+        Membership.is_active.is_(True), Membership.organization_id.in_([item.id for item in rows])
+    ).group_by(Membership.organization_id).all()) if rows else {}
+    return {"items": [_org(item, member_counts.get(item.id, 0)) for item in rows],
+            "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(rows) < total}
