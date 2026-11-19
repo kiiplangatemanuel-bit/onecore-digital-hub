@@ -120,7 +120,7 @@ def update_white_label_controls(
     domains = db.query(CustomDomain).filter_by(organization_id=organization_id).all()
     if not payload.custom_domain_enabled:
         for domain in domains:
-            if domain.status in {"active", "verified", "pending_verification"}:
+            if domain.status in {"active", "verified"}:
                 domain.status = "suspended"
     else:
         for domain in domains:
