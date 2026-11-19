@@ -522,7 +522,7 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
             AccountingAccount.code==code,AccountingAccount.id!=row.id).first()
         if duplicate: raise HTTPException(409,"Account code already exists in this organization")
         row.code=code
-    if "account_type" in changes and changes["account_type"]!=row.account_type:
+    if "account_type" in changes and changes["account_type"] is not None and changes["account_type"]!=row.account_type:
         has_postings=db.query(AccountingJournalLine.id).filter_by(
             organization_id=membership.organization_id,account_id=row.id).first()
         if has_postings: raise HTTPException(409,"Account type cannot change after ledger activity exists")
@@ -531,7 +531,7 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
         row.account_type=changes["account_type"]
         if "normal_balance" not in changes:
             row.normal_balance="debit" if row.account_type in {"asset","expense"} else "credit"
-    if "normal_balance" in changes and changes["normal_balance"]!=row.normal_balance:
+    if "normal_balance" in changes and changes["normal_balance"] is not None and changes["normal_balance"]!=row.normal_balance:
         has_postings=db.query(AccountingJournalLine.id).filter_by(
             organization_id=membership.organization_id,account_id=row.id).first()
         if has_postings: raise HTTPException(409,"Normal balance cannot change after ledger activity exists")
