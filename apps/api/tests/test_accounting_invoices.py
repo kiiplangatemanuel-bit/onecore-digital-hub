@@ -231,7 +231,7 @@ def test_invoice_posting_requires_an_explicit_independent_approval():
     with pytest.raises(HTTPException) as pending:
         _accounting_assert_invoice_approved(SimpleNamespace(status="pending"))
     assert pending.value.status_code == 409
-    _accounting_assert_invoice_approved(SimpleNamespace(status="approved", submitted_by=1, approver_user_id=2))
+    _accounting_assert_invoice_approved(SimpleNamespace(status="approved", submitted_by=1, approver_user_id=2), SimpleNamespace(created_by=3))
 
 
 def test_supplier_invoice_payment_requires_imported_bank_statement_evidence():
@@ -294,5 +294,17 @@ def test_invoice_posting_rejects_self_approved_legacy_records():
     with pytest.raises(HTTPException) as exc:
         _accounting_assert_invoice_approved(
             SimpleNamespace(status="approved", submitted_by=7, approver_user_id=7)
+        )
+    assert exc.value.status_code == 409
+
+
+def test_invoice_posting_rejects_creator_as_approver():
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_assert_invoice_approved
+
+    with pytest.raises(HTTPException) as exc:
+        _accounting_assert_invoice_approved(
+            SimpleNamespace(status="approved", submitted_by=2, approver_user_id=3),
+            SimpleNamespace(created_by=3),
         )
     assert exc.value.status_code == 409
