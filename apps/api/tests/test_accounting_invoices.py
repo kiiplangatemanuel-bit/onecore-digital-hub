@@ -213,3 +213,9 @@ def test_bank_statement_reconcile_rejects_branchless_statement_for_branch_scoped
             22, membership=membership, user=SimpleNamespace(id=3), db=FakeDB()
         )
     assert denied.value.status_code == 404
+
+
+def test_accounting_budget_list_route_is_registered_and_exposes_period_filter():
+    from app.main import app
+    operation = app.openapi()["paths"]["/api/v1/accounting/budgets"]["get"]
+    assert "fiscal_period_id" in {item["name"] for item in operation["parameters"]}
