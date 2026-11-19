@@ -407,6 +407,10 @@ def test_purchase_order_amendment_payload_requires_unique_changed_lines():
     with pytest.raises(ValidationError):
         PurchaseOrderAmendmentIn(reason="No actual changes", lines=[{"line_id": 7}])
     with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="     ", lines=[{"line_id": 9, "quantity_ordered": "1"}])
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="Precision test", lines=[{"line_id": 9, "quantity_ordered": "1.0001"}])
+    with pytest.raises(ValidationError):
         SupplierAmendmentResponseIn(decision="reject", note="no")
 
 
