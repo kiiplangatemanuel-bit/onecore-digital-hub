@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, LifeBuoy, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
+import { Building2, Clock3, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
@@ -102,7 +102,6 @@ function Workspace() {
               <div className="rounded-xl border bg-card p-5"><h3 className="flex items-center gap-2 font-semibold"><AlertTriangle className="size-4 text-primary"/> Alerts & notices</h3>{dashboard.data.alerts.length ? <ul className="mt-3 space-y-2">{dashboard.data.alerts.slice(0,6).map(alert=><li key={alert.key} className="rounded-lg border p-3"><div className="flex items-center gap-2"><span className={"size-2 rounded-full "+(alert.severity==="critical"||alert.severity==="warning"?"bg-destructive":"bg-primary")}/><p className="text-sm font-medium">{alert.title}</p></div><p className="mt-1 text-xs text-muted-foreground">{alert.message}</p></li>)}</ul> : <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4"/> No active alerts.</p>}</div>
             </div>
           </section>}
-        <div className="rounded-xl border bg-card p-6"><div className="flex items-center gap-2"><LifeBuoy className="size-5 text-primary"/><h2 className="text-lg font-semibold">Support centre</h2></div><p className="mt-2 text-sm text-muted-foreground">Get help and track your OneCore support requests.</p><a href="/support" className="mt-3 inline-block text-sm font-semibold text-primary underline">Visit support centre</a></div>
       </div>}
     </Section>
   </SiteLayout>;
