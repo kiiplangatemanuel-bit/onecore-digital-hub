@@ -278,3 +278,10 @@ def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
     with pytest.raises(HTTPException) as duplicate:
         _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload)
     assert duplicate.value.status_code == 409
+
+
+def test_unmatched_bank_evidence_route_is_registered():
+    assert "/api/v1/accounting/bank-statements/unmatched" in app.openapi()["paths"]
+    assert "bank_account_id" in {
+        item["name"] for item in app.openapi()["paths"]["/api/v1/accounting/bank-statements/unmatched"]["get"]["parameters"]
+    }
