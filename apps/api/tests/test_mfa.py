@@ -319,6 +319,10 @@ def test_privileged_password_login_is_restricted_until_mfa_is_enabled(monkeypatc
     with Session(engine) as db:
         user = _user(db)
         user.platform_role = "root_superadmin"
+        organization = Organization(name="MFA Tenant", slug="superadmin-mfa-tenant", owner_user_id=user.id, mfa_required=True)
+        db.add(organization)
+        db.flush()
+        db.add(Membership(user_id=user.id, organization_id=organization.id, role="org_admin", is_active=True))
         db.commit()
         form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
         result = login(form, db)
