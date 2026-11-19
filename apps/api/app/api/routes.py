@@ -1259,6 +1259,7 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
     purchase_order_lines = {
         x.id: x for x in db.query(ProcurementPurchaseOrderLine).filter(
             ProcurementPurchaseOrderLine.organization_id == membership.organization_id,
+            ProcurementPurchaseOrderLine.purchase_order_id == receipt.purchase_order_id,
             ProcurementPurchaseOrderLine.id.in_([row.purchase_order_line_id for row in lines.values()]),
         ).with_for_update().all()
     }
