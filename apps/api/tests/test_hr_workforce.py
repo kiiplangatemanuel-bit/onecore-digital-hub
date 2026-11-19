@@ -550,7 +550,7 @@ def test_employment_offers_use_typed_tenant_branch_model():
 
 
 def test_recruitment_offer_acceptance_creates_employee_from_accepted_terms(monkeypatch):
-    from datetime import date, timedelta
+    from datetime import date, timedelta, datetime, timezone
     import app.api.hr_workforce as workforce
     engine=create_engine("sqlite://")
     from app.core.database import Base
