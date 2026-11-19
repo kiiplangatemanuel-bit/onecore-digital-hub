@@ -251,7 +251,7 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False,
     ))
     _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
-    _queue_support_notifications(db, ticket, "ticket_created", "New support ticket", ticket.ticket_number + ": " + ticket.subject)
+    _queue_support_notifications(db, ticket, "ticket_created", "New support ticket", ticket.ticket_number + ": " + ticket.subject, requester=True)
     db.commit()
     # The guest transaction-local context is cleared by COMMIT. Reapply the
     # already-hashed credential before refreshing the new row under PostgreSQL RLS.
@@ -1253,7 +1253,7 @@ def update_support_ticket(
            f"status={ticket.status};priority={ticket.priority};assigned_to={ticket.assigned_to_user_id}")
     if ticket.assigned_to_user_id != previous_assignee_id and ticket.assigned_to_user_id:
         _queue_support_notifications(db, ticket, "ticket_assigned", "Support ticket assigned",
-            ticket.ticket_number + " has been assigned to you.", assigned_only=True)
+            ticket.ticket_number + " has been assigned to you.", requester=True, assigned_only=True)
     if ticket.status != previous_status:
         _queue_support_notifications(db, ticket, "ticket_status_changed", "Support ticket status updated",
             ticket.ticket_number + " is now " + ticket.status.replace("_", " ") + ".", requester=True)
