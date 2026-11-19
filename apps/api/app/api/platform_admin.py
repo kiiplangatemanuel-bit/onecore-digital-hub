@@ -3029,7 +3029,7 @@ def update_organization_legal_compliance(
     })
     if record is None:
         record = Record(organization_id=organization_id, module_key="customer-admin",
-                        record_type="legal_compliance", branch_id=None, record_type="legal_compliance",
+                        record_type="legal_compliance",
                         branch_id=None, created_by=user.id, data=data)
         db.add(record)
     else:
