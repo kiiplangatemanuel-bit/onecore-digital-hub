@@ -10,7 +10,7 @@ def test_public_support_scoped_writers_keep_rls_and_validate_exact_ticket():
     ).read_text()
 
     assert 'revision = "0135_public_support_scoped_writers"' in migration
-    assert 'down_revision = "0134_merge_support_runtime_grant_heads"' in migration
+    assert 'down_revision = ("0134_merge_support_runtime_grant_heads", "0132_public_support_audit_writer")' in migration
     assert "onecore_insert_public_support_verification" in migration
     assert "onecore_insert_public_support_notification" in migration
     assert "t.ticket_number = p_ticket_number" in migration
