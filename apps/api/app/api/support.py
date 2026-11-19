@@ -631,7 +631,15 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
     ticket = _create_ticket(payload, db, guest_token_hash=_hash_token(provisional_access))
     _set_guest_context(db, provisional_access)
     ticket.status = "pending_verification"
-    now = datetime.now(timezone.utc)
+    # Capture response scalars before issuing verification. A failure in the
+    # secondary transaction triggers Session.rollback(), which expires ORM
+    # state even when expire_on_commit is disabled. Guest RLS then correctly
+    # hides the committed ticket from a refresh, so reading ticket attributes
+    # in the exception handler can itself fail after the ticket was saved.
+    # Returning these already-authorized scalar values preserves the successful
+    # create response without widening guest RLS or weakening tenant isolation.
+    saved_ticket_number = ticket.ticket_number
+    saved_ticket_status = ticket.status
     try:
         verification, _raw_token, email_queued = _issue_support_verification(ticket, db)
     except Exception:
@@ -640,7 +648,8 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
         # successfully-created ticket into a lost HTTP response (which makes
         # the browser report a network error and can cause duplicate tickets).
         db.rollback()
-        return {"ticket_number": ticket.ticket_number, "status": ticket.status,
+        logger.exception("Support ticket %s was saved, but verification enqueue failed", saved_ticket_number)
+        return {"ticket_number": saved_ticket_number, "status": saved_ticket_status,
                 "verification_required": True,
                 "verification_delivery_status": "blocked_verification_error"}
     return {"ticket_number": ticket.ticket_number, "status": ticket.status,
