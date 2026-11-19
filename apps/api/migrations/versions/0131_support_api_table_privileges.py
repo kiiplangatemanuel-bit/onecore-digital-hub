@@ -1,13 +1,13 @@
 """Grant the API role least-privilege access to support workflow tables.
 
-Revision ID: 0131_support_api_table_privileges
+Revision ID: 0131_support_api_grants
 Revises: 0130_public_support_audit_rls
 """
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0131_support_api_table_privileges"
+revision = "0131_support_api_grants"
 down_revision = "0130_public_support_audit_rls"
 branch_labels = None
 depends_on = None
