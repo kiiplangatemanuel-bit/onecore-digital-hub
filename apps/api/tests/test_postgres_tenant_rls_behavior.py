@@ -646,7 +646,7 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
     from fastapi.testclient import TestClient
     from sqlalchemy import delete, insert
     from app.core.config import settings
-    from app.core.security import current_user
+    from app.core.security import create_access_token
     from app.main import app
 
     if not re.fullmatch(r"^[a-z_][a-z0-9_]{0,62}$", CI_RUNTIME_ROLE):
@@ -693,13 +693,16 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
                 name=f"API test branch {code}", address="", is_active=True, created_at=now,
             ))
 
-    state = {"user": SimpleNamespace(id=user_a)}
     monkeypatch.setattr(settings, "app_env", "production")
     monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", CI_RUNTIME_ROLE)
-    app.dependency_overrides[current_user] = lambda: state["user"]
     client = TestClient(app)
+    token_a = create_access_token(user_a, auth_version=0)
+    token_b = create_access_token(user_b, auth_version=0)
     try:
-        headers_a = {"X-Organization-ID": str(org_a)}
+        headers_a = {
+            "X-Organization-ID": str(org_a),
+            "Authorization": f"Bearer {token_a}",
+        }
         response = client.get("/api/v1/branches", headers=headers_a)
         assert response.status_code == 200, response.text
         assert {row["id"] for row in response.json()} == {branch_a1}
@@ -730,17 +733,17 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
         # A tenant A user cannot switch to tenant B, even with B's organization ID.
         denied_tenant = client.get("/api/v1/branches", headers={
             "X-Organization-ID": str(org_b),
+            "Authorization": f"Bearer {token_a}",
         })
         assert denied_tenant.status_code == 403, denied_tenant.text
 
-        state["user"] = SimpleNamespace(id=user_b)
         visible_b = client.get("/api/v1/branches", headers={
             "X-Organization-ID": str(org_b),
+            "Authorization": f"Bearer {token_b}",
         })
         assert visible_b.status_code == 200, visible_b.text
         assert {row["id"] for row in visible_b.json()} == {branch_b1}
     finally:
-        app.dependency_overrides.pop(current_user, None)
         with engine.begin() as connection:
             connection.execute(delete(Membership).where(Membership.organization_id.in_([org_a, org_b])))
             connection.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2, branch_b1])))
