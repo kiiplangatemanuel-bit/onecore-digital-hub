@@ -300,7 +300,7 @@ def test_supplier_invoice_matching_enforces_exact_price_and_cumulative_partial_g
 def test_procurement_release_gate_covers_variance_partial_and_postgres_race_cases():
     from pathlib import Path
 
-    gate = Path(__file__).resolve().parents[2] / "docs" / "INVENTORY_PROCUREMENT_POS_RELEASE_GATE.md"
+    gate = Path(__file__).resolve().parents[3] / "docs" / "INVENTORY_PROCUREMENT_POS_RELEASE_GATE.md"
     source = gate.read_text(encoding="utf-8").lower()
     required_cases = (
         "partial delivery",
