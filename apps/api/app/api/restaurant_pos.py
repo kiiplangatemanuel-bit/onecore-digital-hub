@@ -405,3 +405,47 @@ def post_restaurant_waste_accounting(waste_id: int, payload: dict = Body(...),
     db.commit()
     return {"status": "posted", "waste_id": waste.id, "journal_id": journal.id,
             "inventory_movement": key, "quantity": str(quantity), "cost": str(cost)}
+
+
+@router.get("/waste/{waste_id}/accounting-reconciliation")
+def reconcile_restaurant_waste_accounting(waste_id: int, membership=Depends(active_membership),
+                                          db: Session=Depends(get_db)):
+    require_permission(membership, "read")
+    waste = db.query(Record).filter_by(
+        id=waste_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="restaurant.waste",
+    ).first()
+    if not waste:
+        raise HTTPException(404, "Restaurant waste record not found")
+    _assert_industry_branch(membership, waste.branch_id)
+    data = waste.data or {}
+    key = data.get("inventory_movement_id")
+    movement = db.query(InventoryStockMovement).filter_by(
+        organization_id=membership.organization_id, idempotency_key=key,
+        reference=f"restaurant-waste:{waste.id}", movement_type="waste",
+        branch_id=waste.branch_id,
+    ).first() if key else None
+    journal = db.query(AccountingJournal).filter_by(
+        id=data.get("accounting_journal_id"), organization_id=membership.organization_id,
+        reference=f"RESTAURANT-WASTE:{waste.id}", status="posted",
+        branch_id=waste.branch_id,
+    ).first() if data.get("accounting_journal_id") else None
+    lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all() if journal else []
+    quantity = Decimal(str(data.get("quantity", "0")))
+    cost = _money(data.get("accounting_cost", "0"))
+    debit = _money(sum((Decimal(str(line.debit)) for line in lines), Decimal("0")))
+    credit = _money(sum((Decimal(str(line.credit)) for line in lines), Decimal("0")))
+    valid = bool(
+        movement and journal and movement.product_id == int(data.get("product_id", 0))
+        and abs(Decimal(str(movement.quantity_delta))) == quantity
+        and len(lines) == 2 and debit == cost and credit == cost and cost > 0
+        and all(line.branch_id == waste.branch_id for line in lines)
+    )
+    return {
+        "waste_id": waste.id, "status": "reconciled" if valid else "exception",
+        "reconciled": valid, "inventory_movement_id": movement.id if movement else None,
+        "journal_id": journal.id if journal else None, "quantity": str(quantity),
+        "cost": str(cost), "issues": [] if valid else ["waste_stock_to_ledger_link_mismatch"],
+    }
