@@ -229,4 +229,4 @@ API:
 - `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond`
 - `POST /api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve`
 
-Migration: `0034_procurement_amendments`, reversible after `0033_procurement_workflows`.
+Migration: `0106_procurement_amendments`, reversible after `0105_pos_peripheral_delivery_retry_lease`.
