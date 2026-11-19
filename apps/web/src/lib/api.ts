@@ -278,9 +278,9 @@ export const api = {
       cache: "no-store",
     }));
   },
-  createSupportRequest: (body: { name: string; email: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; verification_delivery_status?: string; access_token?: string }>("/api/v1/support/public/tickets", {
+  createSupportRequest: (body: { name: string; email: string; phone?: string; topic: string; message: string; module_key?: string | null }) => publicJsonRequest<{ ticket_number: string; status: string; verification_required?: boolean; verification_expires_at?: string; verification_delivery_status?: string; access_token?: string }>("/api/v1/support/public/tickets", {
     subject: body.topic.trim(), category: categoryFor(body.topic), message: body.message.trim(),
-    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: "", module_key: body.module_key ?? null,
+    contact_name: body.name.trim(), contact_email: body.email.trim().toLowerCase(), contact_phone: body.phone?.trim() ?? "", module_key: body.module_key ?? null,
   }),
   mySupportTickets: () => apiRequest<Array<Record<string, unknown>>>("/support/tickets"),
   mySupportNotifications: () => apiRequest<{unread_count:number;items:Array<Record<string,unknown>>}>("/support/tickets/notifications"),
