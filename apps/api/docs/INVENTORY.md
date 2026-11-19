@@ -102,3 +102,15 @@ The extended inventory API adds:
 - Legacy branch-level movements without a warehouse are attributed to the sole active warehouse at that branch. Where a branch has multiple warehouses, opening stock must be assigned through controlled warehouse opening-balance movements before warehouse-level availability is reliable.
 - Provider/carrier GPS tracking is not included; transfer tracking references are entered by staff.
 - Validate costing policy, tax treatment, serial/lot regulatory requirements, concurrency and performance with PostgreSQL production-like data before go-live.
+
+
+## Expiry automation and stock reconciliation (migration 0110)
+
+- `POST /api/v1/inventory/jobs/expire` expires overdue reservations and batch lots for the authenticated organization. It removes expired available lot quantities from sellable ledger stock using a stable per-batch idempotency key and writes audit events.
+- Render Blueprint includes a 15-minute cron service in the same OneCore Render project. It signs in using a dedicated organization service account, then calls the API; it never connects directly to PostgreSQL.
+- Configure `INVENTORY_EXPIRY_JOB_TOKEN` on the API service (the Blueprint generates it), plus `INVENTORY_EXPIRY_ORGANIZATION_ID`, `INVENTORY_EXPIRY_LOGIN_EMAIL`, and `INVENTORY_EXPIRY_LOGIN_PASSWORD` on the cron service. The service account must have inventory `manage` permission in the target organization. The API URL must be HTTPS.
+- `GET /api/v1/inventory/reconciliation` compares each visible warehouse/product ledger balance with available batch quantity. Negative unbatched residuals are flagged as ledger/batch exceptions; positive residuals are reported as legacy unbatched stock, not silently forced into a lot.
+- Physical count variances continue through stocktakes: create a stocktake, recount any stale lines, then obtain independent manager approval to post append-only adjustment movements.
+- `GET /api/v1/inventory/valuation?method=fifo|weighted_average` now uses the selected costing method and includes only approved/capitalized landed-cost allocations. Landed cost is prorated against the remaining quantity of its source batch as stock is issued.
+
+Before enabling the Render cron schedule, set the organization-specific service-account credentials and confirm the account has only the required inventory permissions. Validate scheduler execution, missed-run recovery, batch expiry, reservations, branch isolation and ledger balances in staging.
