@@ -33,3 +33,9 @@ def test_module_dossiers_are_marked_as_discovery_not_acceptance():
     assert dossiers["finance"]["routes"] == ["/journal"]
     assert dossiers["finance"]["models"] == ["journals"]
     assert dossiers["finance"]["evidence_status"] == "repository_discovery_only"
+
+def test_indexer_assigns_distinct_public_developer_and_internal_audiences():
+    indexer = _load_indexer()
+    assert indexer._audience("docs/onecore-ai/WORKFLOW_MAP.md") == "platform_public"
+    assert indexer._audience("apps/api/app/api/ai_routes.py") == "developer"
+    assert indexer._audience("docs/onecore-ai/SECURITY_AND_PERMISSIONS.md") == "platform_internal"
