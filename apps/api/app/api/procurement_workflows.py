@@ -370,6 +370,15 @@ def verify_supplier_settlement(settlement_id: int, payload: SettlementVerifyIn,
     by_id = {x.id: x for x in invoices}
     if set(by_id) != set(invoice_ids):
         raise HTTPException(409, "An allocated AP invoice is no longer available")
+    allowed_branches = branch_scope_ids(membership)
+    for invoice in by_id.values():
+        if allowed_branches is not None and (invoice.branch_id is None or invoice.branch_id not in allowed_branches):
+            raise HTTPException(404, "An allocated AP invoice is outside your branch scope")
+        if invoice.branch_id and not can_access_branch(membership, invoice.branch_id):
+            raise HTTPException(404, "An allocated AP invoice is outside your branch scope")
+    invoice_branches = {invoice.branch_id for invoice in by_id.values()}
+    if len(invoice_branches) > 1:
+        raise HTTPException(409, "Create separate supplier settlements for each branch to preserve branch-level ledger balancing")
     cash = db.query(AccountingAccount).filter_by(
         id=settlement.payment_account_id, organization_id=membership.organization_id, is_active=True
     ).first()
