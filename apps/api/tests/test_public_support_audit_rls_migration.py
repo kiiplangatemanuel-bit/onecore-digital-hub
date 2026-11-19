@@ -17,8 +17,10 @@ def test_public_support_audit_policy_is_limited_to_the_guest_ticket():
     assert "action = 'support.ticket.created'" in migration
     assert "resource_type = 'support_ticket'" in migration
     assert "ticket.created_by_user_id IS NULL" in migration
-    assert "ticket.guest_token_hash" in migration
     assert "app.support_guest_token_hash" in migration
+    assert "app.support_guest_ticket_number" in migration
+    assert "resource_id =" in migration
+    assert "FROM public.support_tickets" not in migration
 
 
 def test_public_support_audit_policy_has_a_reversible_downgrade():
