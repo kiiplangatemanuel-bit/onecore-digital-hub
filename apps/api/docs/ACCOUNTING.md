@@ -439,3 +439,6 @@ Invoice posting now rejects both invoices with no approval record and invoices w
 - Supplier settlement instructions spanning multiple branches are rejected so branch-level journal balancing is preserved; create one settlement per branch.
 
 Migration 0117 adds invoice-payment evidence linkage. Migration 0118 adds settlement-level evidence linkage for procurement allocations.
+
+
+Supplier settlement verification also enforces maker-checker separation: the settlement creator cannot verify or post their own instruction. Direct AP invoice-payment posting is disabled; supplier payables must use the procurement settlement workflow. Customer receipts continue through the receivables payment endpoint and may optionally link a matching positive bank-statement deposit.
