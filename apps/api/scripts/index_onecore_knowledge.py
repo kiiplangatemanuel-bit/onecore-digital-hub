@@ -87,10 +87,25 @@ def _module(path: str) -> str:
 
 def _audience(path: str) -> str:
     lowered = path.lower()
-    if any(part in lowered for part in ("docs/onecore-ai", "docs/user_guide", "docs/administrator_guide")):
+    public_docs = {
+        "docs/user_guide.md", "docs/administrator_guide.md",
+        "docs/onecore-ai/readme.md", "docs/onecore-ai/module_catalogue.yaml",
+        "docs/onecore-ai/workflow_map.md", "docs/onecore-ai/accounting_effects.md",
+        "docs/onecore-ai/hosting_intelligence.md",
+    }
+    if lowered in public_docs:
         return "platform_public"
-    if lowered.startswith("docs/") and any(word in lowered for word in ("guide", "faq", "help")):
-        return "platform_public"
+    developer_docs = {
+        "docs/developer_guide.md", "docs/onecore-ai/api_and_data_contracts.md",
+        "docs/onecore-ai/developer_intelligence.md",
+    }
+    if lowered in developer_docs:
+        return "developer"
+    if (lowered.startswith(("src/", "apps/web/", "apps/api/app/", "apps/api/tests/",
+                            "apps/api/migrations/", "apps/api/docs/", "apps/api/scripts/",
+                            "packages/", ".github/workflows/"))
+            or lowered.startswith("render") or lowered in {"vercel.json", "dockerfile"}):
+        return "developer"
     return "platform_internal"
 
 
