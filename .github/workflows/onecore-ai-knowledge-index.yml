@@ -49,6 +49,12 @@ jobs:
           python apps/api/scripts/index_onecore_knowledge.py --root . \
             --output apps/api/app/data/onecore_knowledge_index.json.gz \
             --dossiers-dir docs/onecore-ai/generated/modules $EXTRA
+      - name: Run focused API and knowledge tests
+        env:
+          PYTHONPATH: apps/api
+        run: |
+          python -m pip install -r apps/api/requirements.txt
+          pytest -q apps/api/tests/test_onecore_knowledge_index.py apps/api/tests/test_onecore_knowledge_indexer.py apps/api/tests/test_onecore_ai_hosting.py apps/api/tests/test_onecore_ai_knowledge_integration.py
       - name: Run retrieval regression checks
         env:
           PYTHONPATH: apps/api
