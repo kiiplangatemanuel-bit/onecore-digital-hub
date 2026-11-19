@@ -3,6 +3,7 @@ import json
 import secrets
 import uuid
 import re
+import logging
 import socket
 import struct
 import httpx
@@ -27,6 +28,7 @@ from app.core.authorization import can_access_branch, branch_scope_ids
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
+logger = logging.getLogger(__name__)
 
 
 
@@ -269,8 +271,22 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False,
     ))
     _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
-    _queue_support_notifications(db, ticket, "ticket_created", "New support ticket", ticket.ticket_number + ": " + ticket.subject, requester=True)
+    # Commit the customer's ticket, first message, and audit record before
+    # attempting notification delivery. Notification RLS/provider failures
+    # must never roll back a valid support request.
     db.commit()
+    try:
+        _queue_support_notifications(
+            db, ticket, "ticket_created", "New support ticket",
+            ticket.ticket_number + ": " + ticket.subject, requester=True,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "Support ticket %s was saved, but notification enqueue failed",
+            ticket.ticket_number,
+        )
     # The guest transaction-local context is cleared by COMMIT. Reapply the
     # already-hashed credential before refreshing the new row under PostgreSQL RLS.
     if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":

@@ -1041,3 +1041,49 @@ def test_support_notification_static_route_precedes_ticket_number_route():
         if path == "/api/v1/support/tickets/{ticket_number}" and "GET" in methods
     )
     assert notifications < ticket_detail
+
+
+
+def test_public_and_organization_support_submissions_survive_notification_enqueue_failure(
+    support_http_api, monkeypatch,
+):
+    """A notification failure must not roll back the ticket or its first message."""
+    import app.api.support as support
+
+    def fail_notifications(*args, **kwargs):
+        raise RuntimeError("simulated notification RLS rejection")
+
+    monkeypatch.setattr(support, "_queue_support_notifications", fail_notifications)
+    api = support_http_api
+
+    public = api.client.post("/api/v1/support/public/tickets", json={
+        "subject": "Public support request",
+        "category": "technical",
+        "message": "Please help with the public support form.",
+        "contact_name": "Public Requester",
+        "contact_email": "public.failure@example.test",
+    })
+    assert public.status_code == 201, public.text
+    public_number = public.json()["ticket_number"]
+    public_ticket = api.db.query(SupportTicket).filter_by(ticket_number=public_number).one()
+    assert public_ticket.guest_token_hash
+    assert api.db.query(SupportMessage).filter_by(ticket_id=public_ticket.id).count() == 1
+    assert len(api.issued_tokens) == 1
+
+    organization = api.client.post("/api/v1/support/tickets", json={
+        "subject": "Organization support request",
+        "category": "technical",
+        "message": "Please help with the organization support form.",
+        "contact_name": api.owner.full_name,
+        "contact_email": api.owner.email,
+        "organization_id": api.org_a.id,
+    })
+    assert organization.status_code == 201, organization.text
+    organization_number = organization.json()["ticket_number"]
+    organization_ticket = api.db.query(SupportTicket).filter_by(
+        ticket_number=organization_number
+    ).one()
+    assert organization_ticket.organization_id == api.org_a.id
+    assert api.db.query(SupportMessage).filter_by(
+        ticket_id=organization_ticket.id
+    ).count() == 1
