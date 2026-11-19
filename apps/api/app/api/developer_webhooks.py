@@ -56,6 +56,33 @@ def _decrypt(value: str) -> str:
         raise RuntimeError("Webhook signing secret cannot be decrypted; check SECRET_KEY continuity")
 
 
+def verify_webhook_signature(secret: str, timestamp: str, body: bytes, signature: str, *, now: datetime | None = None, tolerance_seconds: int = 300) -> bool:
+    """Verify the exact raw-body HMAC and reject stale/future timestamps.
+
+    Receivers must additionally persist event IDs atomically to reject a replay
+    of an otherwise valid request inside the timestamp tolerance window.
+    """
+    if not secret or not timestamp or not signature or not isinstance(body, bytes):
+        return False
+    if not 1 <= tolerance_seconds <= 3600:
+        raise ValueError("Webhook timestamp tolerance must be between 1 and 3600 seconds")
+    try:
+        timestamp_seconds = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    current_seconds = int((now or _now()).timestamp())
+    if abs(current_seconds - timestamp_seconds) > tolerance_seconds:
+        return False
+    supplied = signature.removeprefix("sha256=").strip().lower()
+    if len(supplied) != 64 or any(ch not in "0123456789abcdef" for ch in supplied):
+        return False
+    expected = hmac.new(
+        secret.encode("utf-8"), timestamp.encode("ascii") + b"." + body,
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, supplied)
+
+
 def _active_developer(db: Session, user: User, organization_id: int):
     membership = db.query(Membership).filter_by(
         user_id=user.id, organization_id=organization_id, is_active=True
