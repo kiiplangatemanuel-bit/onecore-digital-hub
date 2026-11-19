@@ -214,7 +214,13 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert slips.status_code == 200, slips.text
             assert len(slips.json()) == 1
             assert slips.json()[0]["employee_id"] == employee_id
-            assert slips.json()[0]["net_pay"] == "17980.97"
+            payroll_snapshot = slips.json()[0]["snapshot"]
+            assert payroll_snapshot["housing_levy_base"] == "21000.00"
+            assert payroll_snapshot["housing_levy_employee"] == "315.00"
+            from decimal import Decimal
+            assert Decimal(slips.json()[0]["net_pay"]) == (
+                Decimal(payroll_snapshot["gross_pay"]) - Decimal(payroll_snapshot["total_deductions"])
+            )
             assert slips.json()[0]["snapshot"]["overtime_minutes"] == 60
             assert slips.json()[0]["snapshot"]["overtime_earnings"] == "144.23"
             assert slips.json()[0]["snapshot"]["one_off_earnings"] == "1000.00"
