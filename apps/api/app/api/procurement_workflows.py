@@ -2349,7 +2349,7 @@ def _parse_supplier_import_csv(csv_text: str):
         reader = csv.DictReader(io.StringIO(csv_text, newline=""))
         headers = reader.fieldnames or []
         if headers:
-            headers[0] = headers[0].lstrip("\\ufeff")
+            headers[0] = headers[0].lstrip("\ufeff")
         if headers != required:
             return [], [{"row": 1, "field": "header", "message": "CSV header must be exactly: name,email,phone,tax_pin"}]
         rows, errors, seen = [], [], {}
