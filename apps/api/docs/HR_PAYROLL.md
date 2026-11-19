@@ -218,3 +218,56 @@ API paths:
 - `POST /api/v1/hr/workforce/offers/{offer_id}/withdraw`
 - `POST /api/v1/hr/workforce/candidates/{record_id}/hire`
 
+
+
+## Employee lifecycle, attendance and leave acceptance
+
+The employee lifecycle is deliberately gated and auditable:
+
+1. HR creates a draft employee profile with a unique tenant employee number, active
+   department reference, valid branch and reporting-manager relationship. Compensation
+   fields are visible only to the HR/payroll role allowlist.
+2. The employee is submitted for independent review. Activation cannot be performed
+   by the preparer and follows the allowed employment-status transition graph.
+3. Recruitment offers require authenticated applicant acceptance before hire. Hire
+   creates a `pending_onboarding` employee and the relational onboarding checklist.
+   Employee self-service remains unavailable until all required onboarding tasks are
+   completed and a different HR approver activates the employee.
+4. Contracts move through draft, signature and activation states with evidence and
+   audit history. Renewal, suspension, resignation and termination use controlled
+   transition/offboarding workflows; offboarding cannot complete until final payroll,
+   leave balances, assets and final documents have been reviewed.
+5. Attendance is recorded per employee/day with timezone-aware clock times, break and
+   schedule validation, idempotency and derived ordinary/overtime minutes. HR approval
+   or rejection is a separate action; unapproved attendance is not included in payroll.
+6. Leave is requested against the linked employee and branch, checked for valid dates
+   and overlap, and decided by an independent authorized approver. Approved unpaid
+   leave affects payroll only in the applicable period; pending/rejected leave does
+   not alter payroll calculations.
+7. Payroll uses only approved attendance, approved leave and a currently effective,
+   independently approved statutory rule set. Payroll approval, accounting posting,
+   payment instruction and bank settlement are separate maker-checker stages.
+
+The guided HR workspace at `/app/hr-workforce` provides recruitment, interview,
+offer acceptance, contracts, onboarding, shifts, performance, training, discipline,
+statutory filing and employee self-service flows. The HR module workspace provides
+employee profiles, employment status, leave, attendance approvals, payroll runs,
+payment batches, bank reconciliation and payroll accounting actions.
+
+## HR release gates
+
+Run the HR/payroll and HR workforce suites on PostgreSQL with FORCE RLS enabled,
+using two organizations and multiple branches. Verify self-service cannot read another
+employee, employee compensation is redacted for non-HR roles, employee activation
+cannot be self-approved, leave and attendance decisions cannot be self-approved,
+overlapping leave/attendance and interview bookings are rejected, and branch-scoped
+users cannot cross branch boundaries. Complete recruitment-to-hire, all onboarding
+tasks, contract signature, probation, leave accrual/approval, attendance approval,
+unpaid-leave payroll effect, termination/offboarding and final payroll UAT.
+
+Biometric clocks, turnstiles and external HRIS/time-clock products require a signed
+vendor-specific connector and device/provider UAT; the attendance API is not proof
+of biometric identity. Statutory rules remain organization-configured and must be
+approved against current official KRA, NSSF and SHA evidence. The platform records
+external payment/filed evidence but does not claim to submit statutory returns or
+initiate bank transfers without a configured, certified provider.
