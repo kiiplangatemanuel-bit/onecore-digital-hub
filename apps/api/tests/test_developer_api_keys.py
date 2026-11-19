@@ -379,3 +379,31 @@ def test_developer_monitoring_and_documentation_routes_are_registered():
     assert "get" in paths["/api/v1/developer/overview"]
     assert "/api/v1/developer/documentation" in paths
     assert "get" in paths["/api/v1/developer/documentation"]
+
+
+
+def test_scoped_developer_api_rejects_missing_scope_and_sandbox_live_reads():
+    from types import SimpleNamespace
+    from app.api.developer_api_keys import _developer_scope_membership
+
+    missing = SimpleNamespace(scopes=["procurement:read"], environment="production")
+    with pytest.raises(HTTPException) as denied:
+        _developer_scope_membership(None, missing, "inventory:read", "inventory")
+    assert denied.value.status_code == 403
+
+    sandbox = SimpleNamespace(scopes=["inventory:read"], environment="sandbox")
+    with pytest.raises(HTTPException) as sandbox_denied:
+        _developer_scope_membership(None, sandbox, "inventory:read", "inventory")
+    assert sandbox_denied.value.status_code == 403
+    assert "Sandbox credentials" in sandbox_denied.value.detail
+
+
+def test_scoped_developer_read_endpoints_are_documented_and_registered():
+    from app.api.developer_api_keys import developer_documentation
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/developer/v1/inventory/movements" in paths
+    assert "/api/v1/developer/v1/procurement/orders" in paths
+    assert "/api/v1/developer/v1/invoices" in paths
+    assert "/api/v1/developer/v1/payments" in paths
