@@ -145,3 +145,34 @@ def test_transfer_stock_mutations_lock_products_in_deterministic_order():
     assert product_lock in receive
     assert "is_active=True" in receive
     assert "Acquire them in ascending product order" in receive
+
+
+def test_inventory_valuation_distinguishes_fifo_from_weighted_average():
+    from types import SimpleNamespace
+    from app.api.inventory_completion import _value_inventory_batch_layers
+
+    # The ledger has 10 units left, while the batch table still shows both
+    # 10-unit receipt layers because the older issue was recorded by a legacy
+    # non-batch movement. FIFO retains the newer layer; weighted average does not.
+    layers = [
+        SimpleNamespace(quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("10.00")),
+        SimpleNamespace(quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("20.00")),
+    ]
+    remaining_batch_quantity = Decimal("10.000")
+
+    fifo_value = _value_inventory_batch_layers(layers, remaining_batch_quantity, "fifo")
+    weighted_value = _value_inventory_batch_layers(layers, remaining_batch_quantity, "weighted_average")
+
+    assert fifo_value == Decimal("200.00000")
+    assert weighted_value == Decimal("150.000000")
+
+
+def test_inventory_fifo_valuation_rejects_more_quantity_than_receipt_layers():
+    from types import SimpleNamespace
+    from app.api.inventory_completion import _value_inventory_batch_layers
+
+    layers = [
+        SimpleNamespace(quantity_on_hand=Decimal("2.000"), unit_cost=Decimal("5.00")),
+    ]
+    with pytest.raises(ValueError, match="exceeds available receipt layers"):
+        _value_inventory_batch_layers(layers, Decimal("3.000"), "fifo")
