@@ -1797,8 +1797,11 @@ def reconcile_loan_portfolio_accounting(
         disbursed = sum((item.amount for item in verified_disbursements), Decimal("0.00"))
         principal_paid = sum((item.principal_amount for item in allocations), Decimal("0.00"))
         interest_paid = sum((item.interest_amount for item in allocations), Decimal("0.00"))
+        pending_disbursements = [item for item in disbursements if item.status == "pending_verification"]
         if application.status in {"active", "settled"} and len(verified_disbursements) != 1:
             issues.append("verified_disbursement_count_must_equal_one")
+        if pending_disbursements:
+            issues.append("disbursements_pending_independent_verification")
         if verified_disbursements and disbursed != application.principal:
             issues.append("verified_disbursement_does_not_match_approved_principal")
         for item in verified_disbursements:
