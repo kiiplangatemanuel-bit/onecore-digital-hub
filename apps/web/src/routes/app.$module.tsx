@@ -17,11 +17,11 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 export function resolveWorkflowActionPath(template: string, targetId: string): string {
   const ids = targetId.split(",").map(value => value.trim());
-  if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
+  if ((template.includes("{id}") || template.includes("{requisition_id}")) && !ids[0]) throw new Error("Enter the record ID");
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
   if (template.includes("{event_id}") && !ids[1]) throw new Error("Enter webhook ID and event ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{requisition_id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
 }
 // Resource examples are schemas, never real customer records. Strip illustrative foreign keys
 // so a new transaction cannot silently target database row 1 from a copied template.
@@ -244,7 +244,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})},
-      {label:"Convert approved requisition to a draft purchase order",path:"/procurement/requisitions/{id}/convert-to-order",body:json({supplier_id:1,currency:"KES",lines:[{requisition_line_id:1,unit_cost:"1000"}]})}
+      {label:"Convert approved requisition to a draft purchase order",path:"/procurement/requisitions/{requisition_id}/convert-to-order",body:json({supplier_id:1,currency:"KES",unit_costs:{"1":"1000"}})}
     ]),
     resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[{label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}]),
     resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify bank/manual supplier settlement (enter evidence line ID)",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:1,verification_note:"Matched against imported bank statement"})},{label:"Verify M-Pesa settlement after successful callback",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"MPESA-RECEIPT",verification_note:"Provider callback confirmed successful B2C settlement"})}]),
