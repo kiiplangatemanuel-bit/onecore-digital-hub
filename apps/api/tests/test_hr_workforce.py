@@ -637,3 +637,60 @@ def test_employee_self_service_resignation_is_limited_to_final_working_date_and_
     assert request.final_working_date.isoformat() == "2027-01-15"
     assert len(request.reason) >= 5
 
+@pytest.mark.parametrize("employment_status", ["on_probation", "on_leave"])
+def test_employee_self_service_resignation_supports_probation_and_leave_statuses(monkeypatch, employment_status):
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from fastapi import HTTPException
+    import app.api.hr_workforce as workforce
+    from app.core.database import Base
+    from app.core.hr_payroll_models import HREmployee
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(workforce, "require_permission", lambda *args, **kwargs: None)
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Resignation Tenant", slug=f"resignation-{employment_status}", currency="KES")
+            user = User(email=f"employee-{employment_status}@example.test", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+            membership = Membership(
+                user_id=user.id, organization_id=org.id, role="employee",
+                is_active=True, branch_scope="*",
+            )
+            employee = HREmployee(
+                organization_id=org.id, employee_number=f"RES-{employment_status}",
+                first_name="Test", last_name="Employee", email=user.email,
+                employment_status=employment_status,
+                hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                base_salary=Decimal("50000.00"), created_by=user.id,
+            )
+            db.add_all([membership, employee])
+            db.commit()
+
+            payload = EmployeeResignationIn(
+                final_working_date="2026-11-30",
+                reason="I am submitting my formal resignation",
+            )
+            result = workforce.self_service_submit_resignation(payload, membership, user, db)
+            assert result["status"] == "pending_approval"
+            row = db.query(HRWorkforceRecord).filter_by(
+                organization_id=org.id, employee_id=employee.id,
+                record_type="offboarding",
+            ).one()
+            assert row.payload["submitted_by_employee"] is True
+            assert row.payload["final_status"] == "resigned"
+            assert db.query(AuditEvent).filter_by(
+                organization_id=org.id,
+                action="hr.employee.resignation_submitted",
+            ).count() == 1
+
+            with pytest.raises(HTTPException) as duplicate:
+                workforce.self_service_submit_resignation(payload, membership, user, db)
+            assert duplicate.value.status_code == 409
+    finally:
+        engine.dispose()
+
