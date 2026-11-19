@@ -187,6 +187,7 @@ function Support() {
                   {errors["topic"] && <p className="text-xs text-destructive">{errors["topic"]}</p>}
                 </div>
                 <TextareaField id="message" label="How can we help?" rows={6} error={errors["message"]} />
+                <p className="text-xs text-muted-foreground">To protect private files, verify your email first, then upload supporting attachments from your ticket tracker.</p>
                 <Button type="submit" variant="hero" size="lg" className="w-full" disabled={!configured || mutation.isPending}>
                   {mutation.isPending ? "Sending…" : "Send request"}
                 </Button>
