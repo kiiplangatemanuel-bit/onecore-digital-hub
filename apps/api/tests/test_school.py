@@ -163,6 +163,7 @@ def test_advanced_school_routes_are_registered():
         "/api/v1/school/competencies",
         "/api/v1/school/promotions/bulk",
         "/api/v1/school/fees/charges",
+        "/api/v1/school/fees/charges/{charge_id}/post",
         "/api/v1/school/fees/payments",
         "/api/v1/school/fees/payments/{payment_id}/allocate",
         "/api/v1/school/fees/payments/{payment_id}/post",
