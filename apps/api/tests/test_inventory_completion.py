@@ -145,3 +145,20 @@ def test_transfer_stock_mutations_lock_products_in_deterministic_order():
     assert product_lock in receive
     assert "is_active=True" in receive
     assert "Acquire them in ascending product order" in receive
+
+
+def test_inventory_expiry_job_and_stock_reconciliation_routes_are_registered():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/inventory/jobs/expire" in paths
+    assert "/api/v1/inventory/reconciliation" in paths
+
+
+def test_inventory_expiry_job_requires_configured_constant_time_token_check():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    assert "hmac.compare_digest(x_onecore_job_token, configured)" in code
+    assert "InventoryReservation.expires_at <= now" in code
+    assert "InventoryBatch.expiry_date <= now" in code
+    assert "batch-{batch.id}-disposition" in code
