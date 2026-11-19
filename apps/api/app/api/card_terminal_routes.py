@@ -382,15 +382,73 @@ async def card_terminal_webhook(provider: str, request: Request,
         raise HTTPException(400, "Invalid webhook payload")
     if not transaction_id or not merchant_reference:
         raise HTTPException(422, "Missing provider transaction ID or merchant reference")
-    match = re.fullmatch(r"ONECORE-ORG-(\d+)-POS-(\d+)-[A-Za-z0-9._:-]{12,100}", merchant_reference)
-    if not match:
+
+    payment_match = re.fullmatch(
+        r"ONECORE-ORG-(\d+)-POS-(\d+)-[A-Za-z0-9._:-]{12,100}",
+        merchant_reference,
+    )
+    refund_match = re.fullmatch(
+        r"ONECORE-ORG-(\d+)-REFUND-(\d+)-[A-Za-z0-9._:-]{12,100}",
+        merchant_reference,
+    )
+    if not payment_match and not refund_match:
         raise HTTPException(422, "Invalid OneCore merchant reference")
-    organization_id = int(match.group(1))
-    payment_id = int(match.group(2))
+    organization_id = int((payment_match or refund_match).group(1))
+
     # HMAC verification precedes tenant-context selection. The signed reference
     # scopes the callback to one tenant before any RLS-protected lookup occurs.
     set_verified_organization_context(db, organization_id)
     set_verified_branch_scope(db, "*")
+
+    if refund_match:
+        refund_id = int(refund_match.group(2))
+        rows = db.query(Record).filter_by(
+            organization_id=organization_id, module_key="pos",
+            record_type="card_terminal_refund_transaction",
+        ).order_by(Record.id.desc()).limit(1000).all()
+        row = next((item for item in rows if (item.data or {}).get("provider") == provider
+                    and (item.data or {}).get("refund_id") == refund_id
+                    and (item.data or {}).get("merchant_reference") == merchant_reference), None)
+        if not row:
+            raise HTTPException(404, "Card-terminal refund transaction not found")
+        set_verified_branch_scope(db, row.branch_id or "")
+        txn = dict(row.data or {})
+        if txn.get("status") in {"approved", "declined", "cancelled", "failed"}:
+            return {"accepted": True, "idempotent": True, "status": txn["status"]}
+        refund = db.query(POSRefund).filter_by(
+            id=refund_id, organization_id=organization_id,
+        ).with_for_update().first()
+        pos_return = db.query(POSReturn).filter_by(
+            id=txn.get("return_id"), organization_id=organization_id,
+        ).with_for_update().first()
+        if (not refund or not pos_return or refund.return_id != pos_return.id
+                or pos_return.branch_id != row.branch_id):
+            raise HTTPException(404, "Card-terminal refund not found")
+        result = card_terminals._normalise(body)
+        try:
+            # Webhook execution is provider-authenticated; attribute the ledger
+            # posting to the original return creator for tenant RLS/audit context.
+            set_verified_user_context(db, pos_return.created_by)
+            txn = _apply_provider_refund_result(
+                db, refund, pos_return, txn, result, pos_return.created_by,
+            )
+        except HTTPException as exc:
+            txn["status"] = "quarantined"
+            txn["provider_message"] = str(exc.detail)[:300]
+            row.data = txn
+            db.commit()
+            raise
+        row.data = txn
+        db.add(AuditEvent(
+            actor_user_id=None, organization_id=organization_id,
+            action="pos.card_terminal.refund_webhook_verified",
+            resource_type="pos_refund", resource_id=str(refund.id),
+            detail=f"provider={provider};status={txn['status']}",
+        ))
+        db.commit()
+        return {"accepted": True, "status": txn["status"], "refund_status": refund.status}
+
+    payment_id = int(payment_match.group(2))
     rows = db.query(Record).filter_by(
         organization_id=organization_id, module_key="pos",
         record_type="card_terminal_transaction",
