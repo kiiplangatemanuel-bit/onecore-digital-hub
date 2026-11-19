@@ -440,6 +440,15 @@ async def platform_security_middleware(request, call_next):
 def health():
     return {"status": "ok", "service": "onecore-api"}
 
+def _tenant_owned_model_table_names():
+    """Return every loaded SQLAlchemy table carrying an organization_id."""
+    from app.core.database import Base
+    return {
+        name for name, table in Base.metadata.tables.items()
+        if "organization_id" in table.c
+    }
+
+
 def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
@@ -466,11 +475,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     # In addition to the explicit critical-table list, require RLS for every
     # tenant-owned SQLAlchemy model loaded by the application. This keeps newly
     # added industry/subledger tables from silently escaping the readiness gate.
-    from app.core.database import Base
-    metadata_tenant_tables = {
-        name for name, table in Base.metadata.tables.items()
-        if "organization_id" in table.c
-    }
+    metadata_tenant_tables = _tenant_owned_model_table_names()
     required_tables = (
         "portal_workflow_records", "support_tickets", "support_messages",
         "support_attachments", "workflow_notification_deliveries",
