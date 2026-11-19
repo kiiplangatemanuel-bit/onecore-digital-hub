@@ -94,7 +94,7 @@ def test_postgres_concurrent_reservations_never_oversell_one_product():
             {
                 "warehouse_id": state["warehouse_id"],
                 "product_id": state["product_id"],
-                "source_type": "sales_order",
+                "source_type": "pos_order",
                 "source_reference": f"RACE-ORDER-{index}-{suffix}",
                 "quantity": "6.000",
                 "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat(),
