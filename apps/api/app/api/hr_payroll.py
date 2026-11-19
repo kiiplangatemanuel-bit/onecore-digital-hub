@@ -1393,8 +1393,9 @@ def send_payroll_payslips(
             ).first()
             if existing:
                 existing_count += 1
+                existing_status = "accepted_by_provider" if existing.status == "delivered" else existing.status
                 deliveries.append({"payslip_id": slip.id, "employee_name": slip.employee_name,
-                                   "email": account.email, "status": existing.status, "delivery_id": existing.id})
+                                   "email": account.email, "status": existing_status, "delivery_id": existing.id})
                 continue
             pdf = _render_single_payslip_pdf(organization, run, slip)
             queue_payroll_payslip_email(
@@ -1446,13 +1447,19 @@ def payroll_payslip_email_status(
         latest.setdefault(payslip_id, row)
     slips = {x.id: x for x in _payslips_for_authorized_branch_scope(db, membership, run).all()}
     result = []
-    for payslip_id, row in latest.items():
-        slip = slips.get(payslip_id)
-        if slip:
+    for payslip_id, slip in slips.items():
+        row = latest.get(payslip_id)
+        if row:
+            delivery_status = "accepted_by_provider" if row.status == "delivered" else row.status
             result.append({"payslip_id": payslip_id, "employee_name": slip.employee_name,
-                           "employee_number": slip.employee_number, "status": row.status,
+                           "employee_number": slip.employee_number, "status": delivery_status,
                            "attempts": row.attempts, "last_error": row.last_error,
                            "updated_at": row.updated_at.isoformat() if row.updated_at else None})
+        else:
+            _linked, reason = _employee_payslip_account(db, membership.organization_id, slip)
+            result.append({"payslip_id": payslip_id, "employee_name": slip.employee_name,
+                           "employee_number": slip.employee_number,
+                           "status": reason or "not_sent", "attempts": 0, "last_error": ""})
     return {"payroll_run_id": run.id, "deliveries": result}
 
 
