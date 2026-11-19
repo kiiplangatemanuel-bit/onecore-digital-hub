@@ -23,7 +23,7 @@ from app.core.security import current_user, require_root_superadmin, set_verifie
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission, ALL_TENANT_MODULES
 from app.api.ai_routes import _configured_providers, _provider_chat, _enforce_org_ai_budget
-from app.services.ai_usage_policy import enforce_ai_access, enforce_platform_ai_access
+from app.services.ai_usage_policy import enforce_ai_access, enforce_platform_ai_access, enforce_platform_ai_access
 
 router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-platform"])
 log = logging.getLogger("onecore.ai.platform")
@@ -1293,6 +1293,7 @@ def test_ai_providers(user: User=Depends(require_root_superadmin), db: Session=D
 @router.post("/admin/assistant")
 def superadmin_ai_assistant(payload: dict, user: User=Depends(require_root_superadmin),
                             db: Session=Depends(get_db)):
+    enforce_platform_ai_access(db)
     question = str(payload.get("question") or "").strip()[:2000]
     if len(question) < 5:
         raise HTTPException(422, "Ask a specific platform operations question")
