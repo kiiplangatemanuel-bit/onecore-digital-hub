@@ -857,6 +857,14 @@ def reconcile_service_work_invoice(
         organization_id=membership.organization_id, journal_id=journal.id,
     ).all() if journal else []
     expected = {invoice.control_account_id: (Decimal(str(invoice.total)), Decimal("0.00"))}
+    source_subtotal = sum((Decimal(str(line.subtotal)) for line in lines), Decimal("0.00"))
+    source_tax = sum((Decimal(str(line.tax_amount)) for line in lines), Decimal("0.00"))
+    source_total = sum((Decimal(str(line.total)) for line in lines), Decimal("0.00"))
+    if (source_subtotal != Decimal(str(invoice.subtotal))
+            or source_tax != Decimal(str(invoice.tax_total))
+            or source_total != Decimal(str(invoice.total))
+            or source_subtotal + source_tax != source_total):
+        issues.append("service_invoice_line_totals_mismatch")
     for line in lines:
         debit, credit = expected.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
         expected[line.account_id] = (debit, credit + Decimal(str(line.subtotal)))
@@ -870,7 +878,9 @@ def reconcile_service_work_invoice(
     issues = []
     if (not journal or journal.reference != invoice.invoice_number
             or journal.entry_date.date() != invoice.issue_date.date()
-            or actual != expected or any(line.branch_id != source.branch_id for line in journal_lines)):
+            or actual != expected or any(line.branch_id != source.branch_id for line in journal_lines)
+            or sum((Decimal(str(line.debit)) for line in journal_lines), Decimal("0.00")) != Decimal(str(invoice.total))
+            or sum((Decimal(str(line.credit)) for line in journal_lines), Decimal("0.00")) != Decimal(str(invoice.total))):
         issues.append("service_invoice_journal_mismatch")
     payments = db.query(AccountingInvoicePayment).filter_by(
         organization_id=membership.organization_id, invoice_id=invoice.id,
@@ -889,12 +899,22 @@ def reconcile_service_work_invoice(
         ).all()
         debits = sum((Decimal(str(line.debit)) for line in payment_lines), Decimal("0.00"))
         credits = sum((Decimal(str(line.credit)) for line in payment_lines), Decimal("0.00"))
+        payment_accounts = {}
+        for payment_line in payment_lines:
+            debit, credit = payment_accounts.get(payment_line.account_id, (Decimal("0.00"), Decimal("0.00")))
+            payment_accounts[payment_line.account_id] = (
+                debit + Decimal(str(payment_line.debit)), credit + Decimal(str(payment_line.credit)),
+            )
         payment_ok = bool(
             payment_journal and debits == Decimal(str(payment.amount))
             and credits == Decimal(str(payment.amount))
             and len(payment_lines) == 2
             and all(line.branch_id == source.branch_id for line in payment_lines)
-            and {line.account_id for line in payment_lines} == {payment.payment_account_id, invoice.control_account_id}
+            and payment_journal.entry_date.date() == payment.payment_date.date()
+            and payment_accounts == {
+                payment.payment_account_id: (Decimal(str(payment.amount)), Decimal("0.00")),
+                invoice.control_account_id: (Decimal("0.00"), Decimal(str(payment.amount))),
+            }
         )
         if not payment_ok:
             issues.append(f"service_payment_journal_mismatch:{payment.id}")
