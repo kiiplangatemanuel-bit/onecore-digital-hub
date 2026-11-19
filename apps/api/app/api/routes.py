@@ -4047,6 +4047,41 @@ def list_accounting_bank_statements(membership=Depends(active_membership),db:Ses
     return result
 
 
+@router.get("/accounting/bank-statements/unmatched")
+def list_unmatched_accounting_bank_evidence(
+    bank_account_id: int | None = Query(default=None, gt=0),
+    membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    query = db.query(AccountingBankStatementLine, AccountingBankStatement).join(
+        AccountingBankStatement,
+        AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+    ).filter(
+        AccountingBankStatementLine.organization_id == membership.organization_id,
+        AccountingBankStatement.organization_id == membership.organization_id,
+        AccountingBankStatementLine.matched_journal_line_id.is_(None),
+        AccountingBankStatement.status != "reconciled",
+    )
+    if bank_account_id is not None:
+        query = query.filter(AccountingBankStatement.bank_account_id == bank_account_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        if not allowed:
+            return []
+        query = query.filter(AccountingBankStatement.branch_id.in_(allowed))
+    rows = query.order_by(AccountingBankStatementLine.transaction_date.desc(),
+                          AccountingBankStatementLine.id.desc()).limit(250).all()
+    return [{
+        "id": line.id, "statement_id": statement.id,
+        "statement_reference": statement.statement_reference,
+        "bank_account_id": statement.bank_account_id,
+        "branch_id": statement.branch_id,
+        "transaction_date": line.transaction_date.date().isoformat(),
+        "description": line.description, "reference": line.reference,
+        "amount": str(line.amount),
+    } for line, statement in rows]
+
+
 @router.get("/accounting/bank-statements/{statement_id}")
 def get_accounting_bank_statement(statement_id:int,membership=Depends(active_membership),db:Session=Depends(get_db)):
     require_permission(membership,"read")
