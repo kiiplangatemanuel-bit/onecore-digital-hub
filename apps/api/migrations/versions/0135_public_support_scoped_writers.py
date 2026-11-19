@@ -7,7 +7,7 @@ enabled and forced; these SECURITY DEFINER functions expose no row reads.
 from alembic import op
 
 revision = "0135_public_support_scoped_writers"
-down_revision = "0134_merge_support_runtime_grant_heads"
+down_revision = ("0134_merge_support_runtime_grant_heads", "0132_public_support_audit_writer")
 branch_labels = None
 depends_on = None
 
