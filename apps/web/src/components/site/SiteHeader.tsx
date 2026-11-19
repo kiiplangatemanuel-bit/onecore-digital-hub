@@ -133,6 +133,7 @@ export function SiteHeader() {
       <a href="/app/reports" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Reports & analytics</a>
       <a href="/app/customer-admin#settings" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Organisation settings</a>
       <Link to="/app/support" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Support centre</Link>
+      <Link to="/app/knowledge-base" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Knowledge base</Link>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
       <p className="eyebrow mt-4 px-3 pb-1 text-muted-foreground">Business modules</p>
       {businessModules.map(key=><a key={key} href={"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
