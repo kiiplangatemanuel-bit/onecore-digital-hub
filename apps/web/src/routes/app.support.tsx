@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, LifeBuoy, MessageSquare, RefreshCw, Send } from "lucide-react";
@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { api, apiRequest, describeApiError, getAccessToken, getActiveOrganizationId, setActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 type TicketMessage = { id: number; author_name: string; body: string; is_staff: boolean; created_at: string };
@@ -26,9 +26,19 @@ export const Route = createFileRoute("/app/support")({
 
 function OrganizationSupport() {
   const token = getAccessToken();
-  const organizationId = getActiveOrganizationId();
+  const [organizationId, setOrganizationId] = useState<string | null>(getActiveOrganizationId());
   const client = useQueryClient();
   const me = useQuery({ queryKey: ["current-user"], queryFn: api.me, enabled: !!token, retry: false });
+  const organizations = useQuery({ queryKey: ["organizations"], queryFn: api.organizations, enabled: !!token, retry: false });
+  useEffect(() => {
+    if (!organizations.isSuccess) return;
+    const active = organizations.data.find(item => String(item.id) === organizationId);
+    const nextOrganizationId = active ? String(active.id) : organizations.data[0] ? String(organizations.data[0].id) : null;
+    if (nextOrganizationId !== organizationId) {
+      setOrganizationId(nextOrganizationId);
+      setActiveOrganizationId(nextOrganizationId);
+    }
+  }, [organizations.data, organizations.isSuccess, organizationId]);
   const [selected, setSelected] = useState("");
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("technical");
@@ -129,7 +139,8 @@ function OrganizationSupport() {
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4"/> Back to workspace</Link>
     </PageHero>
     <Section>
-      {!organizationId ? <EmptyNotice title="Select an organization" body="Choose an organization before opening its support centre." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/> :
+      {!organizations.isSuccess ? <div className="rounded-xl border p-4 text-sm text-muted-foreground">{organizations.isError ? describeApiError(organizations.error) : "Loading your organization access…"}</div> :
+      !organizationId ? <EmptyNotice title="No organization access" body="Your signed-in account does not currently have an active organization membership. Join or register an organization before creating an organization support ticket." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/> :
       <div className="grid gap-6">
         {!!notifications.data?.unread_count&&<div className="rounded-xl border p-4"><h3 className="font-semibold">Support notifications · {notifications.data.unread_count} unread</h3>{notifications.data.items.filter((item:any)=>!item.is_read).slice(0,5).map((item:any)=><div key={item.id} className="mt-2 flex items-center justify-between gap-2 text-sm"><span>{item.title}: {item.message}</span><button className="text-primary underline" onClick={()=>markRead(Number(item.id))}>Mark read</button></div>)}</div>}
         <div className="grid gap-6 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.2fr)]">
