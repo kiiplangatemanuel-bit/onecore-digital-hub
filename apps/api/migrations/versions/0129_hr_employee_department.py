@@ -1,14 +1,14 @@
 """Link HR employees to tenant department records.
 
-Revision ID: 0110_hr_employee_department
-Revises: 0109_hr_employee_manager
+Revision ID: 0129_hr_employee_department
+Revises: 0128_hr_employee_manager
 """
 import sqlalchemy as sa
 from alembic import op
 
 
-revision = "0110_hr_employee_department"
-down_revision = "0109_hr_employee_manager"
+revision = "0129_hr_employee_department"
+down_revision = "0128_hr_employee_manager"
 branch_labels = None
 depends_on = None
 

@@ -1,14 +1,14 @@
 """Add approved planned offboarding dates for final payroll proration.
 
-Revision ID: 0108_hr_planned_termination
-Revises: 0107_hr_employee_workdays
+Revision ID: 0127_hr_planned_termination
+Revises: 0126_hr_employee_workdays
 """
 import sqlalchemy as sa
 from alembic import op
 
 
-revision = "0108_hr_planned_termination"
-down_revision = "0107_hr_employee_workdays"
+revision = "0127_hr_planned_termination"
+down_revision = "0126_hr_employee_workdays"
 branch_labels = None
 depends_on = None
 

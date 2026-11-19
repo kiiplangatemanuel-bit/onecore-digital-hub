@@ -1,12 +1,18 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.core.models import AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, CRMCampaignAttribution
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.core.database import Base
+from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMCampaignAttribution, Membership, Organization, User)
 from app.core.schemas import AccountingInvoiceIn, AccountingInvoicePaymentIn
 from app.main import app
+from app.api import routes as accounting_routes
 
 
 def test_ar_ap_invoice_contracts_require_valid_type_and_lines():
@@ -167,3 +173,138 @@ def test_fiscal_period_close_check_endpoint_is_registered():
         "/api/v1/accounting/fiscal-periods/{period_id}/close-check"
     ]["get"]
     assert {item["name"] for item in operation["parameters"]} >= {"period_id"}
+
+
+def test_accounting_bank_statement_csv_parser_handles_quoted_fields_and_rejects_bad_rows():
+    from fastapi import HTTPException
+    from app.api.routes import _parse_accounting_bank_statement_csv
+    csv_text = """transaction_date,description,reference,amount
+2026-11-05,"Customer, retail deposit",DEP-001,1250.00
+"""
+    parsed = _parse_accounting_bank_statement_csv(csv_text)
+    assert parsed[0]["description"] == "Customer, retail deposit"
+    assert parsed[0]["amount"] == Decimal("1250.00")
+    duplicate_csv = csv_text + """2026-11-05,"Customer, retail deposit",DEP-001,1250.00
+"""
+    with pytest.raises(HTTPException) as duplicate:
+        _parse_accounting_bank_statement_csv(duplicate_csv)
+    assert duplicate.value.status_code == 422
+    with pytest.raises(HTTPException) as invalid:
+        _parse_accounting_bank_statement_csv("date,description,amount\n2026-11-05,Deposit,100\n")
+    assert invalid.value.status_code == 422
+
+def test_accounting_bank_statement_csv_import_route_is_registered():
+    assert "/api/v1/accounting/bank-statements/import-csv" in app.openapi()["paths"]
+
+
+def test_bank_statement_reconcile_rejects_branchless_statement_for_branch_scoped_user():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    membership = SimpleNamespace(organization_id=8, branch_scope="branch-a", _effective_permissions={"manage"})
+    statement = SimpleNamespace(branch_id=None)
+    class FakeQuery:
+        def filter_by(self, **kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return statement
+    class FakeDB:
+        def query(self, model): return FakeQuery()
+    with pytest.raises(HTTPException) as denied:
+        accounting_routes.reconcile_accounting_bank_statement(
+            22, membership=membership, user=SimpleNamespace(id=3), db=FakeDB()
+        )
+    assert denied.value.status_code == 404
+
+
+def test_accounting_budget_list_route_is_registered_and_exposes_period_filter():
+    from app.main import app
+    operation = app.openapi()["paths"]["/api/v1/accounting/budgets"]["get"]
+    assert "fiscal_period_id" in {item["name"] for item in operation["parameters"]}
+
+
+def test_invoice_posting_requires_an_explicit_independent_approval():
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_assert_invoice_approved
+
+    with pytest.raises(HTTPException) as missing:
+        _accounting_assert_invoice_approved(None)
+    assert missing.value.status_code == 409
+    with pytest.raises(HTTPException) as pending:
+        _accounting_assert_invoice_approved(SimpleNamespace(status="pending"))
+    assert pending.value.status_code == 409
+    _accounting_assert_invoice_approved(SimpleNamespace(status="approved", submitted_by=1, approver_user_id=2), SimpleNamespace(created_by=3))
+
+
+def test_supplier_invoice_payment_requires_imported_bank_statement_evidence():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_validate_payment_bank_evidence
+
+    invoice = SimpleNamespace(invoice_type="payable", branch_id=None)
+    account = SimpleNamespace(id=3)
+    membership = SimpleNamespace(organization_id=4, branch_scope="*", _effective_permissions={"manage"})
+    payload = SimpleNamespace(bank_statement_line_id=None, amount=Decimal("125.00"),
+                              payment_date=date(2026, 11, 19), reference="PAY-001")
+    with pytest.raises(HTTPException) as missing:
+        _accounting_validate_payment_bank_evidence(object(), membership, invoice, account, payload)
+    assert missing.value.status_code == 409
+
+
+def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_validate_payment_bank_evidence
+    from app.core.models import AccountingBankStatementLine, AccountingBankStatement
+
+    bank_line = SimpleNamespace(
+        id=10, statement_id=7, bank_account_id=3, matched_journal_line_id=None,
+        amount=Decimal("-125.00"), transaction_date=datetime(2026, 11, 19, tzinfo=timezone.utc),
+        reference="PAY-001",
+    )
+    statement = SimpleNamespace(bank_account_id=3, branch_id=None)
+    class Query:
+        def __init__(self, model): self.model=model
+        def filter_by(self, **kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return bank_line if self.model is AccountingBankStatementLine else statement
+    class DB:
+        def query(self, model): return Query(model)
+    membership = SimpleNamespace(organization_id=4, branch_scope=None, _effective_permissions={"manage"})
+    invoice = SimpleNamespace(invoice_type="payable", branch_id=None)
+    account = SimpleNamespace(id=3)
+    payload = SimpleNamespace(bank_statement_line_id=10, amount=Decimal("125.00"),
+                              payment_date=date(2026, 11, 19), reference="pay-001")
+    assert _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload) is bank_line
+    bank_line.matched_journal_line_id = 99
+    with pytest.raises(HTTPException) as duplicate:
+        _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload)
+    assert duplicate.value.status_code == 409
+
+
+def test_unmatched_bank_evidence_route_is_registered():
+    assert "/api/v1/accounting/bank-statements/unmatched" in app.openapi()["paths"]
+    assert "bank_account_id" in {
+        item["name"] for item in app.openapi()["paths"]["/api/v1/accounting/bank-statements/unmatched"]["get"]["parameters"]
+    }
+
+
+def test_invoice_posting_rejects_self_approved_legacy_records():
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_assert_invoice_approved
+
+    with pytest.raises(HTTPException) as exc:
+        _accounting_assert_invoice_approved(
+            SimpleNamespace(status="approved", submitted_by=7, approver_user_id=7)
+        )
+    assert exc.value.status_code == 409
+
+
+def test_invoice_posting_rejects_creator_as_approver():
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_assert_invoice_approved
+
+    with pytest.raises(HTTPException) as exc:
+        _accounting_assert_invoice_approved(
+            SimpleNamespace(status="approved", submitted_by=2, approver_user_id=3),
+            SimpleNamespace(created_by=3),
+        )
+    assert exc.value.status_code == 409

@@ -1,14 +1,14 @@
 """Add employee reporting manager relationship.
 
-Revision ID: 0109_hr_employee_manager
-Revises: 0108_hr_planned_termination
+Revision ID: 0128_hr_employee_manager
+Revises: 0127_hr_planned_termination
 """
 import sqlalchemy as sa
 from alembic import op
 
 
-revision = "0109_hr_employee_manager"
-down_revision = "0108_hr_planned_termination"
+revision = "0128_hr_employee_manager"
+down_revision = "0127_hr_planned_termination"
 branch_labels = None
 depends_on = None
 

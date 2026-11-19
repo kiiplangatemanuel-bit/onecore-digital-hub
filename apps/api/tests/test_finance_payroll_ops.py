@@ -166,7 +166,7 @@ def test_bank_statement_matching_candidates_are_scoped_to_statement_bank_and_per
         closing_balance=Decimal("1250.00"),status="draft",created_by=user.id)
     db.add(statement);db.flush()
     db.add(AccountingBankStatementLine(organization_id=org.id,statement_id=statement.id,
-        line_number=1,transaction_date=datetime(2026,11,10,tzinfo=timezone.utc),
+        bank_account_id=bank.id,line_number=1,transaction_date=datetime(2026,11,10,tzinfo=timezone.utc),
         description="Customer receipt",reference="BANK-REF-001",amount=Decimal("1250.00")))
     db.commit()
     org_id=org.id;user_id=user.id;statement_id=statement.id

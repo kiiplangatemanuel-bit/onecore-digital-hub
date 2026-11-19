@@ -25,6 +25,7 @@ export const applicantRegisterSchema = z.object({
 export const supportSchema = z.object({
   name: z.string().trim().min(2, "Enter your name").max(100),
   email: z.string().trim().email("Enter a valid email address").max(255),
+  phone: z.string().trim().max(32).optional().or(z.literal("")),
   topic: z.string().min(1, "Choose a topic"),
   message: z.string().trim().min(20, "Tell us a bit more (at least 20 characters)").max(4000),
 });

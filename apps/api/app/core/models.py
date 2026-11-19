@@ -202,10 +202,19 @@ class AccountingAccount(Base):
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(180))
     account_type: Mapped[str] = mapped_column(String(20))
+    category: Mapped[str] = mapped_column(String(60), default="other")
+    description: Mapped[str] = mapped_column(Text, default="")
+    parent_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_accounts.id", name="fk_accounting_accounts_parent_account_id"), nullable=True, index=True)
+    normal_balance: Mapped[str] = mapped_column(String(6), default="debit")
+    allow_posting: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_control_account: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    __table_args__ = (Index("ix_accounting_account_org_code", "organization_id", "code", unique=True),)
+    __table_args__ = (
+        Index("ix_accounting_account_org_code", "organization_id", "code", unique=True),
+        CheckConstraint("normal_balance IN ('debit', 'credit')", name="ck_accounting_account_normal_balance"),
+    )
 
 
 class AccountingJournal(Base):
@@ -222,8 +231,12 @@ class AccountingJournal(Base):
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     posted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reversal_of_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_journals.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    __table_args__ = (Index("ix_accounting_journal_org_number", "organization_id", "journal_number", unique=True),)
+    __table_args__ = (
+        Index("ix_accounting_journal_org_number", "organization_id", "journal_number", unique=True),
+        UniqueConstraint("organization_id", "reversal_of_id", name="uq_accounting_journal_reversal_per_original"),
+    )
 
 
 class AccountingJournalLine(Base):
@@ -355,6 +368,9 @@ class POSShift(Base):
     closing_cash: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    feedback_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    feedback_comment: Mapped[str] = mapped_column(String(2000), default="", server_default="")
     expected_cash: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
     counted_cash: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
     cash_variance: Mapped[Decimal | None] = mapped_column(Numeric(18,2), nullable=True)
@@ -622,6 +638,7 @@ class AccountingInvoicePayment(Base):
     invoice_id: Mapped[int] = mapped_column(ForeignKey("accounting_invoices.id"), index=True)
     payment_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id"))
     journal_id: Mapped[int] = mapped_column(ForeignKey("accounting_journals.id"))
+    bank_statement_line_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     payment_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     reference: Mapped[str] = mapped_column(String(120), default="")
@@ -630,6 +647,7 @@ class AccountingInvoicePayment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         Index("ix_accounting_invoice_payment_org_idempotency", "organization_id", "idempotency_key", unique=True),
+        UniqueConstraint("organization_id", "bank_statement_line_id", name="uq_accounting_invoice_payment_bank_line"),
     )
 
 
@@ -787,6 +805,7 @@ class AccountingBankStatementLine(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     statement_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statements.id"), index=True)
+    bank_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id"), index=True)
     line_number: Mapped[int] = mapped_column()
     transaction_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     description: Mapped[str] = mapped_column(String(240))
@@ -799,6 +818,8 @@ class AccountingBankStatementLine(Base):
     __table_args__ = (
         Index("ix_accounting_bank_statement_line_number", "statement_id", "line_number", unique=True),
         Index("ix_accounting_bank_match_org_journal", "organization_id", "matched_journal_line_id", unique=True),
+        Index("uq_accounting_bank_reference_day", "organization_id", "bank_account_id", "transaction_date", "reference",
+              unique=True, sqlite_where=text("trim(reference) <> ''"), postgresql_where=text("trim(reference) <> ''")),
     )
 
 
@@ -1625,12 +1646,91 @@ class SupportTicket(Base):
     contact_email: Mapped[str] = mapped_column(String(320), index=True)
     contact_phone: Mapped[str] = mapped_column(String(32), default="")
     organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    module_key: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     assigned_to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     guest_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    response_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    first_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    response_sla_warning_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    response_sla_breached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_sla_warning_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_sla_breached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    feedback_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    feedback_comment: Mapped[str] = mapped_column(String(2000), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
-    __table_args__ = (Index("uq_support_ticket_guest_token_hash", "guest_token_hash", unique=True),)
+    __table_args__ = (
+        Index("uq_support_ticket_guest_token_hash", "guest_token_hash", unique=True),
+        Index("ix_support_tickets_response_sla_due", "response_due_at", "response_sla_warning_at", "response_sla_breached_at"),
+        Index("ix_support_tickets_resolution_sla_due", "sla_due_at", "resolution_sla_warning_at", "resolution_sla_breached_at"),
+    )
+
+
+class SupportTicketVerification(Base):
+    __tablename__ = "support_ticket_verifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    ticket_number: Mapped[str] = mapped_column(String(32), index=True)
+    guest_token_hash: Mapped[str] = mapped_column(String(64))
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SupportEmailOutbox(Base):
+    __tablename__ = "support_email_outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    verification_id: Mapped[int | None] = mapped_column(ForeignKey("support_ticket_verifications.id", ondelete="SET NULL"), nullable=True, index=True)
+    recipient_email: Mapped[str] = mapped_column(String(320))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    event_key: Mapped[str] = mapped_column(String(160), unique=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    last_error: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    provider_message_id: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (Index("ix_support_email_outbox_status_next_attempt", "status", "next_attempt_at"),)
+
+
+class SupportNotification(Base):
+    __tablename__ = "support_notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    notification_type: Mapped[str] = mapped_column(String(48), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    message: Mapped[str] = mapped_column(String(1000))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (Index("ix_support_notification_recipient_read_created", "recipient_user_id", "read_at", "created_at"),)
+
+
+class SupportTicketEvent(Base):
+    __tablename__ = "support_ticket_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("support_tickets.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(40), index=True)
+    previous_value: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    new_value: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    reason: Mapped[str] = mapped_column(String(1000), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class SupportMessage(Base):
@@ -1641,6 +1741,7 @@ class SupportMessage(Base):
     author_name: Mapped[str] = mapped_column(String(180))
     body: Mapped[str] = mapped_column(Text)
     is_staff: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (Index("ix_support_message_ticket_created", "ticket_id", "created_at"),)
 

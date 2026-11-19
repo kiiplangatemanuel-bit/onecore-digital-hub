@@ -89,6 +89,7 @@ def test_mpesa_intent_models_and_api_routes_are_registered():
     assert "/api/v1/integrations/mpesa/pos/returns/{return_id}/refunds/{refund_id}/b2c" in paths
     assert "/api/v1/integrations/mpesa/callbacks/b2c/result/{token}" in paths
     assert "/api/v1/integrations/mpesa/callbacks/b2c/timeout/{token}" in paths
+    assert "/api/v1/integrations/mpesa/verify-connection" in paths
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/payments" in paths
     assert "/api/v1/integrations/mpesa/pos/sales/{sale_id}/refunds" in paths
 

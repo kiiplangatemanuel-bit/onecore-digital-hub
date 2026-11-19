@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.models import AuditEvent, Membership, Organization, User, SupportTicket, SupportMessage
 from app.core.platform_commerce_models import (
     ManagedFile, ManagedFileShare, ManagedFileVersion, OrganizationSubscription, SubscriptionPayment, SubscriptionPlan,
 )
@@ -39,9 +39,70 @@ def test_platform_commerce_models_and_routes_are_registered():
         "/api/v1/files/{file_id}/shares", "/api/v1/files/shared/{token}/download",
         "/api/v1/files/{file_id}/versions", "/api/v1/files/{file_id}/versions/{version_id}/download",
         "/api/v1/admin/platform/subscription-payments/{payment_id}/review",
+        "/api/v1/admin/platform/integrations/overview",
         "/api/v1/pos/sales", "/api/v1/procurement/supplier-statements",
     ):
         assert path in paths
+
+
+
+
+def test_superadmin_overview_counts_open_unanswered_and_unassigned_support_tickets():
+    from app.api.platform_admin import platform_overview
+
+    engine = _db()
+    with Session(engine) as db:
+        root = User(email="root@example.test", full_name="Root", password_hash="test",
+                    platform_role="root_superadmin")
+        db.add(root)
+        db.flush()
+        unanswered = SupportTicket(
+            ticket_number="OCS-UNANSWERED", subject="Cannot sign in", contact_name="Customer",
+            contact_email="customer@example.test", status="open", priority="high",
+        )
+        answered = SupportTicket(
+            ticket_number="OCS-ANSWERED", subject="Billing question", contact_name="Customer Two",
+            contact_email="customer2@example.test", status="in_progress", priority="normal",
+            assigned_to_user_id=root.id,
+        )
+        closed = SupportTicket(
+            ticket_number="OCS-CLOSED", subject="Resolved", contact_name="Customer Three",
+            contact_email="customer3@example.test", status="closed", priority="low",
+        )
+        db.add_all([unanswered, answered, closed])
+        db.flush()
+        db.add_all([
+            SupportMessage(ticket_id=unanswered.id, author_name="Customer", body="Please help", is_staff=False),
+            SupportMessage(ticket_id=answered.id, author_user_id=root.id, author_name="Support", body="Resolved", is_staff=True),
+        ])
+        db.commit()
+        overview = platform_overview(root, db)
+        assert overview["open_support_tickets"] == 2
+        assert overview["unanswered_support_tickets"] == 1
+        assert overview["unassigned_support_tickets"] == 1
+    engine.dispose()
+
+
+def test_platform_integration_overview_never_returns_secret_values(monkeypatch):
+    from app.api.platform_admin import platform_integrations_overview
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "integration_mpesa_enabled", True)
+    monkeypatch.setattr(settings, "mpesa_consumer_key", "test-consumer-key")
+    monkeypatch.setattr(settings, "mpesa_consumer_secret", "do-not-return-this-secret")
+    monkeypatch.setattr(settings, "mpesa_shortcode", "123456")
+    monkeypatch.setattr(settings, "mpesa_passkey", "test-passkey")
+    monkeypatch.setattr(settings, "mpesa_callback_url", "https://example.test/callback")
+
+    result = platform_integrations_overview(None)
+    mpesa = next(item for item in result["providers"] if item["provider"] == "mpesa")
+    assert mpesa["enabled"] is True
+    assert mpesa["configured"] is True
+    assert mpesa["connection_verified"] is False
+    serialized = str(result)
+    assert "do-not-return-this-secret" not in serialized
+    assert "test-consumer-key" not in serialized
+    assert "test-passkey" not in serialized
 
 
 def test_subscription_payment_is_idempotent_and_activates_only_after_admin_verification():

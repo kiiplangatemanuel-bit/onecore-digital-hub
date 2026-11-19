@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.core.database import Base
 from app.core.models import (AccountingAccount, AccountingJournal, AccountingJournalLine, AuditEvent, Membership, Organization, User, Branch)
-from app.core.schemas import AccountingAccountIn, AccountingJournalIn
+from app.core.schemas import AccountingAccountIn, AccountingAccountUpdateIn, AccountingJournalIn
 from app.services.accounting import validate_journal_lines
 from app.main import app
 from app.api import routes as accounting_routes
@@ -50,6 +50,10 @@ def test_journal_rejects_line_with_both_debit_and_credit():
 def test_chart_of_accounts_contract_limits_account_type():
     account = AccountingAccountIn(code="1000", name="Cash", account_type="asset")
     assert account.account_type == "asset"
+    assert account.category == "other" and account.allow_posting is True
+    assert account.normal_balance is None
+    summary = AccountingAccountIn(code="1100", name="Current Assets", account_type="asset", allow_posting=False)
+    assert summary.allow_posting is False
     with pytest.raises(ValidationError):
         AccountingAccountIn(code="1000", name="Cash", account_type="unknown")
 
@@ -60,6 +64,7 @@ def test_accounting_tables_and_routes_exist():
     assert AccountingJournalLine.__tablename__ == "accounting_journal_lines"
     paths = set(app.openapi()["paths"])
     assert "/api/v1/accounting/accounts" in paths
+    assert "/api/v1/accounting/accounts/{account_id}" in paths
     assert "/api/v1/accounting/journals" in paths
     assert "/api/v1/accounting/trial-balance" in paths
 
@@ -321,3 +326,56 @@ def test_journal_approval_rejects_branch_deactivated_after_submission(monkeypatc
             assert db.query(AccountingJournal).filter_by(id=submitted["id"]).one().status == "pending_approval"
     finally:
         engine.dispose()
+
+
+def test_financial_statements_reconcile_posted_ledger_activity():
+    from datetime import datetime, timezone
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            org=Organization(name="Statements Tenant",slug="statements-tenant",currency="KES")
+            user=User(email="statements@example.test",password_hash="unused")
+            db.add_all([org,user]);db.flush()
+            membership=Membership(user_id=user.id,organization_id=org.id,role="org_admin",
+                is_active=True,branch_scope="*")
+            cash=AccountingAccount(organization_id=org.id,code="1000",name="Cash",account_type="asset",created_by=user.id,is_active=True)
+            payable=AccountingAccount(organization_id=org.id,code="2000",name="Payables",account_type="liability",created_by=user.id,is_active=True)
+            revenue=AccountingAccount(organization_id=org.id,code="4000",name="Revenue",account_type="revenue",created_by=user.id,is_active=True)
+            expense=AccountingAccount(organization_id=org.id,code="5000",name="Expense",account_type="expense",created_by=user.id,is_active=True)
+            db.add_all([membership,cash,payable,revenue,expense]);db.flush()
+            entry_date=datetime(2026,11,10,tzinfo=timezone.utc)
+            for number, debit_account, credit_account, amount in [
+                ("JRN-STAT-001",cash,revenue,Decimal("100.00")),
+                ("JRN-STAT-002",expense,payable,Decimal("20.00")),
+            ]:
+                journal=AccountingJournal(organization_id=org.id,journal_number=number,reference=number,
+                    memo="Statement test",status="posted",entry_date=entry_date,created_by=user.id,
+                    posted_by=user.id,posted_at=entry_date)
+                db.add(journal);db.flush()
+                db.add_all([
+                    AccountingJournalLine(organization_id=org.id,journal_id=journal.id,account_id=debit_account.id,
+                        description="Debit",debit=amount,credit=Decimal("0.00")),
+                    AccountingJournalLine(organization_id=org.id,journal_id=journal.id,account_id=credit_account.id,
+                        description="Credit",debit=Decimal("0.00"),credit=amount),
+                ])
+            db.commit()
+            report=accounting_routes.accounting_financial_statements(
+                start_date=date(2026,11,1),end_date=date(2026,11,30),membership=membership,db=db)
+            assert Decimal(report["profit_and_loss"]["revenue"])==Decimal("100.00")
+            assert Decimal(report["profit_and_loss"]["expenses"])==Decimal("20.00")
+            assert Decimal(report["profit_and_loss"]["net_income"])==Decimal("80.00")
+            assert Decimal(report["balance_sheet"]["total_assets"])==Decimal("100.00")
+            assert Decimal(report["balance_sheet"]["total_liabilities_and_equity"])==Decimal("100.00")
+            assert report["balance_sheet"]["balanced"] is True
+    finally:
+        engine.dispose()
+
+
+def test_chart_of_accounts_update_schema_rejects_invalid_balance_and_parent():
+    valid = AccountingAccountUpdateIn(parent_account_id=12, normal_balance="credit", allow_posting=False)
+    assert valid.parent_account_id == 12 and valid.allow_posting is False
+    with pytest.raises(ValidationError):
+        AccountingAccountUpdateIn(normal_balance="sideways")
+    with pytest.raises(ValidationError):
+        AccountingAccountUpdateIn(parent_account_id=0)

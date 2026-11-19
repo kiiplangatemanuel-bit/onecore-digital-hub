@@ -44,8 +44,10 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Submit for approval",path:"/accounting/invoices/{id}/submit-for-approval"},
       {label:"Post invoice",path:"/accounting/invoices/{id}/post"},
       {label:"Cancel invoice",path:"/accounting/invoices/{id}/cancel"},
-      {label:"Record payment",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",idempotency_key:"replace-with-unique-key"})},
-      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})}
+      {label:"Record customer receipt (supplier invoices use verified settlement)",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",bank_statement_line_id:1,idempotency_key:"replace-with-unique-key"})},
+      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})},
+      {label:"View customer statement (enter customer contact ID)",method:"GET",path:"/accounting/statements/customer/{id}?start_date="+new Date().getFullYear()+"-01-01&end_date="+new Date().toISOString().slice(0,10)},
+      {label:"View supplier statement (enter supplier ID)",method:"GET",path:"/accounting/statements/supplier/{id}?start_date="+new Date().getFullYear()+"-01-01&end_date="+new Date().toISOString().slice(0,10)}
     ]),
     resource("aging","Receivables & Payables Aging","/accounting/aging"),
     resource("plans","Available Subscription Plans","/subscription-plans"),
@@ -55,16 +57,18 @@ const modules: Record<string, ModuleConfig> = {
     ])
   ]},
   finance: { title:"Finance & Accounting", description:"Use your chart of accounts, journals, financial statements, bank reconciliation and multi-currency controls.", resources:[
-    resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
-    resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]}),
-    resource("budgets","Budget Setup & Performance","/accounting/fiscal-periods","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
+    resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset",category:"cash_and_cash_equivalents",description:"Operating bank account",parent_account_id:null,normal_balance:"debit",allow_posting:true,is_control_account:false},[{label:"Update account metadata",method:"PATCH",path:"/accounting/accounts/{id}",body:json({category:"cash_and_cash_equivalents",description:"Operating bank account",parent_account_id:null,normal_balance:"debit",allow_posting:true,is_control_account:false,is_active:true})}]),
+    resource("journals","Journal Creation & Posting","/accounting/journals","/accounting/journals",{entry_date:new Date().toISOString().slice(0,10),reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[{label:"Approve pending journal (enter journal ID)",path:"/accounting/journals/{id}/approve"},{label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Rejected after independent review"})},{label:"Reverse posted journal (enter journal ID)",path:"/accounting/journals/{id}/reverse",body:json({reason:"Correct an approved posting error",entry_date:"2026-11-19"})}]),
+    resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
-    resource("cash-flow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
+    resource("cash-flow","Cash Flow","/accounting/cash-flow"),
+    resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
     resource("fx-postings","Foreign Currency Postings","/api/v1/accounting/fx/postings","/api/v1/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
     resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Match statement line",path:"/accounting/bank-statements/{id}/match",body:json({statement_line_id:1,journal_line_id:1})},{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
+    resource("bank-evidence","Unmatched Bank Payment Evidence","/accounting/bank-statements/unmatched"),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
     resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
@@ -212,7 +216,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
     ]),
     resource("receipts","Goods Receipts","/procurement/goods-receipts"),
-    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,payment_account_id:1,payment_date:"2026-11-13",provider:"bank_transfer",provider_reference:"BANK-REF",reference:"SUP-PAY-001",idempotency_key:"supplier-settlement-001",allocations:[{invoice_id:1,amount:"1000.00"}]},[{label:"Verify supplier settlement",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"BANK-REF",verification_note:"Matched against bank statement"})}]),
+    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,payment_account_id:1,payment_date:"2026-11-13",provider:"bank_transfer",provider_reference:"BANK-REF",reference:"SUP-PAY-001",idempotency_key:"supplier-settlement-001",allocations:[{invoice_id:1,amount:"1000.00"}]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify bank/manual supplier settlement (enter evidence line ID)",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:1,verification_note:"Matched against imported bank statement"})},{label:"Verify M-Pesa settlement after successful callback",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"MPESA-RECEIPT",verification_note:"Provider callback confirmed successful B2C settlement"})}]),
     resource("supplier-statements","Supplier Statements","/procurement/supplier-statements","/procurement/supplier-statements",{supplier_id:1,statement_reference:"STMT-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Supplier statement line",reference:"STMT-LINE-001",amount:"1000.00"}]},[{label:"Match supplier statement line",path:"/procurement/supplier-statements/{id}/lines/{line_id}/match",body:json({invoice_id:1})},{label:"Reconcile supplier statement",path:"/procurement/supplier-statements/{id}/reconcile"}]),
     resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
     resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation"),
@@ -231,7 +235,6 @@ const modules: Record<string, ModuleConfig> = {
     resource("audit","Audit History","/operations/audit?limit=200"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
     resource("aging","Invoice Aging","/accounting/aging"),
-    resource("cashflow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
     resource("inventory","Inventory Valuation","/inventory/valuation"),
     resource("pos","POS Operations","/pos/operations/report"),
     resource("campaign-roi","Campaign ROI","/crm/campaigns/roi"),
@@ -343,7 +346,12 @@ const modules: Record<string, ModuleConfig> = {
     resource("reservations","Reservations","/industry/hotel/reservations","/industry/hotel/reservations",{guest_name:"Guest",guest_phone:"+254700000000",check_in:"2026-11-20",check_out:"2026-11-22",adults:2,children:0,room_type_id:1,rate_code:"BAR"},[{label:"Confirm reservation",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"confirmed",reason:"Reservation confirmed"})},{label:"Check in guest",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"checked_in",reason:"Guest checked in; room assigned in reservation record"})},{label:"Check out guest",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"checked_out",reason:"Guest checked out; reconcile folio separately"})},{label:"Cancel reservation",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"cancelled",reason:"Guest cancellation"})}]),
     resource("guests","Guest Profiles","/industry/hotel/guests","/industry/hotel/guests",{full_name:"Guest",phone:"+254700000000",email:"guest@example.com",identification_type:"national_id",identification_reference:""},[{label:"Activate guest profile",path:"/industry/hotel/guests/{id}/transition",body:json({status:"active",reason:"Guest identity and contact details verified"})}]),
     resource("housekeeping","Housekeeping Tasks","/industry/hotel/housekeeping","/industry/hotel/housekeeping",{room_id:1,task_type:"cleaning",priority:"normal",assigned_to:1,due_at:"2026-11-14T14:00:00+03:00"},[{label:"Assign task",path:"/industry/hotel/housekeeping/{id}/transition",body:json({status:"assigned",reason:"Housekeeping task assigned"})},{label:"Start cleaning",path:"/industry/hotel/housekeeping/{id}/transition",body:json({status:"in_progress",reason:"Room cleaning started"})},{label:"Complete housekeeping task",path:"/industry/hotel/housekeeping/{id}/transition",body:json({status:"completed",reason:"Room cleaned and inspected"})}]),
-    resource("folios","Guest Folios & Charges","/industry/hotel/folios","/industry/hotel/folios",{reservation_id:1,charges:[{charge_type:"restaurant",description:"Meal",quantity:1,amount:"1500"}]},[{label:"Post charge",method:"PATCH",path:"/industry/hotel/folios/{id}",body:json({charges:[{charge_type:"service",description:"Service charge",amount:"500"}]})},{label:"Settle folio",path:"/industry/hotel/folios/{id}/transition",body:json({status:"settled",reason:"Guest folio reconciled and paid"})}]),
+    resource("folios","Guest Folios & Charges","/industry/hotel/folios","/industry/hotel/folios",{reservation_id:1,charges:[{charge_type:"restaurant",description:"Meal",quantity:1,amount:"1500"}]},[
+      {label:"Post guest charge to accounting",path:"/hotel/folios/{id}/entries",body:json({entry_type:"charge",amount:"1500.00",description:"Guest room or service charge",effective_date:"",idempotency_key:"folio-charge-001",receivable_account_id:1,revenue_account_id:2})},
+      {label:"Record guest payment in accounting",path:"/hotel/folios/{id}/entries",body:json({entry_type:"payment",amount:"1500.00",description:"Guest payment",effective_date:"",idempotency_key:"folio-payment-001",payment_account_id:1,receivable_account_id:2,payment_method:"cash",provider_reference:""})},
+      {label:"View folio statement",method:"GET",path:"/hotel/folios/{id}/statement"},
+      {label:"Reconcile folio to posted journals",method:"GET",path:"/hotel/folios/{id}/reconciliation"}
+    ]),
     resource("occupancy","Reservations & Occupancy Register","/industry/hotel/reservations")
   ]},
   restaurant: { title:"Restaurant Operations", description:"Menu and recipe costing, table service, kitchen tickets, orders, payments, stock consumption and shift reconciliation.", resources:[
@@ -428,7 +436,7 @@ export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next
     if(choices) return <label className="block text-sm">{fieldLabel(key)}<select value={String(current ?? choices[0])} onChange={e=>update(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{choices.map(x=><option key={x} value={x}>{fieldLabel(x)}</option>)}</select></label>;
     const inputType=dateKey(key) ? (String(current ?? "").includes("T") || key === "scheduled_at" || key === "signed_at" ? "datetime-local" : "date") : (numericKey(key) || typeof current === "number") ? "number" : "text";
     const shown=inputType==="datetime-local" ? String(current ?? "").slice(0,16) : String(current ?? "");
-    return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(e.target.value===""?(key.endsWith("_id")?null:""):Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
+    return <label className="block min-w-0 text-sm">{fieldLabel(key)}<input type={inputType} step={inputType==="number"?"any":undefined} value={shown} onChange={e=>update(inputType==="number"?(typeof current==="string"?e.target.value:e.target.value===""?(key.endsWith("_id")?null:""):Number(e.target.value)):inputType==="datetime-local"&&e.target.value?new Date(e.target.value).toISOString():e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;
   };
   const renderObject = (obj:GuidedValue, update:(next:GuidedValue)=>void, prefix:string) => <div className="grid gap-3 sm:grid-cols-2">{Object.entries(obj).map(([key,current]) => {
     if(Array.isArray(current)) {
@@ -612,12 +620,38 @@ function ModulePage() {
   const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
+  const [cashFlowStartDate, setCashFlowStartDate] = useState("2026-01-01");
+  const [cashFlowEndDate, setCashFlowEndDate] = useState("2026-12-31");
+  const [cashFlowAccountIds, setCashFlowAccountIds] = useState<string[]>([]);
+  const [cashFlowRequested, setCashFlowRequested] = useState(false);
+  const [taxStartDate, setTaxStartDate] = useState("2026-01-01");
+  const [taxEndDate, setTaxEndDate] = useState("2026-12-31");
+  const [taxAccountIds, setTaxAccountIds] = useState<string[]>([]);
+  const [taxRequested, setTaxRequested] = useState(false);
+  const [statementStartDate, setStatementStartDate] = useState("2026-01-01");
+  const [statementEndDate, setStatementEndDate] = useState("2026-12-31");
+  const [statementRequested, setStatementRequested] = useState(false);
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
-  const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const baseEndpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const cashFlowAccounts = useQuery({
+    queryKey: ["cash-flow-account-options", org],
+    queryFn: () => apiRequest<Array<{id:number;code:string;name:string;account_type:string;category?:string}>>("/accounting/accounts"),
+    enabled: module === "finance" && ["cash-flow","tax-summary"].includes(current?.id ?? "") && !!token && !!org,
+    retry: false,
+  });
+  const endpoint = module === "finance" && current?.id === "cash-flow" && cashFlowRequested && cashFlowAccountIds.length
+    ? baseEndpoint + "?start_date=" + encodeURIComponent(cashFlowStartDate) + "&end_date=" + encodeURIComponent(cashFlowEndDate)
+      + cashFlowAccountIds.map(id => "&cash_account_ids=" + encodeURIComponent(id)).join("")
+    : module === "finance" && current?.id === "tax-summary" && taxRequested && taxAccountIds.length
+      ? baseEndpoint + "?start_date=" + encodeURIComponent(taxStartDate) + "&end_date=" + encodeURIComponent(taxEndDate)
+        + taxAccountIds.map(id => "&tax_account_ids=" + encodeURIComponent(id)).join("")
+      : module === "finance" && current?.id === "statements" && statementRequested
+      ? baseEndpoint + "?start_date=" + encodeURIComponent(statementStartDate) + "&end_date=" + encodeURIComponent(statementEndDate)
+      : baseEndpoint;
   const query = useQuery({
-    queryKey: ["workspace-module", module, current?.id, org, folderId],
+    queryKey: ["workspace-module", module, current?.id, org, folderId, endpoint],
     queryFn: () => apiRequest<unknown>(endpoint),
-    enabled: !!token && !!current && !!org,
+    enabled: !!token && !!current && !!org && (current.id !== "cash-flow" || cashFlowRequested && cashFlowAccountIds.length > 0) && (current.id !== "tax-summary" || taxRequested && taxAccountIds.length > 0) && (current.id !== "statements" || statementRequested),
     retry: false,
   });
   const rows = useMemo(() => rowsFrom(query.data), [query.data]);
@@ -626,6 +660,18 @@ function ModulePage() {
   const action = actions.find(x => x.label === selectedAction) ?? actions[0];
 
   async function refresh() { await qc.invalidateQueries({queryKey:["workspace-module",module]}); }
+  function exportCurrentRowsCsv(){
+    if(!rows.length||!columns.length){toast.error("There are no report rows to export");return;}
+    const escapeCsv=(value:unknown)=>'"'+String(value==null?"":typeof value==="object"?JSON.stringify(value):value).replace(/"/g,'""')+'"';
+    const csv=[columns.map(escapeCsv).join(","),...rows.map(row=>columns.map(column=>escapeCsv(row[column])).join(","))].join("\r\n");
+    const blob=new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"});
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement("a");
+    anchor.href=url;
+    anchor.download=(current?.id??"finance-report")+"-"+new Date().toISOString().slice(0,10)+".csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
   async function createRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!current?.createPath) return;
@@ -764,21 +810,26 @@ function ModulePage() {
       <div className="min-w-0 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Database className="size-4" /> Live OneCore API · selected organization</div>
-          <Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
+          <div className="flex flex-wrap gap-2">{module==="finance"&&<><Button variant="outline" size="sm" onClick={exportCurrentRowsCsv} disabled={!rows.length}><Download className="mr-2 size-4"/> Export CSV</Button><Button variant="outline" size="sm" onClick={()=>window.print()} disabled={!rows.length}>Print / Save PDF</Button></>}<Button variant="outline" onClick={()=>query.refetch()} disabled={query.isFetching}><RefreshCw className={query.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
         </div>
         {module==="customer-admin" && current?.id==="member-overrides" && <MembershipOverrideEditor org={org} role={access.data?.role ?? ""}/>}
-        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}\n        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
+        {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
+        {module==="finance" && current?.id==="cash-flow" && <form onSubmit={event=>{event.preventDefault();if(cashFlowEndDate<cashFlowStartDate){toast.error("End date must not precede start date");return;}if(!cashFlowAccountIds.length){toast.error("Select at least one cash or bank asset account");return;}setCashFlowRequested(true);}} className="space-y-4 rounded-xl border bg-card p-5"><div><h3 className="font-semibold">Cash-flow report filters</h3><p className="mt-1 text-sm text-muted-foreground">Choose the cash and bank asset accounts included in this ledger-derived report. Do not select receivable or fixed-asset accounts.</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Start date<input required type="date" value={cashFlowStartDate} onChange={event=>setCashFlowStartDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">End date<input required type="date" min={cashFlowStartDate} value={cashFlowEndDate} onChange={event=>setCashFlowEndDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>{cashFlowAccounts.isPending?<p className="text-sm text-muted-foreground">Loading organization asset accounts…</p>:cashFlowAccounts.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(cashFlowAccounts.error)}</p>:<fieldset className="space-y-2"><legend className="text-sm font-medium">Cash and bank accounts</legend><div className="grid gap-2 sm:grid-cols-2">{cashFlowAccounts.data?.filter(account=>account.account_type==="asset").map(account=><label key={account.id} className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={cashFlowAccountIds.includes(String(account.id))} onChange={event=>setCashFlowAccountIds(current=>event.target.checked?[...current,String(account.id)]:current.filter(id=>id!==String(account.id)))} className="size-4"/><span><strong>{account.code}</strong> · {account.name}</span></label>)}</div></fieldset>}<Button type="submit" disabled={cashFlowAccounts.isPending||cashFlowAccounts.isError||!cashFlowAccountIds.length}>Run cash-flow report</Button></form>}
+        {module==="finance" && current?.id==="statements" && <form onSubmit={event=>{event.preventDefault();if(statementEndDate<statementStartDate){toast.error("End date must not precede start date");return;}setStatementRequested(true);}} className="space-y-4 rounded-xl border bg-card p-5"><div><h3 className="font-semibold">Financial statement reporting period</h3><p className="mt-1 text-sm text-muted-foreground">The profit-and-loss report uses activity inside this period. The balance sheet is calculated as at the end date from posted ledger balances.</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Start date<input required type="date" value={statementStartDate} onChange={event=>setStatementStartDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">End date<input required type="date" min={statementStartDate} value={statementEndDate} onChange={event=>setStatementEndDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><Button type="submit">Run financial statements</Button></form>}
+        {module==="finance" && current?.id==="tax-summary" && <form onSubmit={event=>{event.preventDefault();if(taxEndDate<taxStartDate){toast.error("End date must not precede start date");return;}if(!taxAccountIds.length){toast.error("Select at least one input/output tax ledger account");return;}setTaxRequested(true);}} className="space-y-4 rounded-xl border bg-card p-5"><div><h3 className="font-semibold">Tax ledger workpaper filters</h3><p className="mt-1 text-sm text-muted-foreground">Select input-tax asset and output-tax liability accounts. This is a ledger reconciliation workpaper, not a statutory tax filing or KRA certification.</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Start date<input required type="date" value={taxStartDate} onChange={event=>setTaxStartDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">End date<input required type="date" min={taxStartDate} value={taxEndDate} onChange={event=>setTaxEndDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>{cashFlowAccounts.isPending?<p className="text-sm text-muted-foreground">Loading organization tax accounts…</p>:cashFlowAccounts.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(cashFlowAccounts.error)}</p>:<fieldset className="space-y-2"><legend className="text-sm font-medium">Input/output tax accounts</legend><div className="grid gap-2 sm:grid-cols-2">{cashFlowAccounts.data?.filter(account=>account.account_type==="asset"||account.account_type==="liability").map(account=><label key={account.id} className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={taxAccountIds.includes(String(account.id))} onChange={event=>setTaxAccountIds(current=>event.target.checked?[...current,String(account.id)]:current.filter(id=>id!==String(account.id)))} className="size-4"/><span><strong>{account.code}</strong> · {account.name} <span className="text-muted-foreground">({account.account_type})</span></span></label>)}</div></fieldset>}<Button type="submit" disabled={cashFlowAccounts.isPending||cashFlowAccounts.isError||!taxAccountIds.length}>Run tax workpaper</Button></form>}
+        {module==="finance" && current?.id==="bank-statements" && <BankStatementCsvImport onComplete={refresh}/> }
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
           <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
-            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
+            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");if(item.id==="cash-flow")setCashFlowRequested(false);if(item.id==="tax-summary")setTaxRequested(false);if(item.id==="statements")setStatementRequested(false);if(item.id==="tax-summary")setTaxRequested(false);if(item.id==="statements")setStatementRequested(false);}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
           <div className="min-w-0 space-y-5">
             <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-elevated">
               <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-semibold">{current?.label}</h2><p className="mt-1 break-all text-xs text-muted-foreground">GET {endpoint.startsWith("/api/v1/") ? endpoint : "/api/v1" + endpoint}</p></div><span className="rounded-full bg-muted px-3 py-1 text-xs">Live records</span></div>
-              {query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
+              {(current?.id==="cash-flow"&&!cashFlowRequested || current?.id==="tax-summary"&&!taxRequested || current?.id==="statements"&&!statementRequested) ? <p className="mt-5 text-sm text-muted-foreground">{current?.id==="tax-summary"?"Choose a reporting period and input/output tax ledger accounts above, then run the workpaper.":current?.id==="statements"?"Choose the financial statement reporting period above, then run the report.":"Choose a reporting period and at least one cash/bank account above, then run the report."}</p> : query.isPending ? <p className="mt-5 text-sm text-muted-foreground">Loading live records…</p> :
                query.isError ? <div role="alert" className="mt-5 rounded-lg border border-destructive/30 p-4"><p className="font-semibold">The API request failed</p><p className="mt-2 text-sm text-muted-foreground">{describeApiError(query.error)}</p><p className="mt-2 text-xs text-muted-foreground">Check your organization role, module entitlement and API configuration. No sample records are substituted.</p></div> :
                rows.length===0 ? <p className="mt-5 rounded-lg bg-muted/40 p-5 text-sm text-muted-foreground">The OneCore API returned no records for this organization.</p> :
                <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(col=><th key={col} className="px-3 py-3 font-semibold capitalize">{col.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.slice(0,250).map((row,i)=><tr key={String(row.id ?? i)} className="border-t">{columns.map(col=><td key={col} className="max-w-[260px] truncate px-3 py-3">{row[col]==null?"—":typeof row[col]==="object"?JSON.stringify(row[col]):String(row[col])}</td>)}</tr>)}</tbody></table></div>}
@@ -805,7 +856,7 @@ function ModulePage() {
               <Button variant="outline" className="mt-3" onClick={downloadFile}><Download className="mr-2 size-4"/> Download by file ID</Button>
               <form onSubmit={uploadVersion} className="mt-5 space-y-3 border-t pt-4"><h3 className="font-semibold">Upload a new version</h3><label className="block text-sm">Existing file ID<input required value={versionTargetId} onChange={e=>setVersionTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><input required type="file" onChange={e=>setVersionFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><Button type="submit" disabled={!versionFile}><Upload className="mr-2 size-4"/> Upload new version</Button></form>
             </div>}
-            {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code.</p></div>}
+            {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code. Choose only the scopes your integration needs in the API-key request; each endpoint enforces its exact read scope, active module entitlement and key-owner permission.</p></div>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
             {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={downloadPayslipsPdf}>Download PDF</Button><Button variant="outline" size="sm" onClick={printPayslipsPdf}>Print PDF</Button><Button variant="ghost" size="sm" onClick={printPayslips}>Print API preview</Button></div>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>
@@ -816,4 +867,52 @@ function ModulePage() {
       </div>
     </Section>
   </SiteLayout>;
+}
+
+
+function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
+  const [bankAccountId,setBankAccountId]=useState("");
+  const [branchId,setBranchId]=useState("");
+  const [reference,setReference]=useState("");
+  const [startDate,setStartDate]=useState("");
+  const [endDate,setEndDate]=useState("");
+  const [opening,setOpening]=useState("0.00");
+  const [closing,setClosing]=useState("0.00");
+  const [csvText,setCsvText]=useState("transaction_date,description,reference,amount\\n2026-11-01,Opening adjustment,REF-001,100.00");
+  const [busy,setBusy]=useState(false);
+  const organizationId=getActiveOrganizationId();
+  const branches=useQuery({queryKey:["finance-bank-statement-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!organizationId,retry:false});
+  const accounts=useQuery({queryKey:["finance-bank-statement-accounts",organizationId],queryFn:()=>apiRequest<Array<{id:number;code:string;name:string;account_type:string}>>("/accounting/accounts"),enabled:!!organizationId,retry:false});
+  async function submit(event:React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result=await apiRequest<{id:number;statement_reference:string;line_count:number;status:string}>("/accounting/bank-statements/import-csv",{
+        method:"POST",
+        body:{bank_account_id:Number(bankAccountId),branch_id:branchId.trim()||null,
+          statement_reference:reference,start_date:startDate,end_date:endDate,
+          opening_balance:opening,closing_balance:closing,csv_text:csvText},
+      });
+      toast.success(`Imported ${result.line_count} bank statement lines`);
+      setReference("");
+      await onComplete();
+    } catch(error) { toast.error(describeApiError(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="rounded-xl border bg-card p-4">
+    <h3 className="font-semibold">Import a bank statement CSV</h3>
+    <p className="mt-1 text-xs text-muted-foreground">Use ISO dates (YYYY-MM-DD) and signed amounts: deposits are positive, withdrawals are negative. Required headers: transaction_date, description, amount. Optional header: reference.</p>
+    <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">Bank ledger account<select required value={bankAccountId} onChange={e=>setBankAccountId(e.target.value)} disabled={accounts.isPending||accounts.isError} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">{accounts.isPending?"Loading asset accounts…":"Select a bank/cash asset account"}</option>{accounts.data?.filter(account=>account.account_type==="asset").map(account=><option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select>{accounts.isError&&<span className="text-xs text-destructive">{describeApiError(accounts.error)}</span>}</label>
+      <label className="text-sm">Branch (required for branch-scoped users)<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(branch=><option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label>
+      <label className="text-sm">Statement reference<input required minLength={2} maxLength={80} value={reference} onChange={e=>setReference(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Start date<input required type="date" value={startDate} onChange={e=>setStartDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">End date<input required type="date" min={startDate} value={endDate} onChange={e=>setEndDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Opening balance<input required type="number" step="0.01" value={opening} onChange={e=>setOpening(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Closing balance<input required type="number" step="0.01" value={closing} onChange={e=>setClosing(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm sm:col-span-2">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];if(file){try{setCsvText(await file.text());}catch{toast.error("Could not read the selected CSV file.");}}}} className="mt-1 block w-full text-xs"/></label>
+      <label className="text-sm sm:col-span-2">CSV contents<textarea required rows={7} value={csvText} onChange={e=>setCsvText(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label>
+      <Button type="submit" disabled={busy||!bankAccountId||!reference.trim()||!startDate||!endDate||!csvText.trim()} className="sm:col-span-2">{busy?"Validating and importing…":"Import CSV statement"}</Button>
+    </form>
+  </section>;
 }

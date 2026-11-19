@@ -384,3 +384,22 @@ def test_terminal_refund_contract_can_target_the_original_card_tender():
     )
     assert request.original_payment_id == 41
 
+
+def test_pos_device_and_conflict_monitor_reads_require_read_permission():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api import pos_completion
+
+    unauthorized = SimpleNamespace(role="guest", branch_scope="*", _active_branch_id=None)
+    for endpoint in (
+        pos_completion.list_devices,
+        pos_completion.list_conflicts,
+        pos_completion.sync_monitor,
+        pos_completion.search_customers,
+        pos_completion.customer_history,
+        pos_completion.operations_report,
+    ):
+        with pytest.raises(HTTPException) as error:
+            endpoint(membership=unauthorized, db=object())
+        assert error.value.status_code == 403
+

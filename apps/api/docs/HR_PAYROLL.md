@@ -58,7 +58,7 @@ This slice is not yet a production compliance certification. The calculation sup
 
 Approved offboarding stores a planned final working date before final payroll is calculated, so payroll prorates the final period without prematurely deactivating the employee. Completion requires a payroll run covering the final date, a paid/settled payment-batch item for positive net pay, leave-balance sign-off, asset-return evidence where applicable and final-document reference. Only then is the employee moved to resigned/terminated/retired and the matching organization membership deactivated; the shared user identity and other organization memberships are preserved.
 
-Before production use, OneCore must run the full migration chain through `0110_hr_employee_department` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
+Before production use, OneCore must run the full migration chain through `0129_hr_employee_department` against an isolated PostgreSQL database, validate rule sets against current official publications and effective dates, execute payroll parallel runs/UAT, and obtain finance/HR sign-off.
 
 
 ## Integration reconciliation (legacy HR PR #69)

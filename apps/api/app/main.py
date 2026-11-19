@@ -90,6 +90,8 @@ from app.api.sacco import router as sacco_router
 from app.api.sacco_loans import router as sacco_loans_router
 from app.workers.workflow_escalation_delivery import run_due_workflow_escalations
 from app.workers.identity_email_delivery import run_identity_email_worker
+from app.workers.support_sla_alerts import run_support_sla_alerts
+from app.workers.support_email_outbox import run_support_email_outbox
 from app.workers.ai_agent_execution import run_one_ai_agent_job
 
 logger = logging.getLogger(__name__)
@@ -130,6 +132,40 @@ async def _ai_agent_execution_loop():
         except Exception:
             logger.exception("OneCore AI agent worker iteration failed")
             await asyncio.sleep(5)
+
+
+
+
+
+async def _support_email_outbox_loop():
+    """Deliver encrypted support email outbox entries with retry/backoff."""
+    await asyncio.sleep(25)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_support_email_outbox)
+            if processed:
+                logger.info("Processed %s support email outbox entries", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Support email outbox iteration failed")
+        await asyncio.sleep(30)
+
+
+async def _support_sla_alert_loop():
+    """Evaluate support first-response and resolution deadlines every minute."""
+    await asyncio.sleep(20)
+    while True:
+        try:
+            processed = await asyncio.to_thread(run_support_sla_alerts)
+            if processed:
+                logger.info("Created %s support SLA warning/breach alerts", processed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Support SLA alert iteration failed")
+        await asyncio.sleep(60)
+
 
 async def _workflow_escalation_loop():
     # A PostgreSQL advisory lock inside the worker ensures only one API instance
@@ -209,6 +245,8 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    support_sla_task = asyncio.create_task(_support_sla_alert_loop())
+    support_email_task = asyncio.create_task(_support_email_outbox_loop())
     ai_agent_task = asyncio.create_task(_ai_agent_execution_loop())
     email_task = None
     if settings.integration_email_enabled:
@@ -222,7 +260,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = [task for task in (escalation_task, email_task, ai_agent_task) if task is not None]
+        tasks = [task for task in (escalation_task, support_sla_task, support_email_task, email_task, ai_agent_task) if task is not None]
         for task in tasks:
             task.cancel()
         for task in tasks:
@@ -440,6 +478,15 @@ async def platform_security_middleware(request, call_next):
 def health():
     return {"status": "ok", "service": "onecore-api"}
 
+def _tenant_owned_model_table_names():
+    """Return every loaded SQLAlchemy table carrying an organization_id."""
+    from app.core.database import Base
+    return {
+        name for name, table in Base.metadata.tables.items()
+        if "organization_id" in table.c
+    }
+
+
 def _verify_rls_database_boundary(connection, stage_callback=None):
     """Assume and verify the API runtime role before checking production RLS."""
     from app.core.runtime_role import apply_runtime_database_role
@@ -463,9 +510,14 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
     if not role or role["is_superuser"] or role["bypasses_rls"]:
         raise RuntimeError("Production database role must be a non-superuser NOBYPASSRLS role")
 
+    # In addition to the explicit critical-table list, require RLS for every
+    # tenant-owned SQLAlchemy model loaded by the application. This keeps newly
+    # added industry/subledger tables from silently escaping the readiness gate.
+    metadata_tenant_tables = _tenant_owned_model_table_names()
     required_tables = (
         "portal_workflow_records", "support_tickets", "support_messages",
-        "support_attachments", "workflow_notification_deliveries",
+        "support_attachments", "support_ticket_verifications", "support_ticket_events",
+        "support_notifications", "support_email_outbox", "workflow_notification_deliveries",
         "developer_api_keys", "developer_api_key_usages",
         "memberships", "audit_events", "mpesa_payment_intents",
         "mpesa_refund_intents", "mpesa_settlement_batches", "mpesa_settlement_lines",
@@ -492,7 +544,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "payroll_payment_batch_items", "payroll_bank_statement_lines",
         "accounting_fx_rates", "accounting_fx_postings", "accounting_fx_revaluations", "accounting_fx_settlements",
         "payroll_statutory_batches", "user_sessions", "portal_authorization_assurance",
-        "subscription_plans", "organization_subscriptions", "subscription_payments", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
+        "subscription_plans", "organization_subscriptions", "subscription_payments", "subscription_change_requests", "organization_registration_orders", "managed_files", "managed_file_shares", "managed_file_versions",
         "platform_products", "platform_modules", "platform_global_configs", "tenant_entitlements",
         "organization_role_permissions", "membership_permission_overrides",
         # Account-global identity and MFA records are security-critical too.
@@ -500,6 +552,7 @@ def _verify_rls_database_boundary(connection, stage_callback=None):
         "portal_authorization_codes", "password_reset_tokens", "user_mfa_factors",
         "mfa_recovery_codes", "mfa_challenges", "identity_email_deliveries",
     )
+    required_tables = tuple(sorted(set(required_tables) | metadata_tenant_tables))
     table_names = ", ".join("'" + name + "'" for name in required_tables)
     if stage_callback:
         stage_callback("rls_catalog_check")

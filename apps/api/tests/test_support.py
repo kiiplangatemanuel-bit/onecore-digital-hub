@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.database import Base
-from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, User, AuditEvent
+from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User, AuditEvent
 from app.core.schemas import SupportMessageIn, SupportTicketCreateIn
 from app.api.support import _create_ticket, _guest_ticket, _user_ticket
 
@@ -13,6 +13,10 @@ def test_support_tables_and_indexes_are_registered():
     assert SupportTicket.__tablename__ == "support_tickets"
     assert SupportMessage.__tablename__ == "support_messages"
     assert SupportAttachment.__tablename__ == "support_attachments"
+    assert SupportTicketVerification.__tablename__ == "support_ticket_verifications"
+    assert SupportTicketEvent.__tablename__ == "support_ticket_events"
+    assert SupportNotification.__tablename__ == "support_notifications"
+    assert SupportEmailOutbox.__tablename__ == "support_email_outbox"
     assert "ix_support_tickets_ticket_number" in {i.name for i in SupportTicket.__table__.indexes}
     assert "ix_support_message_ticket_created" in {i.name for i in SupportMessage.__table__.indexes}
 
@@ -63,6 +67,24 @@ def test_support_routes_are_registered():
     from app.main import app
     paths = set(app.openapi()["paths"])
     assert "/api/v1/support/public/tickets" in paths
+    assert "/api/v1/support/public/tickets/verify" in paths
+    assert "/api/v1/support/public/tickets/verification/resend" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/attachments" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/attachments/{attachment_id}/complete" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/attachments/{attachment_id}/download" in paths
+    assert "/api/v1/support/admin/sla/summary" in paths
+    assert "/api/v1/support/admin/reports/summary" in paths
+    assert "/api/v1/support/admin/email-outbox" in paths
+    assert "/api/v1/support/admin/email-outbox/{delivery_id}/retry" in paths
+    assert "/api/v1/support/admin/notifications" in paths
+    assert "/api/v1/support/tickets/notifications" in paths
+    assert "/api/v1/support/tickets/notifications/{notification_id}/read" in paths
+    assert "/api/v1/support/admin/notifications/{notification_id}/read" in paths
+    assert "/api/v1/support/admin/tickets/{ticket_number}/events" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/reopen" in paths
+    assert "/api/v1/support/public/tickets/{ticket_number}/feedback" in paths
+    assert "/api/v1/support/tickets/{ticket_number}/reopen" in paths
+    assert "/api/v1/support/tickets/{ticket_number}/feedback" in paths
     assert "/api/v1/support/tickets" in paths
     assert "/api/v1/support/admin/tickets" in paths
     ticket_list = app.openapi()["paths"]["/api/v1/support/admin/tickets"]["get"]
@@ -353,3 +375,414 @@ def test_authenticated_support_ticket_list_is_scoped_to_selected_organization():
             assert denied.value.status_code == 403
     finally:
         engine.dispose()
+
+
+def test_internal_support_notes_are_visible_only_to_platform_support():
+    from app.api.support import _ticket_out
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, SupportTicket.__table__,
+        SupportMessage.__table__, SupportAttachment.__table__, AuditEvent.__table__,
+    ])
+    with Session(engine) as db:
+        ticket = SupportTicket(
+            ticket_number="OCS-INTERNAL001", subject="Private investigation", category="security",
+            contact_name="Requester", contact_email="requester@example.com",
+        )
+        db.add(ticket)
+        db.flush()
+        db.add_all([
+            SupportMessage(ticket_id=ticket.id, author_name="Support", body="Public update", is_staff=True),
+            SupportMessage(ticket_id=ticket.id, author_name="Support", body="Internal escalation detail", is_staff=True, is_internal=True),
+        ])
+        db.commit()
+        public_view = _ticket_out(ticket, db, include_messages=True)
+        staff_view = _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
+        assert [item["body"] for item in public_view["messages"]] == ["Public update"]
+        assert [item["body"] for item in staff_view["messages"]] == ["Public update", "Internal escalation detail"]
+    engine.dispose()
+
+
+def test_internal_support_note_endpoint_is_registered():
+    from app.main import app
+    assert "/api/v1/support/admin/tickets/{ticket_number}/notes" in app.openapi()["paths"]
+
+
+def test_internal_note_migration_is_chained_after_current_head():
+    from pathlib import Path
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0112_support_internal_notes.py"
+    source = migration.read_text()
+    assert 'revision = "0112_support_internal_notes"' in source
+    assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
+    assert '"is_internal"' in source
+
+
+def test_support_verification_tokens_are_hashed_and_single_use_fields_are_persistent():
+    from datetime import datetime, timedelta, timezone
+    from app.api.support import _hash_token
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, SupportTicket.__table__,
+        SupportTicketVerification.__table__, SupportTicketEvent.__table__,
+    ])
+    with Session(engine) as db:
+        ticket = SupportTicket(ticket_number="OCS-VERIFY0001", subject="Verify owner",
+            category="general", status="pending_verification", contact_name="Guest",
+            contact_email="guest@example.test")
+        db.add(ticket); db.flush()
+        raw = "secret-verification-token-value-that-is-long-enough"
+        row = SupportTicketVerification(ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash,
+            email=ticket.contact_email, token_hash=_hash_token(raw), expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+        db.add(row); db.commit()
+        assert row.token_hash != raw
+        assert row.token_hash == _hash_token(raw)
+        assert row.consumed_at is None and row.attempts == 0
+    engine.dispose()
+
+
+def test_support_status_payload_supports_all_controlled_states_and_reasons():
+    from app.core.schemas import SupportStatusIn
+    from fastapi import HTTPException
+    assert SupportStatusIn(status="escalated", reason="Customer impact is severe").status == "escalated"
+    with pytest.raises(ValidationError):
+        SupportStatusIn(status="invented_status")
+    assert SupportStatusIn(status="closed", reason="Issue resolved and confirmed").reason.startswith("Issue")
+
+
+def test_support_feedback_requires_valid_rating_and_reopen_reason():
+    from app.core.schemas import SupportFeedbackIn, SupportReopenIn
+    assert SupportFeedbackIn(rating=5,comment="Resolved quickly").rating==5
+    with pytest.raises(ValidationError):
+        SupportFeedbackIn(rating=6)
+    with pytest.raises(ValidationError):
+        SupportReopenIn(reason="No")
+    assert SupportReopenIn(reason="The issue is still occurring").reason.startswith("The issue")
+
+
+def test_support_reopen_window_and_feedback_are_persisted():
+    from datetime import datetime, timedelta, timezone
+    from fastapi import HTTPException
+    from app.api.support import _reopen_support_ticket, _record_support_feedback
+    from app.core.schemas import SupportFeedbackIn
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,SupportMessage.__table__,SupportAttachment.__table__,
+        SupportTicketEvent.__table__,SupportNotification.__table__,AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            ticket=SupportTicket(ticket_number="OCS-REOPEN001",subject="Resolved issue",category="technical",
+                status="resolved",contact_name="Guest",contact_email="guest@example.test",
+                resolved_at=datetime.now(timezone.utc)-timedelta(days=1))
+            db.add(ticket);db.commit()
+            feedback=_record_support_feedback(ticket,SupportFeedbackIn(rating=4,comment="Helpful support"),None,db)
+            assert feedback["feedback_rating"]==4
+            reopened=_reopen_support_ticket(ticket,"The error returned after resolution",None,db)
+            assert reopened["status"]=="reopened"
+            assert reopened["feedback_rating"]==4
+            assert ticket.resolved_at is None and ticket.sla_due_at is not None
+            expired=SupportTicket(ticket_number="OCS-REOPEN002",subject="Old issue",category="technical",
+                status="closed",contact_name="Guest",contact_email="guest@example.test",
+                closed_at=datetime.now(timezone.utc)-timedelta(days=30))
+            db.add(expired);db.commit()
+            with pytest.raises(HTTPException) as denied:
+                _reopen_support_ticket(expired,"Please reopen this old issue",None,db)
+            assert denied.value.status_code==409
+    finally:
+        engine.dispose()
+
+
+def test_support_notifications_are_recipient_scoped_and_mark_read():
+    from app.api.support import _queue_support_notifications, list_my_support_notifications, mark_my_support_notification_read
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,SupportNotification.__table__,AuditEvent.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            owner=User(email="ticket-owner@example.test",password_hash="unused")
+            admin=User(email="support-admin@example.test",password_hash="unused",platform_role="platform_admin")
+            db.add_all([owner,admin]);db.flush()
+            ticket=SupportTicket(ticket_number="OCS-NOTIFY001",subject="Notification test",category="general",
+                contact_name="Owner",contact_email=owner.email,created_by_user_id=owner.id)
+            db.add(ticket);db.flush()
+            _queue_support_notifications(db,ticket,"staff_reply","Support replied","A response is available",requester=True)
+            db.commit()
+            owner_rows=list_my_support_notifications(False,50,owner,db)
+            admin_rows=list_my_support_notifications(False,50,admin,db)
+            assert owner_rows["unread_count"]==1
+            assert admin_rows["unread_count"]==1
+            marked=mark_my_support_notification_read(owner_rows["items"][0]["id"],owner,db)
+            assert marked["is_read"] is True
+            assert list_my_support_notifications(True,50,owner,db)["unread_count"]==0
+            assert list_my_support_notifications(True,50,admin,db)["unread_count"]==1
+    finally:
+        engine.dispose()
+
+
+def test_support_sla_uses_working_hours_weekends_holidays_and_priority(monkeypatch):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from app.api.support import _support_sla_deadline
+    from app.core.config import settings
+    monkeypatch.setattr(settings,"support_sla_use_business_hours",True)
+    monkeypatch.setattr(settings,"support_sla_timezone","Africa/Nairobi")
+    monkeypatch.setattr(settings,"support_sla_business_start_hour",8)
+    monkeypatch.setattr(settings,"support_sla_business_end_hour",17)
+    monkeypatch.setattr(settings,"support_sla_holidays","")
+    start=datetime(2026,11,20,16,0,tzinfo=ZoneInfo("Africa/Nairobi")) # Friday
+    standard=_support_sla_deadline(start,120,"normal")
+    urgent=_support_sla_deadline(start,120,"urgent")
+    assert standard.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,23,9,0,tzinfo=ZoneInfo("Africa/Nairobi"))
+    assert urgent.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,20,17,0,tzinfo=ZoneInfo("Africa/Nairobi"))
+    monkeypatch.setattr(settings,"support_sla_holidays","2026-11-23")
+    holiday=_support_sla_deadline(start,120,"normal")
+    assert holiday.astimezone(ZoneInfo("Africa/Nairobi"))==datetime(2026,11,24,9,0,tzinfo=ZoneInfo("Africa/Nairobi"))
+
+
+def test_support_module_and_branch_payload_fields_are_optional_and_validated():
+    payload=SupportTicketCreateIn(subject="Payment issue",category="billing",
+        message="The payment screen fails after confirmation.",contact_name="Tenant Admin",
+        contact_email="tenant@example.test",organization_id=12,branch_id="branch-001",module_key="payments")
+    assert payload.module_key=="payments" and payload.branch_id=="branch-001"
+    with pytest.raises(ValidationError):
+        SupportTicketCreateIn(subject="Payment issue",category="billing",
+            message="The payment screen fails after confirmation.",contact_name="Tenant Admin",
+            contact_email="tenant@example.test",module_key="Payments With Spaces")
+
+
+def test_support_branch_and_module_migration_is_chained():
+    from pathlib import Path
+    migration=Path(__file__).parents[1]/"migrations"/"versions"/"0116_support_module_branch_scope.py"
+    source=migration.read_text()
+    assert 'revision = "0116_support_module_branch_scope"' in source
+    assert 'down_revision = "0115_support_feedback_reopen"' in source
+    assert "onecore_branch_scope_restrictive" in source
+
+
+def test_public_email_verification_grants_ticket_scoped_access_once(monkeypatch):
+    from fastapi import HTTPException
+    from datetime import datetime, timedelta, timezone
+    from starlette.requests import Request
+    from app.api import support as support_api
+    from app.core.schemas import PublicSupportVerificationIn
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketVerification.__table__,SupportTicketEvent.__table__,
+    ])
+    request=Request({"type":"http","method":"POST","path":"/api/v1/support/public/tickets/verify",
+        "headers":[],"query_string":b"","client":("127.0.0.1",1234),"server":("test",80),"scheme":"http"})
+    monkeypatch.setattr(support_api,"enforce_public_write_limit",lambda request,key:None)
+    try:
+        with Session(engine) as db:
+            original_execute=db.execute
+            def execute_with_rls_context(statement,params=None,*args,**kwargs):
+                if "set_config" in str(statement):
+                    return None
+                return original_execute(statement,params,*args,**kwargs)
+            monkeypatch.setattr(db,"execute",execute_with_rls_context)
+            raw="high-entropy-one-time-verification-token-0123456789"
+            ticket=SupportTicket(ticket_number="OCS-PUBLICVERIFY1",subject="Public access",
+                category="general",status="pending_verification",contact_name="Guest",
+                contact_email="guest@example.test",guest_token_hash=support_api._hash_token("discarded-provisional-token"))
+            db.add(ticket);db.flush()
+            verification=SupportTicketVerification(ticket_id=ticket.id,ticket_number=ticket.ticket_number,guest_token_hash=ticket.guest_token_hash,
+                email=ticket.contact_email,token_hash=support_api._hash_token(raw),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+            db.add(verification);db.commit()
+            result=support_api.verify_public_ticket(
+                PublicSupportVerificationIn(ticket_number=ticket.ticket_number,token=raw),request,db)
+            assert result["status"]=="open"
+            assert result["access_token"]
+            assert ticket.guest_token_hash==support_api._hash_token(result["access_token"])
+            assert verification.consumed_at is not None
+            accessible=support_api._guest_ticket(db,ticket.ticket_number,result["access_token"])
+            assert accessible.id==ticket.id
+            with pytest.raises(HTTPException) as reused:
+                support_api.verify_public_ticket(
+                    PublicSupportVerificationIn(ticket_number=ticket.ticket_number,token=raw),request,db)
+            assert reused.value.status_code==410
+    finally:
+        engine.dispose()
+
+
+def test_public_email_verification_rejects_expired_and_mismatched_tokens(monkeypatch):
+    from fastapi import HTTPException
+    from datetime import datetime, timedelta, timezone
+    from starlette.requests import Request
+    from app.api import support as support_api
+    from app.core.schemas import PublicSupportVerificationIn
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketVerification.__table__,SupportTicketEvent.__table__,
+    ])
+    request=Request({"type":"http","method":"POST","path":"/api/v1/support/public/tickets/verify",
+        "headers":[],"query_string":b"","client":("127.0.0.1",1234),"server":("test",80),"scheme":"http"})
+    monkeypatch.setattr(support_api,"enforce_public_write_limit",lambda request,key:None)
+    try:
+        with Session(engine) as db:
+            original_execute=db.execute
+            monkeypatch.setattr(db,"execute",lambda statement,params=None,*a,**kw: None if "set_config" in str(statement) else original_execute(statement,params,*a,**kw))
+            ticket=SupportTicket(ticket_number="OCS-PUBLICEXPIRE1",subject="Expired token",
+                category="general",status="pending_verification",contact_name="Guest",
+                contact_email="guest@example.test",guest_token_hash=support_api._hash_token("provisional"))
+            db.add(ticket);db.flush()
+            expired=SupportTicketVerification(ticket_id=ticket.id,ticket_number=ticket.ticket_number,guest_token_hash=ticket.guest_token_hash,
+                email=ticket.contact_email,token_hash=support_api._hash_token("expired-token-012345678901234567890123456789"),
+                expires_at=datetime.now(timezone.utc)-timedelta(minutes=1))
+            db.add(expired);db.commit()
+            with pytest.raises(HTTPException) as expired_error:
+                support_api.verify_public_ticket(PublicSupportVerificationIn(
+                    ticket_number=ticket.ticket_number,token="expired-token-012345678901234567890123456789"),request,db)
+            assert expired_error.value.status_code==410
+            fresh="valid-token-012345678901234567890123456789"
+            row=SupportTicketVerification(ticket_id=ticket.id,ticket_number=ticket.ticket_number,guest_token_hash=ticket.guest_token_hash,
+                email=ticket.contact_email,token_hash=support_api._hash_token(fresh),expires_at=datetime.now(timezone.utc)+timedelta(minutes=30))
+            db.add(row);db.commit()
+            with pytest.raises(HTTPException) as mismatch:
+                support_api.verify_public_ticket(PublicSupportVerificationIn(
+                    ticket_number="OCS-WRONGREFERENCE1",token=fresh),request,db)
+            assert mismatch.value.status_code==404
+            assert row.attempts==1
+    finally:
+        engine.dispose()
+
+
+def test_support_sla_worker_emits_warning_and_breach_once():
+    from datetime import datetime, timedelta, timezone
+    from app.workers.support_sla_alerts import process_due_support_sla_alerts
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketEvent.__table__,SupportNotification.__table__,
+    ])
+    try:
+        with Session(engine) as db:
+            admin=User(email="sla-admin@example.test",password_hash="unused",platform_role="platform_admin")
+            db.add(admin);db.flush()
+            now=datetime(2026,11,19,12,0,tzinfo=timezone.utc)
+            ticket=SupportTicket(ticket_number="OCS-SLA000001",subject="SLA test",category="technical",
+                status="open",contact_name="Guest",contact_email="guest@example.test",
+                response_due_at=now+timedelta(minutes=10),sla_due_at=now+timedelta(minutes=50))
+            db.add(ticket);db.commit()
+            assert process_due_support_sla_alerts(db,now)==1
+            assert ticket.response_sla_warning_at is not None
+            assert db.query(SupportNotification).filter_by(ticket_id=ticket.id).count()==1
+            assert process_due_support_sla_alerts(db,now)==0
+            ticket.response_due_at=now-timedelta(minutes=1)
+            db.commit()
+            assert process_due_support_sla_alerts(db,now)==1
+            assert ticket.response_sla_breached_at is not None
+            assert ticket.status == "escalated"
+            assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="sla_breach").count()==1
+    finally:
+        engine.dispose()
+
+
+def test_support_email_outbox_encrypts_payload_and_retries_until_provider_accepts(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from cryptography.fernet import Fernet
+    from app.api.support import _queue_support_email
+    from app.workers import support_email_outbox
+    from app.core.config import settings
+    engine=create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__,Organization.__table__,SupportTicket.__table__,
+        SupportTicketVerification.__table__,SupportTicketEvent.__table__,SupportEmailOutbox.__table__,
+    ])
+    monkeypatch.setattr(settings,"identity_email_encryption_key",Fernet.generate_key().decode())
+    monkeypatch.setattr(settings,"integration_email_enabled",True)
+    monkeypatch.setattr(settings,"resend_api_key","re_test_support")
+    monkeypatch.setattr(settings,"email_from","support@example.test")
+    monkeypatch.setattr(settings,"public_site_url","https://onecore.example.test")
+    now=datetime(2026,11,19,12,0,tzinfo=timezone.utc)
+    try:
+        with Session(engine) as db:
+            ticket=SupportTicket(ticket_number="OCS-OUTBOX0001",subject="Outbox test",category="general",
+                status="open",contact_name="Guest",contact_email="guest@example.test")
+            db.add(ticket);db.commit()
+            assert _queue_support_email(db,ticket,"OneCore reply","Your ticket has an update.","outbox-test-001")
+            db.commit()
+            row=db.query(SupportEmailOutbox).one()
+            assert "Your ticket has an update" not in row.encrypted_payload
+            class FailedResponse:
+                is_error=True
+                status_code=503
+                def json(self): return {}
+            monkeypatch.setattr(support_email_outbox.httpx,"post",lambda *a,**k:FailedResponse())
+            assert support_email_outbox.process_due_support_email_outbox(db,now)==1
+            assert row.status=="queued" and row.attempts==1
+            assert row.next_attempt_at is not None
+            class AcceptedResponse:
+                is_error=False
+                status_code=200
+                def json(self): return {"id":"resend-message-001"}
+            monkeypatch.setattr(support_email_outbox.httpx,"post",lambda *a,**k:AcceptedResponse())
+            assert support_email_outbox.process_due_support_email_outbox(db,now+timedelta(minutes=2))==1
+            assert row.status=="sent" and row.provider_message_id=="resend-message-001"
+            assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="email_delivery").count()==2
+    finally:
+        engine.dispose()
+
+
+def test_support_notification_targets_include_assignee_and_requester():
+    from types import SimpleNamespace
+    from app.api import support as support_api
+    ticket = SimpleNamespace(id=71, assigned_to_user_id=12, created_by_user_id=34)
+    added = []
+    class FakeQuery:
+        def filter(self, *args): return self
+        def all(self): return [(56,)]
+    class FakeDB:
+        def add(self, row): added.append(row)
+        def query(self, model): return FakeQuery()
+    support_api._queue_support_notifications(
+        FakeDB(), ticket, "ticket_status_changed", "Status changed", "Updated",
+        requester=True,
+    )
+    assert {row.recipient_user_id for row in added} == {12, 34, 56}
+
+
+def test_support_verification_email_uses_readable_multiline_body(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api import support as support_api
+    captured = {}
+    monkeypatch.setattr(support_api.settings, "public_site_url", "https://onecore.co.ke")
+    monkeypatch.setattr(support_api, "_queue_support_email",
+        lambda db, ticket, subject, body, event_key, verification_id=None:
+            captured.update(body=body, subject=subject, event_key=event_key) or True)
+    ticket = SimpleNamespace(contact_name="Jane", ticket_number="OCS-123456789ABC")
+    verification = SimpleNamespace(id=7, last_error="")
+    assert support_api._queue_support_verification_email(ticket, "a"*54, verification, object())
+    assert "\\n" not in captured["body"]
+    assert "\n\n" in captured["body"]
+    assert "https://onecore.co.ke/support/verify#ticket=OCS-123456789ABC&token=" in captured["body"]
+
+
+def test_existing_identity_worker_runs_support_email_and_sla_maintenance(monkeypatch):
+    from app.workers import identity_email_delivery
+    from app.workers import support_email_outbox, support_sla_alerts
+
+    calls = []
+    monkeypatch.setattr(support_email_outbox, "run_support_email_outbox",
+                        lambda: calls.append("email") or 3)
+    monkeypatch.setattr(support_sla_alerts, "run_support_sla_alerts",
+                        lambda: calls.append("sla") or 2)
+
+    assert identity_email_delivery._run_support_maintenance() == (3, 2)
+    assert calls == ["email", "sla"]
+
+
+@pytest.mark.parametrize("status", ["resolved", "closed", "rejected"])
+def test_public_support_attachments_are_rejected_after_ticket_closure(status):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.support import _create_attachment_upload
+
+    ticket = SimpleNamespace(status=status)
+    payload = SimpleNamespace(content_type="application/pdf", file_name="evidence.pdf", size_bytes=100)
+    with pytest.raises(HTTPException) as exc:
+        _create_attachment_upload(ticket, payload, None, object())
+    assert exc.value.status_code == 409

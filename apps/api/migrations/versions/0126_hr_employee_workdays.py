@@ -1,14 +1,14 @@
 """Add contractual monthly workdays for overtime calculations.
 
-Revision ID: 0107_hr_employee_workdays
-Revises: 0106_hr_employee_tax_profile
+Revision ID: 0126_hr_employee_workdays
+Revises: 0125_hr_employee_tax_profile
 """
 import sqlalchemy as sa
 from alembic import op
 
 
-revision = "0107_hr_employee_workdays"
-down_revision = "0106_hr_employee_tax_profile"
+revision = "0126_hr_employee_workdays"
+down_revision = "0125_hr_employee_tax_profile"
 branch_labels = None
 depends_on = None
 

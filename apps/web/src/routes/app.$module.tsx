@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
+import { apiRequest, apiUpload, apiDownloadCsv, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Action = { label: string; method?: string; path: string; body?: string };
+type Action = { label: string; method?: string; path: string; body?: string; download?: boolean; filename?: string; csvImport?: boolean };
 type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
@@ -19,8 +19,9 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   const ids = targetId.split(",").map(value => value.trim());
   if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
+  if (template.includes("{event_id}") && !ids[1]) throw new Error("Enter webhook ID and event ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
 }
 // Resource examples are schemas, never real customer records. Strip illustrative foreign keys
 // so a new transaction cannot silently target database row 1 from a copied template.
@@ -39,7 +40,7 @@ const resource = (id: string, label: string, endpoint: string, createPath?: stri
     try { return { ...action, body: json(clearExampleRecordIds(JSON.parse(action.body))) }; }
     catch { return action; }
   }) });
-const modules: Record<string, ModuleConfig> = {
+export const modules: Record<string, ModuleConfig> = {
   website: { title:"Website & Digital Presence", description:"Manage your branded public website, pages, SEO and customer-owned domain. Your public visitors see your brand; OneCore attribution is shown only in this staff workspace.", resources:[
     resource("settings","Website identity, branding & SEO","/website/settings",undefined,undefined,[
       {label:"Save website settings and publish state",method:"PUT",path:"/website/settings",body:json({site_name:"",tagline:"",logo_url:"",favicon_url:"",primary_color:"#173b67",accent_color:"#e6a23c",font_family:"system",contact_email:"",contact_phone:"",address:"",about:"",social_links:{},seo_title:"",seo_description:"",published:false})}
@@ -58,8 +59,10 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Submit for approval",path:"/accounting/invoices/{id}/submit-for-approval"},
       {label:"Post invoice",path:"/accounting/invoices/{id}/post"},
       {label:"Cancel invoice",path:"/accounting/invoices/{id}/cancel"},
-      {label:"Record payment",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",idempotency_key:"replace-with-unique-key"})},
-      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})}
+      {label:"Record customer receipt (supplier invoices use verified settlement)",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",bank_statement_line_id:1,idempotency_key:"replace-with-unique-key"})},
+      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})},
+      {label:"View customer statement (enter customer contact ID)",method:"GET",path:"/accounting/statements/customer/{id}?start_date="+new Date().getFullYear()+"-01-01&end_date="+new Date().toISOString().slice(0,10)},
+      {label:"View supplier statement (enter supplier ID)",method:"GET",path:"/accounting/statements/supplier/{id}?start_date="+new Date().getFullYear()+"-01-01&end_date="+new Date().toISOString().slice(0,10)}
     ]),
     resource("aging","Receivables & Payables Aging","/accounting/aging"),
     resource("plans","Available Subscription Plans","/subscription-plans"),
@@ -72,16 +75,19 @@ const modules: Record<string, ModuleConfig> = {
     resource("accounts","Chart of Accounts","/accounting/accounts","/accounting/accounts",{code:"1000",name:"Cash at Bank",account_type:"asset"}),
     resource("journals","Journal Preparation & Approval","/accounting/journals","/accounting/journals",{entry_date:"2026-11-13",reference:"JV-001",memo:"Opening journal",lines:[{account_id:1,description:"Debit",debit:"1000.00",credit:"0"},{account_id:2,description:"Credit",debit:"0",credit:"1000.00"}]},[
       {label:"Approve pending journal (enter journal ID)",path:"/accounting/journals/{id}/approve"},
-      {label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Journal rejected after independent review"})}
+      {label:"Reject pending journal (enter journal ID)",path:"/accounting/journals/{id}/reject",body:json({reason:"Journal rejected after independent review"})},
+      {label:"Reverse posted journal (enter journal ID)",path:"/accounting/journals/{id}/reverse",body:json({reason:"Correct an approved posting error",entry_date:new Date().toISOString().slice(0,10)})}
     ]),
     resource("budgets","Budget Setup & Performance","/accounting/budgets","/accounting/budgets",{fiscal_period_id:1,name:"FY2027 Operating Budget",lines:[{account_id:1,branch_id:null,amount:"100000"},{account_id:2,branch_id:null,amount:"50000"}]},[{label:"Approve budget",path:"/accounting/budgets/{id}/approve"},{label:"View budget performance",method:"GET",path:"/accounting/budgets/{id}/performance"}]),
     resource("trial-balance","Trial Balance","/accounting/trial-balance"),
     resource("statements","Financial Statements","/accounting/financial-statements"),
-    resource("cash-flow","Cash Flow","/accounting/cash-flow?start_date=2026-01-01&end_date=2026-12-31"),
+    resource("cash-flow","Cash Flow","/accounting/cash-flow"),
+    resource("tax-summary","Tax Ledger Workpaper","/accounting/statutory-tax-summary"),
     resource("fx-rates","FX Rates","/api/v1/accounting/fx/rates","/api/v1/accounting/fx/rates",{currency:"USD",rate_date:"2026-11-13",units_per_base:"0.0076923077",source:"Treasury",reference:"FX-REF-001"}),
     resource("fx-postings","Foreign Currency Postings","/api/v1/accounting/fx/postings","/api/v1/accounting/fx/postings",{rate_id:1,entry_date:"2026-11-13",foreign_amount:"100",debit_account_id:1,credit_account_id:2,reference:"FX-001",memo:"USD transaction",idempotency_key:"fx-posting-001"}),
     resource("fx-revaluations","FX Revaluations","/api/v1/accounting/fx/revaluations","/api/v1/accounting/fx/revaluations",{currency:"USD",valuation_date:"2026-11-13",closing_rate:"0.0076923077",closing_rate_source:"Central Bank",closing_rate_reference:"CBK-REF",fx_gain_account_id:1,fx_loss_account_id:2,positions:[{account_id:3,position_type:"asset",foreign_balance:"100",carrying_base_amount:"13000"}],idempotency_key:"fx-revalue-001"}),
     resource("bank-statements","Bank Statements","/accounting/bank-statements","/accounting/bank-statements",{bank_account_id:1,statement_reference:"BANK-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Bank transaction",reference:"BANK-REF",amount:"1000.00"}]},[{label:"Match statement line",path:"/accounting/bank-statements/{id}/match",body:json({statement_line_id:1,journal_line_id:1})},{label:"Reconcile statement",path:"/accounting/bank-statements/{id}/reconcile"}]),
+    resource("bank-evidence","Unmatched Bank Payment Evidence","/accounting/bank-statements/unmatched"),
     resource("fiscal-periods","Fiscal Periods","/accounting/fiscal-periods","/accounting/fiscal-periods",{code:"FY2026",start_date:"2026-01-01",end_date:"2026-12-31"},[{label:"Check close readiness",method:"GET",path:"/accounting/fiscal-periods/{id}/close-check"},{label:"Close fiscal period",path:"/accounting/fiscal-periods/{id}/close"}]),
     resource("fx-settlements","FX Settlements","/api/v1/accounting/fx/settlements","/api/v1/accounting/fx/settlements",{currency:"USD",settlement_date:"2026-11-13",position_type:"asset",foreign_amount:"100",carrying_base_amount:"13000",settlement_rate:"0.0076923077",settlement_rate_source:"Treasury",settlement_rate_reference:"TREASURY-REF",position_account_id:1,bank_account_id:2,fx_gain_account_id:3,fx_loss_account_id:4,reference:"FX-SET-001",memo:"USD receivable settlement",idempotency_key:"fx-settlement-001"}),
     resource("fixed-assets","Fixed Assets","/accounting/fixed-assets","/accounting/fixed-assets",{asset_code:"FA-001",name:"Equipment",acquisition_date:"2026-11-13",cost:"100000",salvage_value:"10000",useful_life_months:60,asset_account_id:1,accumulated_depreciation_account_id:2,depreciation_expense_account_id:3,payment_account_id:4},[{label:"Run depreciation",path:"/accounting/fixed-assets/{id}/depreciation",body:json({period_date:"2026-11-30",idempotency_key:"depreciation-001"})}])
@@ -212,24 +218,31 @@ const modules: Record<string, ModuleConfig> = {
     resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
   ]},
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
-    resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""}),
+    resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""},[{label:"Import suppliers from CSV (validate then confirm)",method:"POST",path:"/procurement/suppliers/import/preview",csvImport:true},{label:"Export suppliers CSV",method:"GET",path:"/procurement/suppliers/export.csv",download:true,filename:"procurement-suppliers.csv"}]),
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
+      {label:"Export purchase orders CSV",method:"GET",path:"/procurement/orders/export.csv",download:true,filename:"procurement-purchase-orders.csv"},
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
-      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})}
+      {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})},
+      {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})},
+      {label:"Schedule supplier delivery milestones",path:"/procurement/orders/{id}/delivery-milestones",body:json({lines:[{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-10T09:00:00+03:00"},{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-17T09:00:00+03:00"}]})}
     ]),
+    resource("delivery-milestones","Supplier Delivery Milestones","/procurement/delivery-milestones",undefined,undefined,[{label:"Confirm inspected goods receipt",path:"/procurement/delivery-milestones/{id}/confirm-receipt",body:json({goods_receipt_line_id:1})}]),
+    resource("delivery-analytics","Supplier On-time Delivery Analytics","/procurement/supplier-performance/delivery-analytics",undefined,undefined,[{label:"Export delivery analytics CSV",method:"GET",path:"/procurement/supplier-performance/delivery-analytics.csv",download:true,filename:"supplier-delivery-analytics.csv"}]),
+    resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[{label:"Approve supplier-accepted amendment",path:"/procurement/purchase-order-amendments/{id}/approve"}]),
     resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
       {label:"Compare supplier quotations",method:"GET",path:"/procurement/rfqs/{id}/comparison"},
       {label:"Award quotation and create draft PO",path:"/procurement/rfqs/{id}/quotes/{line_id}/award"}
     ]),
     resource("supplier-invoices","Supplier Invoice Matching","/procurement/supplier-invoices","/procurement/supplier-invoices",{supplier_id:1,purchase_order_id:1,invoice_number:"SUP-INV-001",invoice_date:"2026-11-14",currency:"KES",tax_total:"0",lines:[{purchase_order_line_id:1,quantity:"1",unit_cost:"1000"}]},[
-      {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"}
+      {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"},
+      {label:"Export supplier invoices CSV",method:"GET",path:"/procurement/supplier-invoices/export.csv",download:true,filename:"procurement-supplier-invoices.csv"}
     ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
       {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
     ]),
-    resource("receipts","Goods Receipts","/procurement/goods-receipts"),
-    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:1,payment_account_id:1,payment_date:"2026-11-13",provider:"bank_transfer",provider_reference:"BANK-REF",reference:"SUP-PAY-001",idempotency_key:"supplier-settlement-001",allocations:[{invoice_id:1,amount:"1000.00"}]},[{label:"Verify supplier settlement",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"BANK-REF",verification_note:"Matched against bank statement"})}]),
+    resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[{label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}]),
+    resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify bank/manual supplier settlement (enter evidence line ID)",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:1,verification_note:"Matched against imported bank statement"})},{label:"Verify M-Pesa settlement after successful callback",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"MPESA-RECEIPT",verification_note:"Provider callback confirmed successful B2C settlement"})}]),
     resource("supplier-statements","Supplier Statements","/procurement/supplier-statements","/procurement/supplier-statements",{supplier_id:1,statement_reference:"STMT-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Supplier statement line",reference:"STMT-LINE-001",amount:"1000.00"}]},[{label:"Match supplier statement line",path:"/procurement/supplier-statements/{id}/lines/{line_id}/match",body:json({invoice_id:1})},{label:"Reconcile supplier statement",path:"/procurement/supplier-statements/{id}/reconcile"}]),
     resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
     resource("reconciliation","Procurement Reconciliation","/procurement/accounting-reconciliation"),
@@ -264,7 +277,8 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Rotate signing secret",path:"/developer/webhooks/{id}/rotate-secret"},
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
-      {label:"Send test event",path:"/developer/webhooks/{id}/test"}
+      {label:"Send test event",path:"/developer/webhooks/{id}/test"},
+      {label:"Retry failed delivery (enter webhook ID, event ID)",path:"/developer/webhooks/{id}/deliveries/{event_id}/retry"}
     ]},
     resource("monitoring","Application Monitoring",org=>"/developer/overview?organization_id="+encodeURIComponent(org)),
     resource("integration-docs","Integrations & Developer Documentation","/developer/documentation")
@@ -361,7 +375,12 @@ const modules: Record<string, ModuleConfig> = {
     resource("reservations","Reservations","/industry/hotel/reservations","/industry/hotel/reservations",{guest_name:"Guest",guest_phone:"+254700000000",check_in:"2026-11-20",check_out:"2026-11-22",adults:2,children:0,room_type_id:1,rate_code:"BAR"},[{label:"Confirm reservation",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"confirmed",reason:"Reservation confirmed"})},{label:"Check in guest",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"checked_in",reason:"Guest checked in; room assigned in reservation record"})},{label:"Check out guest",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"checked_out",reason:"Guest checked out; reconcile folio separately"})},{label:"Cancel reservation",path:"/industry/hotel/reservations/{id}/transition",body:json({status:"cancelled",reason:"Guest cancellation"})}]),
     resource("guests","Guest Profiles","/industry/hotel/guests","/industry/hotel/guests",{full_name:"Guest",phone:"+254700000000",email:"guest@example.com",identification_type:"national_id",identification_reference:""},[{label:"Activate guest profile",path:"/industry/hotel/guests/{id}/transition",body:json({status:"active",reason:"Guest identity and contact details verified"})}]),
     resource("housekeeping","Housekeeping Tasks","/industry/hotel/housekeeping","/industry/hotel/housekeeping",{room_id:1,task_type:"cleaning",priority:"normal",assigned_to:1,due_at:"2026-11-14T14:00:00+03:00"},[{label:"Assign task",path:"/industry/hotel/housekeeping/{id}/transition",body:json({status:"assigned",reason:"Housekeeping task assigned"})},{label:"Start cleaning",path:"/industry/hotel/housekeeping/{id}/transition",body:json({status:"in_progress",reason:"Room cleaning started"})},{label:"Complete housekeeping task",path:"/industry/hotel/housekeeping/{id}/transition",body:json({status:"completed",reason:"Room cleaned and inspected"})}]),
-    resource("folios","Guest Folios & Charges","/industry/hotel/folios","/industry/hotel/folios",{reservation_id:1,charges:[{charge_type:"restaurant",description:"Meal",quantity:1,amount:"1500"}]},[{label:"Post charge",method:"PATCH",path:"/industry/hotel/folios/{id}",body:json({charges:[{charge_type:"service",description:"Service charge",amount:"500"}]})},{label:"Settle folio",path:"/industry/hotel/folios/{id}/transition",body:json({status:"settled",reason:"Guest folio reconciled and paid"})}]),
+    resource("folios","Guest Folios & Charges","/industry/hotel/folios","/industry/hotel/folios",{reservation_id:1,charges:[{charge_type:"restaurant",description:"Meal",quantity:1,amount:"1500"}]},[
+      {label:"Post guest charge to accounting",path:"/hotel/folios/{id}/entries",body:json({entry_type:"charge",amount:"1500.00",description:"Guest room or service charge",effective_date:"",idempotency_key:"folio-charge-001",receivable_account_id:1,revenue_account_id:2})},
+      {label:"Record guest payment in accounting",path:"/hotel/folios/{id}/entries",body:json({entry_type:"payment",amount:"1500.00",description:"Guest payment",effective_date:"",idempotency_key:"folio-payment-001",payment_account_id:1,receivable_account_id:2,payment_method:"cash",provider_reference:""})},
+      {label:"View folio statement",method:"GET",path:"/hotel/folios/{id}/statement"},
+      {label:"Reconcile folio to posted journals",method:"GET",path:"/hotel/folios/{id}/reconciliation"}
+    ]),
     resource("occupancy","Reservations & Occupancy Register","/industry/hotel/reservations")
   ]},
   restaurant: { title:"Restaurant Operations", description:"Menu and recipe costing, table service, kitchen tickets, orders, payments, stock consumption and shift reconciliation.", resources:[
@@ -372,6 +391,24 @@ const modules: Record<string, ModuleConfig> = {
     resource("reservations","Table Reservations","/industry/restaurant/reservations","/industry/restaurant/reservations",{guest_name:"Guest",guest_phone:"+254700000000",party_size:4,reservation_at:"2026-11-20T19:00:00+03:00",table_id:1},[{label:"Confirm table reservation",path:"/industry/restaurant/reservations/{id}/transition",body:json({status:"confirmed",reason:"Reservation confirmed"})},{label:"Seat guests",path:"/industry/restaurant/reservations/{id}/transition",body:json({status:"checked_in",reason:"Guests seated at assigned table"})}]),
     resource("stock","Recipe Stock & Waste","/industry/restaurant/waste","/industry/restaurant/waste",{item:"Ingredient",quantity:"1",unit:"kg",reason:"spoilage",recorded_at:"2026-11-14",notes:"Waste recorded during shift"}),
     resource("shifts","Restaurant Shifts","/industry/restaurant/shifts","/industry/restaurant/shifts",{branch_id:null,opening_float:"0"},[{label:"Open shift",path:"/industry/restaurant/shifts/{id}/transition",body:json({status:"open",reason:"Opening float counted and shift opened"})},{label:"Start shift closing",path:"/industry/restaurant/shifts/{id}/transition",body:json({status:"closing",reason:"Cash count and settlement review started"})},{label:"Close shift",path:"/industry/restaurant/shifts/{id}/transition",body:json({status:"closed",reason:"Cash and card totals reconciled; shift closed"})}])
+  ]},
+  services: { title:"Services Management", description:"Manage service catalogues, bookings, job cards, technicians, projects, quotations, contracts, recurring billing and customer support.", resources:[
+    resource("service-catalog","Service Catalogue","/industry/services/service_catalog","/industry/services/service_catalog",{service_code:"SERVICE-001",name:"Equipment Maintenance",description:"Scheduled equipment maintenance",currency:"KES",base_price:"5000"}),
+    resource("bookings","Service Bookings","/industry/services/bookings","/industry/services/bookings",{customer_id:1,service_id:1,scheduled_at:"2026-12-01T09:00:00+03:00",status:"draft"}),
+    resource("appointments","Appointments & Scheduling","/industry/services/appointments","/industry/services/appointments",{customer_id:1,service_id:1,scheduled_at:"2026-12-01T10:00:00+03:00",assigned_to:1}),
+    resource("job-cards","Job Cards","/industry/services/job_cards","/industry/services/job_cards",{customer_id:1,service_id:1,description:"Complete scheduled maintenance",status:"draft"}),
+    resource("technicians","Technicians","/industry/services/technicians","/industry/services/technicians",{user_id:1,display_name:"Technician",skills:["maintenance"],active:true}),
+    resource("work-orders","Work Orders","/industry/services/work_orders","/industry/services/work_orders",{work_order_number:"SRV-WO-001",customer_id:1,service_id:1,priority:"normal",status:"draft"}),
+    resource("projects","Projects","/industry/services/projects","/industry/services/projects",{name:"Customer Implementation",customer_id:1,start_date:"2026-12-01",status:"draft"}),
+    resource("tasks","Project Tasks","/industry/services/tasks","/industry/services/tasks",{project_id:1,title:"Initial site assessment",assigned_to:1,status:"draft"}),
+    resource("quotations","Service Quotations","/industry/services/quotations","/industry/services/quotations",{status:"draft",contact_id:1,currency:"KES",description:"Annual equipment maintenance",total_amount:"12000.00"},[{label:"Convert accepted quotation to contract",path:"/api/v1/services/quotations/{id}/convert-to-contract"}]),
+    resource("contracts","Service Contracts","/industry/services/contracts","/industry/services/contracts",{customer_id:1,description:"Annual maintenance contract",amount:"12000.00",currency:"KES",status:"draft"}),
+    resource("recurring-billing","Recurring Billing","/industry/services/recurring_billing","/industry/services/recurring_billing",{status:"draft",frequency_months:1,due_days:14,next_invoice_date:"2026-12-31",amount:"1000.00"}),
+    resource("support-cases","Service Support Cases","/industry/services/support_cases","/industry/services/support_cases",{customer_id:1,subject:"Equipment service request",description:"Describe the service issue",priority:"normal",status:"open"}),
+    resource("equipment","Customer Equipment","/industry/services/equipment","/industry/services/equipment",{customer_id:1,asset_code:"CUST-EQ-001",name:"Customer equipment",serial_number:"SERIAL-001",status:"active"}),
+    resource("service-history","Service History","/industry/services/service_history"),
+    resource("completion-reports","Completion Reports","/industry/services/completion_reports","/industry/services/completion_reports",{work_order_id:1,completed_at:"2026-12-01T16:00:00+03:00",summary:"Work completed",customer_signoff:false}),
+    resource("feedback","Customer Feedback","/industry/services/feedback","/industry/services/feedback",{customer_id:1,work_order_id:1,rating:5,comments:"Service feedback"})
   ]},
   industry: { title:"Other Industry Operations", description:"Configurable work orders, service jobs, asset maintenance, field activities, quality checks and operational reporting.", resources:[
     resource("work-orders","Work Orders","/industry/industry/work_orders","/industry/industry/work_orders",{work_order_number:"WO-001",work_type:"service",customer_id:1,site_id:1,priority:"normal",scheduled_at:"2026-11-20T09:00:00+03:00",tasks:[{description:"Inspection",assigned_to:1,status:"pending"}]},[{label:"Assign work order",path:"/industry/industry/work_orders/{id}/transition",body:json({status:"assigned",reason:"Technician assigned and schedule confirmed"})},{label:"Start work",path:"/industry/industry/work_orders/{id}/transition",body:json({status:"in_progress",reason:"Work commenced on site"})},{label:"Complete work",path:"/industry/industry/work_orders/{id}/transition",body:json({status:"completed",reason:"Work completed; record materials and labor in job notes"})}]),
@@ -572,6 +609,53 @@ function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Pro
   </div>;
 }
 
+function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
+  const [bankAccountId,setBankAccountId]=useState("");
+  const [branchId,setBranchId]=useState("");
+  const [reference,setReference]=useState("");
+  const [startDate,setStartDate]=useState("");
+  const [endDate,setEndDate]=useState("");
+  const [opening,setOpening]=useState("0.00");
+  const [closing,setClosing]=useState("0.00");
+  const [csvText,setCsvText]=useState("transaction_date,description,reference,amount\\n2026-11-01,Opening adjustment,REF-001,100.00");
+  const [busy,setBusy]=useState(false);
+  const organizationId=getActiveOrganizationId();
+  const branches=useQuery({queryKey:["finance-bank-statement-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!organizationId,retry:false});
+  const accounts=useQuery({queryKey:["finance-bank-statement-accounts",organizationId],queryFn:()=>apiRequest<Array<{id:number;code:string;name:string;account_type:string}>>("/accounting/accounts"),enabled:!!organizationId,retry:false});
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result=await apiRequest<{id:number;statement_reference:string;line_count:number;status:string}>("/accounting/bank-statements/import-csv",{
+        method:"POST",
+        body:{bank_account_id:Number(bankAccountId),branch_id:branchId.trim()||null,
+          statement_reference:reference,start_date:startDate,end_date:endDate,
+          opening_balance:opening,closing_balance:closing,csv_text:csvText},
+      });
+      toast.success(`Imported ${result.line_count} bank statement lines`);
+      setReference("");
+      await onComplete();
+    } catch(error) { toast.error(describeApiError(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="rounded-xl border bg-card p-4">
+    <h3 className="font-semibold">Import a bank statement CSV</h3>
+    <p className="mt-1 text-xs text-muted-foreground">Use ISO dates (YYYY-MM-DD) and signed amounts: deposits are positive, withdrawals are negative. Required headers: transaction_date, description, amount. Optional header: reference.</p>
+    <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">Bank ledger account<select required value={bankAccountId} onChange={e=>setBankAccountId(e.target.value)} disabled={accounts.isPending||accounts.isError} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">{accounts.isPending?"Loading asset accounts…":"Select a bank/cash asset account"}</option>{accounts.data?.filter(account=>account.account_type==="asset").map(account=><option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select>{accounts.isError&&<span className="text-xs text-destructive">{describeApiError(accounts.error)}</span>}</label>
+      <label className="text-sm">Branch (required for branch-scoped users)<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(branch=><option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label>
+      <label className="text-sm">Statement reference<input required minLength={2} maxLength={80} value={reference} onChange={e=>setReference(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Start date<input required type="date" value={startDate} onChange={e=>setStartDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">End date<input required type="date" min={startDate} value={endDate} onChange={e=>setEndDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Opening balance<input required type="number" step="0.01" value={opening} onChange={e=>setOpening(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Closing balance<input required type="number" step="0.01" value={closing} onChange={e=>setClosing(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm sm:col-span-2">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];if(file){try{setCsvText(await file.text());}catch{toast.error("Could not read the selected CSV file.");}}}} className="mt-1 block w-full text-xs"/></label>
+      <label className="text-sm sm:col-span-2">CSV contents<textarea required rows={7} value={csvText} onChange={e=>setCsvText(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label>
+      <Button type="submit" disabled={busy||!bankAccountId||!reference.trim()||!startDate||!endDate||!csvText.trim()} className="sm:col-span-2">{busy?"Validating and importing…":"Import CSV statement"}</Button>
+    </form>
+  </section>;
+}
+
 type OrganizationModuleSettings = {
   enabled_modules: string[];
   entitled_modules: string[];
@@ -722,6 +806,7 @@ function ModulePage() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(["organization:read"]);
   const [targetId, setTargetId] = useState("");
   const [selectedAction, setSelectedAction] = useState(config?.resources[0]?.actions?.[0]?.label ?? "");
   const [actionPayload, setActionPayload] = useState(config?.resources[0]?.actions?.[0]?.body ?? "{}");
@@ -731,13 +816,39 @@ function ModulePage() {
   const [folderId, setFolderId] = useState("");
   const [classification, setClassification] = useState("internal");
   const [resultText, setResultText] = useState("");
+  const [cashFlowStartDate, setCashFlowStartDate] = useState("2026-01-01");
+  const [cashFlowEndDate, setCashFlowEndDate] = useState("2026-12-31");
+  const [cashFlowAccountIds, setCashFlowAccountIds] = useState<string[]>([]);
+  const [cashFlowRequested, setCashFlowRequested] = useState(false);
+  const [taxStartDate, setTaxStartDate] = useState("2026-01-01");
+  const [taxEndDate, setTaxEndDate] = useState("2026-12-31");
+  const [taxAccountIds, setTaxAccountIds] = useState<string[]>([]);
+  const [taxRequested, setTaxRequested] = useState(false);
+  const [statementStartDate, setStatementStartDate] = useState("2026-01-01");
+  const [statementEndDate, setStatementEndDate] = useState("2026-12-31");
+  const [statementRequested, setStatementRequested] = useState(false);
   const [viewRecord, setViewRecord] = useState<Record<string, unknown> | null>(null);
   const current = config?.resources.find(x => x.id === (selected || config.resources[0]?.id)) ?? config?.resources[0];
-  const endpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const baseEndpoint = module === "documents" && current?.id === "files" ? "/files" + (folderId ? "?parent_id=" + encodeURIComponent(folderId) : "") : current ? (typeof current.endpoint === "function" ? current.endpoint(org) : current.endpoint) : "";
+  const cashFlowAccounts = useQuery({
+    queryKey: ["cash-flow-account-options", org],
+    queryFn: () => apiRequest<Array<{id:number;code:string;name:string;account_type:string;category?:string}>>("/accounting/accounts"),
+    enabled: module === "finance" && ["cash-flow","tax-summary"].includes(current?.id ?? "") && !!token && !!org,
+    retry: false,
+  });
+  const endpoint = module === "finance" && current?.id === "cash-flow" && cashFlowRequested && cashFlowAccountIds.length
+    ? baseEndpoint + "?start_date=" + encodeURIComponent(cashFlowStartDate) + "&end_date=" + encodeURIComponent(cashFlowEndDate)
+      + cashFlowAccountIds.map(id => "&cash_account_ids=" + encodeURIComponent(id)).join("")
+    : module === "finance" && current?.id === "tax-summary" && taxRequested && taxAccountIds.length
+      ? baseEndpoint + "?start_date=" + encodeURIComponent(taxStartDate) + "&end_date=" + encodeURIComponent(taxEndDate)
+        + taxAccountIds.map(id => "&tax_account_ids=" + encodeURIComponent(id)).join("")
+      : module === "finance" && current?.id === "statements" && statementRequested
+      ? baseEndpoint + "?start_date=" + encodeURIComponent(statementStartDate) + "&end_date=" + encodeURIComponent(statementEndDate)
+      : baseEndpoint;
   const query = useQuery({
-    queryKey: ["workspace-module", module, current?.id, org, folderId],
+    queryKey: ["workspace-module", module, current?.id, org, folderId, endpoint],
     queryFn: () => apiRequest<unknown>(endpoint),
-    enabled: !!token && !!current && !!org,
+    enabled: !!token && !!current && !!org && (current.id !== "cash-flow" || cashFlowRequested && cashFlowAccountIds.length > 0) && (current.id !== "tax-summary" || taxRequested && taxAccountIds.length > 0) && (current.id !== "statements" || statementRequested),
     retry: false,
   });
   const rows = useMemo(() => rowsFrom(query.data), [query.data]);
@@ -752,6 +863,7 @@ function ModulePage() {
     try {
       const body = JSON.parse(payload);
       if (module === "developer") body.organization_id = Number(org);
+      if (module === "developer" && current.id === "keys") body.scopes = selectedScopes;
       const result = await apiRequest<unknown>(current.createPath,{method:"POST",body});
       setResultText(json(result)); toast.success("Saved to the OneCore database"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The JSON payload is invalid" : describeApiError(error)); }
@@ -761,6 +873,47 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
+      if (action.csvImport) {
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.accept = ".csv,text/csv";
+        picker.onchange = async () => {
+          const file = picker.files?.[0];
+          if (!file) return;
+          try {
+            if (file.size > 1_000_000) throw new Error("Supplier CSV must be no larger than 1 MB");
+            const csv_text = await file.text();
+            const preview = await apiRequest<{valid:boolean;row_count:number;errors:Array<{row:number;field:string;message:string}>}>(
+              "/procurement/suppliers/import/preview", {method:"POST",body:{csv_text}},
+            );
+            setResultText(json(preview));
+            if (!preview.valid) {
+              toast.error(`Supplier CSV has ${preview.errors.length} validation issue(s). Review the preview before importing.`);
+              return;
+            }
+            if (!window.confirm(`Import ${preview.row_count} supplier(s) into this organisation? This action cannot be automatically undone.`)) return;
+            const result = await apiRequest<unknown>("/procurement/suppliers/import", {method:"POST",body:{csv_text}});
+            setResultText(json(result));
+            toast.success("Supplier CSV imported");
+            await refresh();
+          } catch (error) { toast.error(describeApiError(error)); }
+        };
+        picker.click();
+        return;
+      }
+      if (action.download) {
+        const blob = await apiDownloadCsv(path);
+        const url = window.URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = action.filename ?? "onecore-export.csv";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+        toast.success("CSV export downloaded");
+        return;
+      }
       const body = action.body === undefined ? undefined : JSON.parse(actionPayload);
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
@@ -836,7 +989,7 @@ function ModulePage() {
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
           <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}{access.data.modules.includes("ai") && <a href="/app/ai" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">OneCore AI</a>}{access.data.modules.includes("workflows") && <a href="/app/workflows" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">Workflows</a>}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
-            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
+            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");if(item.id==="keys"){try{const parsed=JSON.parse(item.payload ?? "{}");setSelectedScopes(Array.isArray(parsed.scopes)?parsed.scopes:["organization:read"]);}catch{setSelectedScopes(["organization:read"]);}}setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
           <div className="min-w-0 space-y-5">
             <div className="rounded-xl border bg-card p-5">
@@ -849,7 +1002,7 @@ function ModulePage() {
             {viewRecord && <div role="dialog" aria-modal="true" aria-label="Persisted record details" className="rounded-xl border-2 border-primary/30 bg-card p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">Persisted record details</h3><p className="text-xs text-muted-foreground">Loaded from {endpoint}; changes are not made in this view.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(null)}>Close</Button></div><dl className="mt-4 grid gap-3 sm:grid-cols-2">{Object.entries(viewRecord).map(([key,value])=><div key={key} className="min-w-0 rounded-lg bg-muted/40 p-3"><dt className="text-xs font-medium capitalize text-muted-foreground">{key.replaceAll("_"," ")}</dt><dd className="mt-1 break-words text-sm">{value===null||value===undefined?"—":typeof value==="object"?<pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(value,null,2)}</pre>:String(value)}</dd></div>)}</dl><p className="mt-4 text-xs text-muted-foreground">Edit and delete are intentionally unavailable here until this resource exposes a dedicated, permission-checked API operation. Financial and approval-controlled records must be changed through their domain workflow actions.</p></div>}{current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
-              <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
+              <form onSubmit={createRecord} className="mt-4 space-y-4">{module==="developer" && current.id==="keys" && <fieldset className="space-y-3 rounded-lg border p-4"><legend className="px-1 text-sm font-semibold">API key permissions (least privilege)</legend><p className="text-xs text-muted-foreground">Select only the read access this integration requires. Production keys can only be issued by an organization administrator. Never put a production key in browser-side code.</p><div className="grid gap-2 sm:grid-cols-2">{[["organization:read","Organization profile"],["procurement:suppliers:read","Procurement supplier directory"],["finance:accounts:read","Finance chart of accounts"],["inventory:products:read","Inventory product catalogue"],["hr:employees:read","HR employee directory (branch-scoped)"],["pos:sales:read","POS sale summaries (branch-scoped)"]].map(([scope,label])=><label key={scope} className="flex items-start gap-2 rounded-md border p-3 text-sm"><input type="checkbox" className="mt-0.5 size-4" checked={selectedScopes.includes(scope)} onChange={event=>setSelectedScopes(current=>event.target.checked?[...current,scope]:current.filter(item=>item!==scope))}/><span><span className="font-medium">{label}</span><span className="block text-xs text-muted-foreground">{scope}</span></span></label>)}</div>{selectedScopes.length===0&&<p role="alert" className="text-xs text-destructive">Select at least one scope.</p>}</fieldset>}<GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit" disabled={module==="developer" && current.id==="keys" && selectedScopes.length===0}>Save record</Button></form>
             </div>}
             {module === "finance" && current?.id === "bank-statements" && <BankStatementMatchPanel org={org} onComplete={refresh}/>}
             {actions.length>0 && !(module === "finance" && current?.id === "bank-statements") && <div className="rounded-xl border bg-card p-5">
@@ -869,7 +1022,7 @@ function ModulePage() {
               <Button variant="outline" className="mt-3" onClick={downloadFile}><Download className="mr-2 size-4"/> Download by file ID</Button>
               <form onSubmit={uploadVersion} className="mt-5 space-y-3 border-t pt-4"><h3 className="font-semibold">Upload a new version</h3><label className="block text-sm">Existing file ID<input required value={versionTargetId} onChange={e=>setVersionTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><input required type="file" onChange={e=>setVersionFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><Button type="submit" disabled={!versionFile}><Upload className="mr-2 size-4"/> Upload new version</Button></form>
             </div>}
-            {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code.</p></div>}
+            {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code. Choose only the scopes your integration needs in the API-key request; each endpoint enforces its exact read scope, active module entitlement and key-owner permission.</p></div>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
             {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <Button variant="outline" size="sm" className="mt-3" onClick={printPayslips}>Print / Save payslips as PDF</Button>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>

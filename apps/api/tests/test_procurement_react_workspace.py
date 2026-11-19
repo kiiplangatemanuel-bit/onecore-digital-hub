@@ -23,3 +23,15 @@ def test_react_procurement_workspace_is_mounted_and_api_backed():
     legacy = (root / "apps" / "api" / "app" / "web" / "procurement.html").read_text(encoding="utf-8")
     assert "onecore_access_token" in legacy
     assert "history.replaceState" in legacy
+
+
+
+def test_supplier_csv_import_is_available_from_the_customer_workspace():
+    root = Path(__file__).resolve().parents[3]
+    module = (root / "apps" / "web" / "src" / "routes" / "app.$module.tsx").read_text(encoding="utf-8")
+    assert "Import suppliers from CSV (validate then confirm)" in module
+    assert "/procurement/suppliers/import/preview" in module
+    assert "/procurement/suppliers/import" in module
+    assert "file.size > 1_000_000" in module
+    assert "window.confirm(" in module
+    assert "apiRequest<{valid:boolean;row_count:number;errors:" in module

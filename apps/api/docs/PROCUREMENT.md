@@ -79,7 +79,11 @@ Managers and organization administrators can cancel a draft or approved PO using
 The current mainline includes the requisition, PO approval, RFQ/quotation, supplier invoice matching, returns, AP integration, supplier settlement/remittance, supplier statement reconciliation, delegated approval, supplier portal and discrepancy/reconciliation workflows described below. Do not use the earlier "Remaining gaps" bullets as a current statement that those delivered features are absent.
 
 Still not evidenced as complete in the current repository:
-- PO amendments, supplier acknowledgement and scheduled delivery milestones. Controlled cancellation is now available only before any GRN or supplier invoice exists; downstream reversals remain deliberately blocked pending explicit accounting and stock reversal workflows.
+- Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
+- Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
+- Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
+
+Versioned PO amendments, supplier acknowledgement, scheduled delivery milestones, GRN evidence and supplier CSV workflows are implemented in this release; PostgreSQL concurrency and staging acceptance remain release gates.
 - Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
 - Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
 - Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
@@ -210,3 +214,97 @@ Branch: `feature/procurement-settlement-governance`; migration `0033_procurement
 - Supplier delivery updates are supplier-reported events, not GPS/carrier tracking. Email delivery of remittance advice and automated supplier notifications require configured outbound messaging and are not claimed here.
 - Invoice discrepancy records support auditable exception resolution; they do not silently rewrite supplier invoices or override price/quantity/tax controls.
 - Run migration upgrade, downgrade/re-upgrade, Python compilation, the full pytest suite, PostgreSQL concurrency tests and end-to-end provider/bank UAT before merge/deployment. Do not regard the branch as verified until its latest CI checks pass.
+
+
+## Versioned purchase-order amendments
+
+The amendment workflow is implemented in the OneCore repository. Production acceptance remains gated on migration, API, frontend and PostgreSQL acceptance evidence.
+
+- An organization manager creates a versioned amendment against an approved, partially received or received PO. The proposal stores immutable before/after values and a reason; it does not immediately mutate the PO.
+- Supplier portal tokens must carry the explicit `acknowledge_amendments` scope. Suppliers can list proposals for their own POs and accept or reject each pending version. Rejection requires a reason.
+- A buyer manager can approve only a supplier-acknowledged amendment. Approval locks the PO and affected PO lines, verifies the proposal's before-values have not changed, and rechecks received and invoiced quantities before applying the amendment atomically.
+- A quantity cannot be reduced below quantities already received or invoiced. Unit cost cannot be changed after a supplier invoice exists for that PO line.
+- Concurrent pending amendments are rejected. All actions are tenant-scoped and branch-checked for organization users.
+
+API:
+- `POST /api/v1/procurement/orders/{order_id}/amendments`
+- `GET /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments`
+- `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond`
+- `POST /api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve`
+
+Migration: `0109_procurement_amendments`, reversible after `0105_pos_peripheral_delivery_retry_lease`.
+
+
+## Supplier delivery milestones
+
+Migration `0110_procurement_delivery_milestones` adds tenant-owned, branch-checked delivery plans linked to individual purchase-order lines.
+
+- Buyers can create one or more future, timezone-aware delivery milestones against an approved PO.
+- Each milestone records a positive expected quantity, expected delivery timestamp, sequence number, and supplier acknowledgement state.
+- The API locks the PO and PO lines while validating that newly scheduled quantities plus existing active milestones and received quantities do not exceed the ordered quantity.
+- Supplier portal tokens must carry the `delivery_updates` scope. Suppliers can view milestones for their own purchase orders and accept or reject each pending milestone; rejection requires a reason.
+- Supplier acknowledgement is recorded with the portal token's issuing user and timestamp. It does not create a goods receipt, increase stock, or imply carrier tracking.
+- Buyer milestone list access is organization- and branch-scoped; the new table has forced PostgreSQL RLS.
+
+API:
+- `POST /api/v1/procurement/orders/{order_id}/delivery-milestones`
+- `GET /api/v1/procurement/delivery-milestones`
+- `GET /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones`
+- `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond`
+
+This records supplier-confirmed planned dates, not actual shipment tracking, proof of delivery, or automatic GRN creation. PostgreSQL concurrency and supplier-portal end-to-end acceptance remain release gates.
+
+
+## Delivery receipt evidence and supplier performance analytics
+
+Migration `0111_procurement_delivery_receipt_evidence` adds an optional, unique goods-receipt-line reference and actual receipt timestamp to each delivery milestone.
+
+- A buyer can complete a supplier-acknowledged milestone only by linking an inspected GRN line from the same PO and PO line.
+- The received quantity and accepted quantity must both exactly match the milestone quantity. Rejected or partially accepted deliveries cannot falsely complete a milestone.
+- A GRN line can be used as evidence for only one milestone.
+- The actual receipt timestamp is taken from the persisted GRN creation time, not a client-supplied date.
+- Supplier delivery analytics calculate on-time/late milestone counts, on-time percentage and average variance days using linked, inspected GRN evidence only.
+- A CSV export is available for the same tenant- and branch-scoped analytics.
+
+API:
+- `POST /api/v1/procurement/delivery-milestones/{milestone_id}/confirm-receipt`
+- `GET /api/v1/procurement/supplier-performance/delivery-analytics`
+- `GET /api/v1/procurement/supplier-performance/delivery-analytics.csv`
+
+This measures recorded GRN receipt time; it is not carrier GPS tracking or independent third-party proof of delivery. Validate reporting against PostgreSQL staging data before release.
+
+
+
+## Procurement master-data and purchase-order CSV exports
+
+The API exposes read-only CSV exports for organization suppliers and purchase orders.
+
+- `GET /api/v1/procurement/suppliers/export.csv` exports supplier identity and contact/tax-reference fields for the active organization.
+- `GET /api/v1/procurement/orders/export.csv` exports one row per PO line (and one row for a PO with no lines), including supplier, branch, status, ordered/received quantities and unit cost.
+- `GET /api/v1/procurement/supplier-invoices/export.csv` exports supplier invoice headers and matched invoice-line quantities/prices, joined to the supplier and PO.
+- `GET /api/v1/procurement/goods-receipts/export.csv` exports GRN headers and line-level received, accepted and rejected quantities, including inspection timestamps and rejection reasons.
+- The exports require procurement read permission, enforce organization scoping, and cap a single response at 10,000 rows rather than silently returning a truncated file.
+- Branch scope is applied in SQL before rows are returned.
+- Text values that could be interpreted as spreadsheet formulas are prefixed to prevent formula execution when opened in spreadsheet software.
+
+The customer workspace exposes authenticated download actions for supplier, PO, invoice, GRN and delivery-analytics CSV endpoints. Supplier-master CSV import is documented separately below; PO, invoice and GRN bulk imports remain outstanding.
+
+
+## Supplier CSV import
+
+- `POST /api/v1/procurement/suppliers/import/preview` accepts a JSON body with `csv_text`. The CSV header must be exactly `name,email,phone,tax_pin`; files are limited to 1 MB and 500 supplier rows.
+- The preview normalizes email to lowercase and tax PIN to uppercase, validates required names, email and phone lengths, detects duplicate email/tax PIN values within the file and checks existing supplier identities in the active organization.
+- The preview returns row-level errors and up to 20 normalized rows. A preview is advisory; the import endpoint repeats all validation and duplicate checks.
+- `POST /api/v1/procurement/suppliers/import` creates the batch atomically. It locks the organization row and rechecks duplicates before inserting, so concurrent imports and manual supplier creation serialize through the same organization lock.
+- Any validation error or existing email/tax PIN duplicate rejects the entire batch. Successful imports produce one audit event. Manual supplier creation now applies the same email/tax PIN duplicate check and organization lock. The customer workspace provides a guided file picker, shows the validation result, and requires an explicit confirmation before the import request is sent.
+
+The import is intentionally supplier-master only; PO, invoice and GRN bulk imports remain separate work because they require foreign-key resolution and transaction-specific controls.
+
+
+## GRN receipt-cost layers (valuation foundation)
+
+When an inspected GRN belongs to a branch with exactly one active inventory warehouse, inspection now creates a receipt-linked inventory batch for each accepted GRN line. The batch records the accepted quantity and the corresponding purchase-order line unit cost; its lot reference is deterministic from the GRN and receipt-line IDs. The stock movement is linked to that same warehouse. Rejected quantities never create inventory batches or stock movements.
+
+The inspection response and audit detail report how many lines were batch-managed. To preserve existing GRN workflows, branches with zero or multiple active warehouses retain the legacy unbatched movement path rather than selecting a warehouse arbitrarily. Such receipts continue to use the existing product-cost fallback in inventory valuation and are not eligible for landed-cost capitalization until a warehouse is explicitly resolved.
+
+This is a valuation foundation only. Landed-cost allocation, capitalized-versus-consumed cost treatment, liability posting, reversals and PostgreSQL concurrency acceptance are still outstanding; no landed-cost journal is created by GRN inspection.

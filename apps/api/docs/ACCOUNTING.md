@@ -393,3 +393,52 @@ full database-backed maker-checker regression, and finance UAT remain release ga
 ## Budget actuals and branch approval controls
 
 Approved budget performance counts posted general-ledger journals only; draft, pending and rejected journals are excluded. Journal headers and lines are both tenant-filtered. Branch-scoped approvers cannot approve budgets containing organisation-wide or out-of-scope branch lines. A budget may contain multiple lines, but the same account/branch pair may appear only once to prevent duplicated actuals and ambiguous variances.
+
+
+## Bank statement CSV import and report export
+
+The finance workspace supports a guided bank-statement CSV import at
+`POST /api/v1/accounting/bank-statements/import-csv`. The request includes the
+bank ledger account, statement reference, branch where required, statement
+period and opening/closing balances. CSV headers are `transaction_date`,
+`description`, `amount`, and optional `reference`. Dates use ISO
+`YYYY-MM-DD`; deposits are positive and withdrawals negative. The parser rejects
+duplicate headers, repeated dated references, invalid rows, empty files and
+files exceeding 5,000 transaction rows. The existing bank statement service then
+validates tenant/account ownership, branch scope, date range and the opening plus
+movement equals closing invariant before persistence.
+
+Finance API result tables can be exported as CSV from the workspace. Print /
+Save PDF uses the browser print workflow against the currently loaded live API
+result; it does not fabricate report values. CSV and print output remain subject
+to the same API read permissions as the underlying report.
+
+
+## Subsequent finance control hardening (PR #295)
+
+- `GET /api/v1/accounting/budgets` now returns tenant-scoped budget headers, period metadata, line totals and account/branch line details. It supports optional `fiscal_period_id` and `status` filters. Branch-restricted members see a budget only when every line is within their branch scope.
+- Branch-scoped budget creators must assign every budget line to an authorized branch; organization-wide unassigned lines cannot be created from a branch-only membership.
+- `POST /api/v1/accounting/journals/{journal_id}/reverse` creates a new posted journal with debit/credit values swapped. The original journal and lines remain unchanged. The endpoint requires a reason, a date in an open period, manage permission, branch access and a reviewer different from both the original maker and poster. A tenant-unique self-reference on the reversal journal prevents a second reversal of the same original.
+- Bank statement import canonicalizes non-empty external references and rejects duplicate references for the same bank account and transaction date across prior imports. Migration 0120 backfills bank-account identity onto statement lines and adds a database uniqueness constraint; it intentionally refuses to create that constraint if legacy duplicate references require manual review.
+- Migration 0121 adds the immutable journal reversal relationship. Migration 0122 grants the existing identity email worker only the columns and operations needed to deliver support email and write SLA notifications/events; it does not grant finance or general tenant-data access.
+- The finance workspace now offers guided cash-flow account/date filters and a tax-ledger workpaper filter. The tax endpoint remains a workpaper and is not a tax filing or KRA certification.
+
+These additions are code-level changes. PostgreSQL migrations, live Render worker execution, database-backed acceptance and finance sign-off remain pending until the staging database and worker credentials are available.
+
+
+### Mandatory invoice maker-checker posting
+
+Invoice posting now rejects both invoices with no approval record and invoices whose approval is pending or rejected. The only valid posting path is draft invoice → submit for approval → independent approval decision → post. The legacy static `/accounting` interface now follows the same sequence; it no longer offers direct posting of unsubmitted drafts.
+
+
+### Supplier payment evidence control
+
+- Direct AP invoice payment posting now requires an unmatched imported bank statement line. The bank account, signed amount (outflow), payment date and external reference must all match the invoice payment instruction. The line is linked atomically to the resulting cash journal line and cannot be reused.
+- The unmatched evidence worklist is available at `GET /api/v1/accounting/bank-statements/unmatched`.
+- Procurement supplier settlements use their own approval/evidence lifecycle. Manual and bank-transfer settlements require an imported unmatched bank statement line before they can be marked settled. The settlement and its cash journal are linked to that evidence line. M-Pesa settlements instead require the successful, correlated provider B2C callback and receipt; a bank-line ID is not accepted for that provider flow.
+- Supplier settlement instructions spanning multiple branches are rejected so branch-level journal balancing is preserved; create one settlement per branch.
+
+Migration 0123 adds invoice-payment evidence linkage. Migration 0124 adds settlement-level evidence linkage for procurement allocations.
+
+
+Supplier settlement verification also enforces maker-checker separation: the settlement creator cannot verify or post their own instruction. Direct AP invoice-payment posting is disabled; supplier payables must use the procurement settlement workflow. Customer receipts continue through the receivables payment endpoint and may optionally link a matching positive bank-statement deposit.

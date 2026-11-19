@@ -1,14 +1,14 @@
 """Add evidence-backed employee tax profile data.
 
-Revision ID: 0106_hr_employee_tax_profile
-Revises: 0105_pos_peripheral_delivery_retry_lease
+Revision ID: 0125_hr_employee_tax_profile
+Revises: 0124_procurement_settlement_bank_evidence
 """
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0106_hr_employee_tax_profile"
-down_revision = "0105_pos_peripheral_delivery_retry_lease"
+revision = "0125_hr_employee_tax_profile"
+down_revision = "0124_procurement_settlement_bank_evidence"
 branch_labels = None
 depends_on = None
 
