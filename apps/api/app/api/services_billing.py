@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.schemas import AccountingInvoicePaymentIn
 from app.core.models import (
-    AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
+    AccountingAccount, AccountingBankStatementLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
     AccountingJournal, AccountingJournalLine, AuditEvent, CRMContact, Organization, Record, User,
 )
 from app.core.security import current_user
@@ -769,6 +769,10 @@ def invoice_completed_service_work(
     total = subtotal_total + tax_total
     if total <= 0:
         raise HTTPException(422, "Service invoice total must be positive")
+    if db.query(AccountingInvoice.id).filter_by(
+        organization_id=membership.organization_id, invoice_number=payload.invoice_number,
+    ).first():
+        raise HTTPException(409, "Service invoice number already exists in this organization")
     invoice = AccountingInvoice(
         organization_id=membership.organization_id, branch_id=source.branch_id,
         invoice_type="receivable", contact_id=contact.id, supplier_id=None,
@@ -905,8 +909,23 @@ def reconcile_service_work_invoice(
             payment_accounts[payment_line.account_id] = (
                 debit + Decimal(str(payment_line.debit)), credit + Decimal(str(payment_line.credit)),
             )
+        bank_evidence_ok = True
+        if payment.bank_statement_line_id:
+            bank_line = db.query(AccountingBankStatementLine).filter_by(
+                id=payment.bank_statement_line_id, organization_id=membership.organization_id,
+            ).first()
+            matched_line = db.query(AccountingJournalLine).filter_by(
+                id=bank_line.matched_journal_line_id, organization_id=membership.organization_id,
+                journal_id=payment.journal_id, account_id=payment.payment_account_id,
+            ).first() if bank_line and bank_line.matched_journal_line_id else None
+            bank_evidence_ok = bool(
+                bank_line and matched_line and bank_line.matched_by and bank_line.matched_at
+                and bank_line.reference.strip().upper() == payment.reference.strip().upper()
+                and bank_line.transaction_date.date() == payment.payment_date.date()
+                and Decimal(str(bank_line.amount)) == Decimal(str(payment.amount))
+            )
         payment_ok = bool(
-            payment_journal and debits == Decimal(str(payment.amount))
+            bank_evidence_ok and payment_journal and debits == Decimal(str(payment.amount))
             and credits == Decimal(str(payment.amount))
             and len(payment_lines) == 2
             and all(line.branch_id == source.branch_id for line in payment_lines)
@@ -949,6 +968,12 @@ def record_service_work_payment(
     invoice_id = (source.data or {}).get("accounting_invoice_id")
     if not invoice_id:
         raise HTTPException(409, "Complete service work must be invoiced before payment")
+    if payload.reference.strip():
+        duplicate_reference = db.query(AccountingInvoicePayment).filter_by(
+            organization_id=membership.organization_id, reference=payload.reference.strip(),
+        ).first()
+        if duplicate_reference and duplicate_reference.invoice_id != int(invoice_id):
+            raise HTTPException(409, "Payment reference has already been allocated to another invoice")
     return record_accounting_invoice_payment(
         int(invoice_id), payload, membership=membership, user=user, db=db,
     )
