@@ -101,12 +101,15 @@ def _python_chunks(source: str):
         return []
     chunks = []
     for node in tree.body:
+        start = getattr(node, "lineno", 1)
+        end = getattr(node, "end_lineno", start)
+        lines = source.splitlines()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            start = node.lineno
-            end = getattr(node, "end_lineno", start)
-            lines = source.splitlines()
-            content = "\n".join(lines[start - 1:end])
-            chunks.append((node.name, start, end, content))
+            symbol = node.name
+        else:
+            symbol = f"module:{type(node).__name__}:{start}"
+        content = "\n".join(lines[start - 1:end])
+        chunks.append((symbol, start, end, content))
     return chunks
 
 
