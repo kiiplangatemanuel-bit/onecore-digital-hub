@@ -2348,11 +2348,13 @@ def _parse_supplier_import_csv(csv_text: str):
     try:
         reader = csv.DictReader(io.StringIO(csv_text, newline=""))
         headers = reader.fieldnames or []
+        if headers:
+            headers[0] = headers[0].lstrip("\\ufeff")
         if headers != required:
             return [], [{"row": 1, "field": "header", "message": "CSV header must be exactly: name,email,phone,tax_pin"}]
         rows, errors, seen = [], [], {}
         for row_number, raw in enumerate(reader, start=2):
-            if row_number > 502:
+            if row_number > 501:
                 errors.append({"row": row_number, "field": "file", "message": "Maximum import size is 500 suppliers"})
                 break
             if raw is None or None in raw:
