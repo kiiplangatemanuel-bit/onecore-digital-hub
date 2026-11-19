@@ -204,7 +204,7 @@ class AccountingAccount(Base):
     account_type: Mapped[str] = mapped_column(String(20))
     category: Mapped[str] = mapped_column(String(60), default="other")
     description: Mapped[str] = mapped_column(Text, default="")
-    parent_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_accounts.id"), nullable=True, index=True)
+    parent_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_accounts.id", name="fk_accounting_accounts_parent_account_id"), nullable=True, index=True)
     normal_balance: Mapped[str] = mapped_column(String(6), default="debit")
     allow_posting: Mapped[bool] = mapped_column(Boolean, default=True)
     is_control_account: Mapped[bool] = mapped_column(Boolean, default=False)
