@@ -289,27 +289,47 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         )
     else:
         _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
+    # Preserve scalar values before COMMIT expires ORM attributes. Guest RLS
+    # requires both the credential hash and exact ticket number to re-load the row.
+    ticket_number = ticket.ticket_number
+    ticket_subject = ticket.subject
     # Commit the customer's ticket, first message, and audit record before
     # attempting notification delivery. Notification RLS/provider failures
     # must never roll back a valid support request.
     db.commit()
     try:
+        if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(
+                text("""
+                    SELECT
+                        set_config('app.support_guest_token_hash', :token_hash, true),
+                        set_config('app.support_guest_ticket_number', :ticket_number, true)
+                """),
+                {"token_hash": guest_token_hash, "ticket_number": ticket_number},
+            )
+            db.refresh(ticket)
         _queue_support_notifications(
             db, ticket, "ticket_created", "New support ticket",
-            ticket.ticket_number + ": " + ticket.subject, requester=True,
+            ticket_number + ": " + ticket_subject, requester=True,
         )
         db.commit()
     except Exception:
         db.rollback()
         logger.exception(
             "Support ticket %s was saved, but notification enqueue failed",
-            ticket.ticket_number,
+            ticket_number,
         )
-    # The guest transaction-local context is cleared by COMMIT. Reapply the
-    # already-hashed credential before refreshing the new row under PostgreSQL RLS.
+    # COMMIT clears transaction-local guest scope. Reapply both narrowly scoped
+    # values before the response refresh; never relax the table's RLS policies.
     if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.support_guest_token_hash', :token_hash, true)"),
-                   {"token_hash": guest_token_hash})
+        db.execute(
+            text("""
+                SELECT
+                    set_config('app.support_guest_token_hash', :token_hash, true),
+                    set_config('app.support_guest_ticket_number', :ticket_number, true)
+            """),
+            {"token_hash": guest_token_hash, "ticket_number": ticket_number},
+        )
     db.refresh(ticket)
     return ticket
 
