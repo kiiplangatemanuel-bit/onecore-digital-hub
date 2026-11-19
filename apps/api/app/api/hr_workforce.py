@@ -494,7 +494,7 @@ def create_workforce_record(collection: str,payload: RecordIn,membership=Depends
         employee_id=payload.employee_id,record_type=kind,title=payload.title,status=initial,
         payload=payload.payload,employee_visible=payload.employee_visible,created_by=user.id,updated_by=user.id)
     db.add(row); db.flush(); _audit(db,user,membership.organization_id,kind+".created",kind,row.id)
-    db.commit(); db.refresh(row); return _out(row)
+    db.commit(); db.refresh(row); return _out(row, include_compensation=_can_view_compensation(membership))
 
 @router.post("/workforce/{collection}/{record_id}/transition")
 def transition_workforce_record(collection: str,record_id: int,payload: TransitionIn,
@@ -550,7 +550,7 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
         row.employee_visible = True
     row.updated_by=user.id; row.updated_at=datetime.now(timezone.utc)
     _audit(db,user,membership.organization_id,kind+".status_changed",kind,row.id,payload.reason + ("; sole-member organisation-admin exception" if sole_admin_exception else ""))
-    db.commit(); db.refresh(row); return _out(row)
+    db.commit(); db.refresh(row); return _out(row, include_compensation=_can_view_compensation(membership))
 
 @router.post("/workforce/contracts/{record_id}/signature")
 def record_contract_signature(
