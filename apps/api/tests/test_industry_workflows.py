@@ -1376,3 +1376,15 @@ def test_property_and_restaurant_frontend_use_domain_accounting_actions():
         assert "/restaurant/waste/{id}/accounting-posting" in source
         assert "/restaurant/waste/{id}/accounting-reconciliation" in source
         assert "/pos/shifts/{id}/reconciliation" in source
+
+def test_services_job_card_and_work_order_invoice_reconciliation_routes_are_registered():
+    from app.api.services_billing import router as services_billing_router
+
+    registered = {
+        (route.path, method)
+        for route in services_billing_router.routes
+        for method in (route.methods or set())
+    }
+    assert ("/api/v1/services/{source_kind}/{source_id}/invoice", "POST") in registered
+    assert ("/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation", "GET") in registered
+    assert ("/api/v1/services/recurring-billing/{billing_id}/reconciliation", "GET") in registered
