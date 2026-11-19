@@ -773,3 +773,16 @@ def test_existing_identity_worker_runs_support_email_and_sla_maintenance(monkeyp
 
     assert identity_email_delivery._run_support_maintenance() == (3, 2)
     assert calls == ["email", "sla"]
+
+
+@pytest.mark.parametrize("status", ["resolved", "closed", "rejected"])
+def test_public_support_attachments_are_rejected_after_ticket_closure(status):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.support import _create_attachment_upload
+
+    ticket = SimpleNamespace(status=status)
+    payload = SimpleNamespace(content_type="application/pdf", file_name="evidence.pdf", size_bytes=100)
+    with pytest.raises(HTTPException) as exc:
+        _create_attachment_upload(ticket, payload, None, object())
+    assert exc.value.status_code == 409
