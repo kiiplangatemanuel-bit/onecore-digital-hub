@@ -1,5 +1,5 @@
 """Restaurant order settlement against fully paid, GL-posted POS sales."""
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -136,10 +136,38 @@ def reconcile_restaurant_order_accounting(
     journal = db.query(AccountingJournal).filter_by(
         id=link.journal_id, organization_id=membership.organization_id,
     ).first()
+    ingredient_journal_id = data.get("ingredient_consumption_journal_id")
+    ingredient_journal = db.query(AccountingJournal).filter_by(
+        id=ingredient_journal_id, organization_id=membership.organization_id,
+        status="posted", branch_id=order.branch_id,
+        reference=f"RESTAURANT-INGREDIENT-CONSUMPTION:{order.id}",
+    ).first() if ingredient_journal_id else None
+    ingredient_movements = db.query(InventoryStockMovement).filter_by(
+        organization_id=membership.organization_id, branch_id=order.branch_id,
+        reference=f"restaurant-order:{order.id}", movement_type="issue",
+    ).all()
+    ingredient_cost = _money(data.get("ingredient_consumption_cost", "0"))
+    ingredient_lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=ingredient_journal.id,
+    ).all() if ingredient_journal else []
+    ingredient_debit = _money(sum((Decimal(str(line.debit)) for line in ingredient_lines), Decimal("0")))
+    ingredient_credit = _money(sum((Decimal(str(line.credit)) for line in ingredient_lines), Decimal("0")))
+    ingredients_reconciled = (
+        bool(ingredient_movements) and ingredient_journal is not None
+        and ingredient_debit == ingredient_cost and ingredient_credit == ingredient_cost
+        and all(line.branch_id == order.branch_id for line in ingredient_lines)
+    )
     return {
         "order_id": order.id, "pos_sale_id": sale.id,
         "pos_accounting_journal_id": journal.id,
-        "status": "reconciled", "reconciled": True,
+        "ingredient_consumption": {
+            "status": "reconciled" if ingredients_reconciled else "exception",
+            "movement_count": len(ingredient_movements),
+            "journal_id": ingredient_journal.id if ingredient_journal else None,
+            "cost": str(ingredient_cost),
+        },
+        "status": "reconciled" if ingredients_reconciled else "exception",
+        "reconciled": ingredients_reconciled,
         "currency": sale.currency, "total_amount": str(_money(sale.total_amount)),
         "payment_count": db.query(POSPayment).filter_by(
             organization_id=membership.organization_id, sale_id=sale.id,
