@@ -309,7 +309,7 @@ def can_view_employee_compensation(membership) -> bool:
     }
 
 
-def employee_out(x, include_compensation=True):
+def employee_out(x, include_compensation=False):
     data = {
         "id": x.id, "termination_date": x.termination_date.date().isoformat() if x.termination_date else None,
         "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None,
@@ -517,6 +517,8 @@ def _validate_employee_manager(db, organization_id: int, branch_id: str | None,
 def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
                     user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
+    if not can_view_employee_compensation(membership):
+        raise HTTPException(403, "Creating an employee with compensation requires an authorized HR role")
     branch_or_404(db, membership, payload.branch_id)
     _validate_employee_manager(db, membership.organization_id, payload.branch_id, payload.manager_employee_id)
     row = HREmployee(organization_id=membership.organization_id, branch_id=payload.branch_id,
@@ -540,7 +542,7 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
         db.rollback()
         raise HTTPException(409, "Employee number already exists in this organization")
     db.refresh(row)
-    return employee_out(row)
+    return employee_out(row, include_compensation=can_view_employee_compensation(membership))
 
 
 @router.patch("/hr/employees/{employee_id}")
@@ -594,7 +596,7 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         db.rollback()
         raise HTTPException(409, "Employee number already exists in this organization")
     db.refresh(row)
-    return employee_out(row)
+    return employee_out(row, include_compensation=can_view_employee_compensation(membership))
 
 
 class EmployeeTaxProfileIn(BaseModel):
@@ -717,7 +719,7 @@ def change_employment_status(employee_id: int, payload: EmploymentChangeIn,
           f"{current}->{payload.status};{payload.reason}")
     db.commit()
     db.refresh(row)
-    return employee_out(row)
+    return employee_out(row, include_compensation=can_view_employee_compensation(membership))
 
 
 @router.post("/hr/employees/{employee_id}/leave", status_code=201)
