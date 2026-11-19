@@ -9,14 +9,18 @@ def test_provider_configuration_is_not_misreported_as_connectivity_verification(
 
     monkeypatch.setattr(registry, "PROVIDERS", {
         "mpesa": {"enabled": True, "configured": True},
-        "bank": {"enabled": True, "configured": False},
+        "bank": {"enabled": True, "configured": True},
+        "etims": {"enabled": True, "configured": True},
         "email": {"enabled": False, "configured": False},
     })
     status = public_provider_status()
     assert status["mpesa"]["status"] == "configured_unverified"
     assert status["mpesa"]["connectivity_status"] == "not_verified"
     assert status["mpesa"]["connectivity_verified"] is False
-    assert status["bank"]["status"] == "missing_environment"
+    assert status["bank"]["status"] == "configured_unverified"
+    assert status["bank"]["connectivity_verified"] is False
+    assert status["etims"]["status"] == "configured_unverified"
+    assert status["etims"]["connectivity_verified"] is False
     assert status["email"]["status"] == "disabled"
 
 
