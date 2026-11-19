@@ -2130,7 +2130,7 @@ def list_delivery_milestones(membership=Depends(active_membership), db: Session 
                            "quantity_expected": str(row.quantity_expected),
                            "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
                            "supplier_note": row.supplier_note,
-                           "supplier_acknowledged_at": row.supplier_acknowledged_at.isoformat() if row.supplier_acknowledged_at else None})
+                           "supplier_responded_at": row.supplier_responded_at.isoformat() if row.supplier_responded_at else None})
     return result
 
 
@@ -2174,8 +2174,8 @@ def supplier_portal_respond_to_delivery_milestone(order_id: int, milestone_id: i
         raise HTTPException(409, "Pending delivery milestone not found")
     row.status = "supplier_acknowledged" if payload.decision == "accept" else "supplier_rejected"
     row.supplier_note = payload.note.strip()
-    row.supplier_acknowledged_at = datetime.now(timezone.utc)
-    row.supplier_acknowledged_by = access.created_by
+    row.supplier_responded_at = datetime.now(timezone.utc)
+    row.supplier_responded_by = access.created_by
     audit(db, access.created_by, access.organization_id, "procurement.delivery_milestone.supplier_response",
           "procurement_delivery_milestone", row.id, f"supplier:{supplier.id};decision:{payload.decision}")
     db.commit()
