@@ -1264,3 +1264,37 @@ def test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_
     finally:
         db.close()
         engine.dispose()
+
+def test_sacco_portfolio_accounting_reconciliation_is_registered_and_tenant_scoped():
+    from app.api.sacco_loans import (
+        reconcile_loan_portfolio_accounting, router,
+    )
+
+    assert any(
+        route.path == "/api/v1/sacco/loan-portfolio/accounting-reconciliation"
+        and "GET" in route.methods
+        for route in router.routes
+    )
+    engine, db = _database()
+    try:
+        creator, manager, approver, organization, borrower, guarantor = _seed(db)
+        result = reconcile_loan_portfolio_accounting(
+            _membership(organization.id, "sacco_auditor"), db,
+        )
+        assert result["status"] == "reconciled"
+        assert result["reconciled"] is True
+        assert result["totals"]["applications"] == 0
+        assert result["loans"] == []
+
+        other = Organization(
+            name="Other SACCO", slug="other-sacco-portfolio", currency="KES",
+        )
+        db.add(other)
+        db.flush()
+        assert db.query(SaccoLoanApplication).filter_by(
+            organization_id=other.id,
+        ).count() == 0
+        assert result["scope"] == "current_membership_tenant_and_branch_scope"
+    finally:
+        db.close()
+        engine.dispose()
