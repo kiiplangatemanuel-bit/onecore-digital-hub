@@ -45,6 +45,7 @@ function Support() {
   const [topic, setTopic] = useState("");
   const [ticketNumber, setTicketNumber] = useState("");
   const [accessToken, setAccessToken] = useState("");
+  const [submittedEmail, setSubmittedEmail] = useState("");
   const [reply, setReply] = useState("");
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
@@ -68,6 +69,7 @@ function Support() {
     const parsed = supportSchema.safeParse({ name: fd.get("name"), email: fd.get("email"), topic, message: fd.get("message") });
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({});
+    setSubmittedEmail(parsed.data.email.trim().toLowerCase());
     mutation.mutate(parsed.data);
   };
 
@@ -112,11 +114,26 @@ function Support() {
             {mutation.isSuccess ? (
               <div role="status" className="mt-6 flex flex-col items-center py-10 text-center">
                 <CheckCircle2 className="size-10 text-success" />
-                <p className="mt-4 text-lg font-semibold">Request received</p>
-                <p className="mt-1 text-sm text-muted-foreground">Save your ticket reference and private access key to check progress or reply later.</p>
+                <p className="mt-4 text-lg font-semibold">Request recorded</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {mutation.data?.verification_required
+                    ? mutation.data.verification_delivery_status === "queued"
+                      ? "We have recorded your request. A verification email has been queued. Check your inbox and spam folder; verify your email before tracking or replying."
+                      : "We have recorded your request, but the verification email could not be queued because support email delivery is not configured correctly. You can retry below or contact OneCore through another published contact channel."
+                    : "Your request has been received."}
+                </p>
                 {mutation.data?.ticket_number && <div className="mt-4 w-full space-y-3 rounded-lg border bg-secondary/50 p-4 text-left">
                   <p className="text-sm font-semibold">Your ticket reference</p>
                   <p className="font-mono text-sm">{mutation.data.ticket_number}</p>
+                  {mutation.data.verification_required && <>
+                    <p className="text-xs leading-5 text-muted-foreground">The private access key is issued only after you verify ownership of your email address. Do not expect a tracking key before verification.</p>
+                    <Button type="button" variant="outline" className="w-full" disabled={!submittedEmail || mutation.isPending} onClick={async () => {
+                      try {
+                        await api.resendPublicSupportVerification(mutation.data!.ticket_number, submittedEmail);
+                        toast.success("If the ticket reference and email match, a fresh verification email will be sent. Check your inbox and spam folder.");
+                      } catch (error) { toast.error(describeApiError(error)); }
+                    }}>Resend verification email</Button>
+                  </>}
                   {mutation.data.access_token && <>
                     <p className="text-sm font-semibold">Your private access key</p>
                     <p className="break-all rounded-md bg-background p-3 font-mono text-xs">{mutation.data.access_token}</p>
