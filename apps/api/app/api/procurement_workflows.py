@@ -1831,8 +1831,12 @@ def create_purchase_order_amendment(order_id: int, payload: PurchaseOrderAmendme
         line = next(x for x in lines if x.id == requested.line_id)
         new_quantity = requested.quantity_ordered if requested.quantity_ordered is not None else Decimal(line.quantity_ordered)
         new_cost = requested.unit_cost if requested.unit_cost is not None else Decimal(line.unit_cost)
+        if new_quantity == Decimal(line.quantity_ordered) and new_cost == Decimal(line.unit_cost):
+            raise HTTPException(422, "Amendment line does not change the current purchase-order values")
         if new_quantity < Decimal(line.quantity_received):
             raise HTTPException(409, "Amended quantity cannot be below quantity already received")
+        if requested.unit_cost is not None and Decimal(line.quantity_received) > 0:
+            raise HTTPException(409, "Unit cost cannot be amended after any goods have been received for this line")
         invoiced = db.query(func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)).join(
             ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
         ).filter(
@@ -1965,6 +1969,8 @@ def approve_purchase_order_amendment(order_id: int, amendment_id: int,
     ).with_for_update().first()
     if not order or not amendment or not can_access_branch(membership, order.branch_id):
         raise HTTPException(404, "Purchase order amendment not found")
+    if order.status not in {"approved", "partially_received", "received"}:
+        raise HTTPException(409, "Purchase order is no longer in an amendable state")
     if amendment.status != "supplier_acknowledged":
         raise HTTPException(409, "Supplier acknowledgement is required before buyer approval")
     for change in sorted(amendment.changes, key=lambda x: x["line_id"]):
@@ -1978,6 +1984,8 @@ def approve_purchase_order_amendment(order_id: int, amendment_id: int,
         new_quantity, new_cost = Decimal(change["quantity_ordered"]), Decimal(change["unit_cost"])
         if new_quantity < Decimal(line.quantity_received):
             raise HTTPException(409, "Amended quantity is below quantity already received")
+        if new_cost != Decimal(line.unit_cost) and Decimal(line.quantity_received) > 0:
+            raise HTTPException(409, "Cannot change unit cost after goods have been received")
         invoiced = db.query(func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)).join(
             ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
         ).filter(
