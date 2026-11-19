@@ -87,8 +87,55 @@ def integration_catalog(
         "id": row.id, "provider_key": row.provider_key, "name": row.name,
         "category": row.category, "description": row.description,
         "capabilities": row.capabilities or [], "status": row.status,
-        "is_available": bool(row.is_available),
+        "is_available": bool(row.is_available), "certification_reference_present": bool(row.certification_reference),
     } for row in rows]
+
+
+class ProviderGovernanceIn(BaseModel):
+    status: str
+    is_available: bool
+    certification_reference: str = Field(default="", max_length=500)
+
+    @field_validator("status")
+    @classmethod
+    def valid_status(cls, value):
+        if value not in {"draft", "sandbox", "certified", "active", "deprecated", "disabled"}:
+            raise ValueError("Unsupported provider status")
+        return value
+
+    @field_validator("certification_reference")
+    @classmethod
+    def clean_reference(cls, value):
+        return value.strip()
+
+
+@router.patch("/api/v1/admin/platform/integrations/catalog/{provider_key}")
+def update_integration_provider(
+    provider_key: str,
+    payload: ProviderGovernanceIn,
+    user: User = Depends(require_platform_permission("integrations.manage")),
+    db: Session = Depends(get_db),
+):
+    provider = db.query(IntegrationProvider).filter_by(provider_key=provider_key).with_for_update().first()
+    if provider is None:
+        raise HTTPException(404, "Provider not found")
+    if payload.status in {"certified", "active"} and not payload.certification_reference:
+        raise HTTPException(422, "Certification evidence reference is required")
+    if payload.status == "active" and not payload.is_available:
+        raise HTTPException(422, "An active provider must be available")
+    provider.status = payload.status
+    provider.is_available = payload.is_available
+    provider.certification_reference = payload.certification_reference
+    db.add(AuditEvent(
+        actor_user_id=user.id, organization_id=None,
+        action="platform.integration_provider_governance_changed",
+        resource_type="integration_provider", resource_id=provider_key,
+        detail=f"status={payload.status}; available={payload.is_available}; certification_reference_present={bool(payload.certification_reference)}",
+    ))
+    db.commit()
+    return {"provider_key": provider.provider_key, "status": provider.status,
+            "is_available": provider.is_available,
+            "certification_reference_present": bool(provider.certification_reference)}
 
 
 @router.get("/api/v1/admin/platform/integrations/assignments")
