@@ -803,4 +803,8 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
     _audit(db, user.id, payment.organization_id, "subscription.payment_reviewed",
            "subscription_payment", payment.id, f"decision={payload.decision};note={payment.review_note}")
     db.commit()
-    return {"payment_id": payment.id, "payment_status": payment.status, "subscription_status": subscription.status}
+    return {
+        "payment_id": payment.id,
+        "payment_status": payment.status,
+        "subscription_status": _subscription_effective_status(subscription),
+    }
