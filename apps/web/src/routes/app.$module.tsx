@@ -5,7 +5,7 @@ import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Downlo
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, apiDownloadCsv, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
+import { apiRequest, apiUpload, apiDownload, apiDownloadCsv, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { WebsiteBrandingPanel } from "@/components/workspace/WebsiteBrandingPanel";
 import { toast } from "sonner";
@@ -926,6 +926,21 @@ function ModulePage() {
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
   }
+  async function downloadPayslipsPdf() {
+    if (!/^\\d+$/.test(targetId.trim())) { toast.error("Load payslips for a valid payroll run ID first"); return; }
+    try {
+      const blob = await apiDownload(`/payroll/runs/${encodeURIComponent(targetId.trim())}/payslips.pdf`);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `onecore-payroll-${targetId.trim()}-payslips.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("Payroll payslip PDF downloaded securely");
+    } catch (error) { toast.error(describeApiError(error)); }
+  }
   function printPayslips() {
     let parsed: unknown;
     try { parsed = JSON.parse(resultText); } catch { toast.error("Load payslips from the API before printing"); return; }
@@ -992,7 +1007,7 @@ function ModulePage() {
         {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
         {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
-        {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
+        {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> HR administrators, HR managers and payroll managers can prepare monthly payroll. A different authorized payroll approver must approve it. After approval, use Load payslips then Download official PDF or Print. The PDF is generated from the approved payroll snapshot. Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
           <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}{access.data.modules.includes("ai") && <a href="/app/ai" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">OneCore AI</a>}{access.data.modules.includes("workflows") && <a href="/app/workflows" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">Workflows</a>}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
@@ -1032,7 +1047,7 @@ function ModulePage() {
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code. Choose only the scopes your integration needs in the API-key request; each endpoint enforces its exact read scope, active module entitlement and key-owner permission.</p></div>}
             {module==="website" && <WebsiteBrandingPanel/>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
-            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <Button variant="outline" size="sm" className="mt-3" onClick={printPayslips}>Print / Save payslips as PDF</Button>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
+            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={downloadPayslipsPdf}><Download className="mr-2 size-4"/>Download official PDF</Button><Button variant="outline" size="sm" onClick={printPayslips}>Print API preview</Button></div>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>
           </div>
         </div>
