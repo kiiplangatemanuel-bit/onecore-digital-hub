@@ -129,7 +129,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",shif_minimum:"",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",insurance_relief_rate:"",insurance_relief_monthly_limit:"",mortgage_interest_monthly_limit:"",post_retirement_medical_monthly_limit:"",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
     ]),
-    resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
+    resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{branch_id:null,period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[],idempotency_key:"replace-with-unique-key"},[
       {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
       {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
@@ -500,6 +500,7 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   clearing_account_id: accountReference,
   payroll_account_id: accountReference,
   employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  employee_ids: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
   manager_employee_id: { endpoint: "/hr/employees?manager_eligible=true", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
   department_record_id: { endpoint: "/workflows/departments", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
