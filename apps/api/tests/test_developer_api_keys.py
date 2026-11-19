@@ -187,6 +187,38 @@ def test_developer_api_key_supports_least_privilege_read_scopes():
         )
 
 
+
+def test_scoped_developer_endpoint_rejects_missing_exact_scope_before_data_access():
+    from app.api.developer_api_keys import _developer_scope_membership
+
+    key = type("Key", (), {
+        "scopes": ["procurement:read"],
+        "environment": "production",
+        "created_by_user_id": 10,
+        "organization_id": 20,
+    })()
+    with pytest.raises(HTTPException) as denied:
+        _developer_scope_membership(None, key, "inventory:read", "inventory")
+    assert denied.value.status_code == 403
+    assert "inventory:read" in denied.value.detail
+
+
+def test_sandbox_scoped_endpoint_cannot_read_live_inventory_or_procurement():
+    from app.api.developer_api_keys import _developer_scope_membership
+
+    for scope, module in (("inventory:read", "inventory"), ("procurement:read", "procurement")):
+        key = type("Key", (), {
+            "scopes": [scope],
+            "environment": "sandbox",
+            "created_by_user_id": 10,
+            "organization_id": 20,
+        })()
+        with pytest.raises(HTTPException) as denied:
+            _developer_scope_membership(None, key, scope, module)
+        assert denied.value.status_code == 403
+        assert "Sandbox credentials" in denied.value.detail
+
+
 def test_developer_api_key_migration_is_chained_after_support_attachments():
     from pathlib import Path
 
