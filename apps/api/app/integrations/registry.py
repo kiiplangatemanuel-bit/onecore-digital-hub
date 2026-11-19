@@ -13,6 +13,17 @@ PROVIDERS = {
 }
 
 def public_provider_status():
-    return {name: {"enabled": v["enabled"], "configured": v["configured"],
-                   "status": "ready" if v["enabled"] and v["configured"] else "disabled" if not v["enabled"] else "missing_environment"}
-            for name, v in PROVIDERS.items()}
+    """Report configuration only; never imply a live provider handshake or UAT."""
+    return {
+        name: {
+            "enabled": value["enabled"],
+            "configured": value["configured"],
+            "status": (
+                "configured_unverified" if value["enabled"] and value["configured"]
+                else "disabled" if not value["enabled"]
+                else "missing_environment"
+            ),
+            "verification": "not_performed",
+        }
+        for name, value in PROVIDERS.items()
+    }
