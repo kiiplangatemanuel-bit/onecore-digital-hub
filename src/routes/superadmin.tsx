@@ -80,6 +80,7 @@ export function Superadmin() {
     return isPlatformAdministrator?tabs.filter(item=>item.id==="operations" ? ["maintenance.read","incidents.read","integrations.read","security.read"].some(permission=>effective.has("*")||effective.has(permission)) : effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
   },[isPlatformAdministrator,grantKey]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
+  useEffect(()=>{const selectHashTab=()=>{const requested=window.location.hash.slice(1) as Tab;if(tabs.some(item=>item.id===requested)&&visibleTabs.some(item=>item.id===requested))setTab(requested);};window.addEventListener("hashchange",selectHashTab);selectHashTab();return()=>window.removeEventListener("hashchange",selectHashTab);},[visibleTabs]);
   useEffect(()=>{if(organizationProfile.data)setProfileForm(current=>({...current,name:String(organizationProfile.data.name??""),industry:String(organizationProfile.data.industry??"general"),country:String(organizationProfile.data.country??"KE"),currency:String(organizationProfile.data.currency??"KES"),timezone:String(organizationProfile.data.timezone??"Africa/Nairobi")}));},[organizationProfile.data]);
   useEffect(()=>{setOrganizationMemberEdits({});},[selectedOrgId]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
