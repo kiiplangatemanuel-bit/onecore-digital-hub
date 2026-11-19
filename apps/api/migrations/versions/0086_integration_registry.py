@@ -150,6 +150,7 @@ def upgrade():
                 organization_integration_assignments, organization_integrations,
                 integration_verification_events TO onecore_api;
               GRANT USAGE, SELECT ON SEQUENCE public.integration_providers_id_seq, public.organization_integration_assignments_id_seq, public.organization_integrations_id_seq, public.integration_verification_events_id_seq TO onecore_api;
+            END IF;
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_ci_runtime') THEN
               GRANT SELECT, INSERT, UPDATE, DELETE ON integration_providers,
                 organization_integration_assignments, organization_integrations,
@@ -158,7 +159,6 @@ def upgrade():
                 public.organization_integration_assignments_id_seq,
                 public.organization_integrations_id_seq,
                 public.integration_verification_events_id_seq TO onecore_ci_runtime;
-            END IF;
             END IF;
           END $registry_grants$
         """)
