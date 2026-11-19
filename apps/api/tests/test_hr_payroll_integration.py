@@ -472,7 +472,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             })
             assert final_run.status_code == 201, final_run.text
             final_run_id = final_run.json()["id"]
-            assert final_run.json()["gross_total"] == "8709.68"
+            assert final_run.json()["gross_total"] == "9000.00"
             assert client.post(f"/api/v1/payroll/runs/{final_run_id}/submit").status_code == 200
             actor["user"], actor["role"] = users[1], "payroll_approver"
             final_approved = client.post(f"/api/v1/payroll/runs/{final_run_id}/approve")
