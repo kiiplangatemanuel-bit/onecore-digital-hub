@@ -42,6 +42,33 @@ class OrganizationSubscription(Base):
     __table_args__ = (Index("ix_org_subscription_status", "organization_id", "status"),)
 
 
+class SubscriptionChangeRequest(Base):
+    """Audited tenant request for a Superadmin-reviewed plan upgrade or downgrade."""
+    __tablename__ = "subscription_change_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    subscription_id: Mapped[int] = mapped_column(ForeignKey("organization_subscriptions.id", ondelete="CASCADE"), index=True)
+    current_plan_id: Mapped[int] = mapped_column(ForeignKey("subscription_plans.id", ondelete="RESTRICT"))
+    requested_plan_id: Mapped[int] = mapped_column(ForeignKey("subscription_plans.id", ondelete="RESTRICT"))
+    change_type: Mapped[str] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(24), default="pending_review", index=True)
+    request_reason: Mapped[str] = mapped_column(String(500), default="")
+    decision_note: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("change_type IN ('upgrade','downgrade')", name="ck_subscription_change_type"),
+        CheckConstraint("status IN ('pending_review','approved','rejected','canceled')", name="ck_subscription_change_status"),
+        Index("ix_subscription_change_org_status", "organization_id", "status"),
+        Index("uq_subscription_change_pending_org", "organization_id", unique=True,
+              sqlite_where=__import__("sqlalchemy").text("status = 'pending_review'"),
+              postgresql_where=__import__("sqlalchemy").text("status = 'pending_review'")),
+    )
+
+
 class SubscriptionPayment(Base):
     __tablename__ = "subscription_payments"
     id: Mapped[int] = mapped_column(primary_key=True)
