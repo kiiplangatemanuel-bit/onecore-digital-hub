@@ -433,12 +433,16 @@ def reconcile_restaurant_waste_accounting(waste_id: int, membership=Depends(acti
     lines = db.query(AccountingJournalLine).filter_by(
         organization_id=membership.organization_id, journal_id=journal.id,
     ).all() if journal else []
-    quantity = Decimal(str(data.get("quantity", "0")))
+    try:
+        quantity = Decimal(str(data.get("quantity", "0")))
+        product_id = int(data.get("product_id", 0))
+    except (TypeError, ValueError, InvalidOperation):
+        quantity, product_id = Decimal("0"), 0
     cost = _money(data.get("accounting_cost", "0"))
     debit = _money(sum((Decimal(str(line.debit)) for line in lines), Decimal("0")))
     credit = _money(sum((Decimal(str(line.credit)) for line in lines), Decimal("0")))
     valid = bool(
-        movement and journal and movement.product_id == int(data.get("product_id", 0))
+        movement and journal and movement.product_id == product_id
         and abs(Decimal(str(movement.quantity_delta))) == quantity
         and len(lines) == 2 and debit == cost and credit == cost and cost > 0
         and all(line.branch_id == waste.branch_id for line in lines)
