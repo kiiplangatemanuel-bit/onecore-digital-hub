@@ -529,6 +529,8 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
         if db.query(AccountingAccount.id).filter_by(organization_id=membership.organization_id,parent_account_id=row.id,is_active=True).first():
             raise HTTPException(409,"Account type cannot change while child accounts exist")
         row.account_type=changes["account_type"]
+        if "normal_balance" not in changes:
+            row.normal_balance="debit" if row.account_type in {"asset","expense"} else "credit"
     if "normal_balance" in changes and changes["normal_balance"]!=row.normal_balance:
         has_postings=db.query(AccountingJournalLine.id).filter_by(
             organization_id=membership.organization_id,account_id=row.id).first()
@@ -553,6 +555,10 @@ def update_accounting_account(account_id: int, payload: AccountingAccountUpdateI
                 if ancestor and ancestor.organization_id!=membership.organization_id:
                     raise HTTPException(422,"Account hierarchy cannot cross organizations")
         row.parent_account_id=parent.id if parent else None
+    if row.parent_account_id:
+        parent=db.query(AccountingAccount).filter_by(id=row.parent_account_id,organization_id=membership.organization_id).first()
+        if not parent or parent.account_type!=row.account_type:
+            raise HTTPException(422,"Parent and child accounts must use the same account type")
     for key in ("name","category","description","allow_posting","is_control_account","is_active"):
         if key in changes and changes[key] is not None:
             setattr(row,key,changes[key].strip() if isinstance(changes[key],str) else changes[key])
