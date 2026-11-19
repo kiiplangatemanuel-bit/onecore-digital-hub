@@ -86,6 +86,8 @@ function SupportWorkspace() {
   const [message, setMessage] = useState("");
   const [selectedTicket, setSelectedTicket] = useState("");
   const [reply, setReply] = useState("");
+  const [attachmentFile,setAttachmentFile] = useState<File|null>(null);
+  const [attachmentBusy,setAttachmentBusy] = useState(false);
   const [feedbackRating,setFeedbackRating] = useState(5);
   const [feedbackComment,setFeedbackComment] = useState("");
   const [reopenReason,setReopenReason] = useState("");
@@ -133,6 +135,24 @@ function SupportWorkspace() {
     onError: (error) => toast.error(describeApiError(error)),
   });
 
+  async function uploadAttachment(){
+    if(!detail.data||!attachmentFile)return;
+    if(attachmentFile.size>10*1024*1024){toast.error("Attachments must be 10 MB or smaller.");return;}
+    if(!["application/pdf","image/jpeg","image/png","text/plain","text/csv"].includes(attachmentFile.type)){toast.error("Upload a PDF, JPG, PNG, TXT or CSV file.");return;}
+    setAttachmentBusy(true);
+    try{
+      const intent=await apiRequest<{id:number;upload_url:string;method:"PUT";required_headers:Record<string,string>}>(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments`,{method:"POST",body:{file_name:attachmentFile.name,content_type:attachmentFile.type,size_bytes:attachmentFile.size}});
+      const uploaded=await fetch(intent.upload_url,{method:intent.method,headers:intent.required_headers,body:attachmentFile});
+      if(!uploaded.ok)throw new Error("Private attachment upload failed. Check storage configuration and try again.");
+      await apiRequest(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments/${intent.id}/complete`,{method:"POST"});
+      setAttachmentFile(null);await queryClient.invalidateQueries({queryKey:["my-support-ticket",organizationId,selectedTicket]});toast.success("Attachment uploaded and submitted for security scanning.");
+    }catch(error){toast.error(describeApiError(error));}finally{setAttachmentBusy(false);}
+  }
+  async function downloadAttachment(id:number){
+    if(!detail.data)return;
+    try{const result=await apiRequest<{download_url:string;expires_in:number}>(`/support/tickets/${encodeURIComponent(detail.data.ticket_number)}/attachments/${id}/download`);window.location.assign(result.download_url);}
+    catch(error){toast.error(describeApiError(error));}
+  }
   const sendReply = useMutation({
     mutationFn: () =>
       apiRequest<SupportTicket>(
@@ -415,16 +435,16 @@ function SupportWorkspace() {
                         {currentTicket.attachments.map((attachment) => (
                           <li key={attachment.id} className="flex flex-wrap justify-between gap-2 text-sm">
                             <span>{attachment.file_name}</span>
-                            <span className="text-xs text-muted-foreground">
-                              {attachment.status === "available"
-                                ? "Security scan passed"
-                                : attachment.status.replaceAll("_", " ")}
-                            </span>
+                            {attachment.status === "available"
+                              ? <Button type="button" size="sm" variant="outline" onClick={()=>downloadAttachment(attachment.id)}>Download</Button>
+                              : <span className="text-xs text-muted-foreground">{attachment.status.replaceAll("_", " ")}</span>}
                           </li>
                         ))}
                       </ul>
                     </div>
                   )}
+
+                  {!isClosed && <div className="space-y-2 rounded-lg border p-3"><h3 className="text-sm font-semibold">Add a supporting attachment</h3><p className="text-xs text-muted-foreground">PDF, JPG, PNG, TXT or CSV · maximum 10 MB. Files remain private until security scanning completes.</p><input type="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.csv,application/pdf,image/jpeg,image/png,text/plain,text/csv" onChange={e=>setAttachmentFile(e.target.files?.[0]??null)} className="block w-full text-xs"/><Button type="button" size="sm" variant="outline" disabled={!attachmentFile||attachmentBusy} onClick={uploadAttachment}>{attachmentBusy?"Uploading and scanning…":"Upload attachment"}</Button></div>}
 
                   {isClosed ? (
                     <div className="space-y-3 rounded-lg border p-4"><p className="text-sm text-muted-foreground">This ticket is {currentTicket.status}. You can rate the resolution or request reopening within the configured support window.</p><div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(Number(e.target.value))} className="h-10 rounded-md border bg-background px-2 text-sm">{[5,4,3,2,1].map(x=><option key={x} value={x}>{x} / 5</option>)}</select><input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Optional feedback" className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"/><Button type="button" variant="outline" onClick={submitFeedback}>Submit feedback</Button></div><label className="block text-sm">Reopening reason<textarea value={reopenReason} onChange={e=>setReopenReason(e.target.value)} rows={2} className="mt-1 w-full rounded-md border bg-background p-3"/></label><Button type="button" variant="outline" onClick={reopenTicket} disabled={reopenReason.trim().length<5}>Request reopening</Button></div>
