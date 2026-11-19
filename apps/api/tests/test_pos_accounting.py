@@ -101,6 +101,7 @@ def test_pos_reconciliation_report_is_tenant_and_branch_scoped_and_surfaces_ledg
     assert "return_missing_accounting_link" in section
     assert "posted_link_journal_missing" in section
     assert "journal_unbalanced" in section
+    assert "jid not in totals_by_journal" in section
     assert "POSPayment.status == \"unsettled\"" in section
     assert "POSRefund.status == \"pending\"" in section
     assert 'status": "reconciled" if not exceptions else "exceptions"' in section
