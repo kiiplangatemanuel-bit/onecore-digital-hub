@@ -3140,6 +3140,8 @@ def _accounting_assert_invoice_approved(approval: AccountingInvoiceApproval | No
         raise HTTPException(409, "Invoice must be submitted for independent approval before posting")
     if approval.status != "approved":
         raise HTTPException(409, "Invoice must be approved before posting")
+    if not approval.approver_user_id or approval.approver_user_id == approval.submitted_by:
+        raise HTTPException(409, "Invoice approval must be recorded by a different authorized reviewer")
 
 
 @router.post("/accounting/invoices/{invoice_id}/post")
