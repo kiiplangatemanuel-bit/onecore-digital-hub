@@ -12,13 +12,14 @@ from app.core.database import get_db
 from app.core.models import (
     AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery,
     DeveloperWebhookEndpoint, Membership, Organization, User,
+    InventoryProduct, ProcurementSupplier,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
-ALLOWED_SCOPES = {"organization:read"}
+ALLOWED_SCOPES = {"organization:read", "inventory:read", "procurement:read"}
 
 
 class DeveloperApiKeyCreate(BaseModel):
@@ -145,8 +146,12 @@ def developer_documentation(
             {"name": "Approval workflows", "api_prefix": "/api/v1/workflows", "module": "workflows"},
             {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
         ],
-        "current_api_key_scope_limit": "organization:read",
-        "scope_note": "The currently issued developer API keys are limited to organization:read. Other module APIs require their own user-session authorization and subscription entitlement until additional least-privilege API scopes are implemented.",
+        "scope_enforcement": {
+            "organization:read": ["GET /api/v1/developer/v1/organization"],
+            "inventory:read": ["GET /api/v1/developer/v1/inventory/products"],
+            "procurement:read": ["GET /api/v1/developer/v1/procurement/suppliers"],
+        },
+        "scope_note": "Each developer API endpoint requires its exact read scope, active module entitlement, and active key-owner organization membership. Write scopes are not issued until matching write endpoints are implemented.",
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
@@ -328,13 +333,36 @@ def current_developer_api_key(
 
 
 @router.get("/v1/organization")
+def _require_api_scope(db: Session, key: DeveloperApiKey, scope: str, module: str | None = None):
+    if scope not in (key.scopes or []):
+        raise HTTPException(403, f"API key does not grant {scope}")
+    if module:
+        from app.core.tenancy import _has_active_module_entitlement
+        from app.core.authorization import has_effective_permission
+        membership = db.query(Membership).filter_by(
+            user_id=key.created_by_user_id, organization_id=key.organization_id, is_active=True
+        ).first()
+        if not membership or not _has_active_module_entitlement(db, key.organization_id, module):
+            raise HTTPException(403, f"{module.title()} module is not included in the active organization subscription")
+        if not has_effective_permission(db, membership, module, "read"):
+            raise HTTPException(403, f"API key owner does not have {module}:read permission")
+
+
+def _record_api_usage(db: Session, key: DeveloperApiKey, request: Request, status_code: int = 200):
+    db.add(DeveloperApiKeyUsage(
+        api_key_id=key.id, organization_id=key.organization_id,
+        endpoint=request.url.path[:255], method=request.method, status_code=status_code,
+    ))
+    key.last_used_at = _now()
+
+
+@router.get("/v1/organization")
 def developer_api_organization(
     request: Request,
     key: DeveloperApiKey = Depends(current_developer_api_key),
     db: Session = Depends(get_db),
 ):
-    if "organization:read" not in (key.scopes or []):
-        raise HTTPException(403, "API key does not grant organization:read")
+    _require_api_scope(db, key, "organization:read")
     if key.environment == "sandbox":
         # Sandbox credentials must never read or serialize the real tenant record.
         organization_data = {
@@ -354,12 +382,7 @@ def developer_api_organization(
             "slug": organization.slug, "industry": organization.industry,
             "country": organization.country, "currency": organization.currency,
         }
-    db.add(DeveloperApiKeyUsage(
-        api_key_id=key.id, organization_id=key.organization_id,
-        endpoint=request.url.path[:255], method=request.method,
-        status_code=200,
-    ))
-    key.last_used_at = _now()
+    _record_api_usage(db, key, request)
     db.commit()
     return {
         "organization": organization_data,
@@ -369,3 +392,53 @@ def developer_api_organization(
             "data_mode": "synthetic" if key.environment == "sandbox" else "live",
         },
     }
+
+
+@router.get("/v1/inventory/products")
+def developer_api_inventory_products(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    _require_api_scope(db, key, "inventory:read", "inventory")
+    if key.environment == "sandbox":
+        products = []
+        data_mode = "synthetic"
+    else:
+        rows = db.query(InventoryProduct).filter_by(
+            organization_id=key.organization_id, is_active=True,
+        ).order_by(InventoryProduct.id).limit(limit).all()
+        products = [{
+            "id": row.id, "sku": row.sku, "name": row.name,
+            "description": row.description, "unit": row.unit,
+            "sale_price": str(row.sale_price), "currency": "organization_base",
+        } for row in rows]
+        data_mode = "live"
+    _record_api_usage(db, key, request)
+    db.commit()
+    return {"items": products, "count": len(products), "data_mode": data_mode,
+            "limit": limit, "next_cursor": None}
+
+
+@router.get("/v1/procurement/suppliers")
+def developer_api_procurement_suppliers(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    _require_api_scope(db, key, "procurement:read", "procurement")
+    if key.environment == "sandbox":
+        suppliers = []
+        data_mode = "synthetic"
+    else:
+        rows = db.query(ProcurementSupplier).filter_by(
+            organization_id=key.organization_id, is_active=True,
+        ).order_by(ProcurementSupplier.id).limit(limit).all()
+        suppliers = [{"id": row.id, "name": row.name, "is_active": row.is_active} for row in rows]
+        data_mode = "live"
+    _record_api_usage(db, key, request)
+    db.commit()
+    return {"items": suppliers, "count": len(suppliers), "data_mode": data_mode,
+            "limit": limit, "next_cursor": None}
