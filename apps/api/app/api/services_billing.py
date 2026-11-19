@@ -391,68 +391,42 @@ def retry_service_recurring_invoice(
         return result
     except HTTPException as exc:
         # Validation and state conflicts are deterministic. Retrying them would
-        # hide a broken schedule behind a successful 200 response and exhaust
-        # the retry budget without changing the underlying cause.
+        # hide a broken schedule behind a successful retry-scheduled response.
         db.rollback()
         if exc.status_code < 500:
             raise
-        billing = _record(db, membership, billing_id, "recurring_billing")
-        now = datetime.now(timezone.utc)
-        data = dict(billing.data or {})
-        attempts = int(data.get("retry_attempts", 0)) + 1
-        delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
-        retry_at = now + timedelta(seconds=delay_seconds)
-        exhausted = attempts >= 5
-        data.update(
-            retry_attempts=attempts,
-            next_retry_at=None if exhausted else retry_at.isoformat(),
-            last_error=(str(exc.detail)[:300]),
-            retry_exhausted=exhausted,
-        )
-        billing.data = data
-        billing.updated_at = datetime.now(timezone.utc)
-        db.add(AuditEvent(
-            organization_id=membership.organization_id, actor_user_id=user.id,
-            action="services.recurring_billing.retry_failed",
-            resource_type="services.recurring_billing", resource_id=str(billing.id),
-            detail=f"attempt={attempts};retry_at={retry_at.isoformat() if not exhausted else 'exhausted'}",
-        ))
-        db.commit()
-        return {
-            "status": "retry_exhausted" if exhausted else "retry_scheduled",
-            "attempts": attempts,
-            "next_retry_at": None if exhausted else retry_at.isoformat(),
-            "error": data["last_error"],
-        }
+        error_message = str(exc.detail)[:300]
     except Exception as exc:
         db.rollback()
-        billing = _record(db, membership, billing_id, "recurring_billing")
-        data = dict(billing.data or {})
-        attempts = int(data.get("retry_attempts", 0)) + 1
-        delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
-        retry_at = now + timedelta(seconds=delay_seconds)
-        exhausted = attempts >= 5
-        data.update(
-            retry_attempts=attempts,
-            next_retry_at=None if exhausted else retry_at.isoformat(),
-            last_error=(str(getattr(exc, "detail", "Recurring invoice generation failed"))[:300]),
-            retry_exhausted=exhausted,
-        )
-        billing.data = data
-        billing.updated_at = datetime.now(timezone.utc)
-        db.add(AuditEvent(
-            organization_id=membership.organization_id, actor_user_id=user.id,
-            action="services.recurring_billing.retry_failed",
-            resource_type="services.recurring_billing", resource_id=str(billing.id),
-            detail=f"attempt={attempts};retry_at={retry_at.isoformat() if not exhausted else 'exhausted'}",
-        ))
-        db.commit()
-        return {
-            "status": "retry_exhausted" if exhausted else "retry_scheduled",
-            "attempts": attempts,
-            "next_retry_at": None if exhausted else retry_at.isoformat(),
-            "error": data["last_error"],
-        }
+        error_message = str(getattr(exc, "detail", "Recurring invoice generation failed"))[:300]
+
+    billing = _record(db, membership, billing_id, "recurring_billing")
+    data = dict(billing.data or {})
+    attempts = int(data.get("retry_attempts", 0)) + 1
+    delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
+    exhausted = attempts >= 5
+    data.update(
+        retry_attempts=attempts,
+        next_retry_at=None if exhausted else retry_at.isoformat(),
+        last_error=error_message,
+        retry_exhausted=exhausted,
+    )
+    billing.data = data
+    billing.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action="services.recurring_billing.retry_failed",
+        resource_type="services.recurring_billing", resource_id=str(billing.id),
+        detail=f"attempt={attempts};retry_at={retry_at.isoformat() if not exhausted else 'exhausted'}",
+    ))
+    db.commit()
+    return {
+        "status": "retry_exhausted" if exhausted else "retry_scheduled",
+        "attempts": attempts,
+        "next_retry_at": None if exhausted else retry_at.isoformat(),
+        "error": data["last_error"],
+    }
 
 
 @router.get("/recurring-billing/{billing_id}/reconciliation")
