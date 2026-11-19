@@ -472,11 +472,14 @@ def _calculate(employee, rules, period_start, period_end, overtime_minutes=0, un
 
 @router.get("/hr/employees")
 def list_employees(membership=Depends(active_membership), db: Session=Depends(get_db),
-                   limit: int=Query(100, ge=1, le=500)):
+                   limit: int=Query(100, ge=1, le=500),
+                   manager_eligible: bool=Query(False)):
     require_permission(membership, "read")
     require_hr_read(membership)
     q = db.query(HREmployee).filter_by(organization_id=membership.organization_id)
     q = scoped(q, HREmployee, membership)
+    if manager_eligible:
+        q = q.filter(HREmployee.employment_status.in_(("active", "on_probation")))
     return [employee_out(x, include_compensation=can_view_employee_compensation(membership)) for x in q.order_by(HREmployee.employee_number).limit(limit).all()]
 
 
