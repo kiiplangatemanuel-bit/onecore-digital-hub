@@ -927,7 +927,7 @@ function ModulePage() {
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
   }
   async function downloadPayslipsPdf() {
-    if (!/^\\d+$/.test(targetId.trim())) { toast.error("Load payslips for a valid payroll run ID first"); return; }
+    if (!/^\d+$/.test(targetId.trim())) { toast.error("Load payslips for a valid payroll run ID first"); return; }
     try {
       const blob = await apiDownload(`/payroll/runs/${encodeURIComponent(targetId.trim())}/payslips.pdf`);
       const url = URL.createObjectURL(blob);
