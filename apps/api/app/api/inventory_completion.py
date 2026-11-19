@@ -901,7 +901,7 @@ def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(
             InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0)
         if allowed is not None:
             batch_query=batch_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else batch_query.filter(False)
-        layers=batch_query.order_by(InventoryBatch.created_at.asc()).all()
+        layers=batch_query.order_by(InventoryBatch.created_at.asc(),InventoryBatch.id.asc()).all()
         batch_qty=sum((dec(b.quantity_on_hand) for b in layers),Decimal("0"))
         # Any legacy or non-batch-managed quantity is valued at the configured product cost.
         valued_batch_qty=min(batch_qty,on_hand)
