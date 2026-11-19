@@ -241,6 +241,10 @@ def _reconcile_hotel_folio(db, membership, folio):
         except Exception:
             issues.append({"entry": index, "reason": "invalid_amount"})
             continue
+        if amount <= 0:
+            issues.append({"entry": index, "reason": "non_positive_amount"})
+        if entry.get("entry_type") not in {"charge", "deposit", "apply_deposit", "refund_deposit", "payment"}:
+            issues.append({"entry": index, "reason": "unsupported_entry_type"})
         if not key or key in seen_keys:
             issues.append({"entry": index, "reason": "missing_or_duplicate_idempotency_key"})
         seen_keys.add(key)
