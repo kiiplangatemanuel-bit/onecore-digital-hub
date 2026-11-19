@@ -26,7 +26,7 @@ from app.core.models import (
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
-    ProcurementSupplierStatement, ProcurementSupplierStatementLine,
+    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment,
 )
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
@@ -1761,3 +1761,213 @@ def procurement_accounting_reconciliation(start_date: date | None = None, end_da
         "blockers": blockers, "ready": not blockers,
         "note": "Reconciliation checks source invoice gross totals, posted supplier credits, AP net balances, settlement allocations, AP payment records, posted cash journals and bank statement journal-line matches. External bank-feed completeness still depends on the configured statement import process.",
     }
+
+
+
+class PurchaseOrderAmendmentLineIn(BaseModel):
+    line_id: int = Field(gt=0)
+    quantity_ordered: Decimal | None = Field(default=None, gt=0, le=Decimal("999999999999"))
+    unit_cost: Decimal | None = Field(default=None, gt=0, le=Decimal("9999999999999999"))
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.quantity_ordered is None and self.unit_cost is None:
+            raise ValueError("Each amendment line must change quantity or unit cost")
+        return self
+
+
+class PurchaseOrderAmendmentIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+    lines: list[PurchaseOrderAmendmentLineIn] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def unique_lines(self):
+        ids = [x.line_id for x in self.lines]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each purchase-order line may be amended only once")
+        return self
+
+
+class SupplierAmendmentResponseIn(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def rejection_note_required(self):
+        if self.decision == "reject" and len(self.note.strip()) < 5:
+            raise ValueError("A supplier rejection requires a reason of at least five characters")
+        return self
+
+
+@router.post("/orders/{order_id}/amendments", status_code=201)
+def create_purchase_order_amendment(order_id: int, payload: PurchaseOrderAmendmentIn,
+                                    membership=Depends(active_membership),
+                                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Create an immutable, versioned PO change proposal; no PO values change until supplier and buyer approval."""
+    require_permission(membership, "manage")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order not found")
+    if order.status not in {"approved", "partially_received", "received"}:
+        raise HTTPException(409, "Only approved purchase orders can be amended")
+    pending = db.query(ProcurementPurchaseOrderAmendment).filter(
+        ProcurementPurchaseOrderAmendment.organization_id == membership.organization_id,
+        ProcurementPurchaseOrderAmendment.purchase_order_id == order.id,
+        ProcurementPurchaseOrderAmendment.status.in_(["pending_supplier_acknowledgement", "supplier_acknowledged"]),
+    ).first()
+    if pending:
+        raise HTTPException(409, "Resolve the existing purchase-order amendment before creating another")
+    lines = db.query(ProcurementPurchaseOrderLine).filter(
+        ProcurementPurchaseOrderLine.organization_id == membership.organization_id,
+        ProcurementPurchaseOrderLine.purchase_order_id == order.id,
+        ProcurementPurchaseOrderLine.id.in_([x.line_id for x in payload.lines]),
+    ).order_by(ProcurementPurchaseOrderLine.id).with_for_update().all()
+    if len(lines) != len(payload.lines):
+        raise HTTPException(404, "One or more purchase-order lines were not found")
+    changes = []
+    for requested in payload.lines:
+        line = next(x for x in lines if x.id == requested.line_id)
+        new_quantity = requested.quantity_ordered if requested.quantity_ordered is not None else Decimal(line.quantity_ordered)
+        new_cost = requested.unit_cost if requested.unit_cost is not None else Decimal(line.unit_cost)
+        if new_quantity < Decimal(line.quantity_received):
+            raise HTTPException(409, "Amended quantity cannot be below quantity already received")
+        invoiced = db.query(func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)).join(
+            ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+        ).filter(
+            ProcurementSupplierInvoice.organization_id == membership.organization_id,
+            ProcurementSupplierInvoice.purchase_order_id == order.id,
+            ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ProcurementSupplierInvoice.status.in_(["pending_match", "matched", "accounted"]),
+        ).scalar() or Decimal("0")
+        if new_quantity < Decimal(invoiced):
+            raise HTTPException(409, "Amended quantity cannot be below an already invoiced quantity")
+        if requested.unit_cost is not None:
+            prior_invoice = db.query(ProcurementSupplierInvoiceLine.id).join(
+                ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+            ).filter(
+                ProcurementSupplierInvoice.organization_id == membership.organization_id,
+                ProcurementSupplierInvoice.purchase_order_id == order.id,
+                ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ).first()
+            if prior_invoice:
+                raise HTTPException(409, "Unit cost cannot be amended after a supplier invoice exists for this line")
+        changes.append({
+            "line_id": line.id, "before_quantity": str(line.quantity_ordered),
+            "before_unit_cost": str(line.unit_cost), "quantity_ordered": str(new_quantity),
+            "unit_cost": str(new_cost),
+        })
+    current_version = db.query(func.coalesce(func.max(ProcurementPurchaseOrderAmendment.amendment_number), 0)).filter_by(
+        organization_id=membership.organization_id, purchase_order_id=order.id
+    ).scalar() or 0
+    amendment = ProcurementPurchaseOrderAmendment(
+        organization_id=membership.organization_id, purchase_order_id=order.id,
+        amendment_number=current_version + 1, reason=payload.reason.strip(), changes=changes,
+        status="pending_supplier_acknowledgement", created_by=user.id,
+    )
+    db.add(amendment)
+    db.commit()
+    audit(db, user.id, membership.organization_id, "procurement.purchase_order.amendment_created",
+          "purchase_order_amendment", amendment.id, f"order:{order.id};version:{amendment.amendment_number}")
+    return {"id": amendment.id, "purchase_order_id": order.id,
+            "amendment_number": amendment.amendment_number, "status": amendment.status,
+            "changes": changes}
+
+
+@router.get("/supplier-portal/purchase-orders/{order_id}/amendments")
+def supplier_portal_purchase_order_amendments(order_id: int,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    rows = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        organization_id=access.organization_id, purchase_order_id=order.id
+    ).order_by(ProcurementPurchaseOrderAmendment.amendment_number.desc()).all()
+    return [{"id": x.id, "amendment_number": x.amendment_number, "reason": x.reason,
+             "changes": x.changes, "status": x.status, "supplier_response_note": x.supplier_response_note,
+             "created_at": x.created_at.isoformat()} for x in rows]
+
+
+@router.post("/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond")
+def supplier_portal_respond_to_purchase_order_amendment(order_id: int, amendment_id: int,
+        payload: SupplierAmendmentResponseIn,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).with_for_update().first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    amendment = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        id=amendment_id, organization_id=access.organization_id, purchase_order_id=order.id
+    ).with_for_update().first()
+    if not amendment or amendment.status != "pending_supplier_acknowledgement":
+        raise HTTPException(409, "Pending supplier amendment not found")
+    amendment.status = "supplier_acknowledged" if payload.decision == "accept" else "supplier_rejected"
+    amendment.supplier_response_note = payload.note.strip()
+    amendment.supplier_responded_at = datetime.now(timezone.utc)
+    amendment.supplier_responded_by = access.created_by
+    db.commit()
+    return {"id": amendment.id, "purchase_order_id": order.id, "status": amendment.status}
+
+
+@router.post("/orders/{order_id}/amendments/{amendment_id}/approve")
+def approve_purchase_order_amendment(order_id: int, amendment_id: int,
+        membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Apply a supplier-accepted amendment after rechecking received and invoiced quantities under row locks."""
+    require_permission(membership, "manage")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    amendment = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        id=amendment_id, organization_id=membership.organization_id, purchase_order_id=order_id
+    ).with_for_update().first()
+    if not order or not amendment or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order amendment not found")
+    if amendment.status != "supplier_acknowledged":
+        raise HTTPException(409, "Supplier acknowledgement is required before buyer approval")
+    for change in sorted(amendment.changes, key=lambda x: x["line_id"]):
+        line = db.query(ProcurementPurchaseOrderLine).filter_by(
+            id=change["line_id"], organization_id=membership.organization_id, purchase_order_id=order.id
+        ).with_for_update().first()
+        if not line:
+            raise HTTPException(409, "An amended purchase-order line no longer exists")
+        if str(line.quantity_ordered) != change["before_quantity"] or str(line.unit_cost) != change["before_unit_cost"]:
+            raise HTTPException(409, "Purchase-order line changed after amendment proposal; create a new amendment")
+        new_quantity, new_cost = Decimal(change["quantity_ordered"]), Decimal(change["unit_cost"])
+        if new_quantity < Decimal(line.quantity_received):
+            raise HTTPException(409, "Amended quantity is below quantity already received")
+        invoiced = db.query(func.coalesce(func.sum(ProcurementSupplierInvoiceLine.quantity), 0)).join(
+            ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+        ).filter(
+            ProcurementSupplierInvoice.organization_id == membership.organization_id,
+            ProcurementSupplierInvoice.purchase_order_id == order.id,
+            ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ProcurementSupplierInvoice.status.in_(["pending_match", "matched", "accounted"]),
+        ).scalar() or Decimal("0")
+        if new_quantity < Decimal(invoiced):
+            raise HTTPException(409, "Amended quantity is below quantity already invoiced")
+        if new_cost != Decimal(line.unit_cost):
+            prior_invoice = db.query(ProcurementSupplierInvoiceLine.id).join(
+                ProcurementSupplierInvoice, ProcurementSupplierInvoice.id == ProcurementSupplierInvoiceLine.invoice_id
+            ).filter(
+                ProcurementSupplierInvoice.organization_id == membership.organization_id,
+                ProcurementSupplierInvoice.purchase_order_id == order.id,
+                ProcurementSupplierInvoiceLine.purchase_order_line_id == line.id,
+            ).first()
+            if prior_invoice:
+                raise HTTPException(409, "Cannot change unit cost after a supplier invoice exists")
+        line.quantity_ordered = new_quantity
+        line.unit_cost = new_cost
+    amendment.status = "approved"
+    amendment.approved_by = user.id
+    amendment.approved_at = datetime.now(timezone.utc)
+    db.commit()
+    audit(db, user.id, membership.organization_id, "procurement.purchase_order.amendment_approved",
+          "purchase_order_amendment", amendment.id, f"order:{order.id};version:{amendment.amendment_number}")
+    return {"id": amendment.id, "purchase_order_id": order.id,
+            "amendment_number": amendment.amendment_number, "status": amendment.status}
