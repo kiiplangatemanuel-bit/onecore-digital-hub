@@ -35,6 +35,7 @@ def platform_ai_enabled(db: Session) -> bool:
 
 
 def _plan_ai_values(entitlements: dict) -> tuple[bool | None, int | None]:
+    entitlements = entitlements if isinstance(entitlements, dict) else {}
     value = entitlements.get("onecore_ai", entitlements.get("ai"))
     if value is None:
         return None, None
