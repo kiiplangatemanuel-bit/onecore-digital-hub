@@ -64,13 +64,13 @@ function OrganizationAdmin() {
   const [role,setRole] = useState("staff");
   const [branchScope,setBranchScope] = useState("*");
   const [memberEdits,setMemberEdits] = useState<Record<number,MemberEdit>>({});
-  const [profileForm,setProfileForm] = useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi"});
+  const [profileForm,setProfileForm] = useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",mfa_required:false});
   const [enabledModules,setEnabledModules] = useState<string[]>([]);
   const [auditBeforeId,setAuditBeforeId] = useState<number|null>(null);
   const branches = useQuery({ queryKey:["org-admin-branches",orgId], queryFn:()=>apiRequest<Branch[]>("/branches/admin"), enabled:!!token && !!orgId, retry:false });
   const invitations = useQuery({ queryKey:["org-admin-invitations",orgId], queryFn:()=>apiRequest<Invitation[]>("/invitations"), enabled:!!token && !!orgId, retry:false });
   const members = useQuery({ queryKey:["org-admin-members",orgId], queryFn:()=>apiRequest<Member[]>("/members"), enabled:!!token && !!orgId, retry:false });
-  const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
+  const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string;mfa_required:boolean}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
   const moduleAccess = useQuery({queryKey:["org-admin-modules",orgId],queryFn:()=>apiRequest<{entitled_modules:string[];enabled_modules:string[];available_to_activate:string[];not_entitled:string[];subscription_status:string;plan_code:string|null}>("/workspace/modules"),enabled:!!token&&!!orgId,retry:false});
   const auditHistory = useQuery({queryKey:["org-admin-audit-history",orgId,auditBeforeId],queryFn:()=>apiRequest<AuditHistoryPage>(`/audit-history?limit=50${auditBeforeId?`&before_id=${auditBeforeId}`:""}`),enabled:!!token&&!!orgId,retry:false});
   const notifications = useQuery({queryKey:["org-admin-notifications",orgId],queryFn:()=>apiRequest<WorkflowNotification[]>("/workflows/notifications"),enabled:!!token&&!!orgId,retry:false});
@@ -78,7 +78,7 @@ function OrganizationAdmin() {
   const refresh=()=>{void client.invalidateQueries({queryKey:["org-admin-branches",orgId]});void client.invalidateQueries({queryKey:["org-admin-invitations",orgId]});void client.invalidateQueries({queryKey:["org-admin-members",orgId]});void client.invalidateQueries({queryKey:["organizations"]});};
   const markNotificationRead=useMutation({mutationFn:(id:number)=>apiRequest(`/workflows/notifications/${id}/read`,{method:"POST"}),onSuccess:()=>void client.invalidateQueries({queryKey:["org-admin-notifications",orgId]}),onError:e=>toast.error(describeApiError(e))});
   useEffect(()=>{setAuditBeforeId(null);},[orgId]);
-  useEffect(()=>{if(organization.data)setProfileForm({name:organization.data.name,industry:organization.data.industry,country:organization.data.country,currency:organization.data.currency,timezone:organization.data.timezone});},[organization.data]);
+  useEffect(()=>{if(organization.data)setProfileForm({name:organization.data.name,industry:organization.data.industry,country:organization.data.country,currency:organization.data.currency,timezone:organization.data.timezone,mfa_required:organization.data.mfa_required});},[organization.data]);
   useEffect(()=>{if(moduleAccess.data)setEnabledModules(moduleAccess.data.enabled_modules);},[moduleAccess.data]);
   const saveProfile=useMutation({mutationFn:()=>apiRequest("/workspace/organization",{method:"PUT",body:profileForm}),onSuccess:()=>{toast.success("Organization profile updated");void client.invalidateQueries({queryKey:["org-admin-profile",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const saveModules=useMutation({mutationFn:()=>apiRequest("/workspace/modules",{method:"PUT",body:buildModuleActivationPayload(enabledModules,moduleAccess.data?.entitled_modules??[])}),onSuccess:()=>{toast.success("Assigned module access updated");void client.invalidateQueries({queryKey:["org-admin-modules",orgId]});void client.invalidateQueries({queryKey:["workspace-access",orgId]});},onError:e=>toast.error(describeApiError(e))});
@@ -107,6 +107,7 @@ function OrganizationAdmin() {
           <label className="text-sm">Country (ISO-2)<input required pattern="[A-Z]{2}" value={profileForm.country} onChange={event=>setProfileForm({...profileForm,country:event.target.value.toUpperCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm">Currency (ISO-4217)<input required pattern="[A-Z]{3}" value={profileForm.currency} onChange={event=>setProfileForm({...profileForm,currency:event.target.value.toUpperCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm sm:col-span-2">IANA timezone<input required value={profileForm.timezone} onChange={event=>setProfileForm({...profileForm,timezone:event.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="sm:col-span-2 flex items-start gap-3 rounded-lg border p-3 text-sm"><input type="checkbox" checked={profileForm.mfa_required} onChange={event=>setProfileForm({...profileForm,mfa_required:event.target.checked})} className="mt-1"/><span><strong>Require multi-factor authentication for organization members</strong><span className="mt-1 block text-muted-foreground">When enabled, organization members without an enrolled authenticator will be required to enroll at their next sign-in. Existing personal MFA remains enabled. This setting does not change Superadmin authentication.</span></span></label>
           <Button type="submit" disabled={saveProfile.isPending}>{saveProfile.isPending?"Saving…":"Save organization settings"}</Button>
         </form>}
       </section>
