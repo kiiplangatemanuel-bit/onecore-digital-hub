@@ -3757,7 +3757,7 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
         db.add(AccountingBankStatementLine(organization_id=membership.organization_id,
             statement_id=statement.id,bank_account_id=payload.bank_account_id,line_number=index,
             transaction_date=datetime.combine(item.transaction_date,time.min,tzinfo=timezone.utc),
-            description=item.description.strip(),reference=item.reference,amount=item.amount))
+            description=item.description.strip(),reference=(item.reference or "").strip().upper(),amount=item.amount))
     try: db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Statement reference already exists")
