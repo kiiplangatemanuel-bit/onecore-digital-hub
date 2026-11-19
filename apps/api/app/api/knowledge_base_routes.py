@@ -31,6 +31,11 @@ class ArticleIn(BaseModel):
     status: Literal["draft", "published"] = "draft"
 
 
+class CorrectionCandidateIn(ArticleIn):
+    source_reference: str = Field(min_length=4, max_length=300)
+    evidence: str = Field(min_length=20, max_length=2000)
+
+
 class SearchIn(BaseModel):
     query: str = Field(min_length=1, max_length=500)
     ai_assist: bool = False
@@ -246,6 +251,56 @@ def archive_organization_article(article_id: int, membership=Depends(active_memb
     _audit(db, user, membership.organization_id, "knowledge_base.article.archived", row.id, row.title)
     db.commit()
     return {"id": row.id, "status": "archived"}
+
+
+
+@router.post("/platform/corrections", status_code=201)
+def submit_platform_correction(
+    payload: CorrectionCandidateIn,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Create an unpublished correction candidate; a second superadmin must approve it."""
+    evidence_summary = f"{payload.summary.strip()} Evidence: {payload.evidence.strip()} Source: {payload.source_reference.strip()}"
+    row = KnowledgeBaseArticle(
+        organization_id=None, audience="platform_internal",
+        title=payload.title.strip(), summary=evidence_summary[:500],
+        content=payload.content.strip(), category="ai-correction",
+        tags=[str(x).strip()[:50] for x in payload.tags if str(x).strip()][:28]
+             + [("source:" + payload.source_reference.strip())[:50]],
+        status="draft", created_by=user.id, updated_by=user.id,
+    )
+    db.add(row)
+    db.flush()
+    _audit(db, user, None, "knowledge_base.correction.submitted", row.id, row.title)
+    db.commit()
+    return _article_dict(row, include_content=True)
+
+
+@router.post("/platform/corrections/{article_id}/approve")
+def approve_platform_correction(
+    article_id: int,
+    user: User = Depends(require_root_superadmin),
+    db: Session = Depends(get_db),
+):
+    """Maker/checker publication: the reviewer must differ from the candidate author."""
+    row = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.audience == "platform_internal",
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.category == "ai-correction",
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Correction candidate not found")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft correction candidates can be approved")
+    if row.created_by == user.id:
+        raise HTTPException(403, "A different Root Superadmin must review and approve this correction")
+    row.status, row.updated_by, row.updated_at = "published", user.id, _now()
+    row.published_at = _now()
+    _audit(db, user, None, "knowledge_base.correction.approved", row.id, row.title)
+    db.commit()
+    return _article_dict(row, include_content=True)
 
 
 @router.get("/platform/search")
