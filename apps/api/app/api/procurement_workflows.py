@@ -1916,7 +1916,8 @@ def supplier_portal_respond_to_purchase_order_amendment(order_id: int, amendment
     amendment.supplier_responded_at = datetime.now(timezone.utc)
     amendment.supplier_responded_by = access.created_by
     db.commit()
-    audit(db, access.created_by, access.organization_id, "procurement.purchase_order.amendment_supplier_response",\n          "purchase_order_amendment", amendment.id, f"supplier:{supplier.id};decision:{payload.decision}")
+    audit(db, access.created_by, access.organization_id, "procurement.purchase_order.amendment_supplier_response",
+          "purchase_order_amendment", amendment.id, f"supplier:{supplier.id};decision:{payload.decision}")
     return {"id": amendment.id, "purchase_order_id": order.id, "status": amendment.status}
 
 
