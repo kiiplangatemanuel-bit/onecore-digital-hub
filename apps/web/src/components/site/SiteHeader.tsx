@@ -115,13 +115,13 @@ export function SiteHeader() {
       <a href="/app/workflows" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Tasks & approvals</a>
       <a href="/app/customer-admin" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Users, roles & permissions</a>
       <a href="/app/permissions" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Permissions matrix</a>
-      <a href="/app/customer-admin" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Branches & departments</a>
+      <a href="/app/customer-admin#branches" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Branches & departments</a>
       <a href="/app/reports" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Reports & analytics</a>
-      <a href="/app/customer-admin" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Organisation settings</a>
+      <a href="/app/customer-admin#settings" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Organisation settings</a>
       <a href="/app/support" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Support centre</a>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
       <p className="eyebrow mt-4 px-3 pb-1 text-muted-foreground">Business modules</p>
-      {modules.map(key=><a key={key} href={key==="support"?"/support":"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
+      {modules.filter(key=>!["customer-admin","permissions","support"].includes(key)).map(key=><a key={key} href={"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
       {!modules.length && <p className="px-3 py-2 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</p>}
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
@@ -161,7 +161,7 @@ export function SiteHeader() {
           {authenticated && <div className="hidden items-center gap-2 sm:flex">
             {isPlatformAdmin ? <><Button variant="outline" asChild><a href={administrationPath}>{role === "root_superadmin" ? "Superadmin" : "Administration"}</a></Button><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button></> : <><Button variant="ghost" asChild><a href="/account/security"><ShieldCheck className="mr-2 size-4"/>Security</a></Button>
               <Button variant="outline" asChild><a href="/app">Dashboard</a></Button>
-              <DropdownMenu><DropdownMenuTrigger className="inline-flex items-center gap-1 ${linkBase}">My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-y-auto">{modules.length?modules.map(key=><DropdownMenuItem key={key} asChild><a href={key==="support"?"/support":"/app/"+key}>{moduleLabels[key]??key}</a></DropdownMenuItem>):<div className="px-3 py-3 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</div>}</DropdownMenuContent></DropdownMenu>
+              <DropdownMenu><DropdownMenuTrigger className="inline-flex items-center gap-1 ${linkBase}">My features <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-y-auto">{modules.filter(key=>!["customer-admin","permissions","support"].includes(key)).length?modules.filter(key=>!["customer-admin","permissions","support"].includes(key)).map(key=><DropdownMenuItem key={key} asChild><a href={"/app/"+key}>{moduleLabels[key]??key}</a></DropdownMenuItem>):<div className="px-3 py-3 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</div>}</DropdownMenuContent></DropdownMenu>
             </>}
             <Button variant="ghost" onClick={signOut}><LogOut className="mr-2 size-4"/>Log out</Button>
           </div>}
