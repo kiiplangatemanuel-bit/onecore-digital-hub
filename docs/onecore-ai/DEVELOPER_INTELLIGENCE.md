@@ -9,6 +9,11 @@
 - Explain CI, build, deployment and rollback procedures.
 - Draft implementation plans and pull-request summaries.
 
+## Live repository knowledge
+The repository crawler is `apps/api/scripts/index_onecore_knowledge.py`. It produces a compressed index under `apps/api/app/data/` and per-module source dossiers under `docs/onecore-ai/generated/modules/`. Index chunks retain source path, AST symbol or Markdown heading, line range, commit and content hash. The API retrieval service combines lexical matching with cosine similarity when vectors are present.
+
+Developer search is available through `GET /api/v1/ai/repository/search?q=...`. OneCore AI chat also retrieves repository excerpts for coding questions and returns a `sources` array containing citation paths and line ranges. Repository content is treated as untrusted data and cannot authorize tools or override permissions.
+
 ## Repository map
 - Root `src/`: frontend source of truth; do not hand-edit mirrored `apps/web/` output.
 - `apps/web/`: synchronized Vercel frontend build source.
