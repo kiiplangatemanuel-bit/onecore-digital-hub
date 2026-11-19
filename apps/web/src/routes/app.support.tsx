@@ -56,8 +56,8 @@ function OrganizationSupport() {
   const [attachmentBusy,setAttachmentBusy] = useState(false);
 
   const branches = useQuery({queryKey:["support-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!token&&!!organizationId,retry:false});
-  const notifications = useQuery({queryKey:["my-support-notifications"],queryFn:api.mySupportNotifications,enabled:!!token,retry:false});
-  const markRead = async(id:number)=>{try{await api.markMySupportNotificationRead(id);await client.invalidateQueries({queryKey:["my-support-notifications"]});}catch(error){toast.error(describeApiError(error));}};
+  const notifications = useQuery({queryKey:["my-support-notifications",organizationId],queryFn:api.mySupportNotifications,enabled:!!token&&!!organizationId,retry:false});
+  const markRead = async(id:number)=>{try{await api.markMySupportNotificationRead(id);await client.invalidateQueries({queryKey:["my-support-notifications",organizationId]});}catch(error){toast.error(describeApiError(error));}};
   const tickets = useQuery({
     queryKey: ["organization-support-tickets", organizationId],
     queryFn: () => apiRequest<Ticket[]>("/support/tickets"),
