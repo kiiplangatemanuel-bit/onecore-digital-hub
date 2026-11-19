@@ -116,3 +116,22 @@ def test_card_terminal_routes_are_registered():
     assert "/api/v1/pos/payments/{payment_id}/terminal/status" in paths
     assert "/api/v1/pos/payments/{payment_id}/terminal/cancel" in paths
     assert "/api/v1/pos/card-terminals/webhook/{provider}" in paths
+
+
+@pytest.mark.parametrize("provider_status", ["declined", "cancelled", "failed", "pending", "unknown"])
+def test_non_approved_terminal_outcomes_never_settle_or_post_ledger(monkeypatch, provider_status):
+    payment = SimpleNamespace(status="unsettled", provider_reference="", organization_id=7)
+    sale = SimpleNamespace(id=11, cashier_user_id=4, branch_id="branch-1")
+    posted = []
+    monkeypatch.setattr(
+        "app.api.accounting_pos.post_pos_source",
+        lambda *args, **kwargs: posted.append((args, kwargs)),
+    )
+    result = _apply_provider_result(
+        SimpleNamespace(), payment, sale, _transaction(),
+        _provider_result(status=provider_status), user_id=9,
+    )
+    assert result["status"] == provider_status
+    assert payment.status == "unsettled"
+    assert payment.provider_reference == ""
+    assert posted == []
