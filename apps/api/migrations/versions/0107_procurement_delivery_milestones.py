@@ -20,8 +20,8 @@ def upgrade():
         sa.Column("expected_delivery_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("status", sa.String(32), nullable=False, server_default="awaiting_supplier_acknowledgement"),
         sa.Column("supplier_note", sa.String(500), nullable=False, server_default=""),
-        sa.Column("supplier_acknowledged_at", sa.DateTime(timezone=True)),
-        sa.Column("supplier_acknowledged_by", sa.Integer(), sa.ForeignKey("users.id")),
+        sa.Column("supplier_responded_at", sa.DateTime(timezone=True)),
+        sa.Column("supplier_responded_by", sa.Integer(), sa.ForeignKey("users.id")),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
