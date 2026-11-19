@@ -57,7 +57,7 @@ def test_white_label_superadmin_endpoints_are_root_only_and_registered():
     from app.main import app
 
     source = (Path(__file__).parents[1] / "app" / "api" / "white_label_admin.py").read_text()
-    assert source.count('Depends(require_platform_roles("root_superadmin"))') >= 4
+    assert source.count('Depends(require_root_superadmin)') >= 4
     paths = app.openapi()["paths"]
     assert "/api/v1/admin/white-label/organizations" in paths
     assert "/api/v1/admin/white-label/domains" in paths
