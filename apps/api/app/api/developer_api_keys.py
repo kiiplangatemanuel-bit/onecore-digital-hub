@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery,
+    AccountingAccount, AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery, InventoryProduct,
     DeveloperWebhookEndpoint, Membership, Organization, ProcurementSupplier, User,
 )
 from app.core.security import current_user
@@ -18,7 +18,7 @@ from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
-ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read", "finance:accounts:read"}
+ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read", "finance:accounts:read", "inventory:products:read"}
 
 
 class DeveloperApiKeyCreate(BaseModel):
@@ -140,6 +140,7 @@ def developer_documentation(
         "organization_read_endpoint": "GET /api/v1/developer/v1/organization",
         "procurement_suppliers_read_endpoint": "GET /api/v1/developer/v1/procurement/suppliers",
         "finance_accounts_read_endpoint": "GET /api/v1/developer/v1/finance/accounts",
+        "inventory_products_read_endpoint": "GET /api/v1/developer/v1/inventory/products",
         "integration_api_families": [
             {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
             {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
@@ -148,7 +149,7 @@ def developer_documentation(
             {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
         ],
         "current_api_key_scope_limit": "Scopes are enforced per developer API endpoint; only the documented read-only endpoints are available to API-key credentials.",
-        "scope_note": "Each module scope is checked independently at its endpoint. Procurement supplier reads require procurement entitlement and read permission; finance account reads require finance entitlement and read permission. Sandbox keys receive synthetic data.",
+        "scope_note": "Each module scope is checked independently at its endpoint. Procurement supplier reads require procurement entitlement and read permission; finance account reads require finance entitlement and read permission; inventory product reads require inventory entitlement and read permission. Sandbox keys receive synthetic data.",
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
@@ -510,5 +511,65 @@ def developer_api_finance_accounts(
     return {
         "count": len(accounts),
         "accounts": accounts,
+        "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
+    }
+
+
+
+@router.get("/v1/inventory/products")
+def developer_api_inventory_products(
+    request: Request,
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    """Read-only product catalogue; intentionally excludes cost and stock balances."""
+    if "inventory:products:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant inventory:products:read")
+
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+
+    membership = db.query(Membership).filter_by(
+        user_id=key.created_by_user_id,
+        organization_id=key.organization_id,
+        is_active=True,
+    ).first()
+    if (
+        not membership
+        or membership.role not in {"org_admin", "developer"}
+        or not _has_active_module_entitlement(db, key.organization_id, "inventory")
+        or not has_effective_permission(db, membership, "inventory", "read")
+    ):
+        raise HTTPException(403, "API key owner no longer has inventory read access")
+
+    if key.environment == "sandbox":
+        products = [{
+            "id": "sandbox-product-1", "sku": "DEMO-001",
+            "name": "OneCore Sandbox Product", "description": "Synthetic catalogue item",
+            "unit": "unit", "sale_price": "100.00", "tax_rate": "16.0000",
+            "is_active": True,
+        }]
+        data_mode = "synthetic"
+    else:
+        rows = db.query(InventoryProduct).filter_by(
+            organization_id=key.organization_id, is_active=True,
+        ).order_by(InventoryProduct.sku.asc(), InventoryProduct.id.asc()).limit(500).all()
+        products = [{
+            "id": row.id, "sku": row.sku, "name": row.name,
+            "description": row.description, "unit": row.unit,
+            "sale_price": str(row.sale_price), "tax_rate": str(row.tax_rate),
+            "is_active": row.is_active,
+        } for row in rows]
+        data_mode = "live"
+
+    db.add(DeveloperApiKeyUsage(
+        api_key_id=key.id, organization_id=key.organization_id,
+        endpoint=request.url.path[:255], method=request.method, status_code=200,
+    ))
+    key.last_used_at = _now()
+    db.commit()
+    return {
+        "products": products,
+        "count": len(products),
         "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
     }
