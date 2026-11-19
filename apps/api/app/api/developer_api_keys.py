@@ -161,6 +161,12 @@ def developer_documentation(
             "signature": "X-OneCore-Signature",
             "signature_format": "sha256=<hex HMAC-SHA256(timestamp + '.' + raw_body)>",
         },
+        "webhook_verification": {
+            "timestamp_tolerance_seconds": 300,
+            "verify_raw_request_body": True,
+            "compare_signatures_in_constant_time": True,
+            "replay_protection": "Persist X-OneCore-Event-Id atomically with the consumer business operation; reject previously processed event IDs. OneCore enforces unique endpoint/event delivery IDs and serializes concurrent enqueue per endpoint.",
+        },
         "webhook_events": ["organization.updated", "application.created", "application.updated", "sandbox.created", "sandbox.updated"],
         "security_notes": [
             "API key plaintext is displayed only once at issuance.",
