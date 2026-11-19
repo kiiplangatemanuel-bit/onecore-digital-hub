@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Header, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.inventory_models import InventoryWarehouse, InventoryReservation
+from app.core.inventory_models import InventoryWarehouse, InventoryReservation, InventoryBatch
 from app.core.pos_completion_models import POSCustomer, POSCustomerSale, POSLoyaltyEntry, POSLoyaltyRewardPolicy, POSPeripheralCommand
 from app.core.models import User, UserMFAFactor, Organization, Membership, Branch, Record, AuditEvent, InventoryProduct, InventoryStockMovement, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment, AccountingFiscalPeriod, AccountingBudget, AccountingBudgetLine, AccountingFixedAsset, AccountingDepreciationEntry, AccountingBankStatement, AccountingBankStatementLine, AccountingInvoiceApproval, AccountingCreditNote, AccountingCreditNoteLine, CRMContact, CRMLead, CRMActivity, CRMQuote, CRMQuoteLine, CRMSalesOrder, CRMSalesOrderLine, CRMContactConsent, CRMCampaign, CRMCampaignRecipient, CRMCampaignAttribution, ProcurementSupplier, ProcurementPurchaseOrder, ProcurementPurchaseOrderLine, ProcurementRequisition, ProcurementRequisitionLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine, ProcurementApprovalRule, ProcurementApprovalAction, ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine, ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, ProcurementSupplierReturn, ProcurementSupplierReturnLine, POSShift, POSCashMovement, POSSale, POSSaleLine, POSPayment, POSReturn, POSReturnLine, POSRefund, SchoolClass, SchoolLearner, SchoolSubject, SchoolAssessment, SchoolMark, SchoolGradeBand, SchoolAttendance, SchoolEnrollmentHistory
 from app.core.schemas import OrganizationIn, RecordIn, BranchIn, InventoryProductIn, InventoryProductTaxRateIn, InventoryMovementIn, AccountingAccountIn, AccountingJournalIn, AccountingInvoiceIn, AccountingInvoicePaymentIn, AccountingFiscalPeriodIn, AccountingBudgetIn, AccountingFixedAssetIn, AccountingDepreciationIn, AccountingBankStatementIn, AccountingBankMatchIn, AccountingInvoiceApprovalDecisionIn, AccountingCreditNoteIn, CRMContactIn, CRMLeadIn, CRMLeadStageIn, CRMActivityIn, CRMQuoteIn, CRMQuoteConvertIn, CRMContactConsentIn, CRMCampaignIn, ProcurementSupplierIn, PurchaseOrderIn, PurchaseOrderReceiptIn, ProcurementRequisitionIn, ProcurementRequisitionReviewIn, GoodsReceiptIn, GoodsReceiptInspectionIn, RequisitionConvertIn, ProcurementApprovalRuleIn, ProcurementRFQIn, ProcurementRFQQuoteIn, SupplierInvoiceIn, SupplierReturnIn, POSShiftOpenIn, POSShiftCloseIn, POSCashMovementIn, POSShiftReviewIn, POSSaleSyncIn, POSReturnIn, SchoolClassIn, SchoolLearnerIn, SchoolSubjectIn, SchoolAssessmentIn, SchoolMarksIn, SchoolGradeBandIn, SchoolAttendanceIn, SchoolLearnerPlacementIn
@@ -1247,6 +1247,22 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
         goods_receipt_id=receipt.id,organization_id=membership.organization_id).with_for_update().all()}
     if {x.receipt_line_id for x in payload.lines}!=set(lines):
         raise HTTPException(422,"Inspection must account for every receipt line exactly once")
+    # A GRN is batch-managed when its branch has exactly one active warehouse.
+    # If a branch has zero or multiple warehouses, preserve the legacy unbatched
+    # receipt path rather than silently choosing an arbitrary stock location.
+    branch_warehouses = db.query(InventoryWarehouse).filter_by(
+        organization_id=membership.organization_id,
+        branch_id=receipt.branch_id,
+        is_active=True,
+    ).with_for_update().all() if receipt.branch_id else []
+    receipt_warehouse = branch_warehouses[0] if len(branch_warehouses) == 1 else None
+    purchase_order_lines = {
+        x.id: x for x in db.query(ProcurementPurchaseOrderLine).filter(
+            ProcurementPurchaseOrderLine.organization_id == membership.organization_id,
+            ProcurementPurchaseOrderLine.id.in_([row.purchase_order_line_id for row in lines.values()]),
+        ).with_for_update().all()
+    }
+    batch_managed_lines = 0
     try:
         for item in payload.lines:
             row=lines[item.receipt_line_id]
@@ -1256,9 +1272,26 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
             row.quantity_rejected=item.quantity_rejected
             row.rejection_reason=item.rejection_reason.strip()
             if item.quantity_accepted>0:
+                po_line = purchase_order_lines.get(row.purchase_order_line_id)
+                if not po_line or po_line.product_id != row.product_id:
+                    raise HTTPException(409,"Receipt line no longer matches its purchase-order product")
+                batch_lot = f"GRN-{receipt.id}-LINE-{row.id}"
+                if receipt_warehouse:
+                    db.add(InventoryBatch(
+                        organization_id=membership.organization_id,
+                        warehouse_id=receipt_warehouse.id,
+                        product_id=row.product_id,
+                        lot_number=batch_lot,
+                        quantity_on_hand=item.quantity_accepted,
+                        unit_cost=po_line.unit_cost,
+                        status="available",
+                    ))
+                    batch_managed_lines += 1
                 db.add(InventoryStockMovement(
                     organization_id=membership.organization_id,product_id=row.product_id,
-                    branch_id=receipt.branch_id,quantity_delta=item.quantity_accepted,
+                    branch_id=receipt.branch_id,
+                    warehouse_id=receipt_warehouse.id if receipt_warehouse else None,
+                    quantity_delta=item.quantity_accepted,
                     movement_type="receipt",reference=receipt.receipt_number,
                     idempotency_key="grn-accepted-"+str(row.id),created_by=user.id))
         receipt.status="inspected"
@@ -1268,14 +1301,16 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
         db.flush()
         audit(db,user.id,membership.organization_id,"procurement.grn.inspected",
             "goods_receipt",receipt.id,
-            f"accepted:{sum((x.quantity_accepted for x in lines.values()),Decimal('0'))};rejected:{sum((x.quantity_rejected for x in lines.values()),Decimal('0'))}")
+            f"accepted:{sum((x.quantity_accepted for x in lines.values()),Decimal('0'))};rejected:{sum((x.quantity_rejected for x in lines.values()),Decimal('0'))};batch_managed_lines:{batch_managed_lines}")
         db.commit()
     except Exception:
         db.rollback()
         raise
     return {"id":receipt.id,"receipt_number":receipt.receipt_number,
         "status":receipt.status,"accepted_quantity":str(sum((x.quantity_accepted for x in lines.values()),Decimal("0"))),
-        "rejected_quantity":str(sum((x.quantity_rejected for x in lines.values()),Decimal("0")))}
+        "rejected_quantity":str(sum((x.quantity_rejected for x in lines.values()),Decimal("0"))),
+        "batch_managed_lines":batch_managed_lines,
+        "batch_management":"single_branch_warehouse" if receipt_warehouse else "legacy_unbatched"}
  
  
 @router.get("/procurement/orders/{order_id}")
