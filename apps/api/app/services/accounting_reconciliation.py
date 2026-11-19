@@ -35,6 +35,12 @@ def reconcile_posted_journal(
     lines = db.query(AccountingJournalLine).filter_by(
         organization_id=organization_id, journal_id=journal.id,
     ).all()
+    if any(line.branch_id is not None and line.branch_id != journal.branch_id for line in lines):
+        return {
+            "matched": False, "journal_id": journal.id,
+            "debit": Decimal("0.00"), "credit": Decimal("0.00"),
+            "status": "line_branch_mismatch",
+        }
     account_ids = {line.account_id for line in lines}
     valid_accounts = {row.id for row in db.query(AccountingAccount).filter(
         AccountingAccount.organization_id == organization_id,
