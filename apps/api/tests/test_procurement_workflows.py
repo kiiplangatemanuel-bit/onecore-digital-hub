@@ -268,11 +268,12 @@ def _procurement_settlement_session():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from app.core.database import Base
-    from app.core.models import AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent
+    from app.core.models import AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent, AccountingBankStatement, AccountingBankStatementLine, AccountingJournalLine
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         AccountingAccount.__table__, AccountingInvoice.__table__,
         AccountingInvoicePayment.__table__, AuditEvent.__table__,
+        AccountingBankStatement.__table__, AccountingBankStatementLine.__table__, AccountingJournalLine.__table__,
         ProcurementSettlement.__table__, ProcurementSettlementAllocation.__table__,
     ])
     return sessionmaker(bind=engine)()
@@ -282,7 +283,7 @@ def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatc
     from datetime import datetime
     from types import SimpleNamespace
     import app.api.procurement_workflows as workflows
-    from app.core.models import AccountingAccount, AccountingInvoice, AccountingInvoicePayment
+    from app.core.models import AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingBankStatement, AccountingBankStatementLine, AccountingJournalLine
     from app.api.procurement_workflows import SettlementVerifyIn
     db = _procurement_settlement_session()
     payable = AccountingAccount(
@@ -311,24 +312,44 @@ def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatc
         id=51, organization_id=1, settlement_id=41, invoice_id=21,
         amount=Decimal("100.00"),
     )
-    db.add_all([payable, bank, invoice, settlement, allocation])
+    bank_statement = AccountingBankStatement(
+        id=61, organization_id=1, bank_account_id=12, statement_reference="BANK-STMT-61",
+        start_date=datetime(2026, 11, 1), end_date=datetime(2026, 11, 30),
+        opening_balance=Decimal("1000.00"), closing_balance=Decimal("900.00"),
+        status="draft", created_by=1,
+    )
+    bank_line = AccountingBankStatementLine(
+        id=62, organization_id=1, statement_id=61, line_number=1,
+        transaction_date=datetime(2026, 11, 8), description="Supplier payment",
+        reference="BANK-REF-VERIFIED-41", amount=Decimal("-100.00"),
+    )
+    db.add_all([payable, bank, invoice, settlement, allocation, bank_statement, bank_line])
     db.commit()
     monkeypatch.setattr(workflows, "_accounting_assert_period_open", lambda *args, **kwargs: None)
-    monkeypatch.setattr(workflows, "_accounting_make_journal",
-                        lambda *args, **kwargs: SimpleNamespace(id=71))
+    def fake_make_journal(*args, **kwargs):
+        db.add(AccountingJournalLine(
+            organization_id=1, journal_id=71, account_id=12, description="Supplier payment",
+            debit=Decimal("0.00"), credit=Decimal("100.00"),
+        ))
+        db.flush()
+        return SimpleNamespace(id=71)
+    monkeypatch.setattr(workflows, "_accounting_make_journal", fake_make_journal)
     membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
     user = SimpleNamespace(id=1)
     result = workflows.verify_supplier_settlement(
-        41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41"),
+        41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41", bank_statement_line_id=62),
         membership, user, db,
     )
     db.refresh(invoice)
     db.refresh(settlement)
     db.refresh(allocation)
+    db.refresh(bank_line)
     payments = db.query(AccountingInvoicePayment).filter_by(organization_id=1, invoice_id=21).all()
     assert result["status"] == "settled"
     assert settlement.status == "settled"
     assert settlement.journal_id == 71
+    assert bank_line.matched_journal_line_id is not None
+    assert bank_line.matched_by == 1
     assert invoice.amount_paid == Decimal("100.00")
     assert invoice.status == "paid"
     assert allocation.accounting_payment_id == payments[0].id
