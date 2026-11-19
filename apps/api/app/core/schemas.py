@@ -85,6 +85,25 @@ class AccountingAccountIn(BaseModel):
     code: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
     name: str = Field(min_length=2, max_length=180)
     account_type: str = Field(pattern=r"^(asset|liability|equity|revenue|expense)$")
+    category: str = Field(default="other", min_length=2, max_length=60)
+    description: str = Field(default="", max_length=1000)
+    parent_account_id: int | None = Field(default=None, gt=0)
+    normal_balance: str | None = Field(default=None, pattern=r"^(debit|credit)$")
+    allow_posting: bool = True
+    is_control_account: bool = False
+
+
+class AccountingAccountUpdateIn(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    account_type: str | None = Field(default=None, pattern=r"^(asset|liability|equity|revenue|expense)$")
+    category: str | None = Field(default=None, min_length=2, max_length=60)
+    description: str | None = Field(default=None, max_length=1000)
+    parent_account_id: int | None = Field(default=None, gt=0)
+    normal_balance: str | None = Field(default=None, pattern=r"^(debit|credit)$")
+    allow_posting: bool | None = None
+    is_control_account: bool | None = None
+    is_active: bool | None = None
 
 
 class AccountingJournalLineIn(BaseModel):
