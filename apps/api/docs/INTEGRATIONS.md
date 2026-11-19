@@ -1,6 +1,6 @@
 # External integration setup
 
-All provider integrations are disabled by default. `.env.example` lists supported configuration keys. Environment variables are not a substitute for provider onboarding, legal authority, certification or UAT.
+All provider integrations are disabled by default. `.env.example` lists supported configuration keys. Environment variables are not a substitute for provider onboarding, legal authority, certification or UAT. The public integration registry reports `configured_unverified` when required environment values are present; it does not perform a network handshake and must never be treated as a provider health check, successful transaction, certification or customer acceptance. `verification: not_performed` is explicit until a provider-specific sandbox probe and transaction/callback reconciliation are implemented and evidenced.
 
 | Provider | Environment prefix | Notes |
 |---|---|---|
