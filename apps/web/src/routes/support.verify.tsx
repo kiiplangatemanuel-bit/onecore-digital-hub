@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { api, describeApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/support/verify")({ component: VerifySupportTicket });
 
@@ -43,7 +44,7 @@ function VerifySupportTicket() {
       <p role="status" className="mt-3 text-sm text-muted-foreground">{message}</p>
       {state === "success" && <div className="mt-5 space-y-3 rounded-lg border p-4">
         <div><p className="text-xs font-semibold text-muted-foreground">Ticket reference</p><p className="font-mono">{reference}</p></div>
-        <div><p className="text-xs font-semibold text-muted-foreground">Private access key — shown once</p><p className="break-all rounded bg-muted p-3 font-mono text-xs">{accessToken}</p><p className="text-xs text-muted-foreground">Store this key securely. It grants access to this ticket only.</p></div>
+        <div><p className="text-xs font-semibold text-muted-foreground">Private access key — shown once</p><p className="break-all rounded bg-muted p-3 font-mono text-xs">{accessToken}</p><p className="text-xs text-muted-foreground">Store this key securely. It grants access to this ticket only.</p><Button type="button" size="sm" variant="outline" onClick={async()=>{try{await navigator.clipboard.writeText(accessToken);toast.success("Private access key copied.");}catch{toast.error("Clipboard access is unavailable. Select and copy the key manually.");}}}>Copy private access key</Button></div><Button asChild><Link to="/support">Track this ticket</Link></Button>
       </div>}
       <Button asChild className="mt-6"><Link to="/support">Return to support</Link></Button>
     </section>
