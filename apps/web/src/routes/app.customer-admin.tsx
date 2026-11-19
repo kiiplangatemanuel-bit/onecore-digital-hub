@@ -166,6 +166,7 @@ function OrganizationAdmin() {
 type OrganizationIntegration = {id:number;key:string;name:string;status:string;config:Record<string,unknown>;created_at:string;version:number};
 function OrganizationIntegrationAdmin() {
   const client=useQueryClient();
+  const orgId=getActiveOrganizationId()??"";
   const integrations=useQuery({queryKey:["org-admin-integrations",orgId],queryFn:()=>apiRequest<OrganizationIntegration[]>("/platform/programme/subscriptions/integration"),enabled:!!orgId,retry:false});
   const [key,setKey]=useState("");
   const [name,setName]=useState("");
@@ -193,6 +194,7 @@ function OrganizationIntegrationAdmin() {
 
 function OrganizationBillingAdmin() {
   const client=useQueryClient();
+  const orgId=getActiveOrganizationId()??"";
   const plans=useQuery({queryKey:["org-billing-plans",orgId],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),enabled:!!orgId,retry:false});
   const subscriptions=useQuery({queryKey:["org-billing-subscriptions",orgId],queryFn:()=>apiRequest<OrganizationSubscription[]>("/subscriptions/current"),enabled:!!orgId,retry:false});
   const payments=useQuery({queryKey:["org-billing-payments",orgId],queryFn:()=>apiRequest<OrganizationSubscriptionPayment[]>("/subscriptions/payments"),enabled:!!orgId,retry:false});
