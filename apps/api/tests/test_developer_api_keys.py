@@ -168,6 +168,7 @@ def test_developer_api_key_routes_are_registered():
     assert "/api/v1/developer/v1/finance/accounts" in paths
     assert "/api/v1/developer/v1/inventory/products" in paths
     assert "/api/v1/developer/v1/hr/employees" in paths
+    assert "/api/v1/developer/v1/pos/sales" in paths
 
 
 def test_developer_api_key_cannot_be_managed_by_another_tenant():
@@ -717,3 +718,29 @@ def test_developer_documentation_advertises_hr_employee_scope_and_endpoint():
     assert response["hr_employees_read_endpoint"] == (
         "GET /api/v1/developer/v1/hr/employees"
     )
+
+
+def test_pos_sales_scope_is_rejected_when_not_granted():
+    import app.api.developer_api_keys as developer_api
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Tenant", slug="tenant")
+        db.add(org)
+        db.flush()
+        developer = _user(db, org, "no-pos-scope@example.com")
+        db.commit()
+        created = create_developer_api_key(DeveloperApiKeyCreate(organization_id=org.id, name="Organization only", scopes=["organization:read"]), developer, db)
+        key = db.query(DeveloperApiKey).filter_by(id=created["id"]).one()
+        with pytest.raises(HTTPException) as denied:
+            developer_api.developer_api_pos_sales(_api_request(), key, db)
+        assert denied.value.status_code == 403
+        assert "pos:sales:read" in denied.value.detail
+    engine.dispose()
+
+
+def test_developer_documentation_lists_pos_sales_read_scope():
+    from app.api.developer_api_keys import developer_documentation
+    from types import SimpleNamespace
+    response = developer_documentation(user=SimpleNamespace(id=1), active=SimpleNamespace(role="developer"))
+    assert "pos:sales:read" in response["supported_scopes"]
+    assert response["pos_sales_read_endpoint"] == "GET /api/v1/developer/v1/pos/sales"
