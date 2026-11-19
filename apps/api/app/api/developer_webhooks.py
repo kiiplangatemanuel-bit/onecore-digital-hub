@@ -222,7 +222,7 @@ def queue_organization_webhook_event(
         DeveloperWebhookEndpoint.active.is_(True),
         PortalWorkflowRecord.portal_key == "developers",
         PortalWorkflowRecord.record_type == "webhook",
-    ).all()
+    ).with_for_update().all()
     created = 0
     for endpoint in endpoints:
         if event_type not in (endpoint.events or []):
