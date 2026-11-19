@@ -529,7 +529,7 @@ def issue_batches(payload:BatchIssueIn,membership=Depends(active_membership),use
     q=db.query(InventoryBatch).filter(InventoryBatch.organization_id==membership.organization_id,
         InventoryBatch.warehouse_id==wh.id,InventoryBatch.product_id==payload.product_id,
         InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0)
-    q=q.filter((InventoryBatch.expiry_date.is_(None)) | (func.date(InventoryBatch.expiry_date)>=today.date()))
+    q=q.filter((InventoryBatch.expiry_date.is_(None)) | (InventoryBatch.expiry_date>=datetime.combine(today.date(),datetime.min.time(),tzinfo=timezone.utc)))
     q=q.order_by(InventoryBatch.expiry_date.asc().nullslast(),InventoryBatch.created_at.asc()) if payload.method=="FEFO" else q.order_by(InventoryBatch.created_at.asc())
     batches=q.with_for_update().all();remaining=payload.quantity
     for batch in batches:
@@ -584,7 +584,7 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
     if payload.status=="expired":
         if not row.expiry_date: raise HTTPException(422,"An expiry date is required before marking a batch expired")
         exp=row.expiry_date if row.expiry_date.tzinfo else row.expiry_date.replace(tzinfo=timezone.utc)
-        if exp.date()>=datetime.now(timezone.utc).date(): raise HTTPException(422,"Batch has not reached the day after its expiry date")
+        if exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc): raise HTTPException(422,"Batch has not reached the day after its expiry date")
     if row.status=="available" and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
@@ -952,6 +952,7 @@ def run_inventory_expiry_job(
     if allowed is not None:
         raise HTTPException(403, "Inventory expiry scheduler requires organization-wide branch scope")
     now = datetime.now(timezone.utc)
+    expiry_cutoff = datetime.combine(now.date(), datetime.min.time(), tzinfo=timezone.utc)
     reservation_query = db.query(InventoryReservation).join(
         InventoryWarehouse, InventoryWarehouse.id == InventoryReservation.warehouse_id
     ).filter(
@@ -971,7 +972,7 @@ def run_inventory_expiry_job(
         InventoryBatch.status == "available",
         InventoryBatch.quantity_on_hand > 0,
         InventoryBatch.expiry_date.is_not(None),
-        func.date(InventoryBatch.expiry_date) < now.date(),
+        InventoryBatch.expiry_date < expiry_cutoff,
     )
     expired_candidates = batch_query.order_by(InventoryBatch.product_id, InventoryBatch.id).all()
     expired_batches = 0
@@ -988,7 +989,7 @@ def run_inventory_expiry_job(
         if not batch or dec(batch.quantity_on_hand) <= 0:
             continue
         expiry = batch.expiry_date if batch.expiry_date.tzinfo else batch.expiry_date.replace(tzinfo=timezone.utc)
-        if expiry.date() >= now.date():
+        if expiry >= expiry_cutoff:
             continue
         warehouse = db.query(InventoryWarehouse).filter_by(
             id=batch.warehouse_id, organization_id=membership.organization_id
