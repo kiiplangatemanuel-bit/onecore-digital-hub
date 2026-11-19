@@ -611,3 +611,13 @@ def test_supplier_csv_import_routes_are_registered_and_atomic_under_org_lock():
     manual = routes[routes.index('def create_procurement_supplier('):]
     assert ".with_for_update()" in manual
     assert "A supplier with this email or tax PIN already exists" in manual
+
+
+
+def test_supplier_csv_import_enforces_500_supplier_limit():
+    from app.api.procurement_workflows import _parse_supplier_import_csv
+    lines = ["name,email,phone,tax_pin"]
+    lines.extend(f"Supplier {i},supplier{i}@example.co.ke,+254700000001,PIN{i}" for i in range(501))
+    rows, errors = _parse_supplier_import_csv("\\n".join(lines))
+    assert len(rows) == 500
+    assert any(error["field"] == "file" and "500" in error["message"] for error in errors)
