@@ -547,6 +547,73 @@ def create_fee_charge(payload:FeeChargeIn,m=Depends(active_membership),
     return _data(row)
 
 
+
+class FeeChargePostIn(BaseModel):
+    receivable_account_id: int = Field(gt=0)
+    revenue_account_id: int = Field(gt=0)
+    effective_date: date
+
+
+@router.post("/school/fees/charges/{charge_id}/post")
+def post_school_fee_charge(charge_id: int, payload: FeeChargePostIn,
+                           m=Depends(active_membership), u: User=Depends(current_user),
+                           db: Session=Depends(get_db)):
+    """Recognize a school fee charge as student receivable and fee revenue once."""
+    require_permission(m, "manage")
+    charge = _get(db, m, "fee_charge", charge_id, for_update=True)
+    data = dict(charge.data or {})
+    if data.get("journal_id"):
+        journal = db.query(AccountingJournal).filter_by(
+            id=data["journal_id"], organization_id=m.organization_id
+        ).first()
+        if (not journal or journal.status != "posted"
+                or journal.reference != f"SCH-FEE-CHG-{charge.id}"):
+            raise HTTPException(409, "Existing school-fee charge journal link is invalid")
+        if (data.get("receivable_account_id") != payload.receivable_account_id
+                or data.get("revenue_account_id") != payload.revenue_account_id):
+            raise HTTPException(409, "School-fee charge was already posted using different accounts")
+        return {"status": "already_posted", "charge": _data(charge), "journal_id": journal.id}
+    amount = Decimal(str(data.get("amount", "0"))).quantize(Decimal("0.01"))
+    if amount <= 0:
+        raise HTTPException(409, "School-fee charge amount is invalid")
+    if payload.receivable_account_id == payload.revenue_account_id:
+        raise HTTPException(422, "Receivables and revenue accounts must be different")
+    accounts = _accounting_get_accounts(
+        db, m.organization_id, {payload.receivable_account_id, payload.revenue_account_id}
+    )
+    if accounts[payload.receivable_account_id].account_type != "asset":
+        raise HTTPException(422, "Student receivables account must be an asset account")
+    if accounts[payload.revenue_account_id].account_type != "revenue":
+        raise HTTPException(422, "School fee income account must be a revenue account")
+    if not all(accounts[x].allow_posting for x in (payload.receivable_account_id, payload.revenue_account_id)):
+        raise HTTPException(422, "Both school-fee accounts must allow posting")
+    learner = _learner(db, m, int(data["learner_id"]))
+    branch_id = charge.branch_id or learner.branch_id
+    if branch_id and not can_access_branch(m, branch_id):
+        raise HTTPException(404, "Fee charge not found")
+    journal = _accounting_make_journal(
+        db, m, u, payload.effective_date, f"SCH-FEE-CHG-{charge.id}",
+        f"School fee charge {data.get('reference', charge.id)}",
+        [
+            {"account_id": payload.receivable_account_id, "description": "Student fee receivable", "debit": amount, "credit": Decimal("0.00")},
+            {"account_id": payload.revenue_account_id, "description": "School fee income", "debit": Decimal("0.00"), "credit": amount},
+        ], branch_id,
+    )
+    data.update({
+        "journal_id": journal.id,
+        "posted_amount": str(amount),
+        "receivable_account_id": payload.receivable_account_id,
+        "revenue_account_id": payload.revenue_account_id,
+        "posted_at": datetime.now(timezone.utc).isoformat(),
+        "posted_by": u.id,
+    })
+    charge.data = data
+    _audit(db, m, u, "school.fee.charge_posted", "fee_charge", charge.id,
+           f"journal_id={journal.id};amount={amount}")
+    _commit(db)
+    return {"status": "posted", "charge": _data(charge), "journal_id": journal.id}
+
+
 @router.post("/school/fees/payments",status_code=201)
 def record_fee_payment(payload:FeePaymentIn,m=Depends(active_membership),
                        u:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -694,49 +761,55 @@ def reconcile_school_fee_accounting(learner_id: int, m=Depends(active_membership
                                     db: Session=Depends(get_db)):
     require_permission(m, "read")
     _learner(db, m, learner_id)
-    payments = [x for x in _rows(db, m, "fee_payment")
-                if x.data.get("learner_id") == learner_id and can_access_branch(m, x.branch_id)]
+    sources = (
+        ("fee_charge", f"SCH-FEE-CHG-", "charge"),
+        ("fee_payment", f"SCH-FEE-PAY-", "payment"),
+    )
     issues = []
     verified = []
-    expected = Decimal("0.00")
-    seen_journals = set()
-    for payment in payments:
-        data = payment.data or {}
-        if not data.get("journal_id"):
-            issues.append({"payment_id": payment.id, "reason": "receipt_not_posted"})
-            continue
-        journal_id = int(data["journal_id"])
-        if journal_id in seen_journals:
-            issues.append({"payment_id": payment.id, "reason": "duplicate_journal_link"})
-            continue
-        seen_journals.add(journal_id)
-        amount = Decimal(str(data.get("posted_amount", "0"))).quantize(Decimal("0.01"))
-        journal = db.query(AccountingJournal).filter_by(
-            id=journal_id, organization_id=m.organization_id
-        ).first()
-        lines = db.query(AccountingJournalLine).filter_by(
-            journal_id=journal_id, organization_id=m.organization_id
-        ).all() if journal else []
-        debit = sum((Decimal(x.debit) for x in lines), Decimal("0.00"))
-        credit = sum((Decimal(x.credit) for x in lines), Decimal("0.00"))
-        expected_reference = f"SCH-FEE-PAY-{payment.id}"
-        if (not journal or journal.status != "posted" or journal.reference != expected_reference
-                or journal.branch_id != payment.branch_id
-                or len(lines) != 2 or debit != amount or credit != amount
-                or {x.account_id for x in lines} != {
-                    data.get("cash_account_id"), data.get("receivable_account_id")
-                }):
-            issues.append({"payment_id": payment.id, "reason": "source_journal_mismatch"})
-            continue
-        expected += amount
-        verified.append({"payment_id": payment.id, "journal_id": journal_id, "amount": str(amount)})
+    totals = {"charges": Decimal("0.00"), "payments": Decimal("0.00")}
+    for kind, prefix, label in sources:
+        rows = [x for x in _rows(db, m, kind)
+                if x.data.get("learner_id") == learner_id and can_access_branch(m, x.branch_id)]
+        for source in rows:
+            data = source.data or {}
+            journal_id = data.get("journal_id")
+            if not journal_id:
+                issues.append({"source_type": label, "source_id": source.id, "reason": "source_not_posted"})
+                continue
+            amount = Decimal(str(data.get("posted_amount", "0"))).quantize(Decimal("0.01"))
+            journal = db.query(AccountingJournal).filter_by(
+                id=journal_id, organization_id=m.organization_id
+            ).first()
+            lines = db.query(AccountingJournalLine).filter_by(
+                journal_id=journal_id, organization_id=m.organization_id
+            ).all() if journal else []
+            expected_accounts = (
+                {data.get("receivable_account_id"), data.get("revenue_account_id")}
+                if label == "charge" else
+                {data.get("cash_account_id"), data.get("receivable_account_id")}
+            )
+            debit = sum((Decimal(x.debit) for x in lines), Decimal("0.00"))
+            credit = sum((Decimal(x.credit) for x in lines), Decimal("0.00"))
+            expected_reference = f"{prefix}{source.id}"
+            expected_branch = source.branch_id
+            if (not journal or journal.status != "posted" or journal.reference != expected_reference
+                    or journal.branch_id != expected_branch or amount <= 0
+                    or len(lines) != 2 or debit != amount or credit != amount
+                    or {x.account_id for x in lines} != expected_accounts):
+                issues.append({"source_type": label, "source_id": source.id, "reason": "source_journal_mismatch"})
+                continue
+            totals["charges" if label == "charge" else "payments"] += amount
+            verified.append({"source_type": label, "source_id": source.id,
+                             "journal_id": journal.id, "amount": str(amount)})
     return {
         "learner_id": learner_id,
         "status": "reconciled" if not issues else "exception",
-        "receipt_count": len(payments),
-        "posted_receipt_count": len(verified),
-        "verified_receipts": verified,
-        "verified_total": str(expected),
+        "verified_charge_total": str(totals["charges"]),
+        "verified_payment_total": str(totals["payments"]),
+        "verified_net_receivable_movement": str(totals["charges"] - totals["payments"]),
+        "verified_source_count": len(verified),
+        "verified_sources": verified,
         "issues": issues,
     }
 
