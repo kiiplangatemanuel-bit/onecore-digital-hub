@@ -349,9 +349,35 @@ def _scope(db, membership, kind, record_id=None):
         q = q.filter(HRWorkforceRecord.id == record_id)
     return q
 
-def _out(r):
+COMPENSATION_VIEW_ROLES = {
+    "org_admin", "hr_admin", "hr_manager",
+    "payroll_manager", "payroll_approver", "payroll_payment", "payroll_accounting",
+}
+
+
+def _can_view_compensation(membership) -> bool:
+    return (membership.role or "").lower() in COMPENSATION_VIEW_ROLES
+
+
+def _redact_compensation(value):
+    sensitive = ("salary", "compensation", "pension", "allowance", "benefit", "gross_pay", "net_pay", "bank_account")
+    if isinstance(value, dict):
+        return {
+            key: ("[REDACTED]" if any(token in str(key).lower() for token in sensitive)
+                  else _redact_compensation(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_compensation(item) for item in value]
+    return value
+
+
+def _out(r, include_compensation=True):
+    payload = r.payload or {}
+    if not include_compensation:
+        payload = _redact_compensation(payload)
     return {"id":r.id,"branch_id":r.branch_id,"employee_id":r.employee_id,"type":r.record_type,
-            "title":r.title,"status":r.status,"payload":r.payload,"employee_visible":r.employee_visible,
+            "title":r.title,"status":r.status,"payload":payload,"employee_visible":r.employee_visible,
             "created_at":r.created_at.isoformat(),"updated_at":r.updated_at.isoformat()}
 
 def _audit(db,user,org,action,kind,row,detail=""):
@@ -440,7 +466,8 @@ def list_workforce_records(
         branch_or_404(db, membership, branch_id)
         query = query.filter(HRWorkforceRecord.branch_id == branch_id)
     return [
-        _out(row) for row in query.order_by(HRWorkforceRecord.updated_at.desc())
+        _out(row, include_compensation=_can_view_compensation(membership))
+        for row in query.order_by(HRWorkforceRecord.updated_at.desc())
         .offset(offset).limit(limit).all()
     ]
 
@@ -449,6 +476,8 @@ def create_workforce_record(collection: str,payload: RecordIn,membership=Depends
                             user: User=Depends(current_user),db: Session=Depends(get_db)):
     if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
     require_hr_write(membership)
+    if collection == "contracts" and not _can_view_compensation(membership):
+        raise HTTPException(403, "Employment contracts with compensation terms require authorized HR access")
     employee = None
     if payload.employee_id is not None:
         employee=db.query(HREmployee).filter_by(id=payload.employee_id,organization_id=membership.organization_id).first()
@@ -473,6 +502,8 @@ def transition_workforce_record(collection: str,record_id: int,payload: Transiti
                                 db: Session=Depends(get_db)):
     if collection not in KINDS: raise HTTPException(404,"Unknown HR workflow")
     require_hr_write(membership)
+    if collection == "contracts" and not _can_view_compensation(membership):
+        raise HTTPException(403, "Employment contract changes require authorized HR access")
     kind,states=KINDS[collection]
     if payload.status not in states: raise HTTPException(422,"Invalid lifecycle status for this workflow")
     row=_scope(db,membership,kind,record_id).with_for_update().first()
@@ -1058,6 +1089,8 @@ def record_candidate_interview_outcome(
 def hire_candidate(record_id: int,payload: HireFromAcceptedOfferIn,membership=Depends(active_membership),
                    user: User=Depends(current_user),db: Session=Depends(get_db)):
     require_hr_write(membership)
+    if not _can_view_compensation(membership):
+        raise HTTPException(403, "Hiring from an accepted offer requires authorized HR compensation access")
     candidate=_scope(db,membership,"candidate",record_id).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status != "offer_accepted":
@@ -1159,6 +1192,8 @@ def hire_candidate(record_id: int,payload: HireFromAcceptedOfferIn,membership=De
 def issue_candidate_offer(candidate_id: int, payload: OfferCreateIn,
     membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)
+    if not _can_view_compensation(membership):
+        raise HTTPException(403, "Issuing employment offers requires authorized HR compensation access")
     candidate=_scope(db,membership,"candidate",candidate_id).with_for_update().first()
     if not candidate: raise HTTPException(404,"Candidate not found")
     if candidate.status not in {"shortlisted","interview"}:
