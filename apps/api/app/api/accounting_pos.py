@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -502,8 +503,9 @@ def pos_accounting_reconciliation(branch_id: str | None = None,
     totals_by_journal = {int(jid): (_money(debit), _money(credit)) for jid, debit, credit in line_totals}
     missing_journals = [row.id for row in posted_links if not row.journal_id or row.journal_id not in journal_map]
     unbalanced_journals = [
-        {"journal_id": jid, "debits": str(values[0]), "credits": str(values[1])}
-        for jid, values in totals_by_journal.items() if values[0] != values[1]
+        {"journal_id": jid, "debits": str(totals_by_journal.get(jid, (ZERO, ZERO))[0]),
+         "credits": str(totals_by_journal.get(jid, (ZERO, ZERO))[1])}
+        for jid in journal_map if totals_by_journal.get(jid, (ZERO, ZERO))[0] != totals_by_journal.get(jid, (ZERO, ZERO))[1]
     ]
     unsettled = payments_query.filter(POSPayment.status == "unsettled").all()
     pending_refunds = refunds_query.filter(POSRefund.status == "pending").all()
