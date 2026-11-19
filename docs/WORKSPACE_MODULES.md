@@ -98,8 +98,8 @@ Finance frontend workflows:
 
 Payroll frontend workflows:
 - Payroll rule sets require current official KRA, NSSF and SHA source evidence and independent approval before a payroll run can be calculated.
-- Payroll preparation creates a calculation snapshot for a complete calendar month and selected employee IDs; submit and approval are separate steps with maker/checker controls.
-- Payslips load from `GET /payroll/runs/{id}/payslips` and can be printed or saved as PDF from the browser using the returned employee payslip records.
+- Organization administrators, HR administrators, HR managers and payroll managers can prepare a complete calendar-month payroll run using live employee and branch selectors. Preparation creates an immutable calculation snapshot; submission and independent approval remain separate maker-checker steps.
+- After approval, authorized HR/payroll users load payslips from `GET /payroll/runs/{id}/payslips` and download the server-generated PDF from `GET /payroll/runs/{id}/payslips.pdf` or print the API preview. The PDF is private/no-store and is generated from the approved snapshot, not mutable employee records.
 - Payroll accounting mappings are loaded and saved through `GET/PUT /payroll/accounting-mapping`; approved payroll is posted to accounting using the dedicated workflow.
 - Payment batches are submitted, independently approved and settled only with externally confirmed per-run payment references. Bank statement imports use structured transaction lines; exact matches are reconciled automatically and ambiguous exceptions require an audited manual resolution using the statement line ID.
 - Statutory batches are created from approved payroll runs and use explicitly versioned `/api/v1/payroll/statutory-batches` routes. The return endpoint exports the calculation schedule; it does not file with KRA/NSSF/SHA or execute provider payments.
