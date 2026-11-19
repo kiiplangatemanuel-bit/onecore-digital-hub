@@ -6,6 +6,8 @@ authorized approver; only a verified sole active organization administrator may
 self-approve when no second member exists.
 """
 from calendar import monthrange
+import base64
+import hashlib
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -20,6 +22,8 @@ from sqlalchemy.orm import Session
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
+from app.core.identity_models import IdentityEmailDelivery
+from app.services.identity_email import queue_payroll_payslip_email, payroll_payslip_event_key
 from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -261,7 +265,8 @@ class PayrollRunIn(BaseModel):
     branch_id: str | None = None
     period_start: date
     period_end: date
-    employee_ids: list[int] = Field(min_length=1, max_length=2000)
+    employee_ids: list[int] = Field(default_factory=list, max_length=2000)
+    all_eligible: bool = False
     idempotency_key: str = Field(min_length=8, max_length=100)
 
     @model_validator(mode="after")
@@ -272,7 +277,15 @@ class PayrollRunIn(BaseModel):
             raise ValueError("Monthly payroll periods must cover one complete calendar month")
         if len(self.employee_ids) != len(set(self.employee_ids)):
             raise ValueError("Employee IDs must be unique")
+        if self.all_eligible and self.employee_ids:
+            raise ValueError("Choose all eligible employees or a specific employee list, not both")
+        if not self.all_eligible and not self.employee_ids:
+            raise ValueError("Select employees or enable all_eligible")
         return self
+
+
+class PayslipEmailRetryIn(BaseModel):
+    payslip_id: int = Field(gt=0)
 
 
 class PaidIn(BaseModel):
@@ -921,9 +934,11 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
         idempotency_key=payload.idempotency_key).first()
     if existing:
         if existing.created_by!=user.id: raise HTTPException(409,"Idempotency key already belongs to another payroll request")
+        existing_mode = (existing.calculation_snapshot or {}).get("selection_mode", "selected")
         same_request=(existing.branch_id==payload.branch_id and existing.period_start.date()==payload.period_start and
             existing.period_end.date()==payload.period_end and
-            sorted(x["employee_id"] for x in existing.calculation_snapshot.get("items",[]))==sorted(payload.employee_ids))
+            existing_mode == ("all_eligible" if payload.all_eligible else "selected") and
+            (payload.all_eligible or sorted(x["employee_id"] for x in existing.calculation_snapshot.get("items",[]))==sorted(payload.employee_ids)))
         if not same_request: raise HTTPException(409,"Idempotency key was already used with a different payroll request")
         return _run_out(existing)
     duplicate_period=db.query(PayrollRun).filter_by(organization_id=membership.organization_id,
@@ -938,7 +953,6 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
     if not rules: raise HTTPException(409,"No approved statutory rule set covers the complete payroll period")
     _assert_complete_statutory_rules(rules.rules or {}, rules.source_evidence or [])
     q=db.query(HREmployee).filter(HREmployee.organization_id==membership.organization_id,
-        HREmployee.id.in_(payload.employee_ids),
         or_(
             and_(
                 HREmployee.employment_status.in_(("active", "on_probation", "on_leave")),
@@ -954,8 +968,15 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
         ),
         HREmployee.hire_date<=end,HREmployee.currency==rules.currency)
     if payload.branch_id is not None:q=q.filter(HREmployee.branch_id==payload.branch_id)
-    employees=q.all()
-    if len(employees)!=len(payload.employee_ids): raise HTTPException(404,"One or more active employees were not found in this tenant, branch or currency")
+    if not payload.all_eligible:
+        q=q.filter(HREmployee.id.in_(payload.employee_ids))
+    employees=q.order_by(HREmployee.employee_number).all()
+    if not employees:
+        raise HTTPException(409, "No eligible employees were found for this payroll period, branch and currency")
+    if len(employees) > 2000:
+        raise HTTPException(409, "This payroll exceeds the 2,000 employee batch limit; split it by branch")
+    if not payload.all_eligible and len(employees)!=len(payload.employee_ids):
+        raise HTTPException(404,"One or more active employees were not found in this tenant, branch or currency")
     if any(not can_access_branch(membership,x.branch_id) for x in employees): raise HTTPException(404,"Employee not found")
     snapshots=[]
     adjustments_by_employee = {}
@@ -1017,7 +1038,9 @@ def create_payroll_run(payload:PayrollRunIn,membership=Depends(active_membership
         period_start=start,period_end=end,status="draft",currency=rules.currency,employee_count=len(snapshots),
         gross_total=rounded(gross),deductions_total=rounded(deductions),net_total=rounded(net),
         employer_cost_total=rounded(employer),idempotency_key=payload.idempotency_key,
-        calculation_snapshot={"rule_set_id":rules.id,"rule_version":rules.version,"items":snapshots},
+        calculation_snapshot={"rule_set_id":rules.id,"rule_version":rules.version,
+                              "selection_mode":"all_eligible" if payload.all_eligible else "selected",
+                              "items":snapshots},
         created_by=user.id)
     db.add(row)
     try:
@@ -1254,6 +1277,235 @@ def download_payroll_payslips_pdf(
         },
     )
 
+
+def _render_single_payslip_pdf(organization, run, slip) -> bytes:
+    """Render one employee's PDF from the immutable approved payslip snapshot."""
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle("OneCoreEmployeePayslipTitle", parent=styles["Title"], fontSize=15, leading=18)
+    muted = ParagraphStyle("OneCoreEmployeePayslipMuted", parent=styles["Normal"], textColor=colors.HexColor("#555555"), fontSize=8)
+    document = SimpleDocTemplate(output, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm,
+                                 topMargin=18*mm, bottomMargin=18*mm,
+                                 title=f"Payslip {slip.employee_number}", author="OneCore Technologies Ltd.")
+    snapshot = slip.snapshot if isinstance(slip.snapshot, dict) else {}
+    rows = [
+        ("Employee number", slip.employee_number), ("Employee name", slip.employee_name),
+        ("Pay period", f"{run.period_start.date().isoformat()} to {run.period_end.date().isoformat()}"),
+        ("Currency", slip.currency), ("Gross pay", slip.gross_pay), ("Taxable pay", slip.taxable_pay),
+        ("PAYE", slip.paye), ("Employee NSSF", slip.nssf_employee), ("Employee SHIF", slip.shif_employee),
+        ("Employee Housing Levy", slip.housing_levy_employee), ("Employee pension", slip.pension_employee),
+        ("Total deductions", slip.total_deductions), ("Net pay", slip.net_pay),
+        ("Employer NSSF", slip.nssf_employer), ("Employer Housing Levy", slip.housing_levy_employer),
+    ]
+    story = [
+        Paragraph(escape(organization.name if organization else "OneCore organisation"), title),
+        Paragraph("CONFIDENTIAL — EMPLOYEE PAYSLIP", styles["Heading2"]),
+        Paragraph("Generated from the approved OneCore payroll calculation snapshot", muted),
+        Spacer(1, 6*mm),
+    ]
+    table = Table([[Paragraph(escape(str(label)), styles["BodyText"]),
+                    Paragraph(escape(str(value if value is not None else "")), styles["BodyText"])]
+                   for label, value in rows], colWidths=[68*mm, 94*mm])
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (0,-1), colors.HexColor("#F1F5F9")),
+        ("GRID", (0,0), (-1,-1), 0.4, colors.HexColor("#CBD5E1")),
+        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+        ("LEFTPADDING", (0,0), (-1,-1), 8), ("RIGHTPADDING", (0,0), (-1,-1), 8),
+        ("TOPPADDING", (0,0), (-1,-1), 7), ("BOTTOMPADDING", (0,0), (-1,-1), 7),
+    ]))
+    story.extend([table, Spacer(1, 5*mm)])
+    detail_rows = [
+        (label, snapshot[key]) for label, key in (
+            ("Overtime minutes", "overtime_minutes"), ("Overtime earnings", "overtime_earnings"),
+            ("Unpaid leave days", "unpaid_leave_days"), ("Unpaid leave deduction", "unpaid_leave_deduction"),
+            ("One-off earnings", "one_off_earnings"), ("One-off deductions", "one_off_deductions"),
+        ) if key in snapshot
+    ]
+    if detail_rows:
+        story.append(Paragraph("Calculation details", styles["Heading3"]))
+        details = Table([[escape(str(k)), escape(str(v))] for k,v in detail_rows], colWidths=[68*mm,94*mm])
+        details.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.4,colors.HexColor("#CBD5E1")),
+                                     ("LEFTPADDING",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),5),
+                                     ("BOTTOMPADDING",(0,0),(-1,-1),5)]))
+        story.append(details)
+    document.build(story)
+    return output.getvalue()
+
+
+def _employee_payslip_account(db, organization_id: int, slip):
+    employee = db.query(HREmployee).filter_by(
+        id=slip.employee_id, organization_id=organization_id
+    ).first()
+    if not employee or not (employee.email or "").strip():
+        return None, "employee_email_missing"
+    email = employee.email.strip().lower()
+    account = db.query(User).filter(func.lower(User.email) == email, User.is_active.is_(True)).first()
+    if not account:
+        return None, "no_active_employee_account"
+    employee_membership = db.query(Membership).filter_by(
+        user_id=account.id, organization_id=organization_id, is_active=True
+    ).first()
+    if not employee_membership:
+        return None, "no_active_organization_membership"
+    preferences = employee_membership.notification_preferences or {}
+    if preferences.get("email") is False:
+        return None, "email_notifications_disabled"
+    return (employee, account), None
+
+
+@router.post("/payroll/runs/{run_id}/payslips/send")
+def send_payroll_payslips(
+    run_id: int,
+    membership=Depends(active_membership),
+    user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    """Queue one encrypted PDF email per linked employee after independent payroll approval."""
+    require_payroll_action(membership, "prepare")
+    run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+    if run.status not in {"approved", "paid"}:
+        raise HTTPException(409, "Submit and independently approve payroll before generating and sending payslips")
+    slips = _payslips_for_authorized_branch_scope(db, membership, run).all()
+    if not slips:
+        raise HTTPException(404, "No payslips exist for this payroll run")
+    organization = db.query(Organization).filter_by(id=membership.organization_id).first()
+    deliveries, skipped, queued, existing_count = [], [], 0, 0
+    try:
+        for slip in slips:
+            linked, reason = _employee_payslip_account(db, membership.organization_id, slip)
+            if reason:
+                skipped.append({"payslip_id": slip.id, "employee_number": slip.employee_number, "reason": reason})
+                continue
+            employee, account = linked
+            event_key = payroll_payslip_event_key(membership.organization_id, run.id, slip.id, 0)
+            existing = db.query(IdentityEmailDelivery).filter_by(
+                user_id=account.id, purpose="payroll_payslip", event_key=event_key
+            ).first()
+            if existing:
+                existing_count += 1
+                deliveries.append({"payslip_id": slip.id, "employee_name": slip.employee_name,
+                                   "email": account.email, "status": existing.status, "delivery_id": existing.id})
+                continue
+            pdf = _render_single_payslip_pdf(organization, run, slip)
+            queue_payroll_payslip_email(
+                db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
+                organization_name=organization.name if organization else "your organisation",
+                period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
+                organization_id=membership.organization_id, run_id=run.id, payslip_id=slip.id,
+                pdf_base64=base64.b64encode(pdf).decode("ascii"), attempt=0,
+            )
+            queued += 1
+            deliveries.append({"payslip_id": slip.id, "employee_name": slip.employee_name,
+                               "email": account.email, "status": "queued"})
+        audit(db, user, membership.organization_id, "payroll.payslips.email_queued",
+              "payroll_run", run.id,
+              f"Queued {queued} payslip emails; {existing_count} already had an email event; {len(skipped)} skipped")
+        db.commit()
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Payslip email delivery is not configured. Check the transactional email provider and encryption settings.") from exc
+    except Exception:
+        db.rollback()
+        raise
+    return {"payroll_run_id": run.id, "total_payslips": len(slips), "queued": queued,
+            "already_queued": existing_count, "skipped": skipped, "deliveries": deliveries,
+            "delivery_note": "Queued emails are processed by the existing email worker. Provider acceptance is not proof of inbox delivery."}
+
+
+@router.get("/payroll/runs/{run_id}/payslips/email-status")
+def payroll_payslip_email_status(
+    run_id: int, membership=Depends(active_membership), db: Session=Depends(get_db)
+):
+    require_permission(membership, "read")
+    require_hr_read(membership)
+    run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+    prefix = f"payroll_payslip:{run.id:016x}"
+    rows = db.query(IdentityEmailDelivery).filter(
+        IdentityEmailDelivery.purpose == "payroll_payslip",
+        IdentityEmailDelivery.event_key.like(prefix + "%"),
+    ).order_by(IdentityEmailDelivery.updated_at.desc(), IdentityEmailDelivery.id.desc()).all()
+    latest = {}
+    for row in rows:
+        suffix = row.event_key.split(":", 1)[1]
+        try:
+            payslip_id = int(suffix[16:32], 16)
+        except (ValueError, IndexError):
+            continue
+        latest.setdefault(payslip_id, row)
+    slips = {x.id: x for x in _payslips_for_authorized_branch_scope(db, membership, run).all()}
+    result = []
+    for payslip_id, row in latest.items():
+        slip = slips.get(payslip_id)
+        if slip:
+            result.append({"payslip_id": payslip_id, "employee_name": slip.employee_name,
+                           "employee_number": slip.employee_number, "status": row.status,
+                           "attempts": row.attempts, "last_error": row.last_error,
+                           "updated_at": row.updated_at.isoformat() if row.updated_at else None})
+    return {"payroll_run_id": run.id, "deliveries": result}
+
+
+@router.post("/payroll/runs/{run_id}/payslips/retry-email")
+def retry_payroll_payslip_email(
+    run_id: int, payload: PayslipEmailRetryIn, membership=Depends(active_membership),
+    user: User=Depends(current_user), db: Session=Depends(get_db),
+):
+    require_payroll_action(membership, "prepare")
+    run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
+    if not run or not can_access_branch(membership, run.branch_id):
+        raise HTTPException(404, "Payroll run not found")
+    if run.status not in {"approved", "paid"}:
+        raise HTTPException(409, "Payslips can be emailed only after payroll approval")
+    slip = _payslips_for_authorized_branch_scope(db, membership, run).filter(
+        PayrollPayslip.id == payload.payslip_id
+    ).first()
+    if not slip:
+        raise HTTPException(404, "Payslip not found")
+    linked, reason = _employee_payslip_account(db, membership.organization_id, slip)
+    if reason:
+        raise HTTPException(409, f"Payslip cannot be emailed: {reason}")
+    employee, account = linked
+    prefix = f"payroll_payslip:{run.id:016x}{slip.id:016x}"
+    previous = db.query(IdentityEmailDelivery).filter(
+        IdentityEmailDelivery.user_id == account.id,
+        IdentityEmailDelivery.purpose == "payroll_payslip",
+        IdentityEmailDelivery.event_key.like(prefix + "%"),
+    ).order_by(IdentityEmailDelivery.updated_at.desc(), IdentityEmailDelivery.id.desc()).first()
+    if not previous or previous.status != "failed":
+        raise HTTPException(409, "Only a failed payslip email can be retried")
+    attempt = db.query(IdentityEmailDelivery).filter(
+        IdentityEmailDelivery.user_id == account.id,
+        IdentityEmailDelivery.purpose == "payroll_payslip",
+        IdentityEmailDelivery.event_key.like(prefix + "%"),
+    ).count()
+    organization = db.query(Organization).filter_by(id=membership.organization_id).first()
+    try:
+        pdf = _render_single_payslip_pdf(organization, run, slip)
+        queued = queue_payroll_payslip_email(
+            db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
+            organization_name=organization.name if organization else "your organisation",
+            period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
+            organization_id=membership.organization_id, run_id=run.id, payslip_id=slip.id,
+            pdf_base64=base64.b64encode(pdf).decode("ascii"), attempt=attempt,
+        )
+        audit(db, user, membership.organization_id, "payroll.payslip.email_retried",
+              "payroll_payslip", slip.id, f"Retry email event {queued.id}")
+        db.commit()
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(503, "Payslip email delivery is not configured") from exc
+    return {"payslip_id": slip.id, "delivery_id": queued.id, "status": "queued"}
 
 
 class PayrollAccountingMappingIn(BaseModel):
