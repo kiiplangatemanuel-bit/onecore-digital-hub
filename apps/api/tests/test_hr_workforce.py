@@ -717,3 +717,21 @@ def test_workforce_records_redact_compensation_for_general_hr_read_roles():
     assert _can_view_compensation(SimpleNamespace(role="manager")) is False
     assert _can_view_compensation(SimpleNamespace(role="hr_manager")) is True
 
+def test_branch_admin_cannot_read_contract_compensation_through_signature_response(monkeypatch):
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from fastapi import HTTPException
+    import app.api.hr_workforce as workforce
+
+    monkeypatch.setattr(workforce, "require_hr_write", lambda *args, **kwargs: None)
+    membership = SimpleNamespace(role="branch_admin")
+    user = SimpleNamespace(id=10)
+    payload = workforce.ContractSignatureIn(
+        signed_contract_url="https://files.example.test/signed-contract.pdf",
+        signed_at=datetime(2026, 11, 19, tzinfo=timezone.utc),
+        signed_by="Employee",
+    )
+    with pytest.raises(HTTPException) as error:
+        workforce.record_contract_signature(1, payload, membership, user, object())
+    assert error.value.status_code == 403
+
