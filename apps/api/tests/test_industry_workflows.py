@@ -1358,6 +1358,7 @@ def test_restaurant_ingredient_waste_and_shift_controls_are_registered():
     paths = app.openapi()["paths"]
     assert "/api/v1/restaurant/orders/{order_id}/ingredient-consumption/posting" in paths
     assert "/api/v1/restaurant/waste/{waste_id}/accounting-posting" in paths
+    assert "/api/v1/restaurant/waste/{waste_id}/accounting-reconciliation" in paths
     assert "/api/v1/restaurant/orders/{order_id}/returns" in paths
     assert "/api/v1/pos/shifts/{shift_id}/reconciliation" in paths
     assert "/api/v1/pos/shifts/{shift_id}/close" in paths
@@ -1373,4 +1374,5 @@ def test_property_and_restaurant_frontend_use_domain_accounting_actions():
         assert "/property/rent-arrears" in source
         assert "/restaurant/orders/{id}/ingredient-consumption/posting" in source
         assert "/restaurant/waste/{id}/accounting-posting" in source
+        assert "/restaurant/waste/{id}/accounting-reconciliation" in source
         assert "/pos/shifts/{id}/reconciliation" in source
