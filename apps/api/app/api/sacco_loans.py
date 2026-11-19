@@ -1772,9 +1772,9 @@ def reconcile_loan_disbursement_general_ledger(
 
 @router.get("/loan-portfolio/general-ledger-reconciliation")
 def reconcile_sacco_loan_portfolio_general_ledger(
-    membership: Membership=Depends(active_membership), db: Session=Depends(get_db),
+    membership: Membership = Depends(active_membership), db: Session = Depends(get_db),
 ):
-    """Reconcile loan principal subledger to the dedicated GL control account and all verified source journals."""
+    """Reconcile all mapped SACCO loan control accounts to verified loan subledgers."""
     _require_permission(membership, "read")
     mapping = db.query(SaccoLoanAccountingMapping).filter_by(
         organization_id=membership.organization_id,
@@ -1803,81 +1803,142 @@ def reconcile_sacco_loan_portfolio_general_ledger(
                 "issues": ["sacco_ledger_mapping_account_type_or_tenant_mismatch"]}
 
     applications = _application_query(db, membership).all()
-    active_ids = [row.id for row in applications if row.status == "active"]
-    principal_outstanding = Decimal("0.00")
-    if active_ids:
-        installments = db.query(SaccoLoanInstallment).filter(
-            SaccoLoanInstallment.organization_id == membership.organization_id,
-            SaccoLoanInstallment.application_id.in_(active_ids),
+    application_ids = [row.id for row in applications]
+    verified_disbursements = []
+    verified_repayments = []
+    allocations = []
+    if application_ids:
+        verified_disbursements = db.query(SaccoLoanDisbursement).filter(
+            SaccoLoanDisbursement.organization_id == membership.organization_id,
+            SaccoLoanDisbursement.application_id.in_(application_ids),
+            SaccoLoanDisbursement.status == "verified",
         ).all()
-        principal_outstanding = sum(
-            (max(Decimal("0.00"), Decimal(str(row.principal_due)) - Decimal(str(row.principal_paid)))
-             for row in installments),
-            Decimal("0.00"),
-        )
+        verified_repayments = db.query(SaccoLoanRepayment).filter(
+            SaccoLoanRepayment.organization_id == membership.organization_id,
+            SaccoLoanRepayment.application_id.in_(application_ids),
+            SaccoLoanRepayment.status == "verified",
+        ).all()
+        repayment_ids = [row.id for row in verified_repayments]
+        if repayment_ids:
+            allocations = db.query(SaccoLoanRepaymentAllocation).filter(
+                SaccoLoanRepaymentAllocation.organization_id == membership.organization_id,
+                SaccoLoanRepaymentAllocation.repayment_id.in_(repayment_ids),
+            ).all()
+
+    disbursed_principal = sum((row.amount for row in verified_disbursements), Decimal("0.00"))
+    principal_repaid = sum((row.principal_amount for row in allocations), Decimal("0.00"))
+    interest_collected = sum((row.interest_amount for row in allocations), Decimal("0.00"))
+    repayment_cash = sum((row.amount for row in verified_repayments), Decimal("0.00"))
+    cash_expected = repayment_cash - disbursed_principal
+    principal_expected = disbursed_principal - principal_repaid
+    interest_expected = -interest_collected  # credit-normal income account
+    source_currency_mismatches = (
+        any(row.currency != mapping.currency for row in verified_disbursements)
+        or any(row.currency != mapping.currency for row in verified_repayments)
+        or any(row.currency != mapping.currency for row in allocations)
+    )
 
     allowed = branch_scope_ids(membership)
-    principal_lines_query = db.query(AccountingJournalLine).join(
+    account_ids = [
+        mapping.cash_clearing_account_id,
+        mapping.loan_principal_receivable_account_id,
+        mapping.loan_interest_income_account_id,
+    ]
+    gl_query = db.query(AccountingJournalLine).join(
         AccountingJournal,
         (AccountingJournal.id == AccountingJournalLine.journal_id)
         & (AccountingJournal.organization_id == AccountingJournalLine.organization_id),
     ).filter(
         AccountingJournalLine.organization_id == membership.organization_id,
-        AccountingJournalLine.account_id == mapping.loan_principal_receivable_account_id,
+        AccountingJournalLine.account_id.in_(account_ids),
         AccountingJournal.status == "posted",
     )
     if allowed is not None:
         if not allowed:
-            principal_lines_query = principal_lines_query.filter(AccountingJournalLine.id == -1)
+            gl_query = gl_query.filter(AccountingJournalLine.id == -1)
         else:
-            principal_lines_query = principal_lines_query.filter(AccountingJournalLine.branch_id.in_(allowed))
-    principal_lines = principal_lines_query.all()
-    gl_principal_balance = sum(
-        (Decimal(str(row.debit)) - Decimal(str(row.credit)) for row in principal_lines),
-        Decimal("0.00"),
-    )
+            gl_query = gl_query.filter(AccountingJournalLine.branch_id.in_(allowed))
+    gl_lines = gl_query.all()
+    gl_balances = {
+        mapping.cash_clearing_account_id: Decimal("0.00"),
+        mapping.loan_principal_receivable_account_id: Decimal("0.00"),
+        mapping.loan_interest_income_account_id: Decimal("0.00"),
+    }
+    for line in gl_lines:
+        gl_balances[line.account_id] += Decimal(str(line.debit)) - Decimal(str(line.credit))
 
-    disbursements = db.query(SaccoLoanDisbursement).join(
-        SaccoLoanApplication,
-        (SaccoLoanApplication.organization_id == SaccoLoanDisbursement.organization_id)
-        & (SaccoLoanApplication.id == SaccoLoanDisbursement.application_id),
-    ).filter(
-        SaccoLoanDisbursement.organization_id == membership.organization_id,
-        SaccoLoanDisbursement.status == "verified",
-    )
-    if allowed is not None:
-        if not allowed:
-            disbursements = disbursements.filter(SaccoLoanDisbursement.id == -1)
-        else:
-            disbursements = disbursements.filter(SaccoLoanApplication.branch_id.in_(allowed))
-    repayments = _repayment_query(db, membership).filter(SaccoLoanRepayment.status == "verified").all()
-    disbursement_rows = disbursements.all()
-    source_mismatches = []
-    for row in disbursement_rows:
-        result = reconcile_loan_disbursement_general_ledger(row.id, membership=membership, db=db)
-        if not result.get("reconciled"):
-            source_mismatches.append({"type": "disbursement", "id": row.id, "status": result.get("status")})
-    for row in repayments:
-        result = reconcile_loan_repayment_general_ledger(row.id, membership=membership, db=db)
-        if not result.get("reconciled"):
-            source_mismatches.append({"type": "repayment", "id": row.id, "status": result.get("status")})
-
-    balance_matches = gl_principal_balance == principal_outstanding
+    expected_balances = {
+        mapping.cash_clearing_account_id: cash_expected,
+        mapping.loan_principal_receivable_account_id: principal_expected,
+        mapping.loan_interest_income_account_id: interest_expected,
+    }
+    account_labels = {
+        mapping.cash_clearing_account_id: "cash_clearing",
+        mapping.loan_principal_receivable_account_id: "loan_principal_receivable",
+        mapping.loan_interest_income_account_id: "loan_interest_income",
+    }
+    account_controls = {}
     issues = []
-    if not balance_matches:
-        issues.append("principal_receivable_gl_balance_differs_from_loan_subledger")
+    for account_id, expected in expected_balances.items():
+        actual = gl_balances[account_id]
+        matches = actual == expected
+        account_controls[account_labels[account_id]] = {
+            "account_id": account_id,
+            "expected_debit_minus_credit": format(expected, ".2f"),
+            "actual_debit_minus_credit": format(actual, ".2f"),
+            "matches": matches,
+        }
+        if not matches:
+            issues.append(f"{account_labels[account_id]}_gl_balance_differs_from_subledger")
+
+    source_mismatches = []
+    for row in verified_disbursements:
+        result = reconcile_loan_disbursement_general_ledger(
+            row.id, membership=membership, db=db,
+        )
+        if not result.get("reconciled"):
+            source_mismatches.append({
+                "type": "disbursement", "id": row.id, "status": result.get("status"),
+            })
+    for row in verified_repayments:
+        result = reconcile_loan_repayment_general_ledger(
+            row.id, membership=membership, db=db,
+        )
+        if not result.get("reconciled"):
+            source_mismatches.append({
+                "type": "repayment", "id": row.id, "status": result.get("status"),
+            })
     if source_mismatches:
         issues.append("verified_source_journal_mismatches")
+    if source_currency_mismatches:
+        issues.append("verified_source_currency_differs_from_ledger_mapping")
+    if principal_repaid > disbursed_principal:
+        issues.append("principal_allocations_exceed_verified_disbursements")
+
     return {
         "status": "reconciled" if not issues else "exception",
         "reconciled": not issues,
         "currency": mapping.currency,
-        "active_loan_count": len(active_ids),
-        "verified_disbursement_count": len(disbursement_rows),
-        "verified_repayment_count": len(repayments),
-        "principal_subledger_outstanding": str(principal_outstanding),
-        "principal_gl_control_balance": str(gl_principal_balance),
-        "principal_balance_matches": balance_matches,
+        "active_or_settled_loan_count": sum(
+            1 for row in applications if row.status in {"active", "settled"}
+        ),
+        "active_loan_count": sum(1 for row in applications if row.status == "active"),
+        "verified_disbursement_count": len(verified_disbursements),
+        "verified_repayment_count": len(verified_repayments),
+        "principal_subledger_outstanding": format(principal_expected, ".2f"),
+        "principal_gl_control_balance": format(
+            gl_balances[mapping.loan_principal_receivable_account_id], ".2f"
+        ),
+        "principal_balance_matches": account_controls["loan_principal_receivable"]["matches"],
+        "subledger": {
+            "principal_disbursed": format(disbursed_principal, ".2f"),
+            "principal_repaid": format(principal_repaid, ".2f"),
+            "principal_outstanding": format(principal_expected, ".2f"),
+            "interest_collected": format(interest_collected, ".2f"),
+            "repayments_received": format(repayment_cash, ".2f"),
+            "cash_clearing_net": format(cash_expected, ".2f"),
+        },
+        "control_accounts": account_controls,
         "source_mismatches": source_mismatches,
         "issues": issues,
     }

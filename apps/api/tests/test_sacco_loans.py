@@ -419,7 +419,7 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
         db.flush()
         db.add(SaccoLoanAccountingMapping(
             organization_id=org.id, currency=org.currency,
-            cash_clearing_account_id=cash_account.id,
+            cash_clearing_account_id=mapping.cash_clearing_account_id,
             loan_principal_receivable_account_id=principal_account.id,
             loan_interest_income_account_id=interest_account.id,
             updated_by=requester.id,
@@ -690,7 +690,7 @@ def _active_loan_for_repayment(db: Session):
     db.flush()
     db.add(SaccoLoanAccountingMapping(
         organization_id=org.id, currency=org.currency,
-        cash_clearing_account_id=cash_account.id,
+        cash_clearing_account_id=mapping.cash_clearing_account_id,
         loan_principal_receivable_account_id=principal_account.id,
         loan_interest_income_account_id=interest_account.id,
         updated_by=requester.id,
@@ -1292,11 +1292,46 @@ def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account()
         assert result["principal_subledger_outstanding"] == "10000.00"
         assert result["principal_gl_control_balance"] == "10000.00"
         assert result["verified_disbursement_count"] == 1
+        mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+            organization_id=org.id,
+        ).one()
+        assert result["control_accounts"]["cash_clearing"]["expected_debit_minus_credit"] == "-10000.00"
+        assert result["control_accounts"]["cash_clearing"]["actual_debit_minus_credit"] == "-10000.00"
+        assert result["control_accounts"]["loan_principal_receivable"]["matches"] is True
+        assert result["control_accounts"]["loan_interest_income"]["expected_debit_minus_credit"] == "0.00"
 
-        line = db.query(AccountingJournalLine).filter_by(
+        # A cash-clearing difference must be detected independently of the principal control.
+        cash_line = db.query(AccountingJournalLine).filter_by(
             organization_id=org.id, journal_id=journal.id,
-            account_id=disbursement.general_ledger_journal_id,
-        ).first()
+            account_id=mapping.cash_clearing_account_id,
+        ).one()
+        cash_line.credit = Decimal("9999.99")
+        db.flush()
+        cash_mismatch = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
+        )
+        assert cash_mismatch["reconciled"] is False
+        assert "cash_clearing_gl_balance_differs_from_subledger" in cash_mismatch["issues"]
+        cash_line.credit = Decimal("10000.00")
+        db.flush()
+
+        # An unexpected interest-income balance must also fail the control check.
+        unexpected_interest = AccountingJournalLine(
+            organization_id=org.id, journal_id=journal.id,
+            account_id=mapping.loan_interest_income_account_id, branch_id=application.branch_id,
+            description="Deliberate control mismatch fixture",
+            debit=Decimal("0.00"), credit=Decimal("1.00"),
+        )
+        db.add(unexpected_interest)
+        db.flush()
+        interest_mismatch = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
+        )
+        assert interest_mismatch["reconciled"] is False
+        assert "loan_interest_income_gl_balance_differs_from_subledger" in interest_mismatch["issues"]
+        db.delete(unexpected_interest)
+        db.flush()
+
         # Tamper the principal control posting and require the portfolio gate to fail closed.
         principal_line = db.query(AccountingJournalLine).filter_by(
             organization_id=org.id, journal_id=journal.id,
