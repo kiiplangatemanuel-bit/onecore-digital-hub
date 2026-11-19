@@ -70,7 +70,12 @@ def upgrade() -> None:
             USING (EXISTS (SELECT 1 FROM public.users u
                 WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
                   AND u.is_active = true AND u.platform_role = 'support_admin'))
-            WITH CHECK (true)
+            WITH CHECK (
+                EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
+            )
         """)
         op.execute("""
             CREATE POLICY support_ticket_events_select_support_admin
@@ -92,7 +97,12 @@ def upgrade() -> None:
             USING (EXISTS (SELECT 1 FROM public.users u
                 WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
                   AND u.is_active = true AND u.platform_role = 'support_admin'))
-            WITH CHECK (true)
+            WITH CHECK (
+                EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
+            )
         """)
         op.execute("""
             CREATE POLICY support_email_outbox_insert_support_admin
@@ -124,9 +134,12 @@ def upgrade() -> None:
                       AND u.is_active = true AND u.platform_role = 'support_admin')
                 AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
             )
-            WITH CHECK (EXISTS (SELECT 1 FROM public.users u
-                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                  AND u.is_active = true AND u.platform_role = 'support_admin'))
+            WITH CHECK (
+                EXISTS (SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true AND u.platform_role = 'support_admin')
+                AND EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.id = ticket_id)
+            )
         """)
         op.execute("""
             CREATE POLICY support_notification_api_staff_insert
