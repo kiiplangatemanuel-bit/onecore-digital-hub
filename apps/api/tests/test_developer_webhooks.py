@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 
@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.core.database import Base
 from app.core.models import (
@@ -400,4 +401,58 @@ def test_webhook_delivery_errors_do_not_persist_destination_query_secrets(monkey
         webhooks._deliver_one(db, delivery)
         assert delivery.last_error == "ConnectError"
         assert "super-secret" not in delivery.last_error
+    engine.dispose()
+
+
+
+def test_webhook_signature_verifier_accepts_exact_body_and_rejects_tampering():
+    secret = "whsec_signature_test"
+    timestamp = str(int(datetime.now(timezone.utc).timestamp()))
+    body = b'{"id":"evt_signed_123","type":"organization.updated","data":{"ok":true}}'
+    signature = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    assert webhooks.verify_webhook_signature(secret, timestamp, body, "sha256=" + signature)
+    assert not webhooks.verify_webhook_signature(secret, timestamp, body + b" ", "sha256=" + signature)
+    assert not webhooks.verify_webhook_signature("wrong-secret", timestamp, body, "sha256=" + signature)
+    assert not webhooks.verify_webhook_signature(secret, timestamp, body, "sha256=" + "0" * 64)
+
+
+def test_webhook_signature_verifier_rejects_stale_future_and_malformed_timestamps():
+    now = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
+    body = b'{"id":"evt_time_123"}'
+    secret = "whsec_time_test"
+    for timestamp in (str(int((now - timedelta(minutes=6)).timestamp())),
+                      str(int((now + timedelta(minutes=6)).timestamp()))):
+        signature = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+        assert not webhooks.verify_webhook_signature(secret, timestamp, body, signature, now=now)
+    assert not webhooks.verify_webhook_signature(secret, "not-a-timestamp", body, "sha256=" + "0" * 64, now=now)
+    with pytest.raises(ValueError):
+        webhooks.verify_webhook_signature(secret, "1", body, "sha256=" + "0" * 64, now=now, tolerance_seconds=0)
+
+
+def test_webhook_delivery_unique_constraint_rejects_replayed_event_id():
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Tenant", slug="tenant")
+        db.add(org)
+        db.flush()
+        user = _developer(db, org)
+        record = _webhook(db, org, user)
+        endpoint = _endpoint(db, record)
+        db.add(DeveloperWebhookDelivery(
+            endpoint_id=endpoint.id, organization_id=org.id,
+            event_id="evt_replay_123", event_type="organization.updated",
+            payload={"id": "evt_replay_123"}, status="pending", attempts=0,
+        ))
+        db.commit()
+        db.add(DeveloperWebhookDelivery(
+            endpoint_id=endpoint.id, organization_id=org.id,
+            event_id="evt_replay_123", event_type="organization.updated",
+            payload={"id": "evt_replay_123"}, status="pending", attempts=0,
+        ))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+        assert db.query(DeveloperWebhookDelivery).filter_by(
+            endpoint_id=endpoint.id, event_id="evt_replay_123"
+        ).count() == 1
     engine.dispose()

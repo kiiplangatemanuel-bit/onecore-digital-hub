@@ -13,7 +13,7 @@ from sqlalchemy import delete, insert, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.database import engine
-from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User, WorkflowNotificationDelivery
+from app.core.models import AuditEvent, Branch, Membership, Organization, Record, User, WorkflowNotificationDelivery, PortalWorkflowRecord, DeveloperWebhookEndpoint, DeveloperWebhookDelivery
 
 
 CI_RUNTIME_ROLE = os.getenv("ONECORE_CI_RLS_ROLE", "").strip()
@@ -245,6 +245,51 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 created_at=now,
             ).returning(AuditEvent.id)
         ).scalar_one()
+        webhook_record_a_id = connection.execute(
+            insert(PortalWorkflowRecord).values(
+                portal_key="developers", record_type="webhook", organization_id=org_a_id,
+                owner_user_id=user_a_id, visibility="private", status="active",
+                payload={"name": "Tenant A webhook"}, created_at=now, updated_at=now,
+            ).returning(PortalWorkflowRecord.id)
+        ).scalar_one()
+        webhook_record_b_id = connection.execute(
+            insert(PortalWorkflowRecord).values(
+                portal_key="developers", record_type="webhook", organization_id=org_b_id,
+                owner_user_id=user_b_id, visibility="private", status="active",
+                payload={"name": "Tenant B webhook"}, created_at=now, updated_at=now,
+            ).returning(PortalWorkflowRecord.id)
+        ).scalar_one()
+        webhook_endpoint_a_id = connection.execute(
+            insert(DeveloperWebhookEndpoint).values(
+                workflow_record_id=webhook_record_a_id, organization_id=org_a_id,
+                endpoint_url="https://a.example.test/hook", events=["organization.updated"],
+                secret_encrypted="test-encrypted-secret", active=True, created_at=now, rotated_at=now,
+            ).returning(DeveloperWebhookEndpoint.id)
+        ).scalar_one()
+        webhook_endpoint_b_id = connection.execute(
+            insert(DeveloperWebhookEndpoint).values(
+                workflow_record_id=webhook_record_b_id, organization_id=org_b_id,
+                endpoint_url="https://b.example.test/hook", events=["organization.updated"],
+                secret_encrypted="test-encrypted-secret", active=True, created_at=now, rotated_at=now,
+            ).returning(DeveloperWebhookEndpoint.id)
+        ).scalar_one()
+        webhook_delivery_a_id = connection.execute(
+            insert(DeveloperWebhookDelivery).values(
+                endpoint_id=webhook_endpoint_a_id, organization_id=org_a_id,
+                event_id=f"evt-a-{suffix}", event_type="organization.updated",
+                payload={"id": f"evt-a-{suffix}"}, status="pending", attempts=0,
+                next_attempt_at=now, created_at=now,
+            ).returning(DeveloperWebhookDelivery.id)
+        ).scalar_one()
+        webhook_delivery_b_id = connection.execute(
+            insert(DeveloperWebhookDelivery).values(
+                endpoint_id=webhook_endpoint_b_id, organization_id=org_b_id,
+                event_id=f"evt-b-{suffix}", event_type="organization.updated",
+                payload={"id": f"evt-b-{suffix}"}, status="pending", attempts=0,
+                next_attempt_at=now, created_at=now,
+            ).returning(DeveloperWebhookDelivery.id)
+        ).scalar_one()
+
         audit_b_id = connection.execute(
             insert(AuditEvent).values(
                 organization_id=org_b_id,
@@ -301,6 +346,17 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                     action="account.mfa.challenge_failed", resource_type="user_security",
                     resource_id=str(user_b_id), detail="cross-user attempt", created_at=now,
                 ))
+
+        visible_webhook_endpoints = set(connection.execute(
+            text("SELECT id FROM developer_webhook_endpoints WHERE id IN (:a, :b)"),
+            {"a": webhook_endpoint_a_id, "b": webhook_endpoint_b_id},
+        ).scalars().all())
+        assert visible_webhook_endpoints == {webhook_endpoint_a_id}
+        visible_webhook_deliveries = set(connection.execute(
+            text("SELECT id FROM developer_webhook_deliveries WHERE id IN (:a, :b)"),
+            {"a": webhook_delivery_a_id, "b": webhook_delivery_b_id},
+        ).scalars().all())
+        assert visible_webhook_deliveries == {webhook_delivery_a_id}
 
         visible_records = set(connection.execute(
             text("SELECT id FROM records WHERE id IN (:a, :b)"),
@@ -509,3 +565,76 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         connection.execute(delete(Branch).where(Branch.id.in_([branch_a1_id, branch_a2_id])))
         connection.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
         connection.execute(delete(User).where(User.id.in_([user_a_id, user_b_id, root_cleanup_user_id])))
+
+
+
+def test_postgres_webhook_worker_claim_uses_skip_locked_for_concurrent_workers():
+    """A second worker must not claim a delivery locked by the first worker."""
+    if engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL row-level locking")
+    suffix = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    with engine.begin() as setup:
+        user_id = setup.execute(insert(User).values(
+            email=f"hook-lock-{suffix}@example.test", full_name="Webhook lock test",
+            phone="", password_hash="not-a-login", is_active=True,
+            platform_role="customer", auth_version=0, supabase_auth_user_id=None,
+            created_at=now,
+        ).returning(User.id)).scalar_one()
+        org_id = setup.execute(insert(Organization).values(
+            name=f"Webhook lock {suffix}", slug=f"hook-lock-{suffix}",
+            owner_user_id=user_id, industry="general", country="KE", currency="KES",
+            timezone="Africa/Nairobi", is_active=True, created_at=now,
+        ).returning(Organization.id)).scalar_one()
+        setup.execute(insert(Membership).values(
+            user_id=user_id, organization_id=org_id, role="org_admin",
+            branch_scope="*", is_active=True,
+        ))
+        record_id = setup.execute(insert(PortalWorkflowRecord).values(
+            portal_key="developers", record_type="webhook", organization_id=org_id,
+            owner_user_id=user_id, visibility="private", status="active",
+            payload={}, created_at=now, updated_at=now,
+        ).returning(PortalWorkflowRecord.id)).scalar_one()
+        endpoint_id = setup.execute(insert(DeveloperWebhookEndpoint).values(
+            workflow_record_id=record_id, organization_id=org_id,
+            endpoint_url="https://lock.example.test/hook", events=["organization.updated"],
+            secret_encrypted="opaque", active=True, created_at=now, rotated_at=now,
+        ).returning(DeveloperWebhookEndpoint.id)).scalar_one()
+        delivery_id = setup.execute(insert(DeveloperWebhookDelivery).values(
+            endpoint_id=endpoint_id, organization_id=org_id,
+            event_id=f"evt-lock-{suffix}", event_type="organization.updated",
+            payload={"id": f"evt-lock-{suffix}"}, status="pending", attempts=0,
+            next_attempt_at=now, created_at=now,
+        ).returning(DeveloperWebhookDelivery.id)).scalar_one()
+
+    try:
+        with engine.connect() as worker_one, engine.connect() as worker_two:
+            tx_one = worker_one.begin()
+            tx_two = worker_two.begin()
+            try:
+                first = worker_one.execute(text(
+                    "SELECT id FROM developer_webhook_deliveries WHERE id=:id FOR UPDATE"
+                ), {"id": delivery_id}).scalar_one()
+                second = worker_two.execute(text(
+                    "SELECT id FROM developer_webhook_deliveries WHERE id=:id FOR UPDATE SKIP LOCKED"
+                ), {"id": delivery_id}).scalar_one_or_none()
+                assert first == delivery_id
+                assert second is None
+                tx_one.commit()
+                second_after_release = worker_two.execute(text(
+                    "SELECT id FROM developer_webhook_deliveries WHERE id=:id FOR UPDATE SKIP LOCKED"
+                ), {"id": delivery_id}).scalar_one_or_none()
+                assert second_after_release == delivery_id
+            finally:
+                if tx_one.is_active:
+                    tx_one.rollback()
+                if tx_two.is_active:
+                    tx_two.rollback()
+    finally:
+        with engine.begin() as cleanup:
+            cleanup.execute(text("DELETE FROM developer_webhook_deliveries WHERE id=:id"), {"id": delivery_id})
+            cleanup.execute(text("DELETE FROM developer_webhook_endpoints WHERE id=:id"), {"id": endpoint_id})
+            cleanup.execute(text("DELETE FROM portal_workflow_records WHERE id=:id"), {"id": record_id})
+            cleanup.execute(text("DELETE FROM memberships WHERE user_id=:id"), {"id": user_id})
+            cleanup.execute(text("DELETE FROM organizations WHERE id=:id"), {"id": org_id})
+            cleanup.execute(text("DELETE FROM users WHERE id=:id"), {"id": user_id})

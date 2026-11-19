@@ -244,6 +244,9 @@ def test_developer_api_key_routes_are_registered():
     assert "/api/v1/developer/v1/payments" in paths
     assert "/api/v1/developer/v1/inventory/products" in paths
     assert "/api/v1/developer/v1/procurement/suppliers" in paths
+    assert "/api/v1/developer/v1/finance/accounts" in paths
+    assert "/api/v1/developer/v1/hr/employees" in paths
+    assert "/api/v1/developer/v1/pos/sales" in paths
 
 
 def test_developer_api_key_cannot_be_managed_by_another_tenant():
@@ -408,3 +411,27 @@ def test_scoped_developer_read_endpoints_are_documented_and_registered():
     assert "/api/v1/developer/v1/procurement/orders" in paths
     assert "/api/v1/developer/v1/invoices" in paths
     assert "/api/v1/developer/v1/payments" in paths
+
+
+
+def test_developer_api_key_supports_granular_read_scopes_and_documents_them():
+    from types import SimpleNamespace
+    from app.api.developer_api_keys import ALLOWED_SCOPES, DeveloperApiKeyCreate, developer_documentation
+
+    granular = {
+        "procurement:suppliers:read", "finance:accounts:read",
+        "inventory:products:read", "hr:employees:read", "pos:sales:read",
+    }
+    assert granular.issubset(ALLOWED_SCOPES)
+    payload = DeveloperApiKeyCreate(
+        organization_id=1, name="Granular integration",
+        scopes=sorted(granular),
+    )
+    assert set(payload.scopes) == granular
+    docs = developer_documentation(
+        user=SimpleNamespace(id=1), active=SimpleNamespace(role="developer"),
+    )
+    assert granular.issubset(set(docs["supported_scopes"]))
+    assert docs["finance_accounts_read_endpoint"] == "GET /api/v1/developer/v1/finance/accounts"
+    assert docs["hr_employees_read_endpoint"] == "GET /api/v1/developer/v1/hr/employees"
+    assert docs["pos_sales_read_endpoint"] == "GET /api/v1/developer/v1/pos/sales"

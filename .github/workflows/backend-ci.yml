@@ -156,7 +156,7 @@ jobs:
                   connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
                   connection.execute(text(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
-                      "public.memberships, public.records, public.audit_events, public.sacco_members, "
+                      "public.memberships, public.records, public.audit_events, public.developer_webhook_endpoints, public.developer_webhook_deliveries, public.sacco_members, "
                       "public.sacco_financial_transactions, public.sacco_ledger_entries, "
                       "public.sacco_loan_products, public.sacco_loan_applications, "
                       "public.sacco_loan_guarantors, public.sacco_loan_collateral, "

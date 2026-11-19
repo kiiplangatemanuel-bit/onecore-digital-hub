@@ -10,12 +10,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingInvoice, AccountingInvoicePayment, AuditEvent, DeveloperApiKey,
-    DeveloperApiKeyUsage, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
+    AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent, DeveloperApiKey,
+    DeveloperApiKeyUsage, DeveloperWebhookDelivery, DeveloperWebhookEndpoint, POSSale,
     InventoryProduct, InventoryStockMovement, Membership, Organization,
     ProcurementPurchaseOrder, ProcurementSupplier, User,
 )
 from app.core.authorization import branch_scope_ids
+from app.core.hr_payroll_models import HREmployee
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
@@ -27,6 +28,11 @@ ALLOWED_SCOPES = {
     "procurement:read",
     "invoices:read",
     "payments:read",
+    "procurement:suppliers:read",
+    "finance:accounts:read",
+    "inventory:products:read",
+    "hr:employees:read",
+    "pos:sales:read",
 }
 
 
@@ -34,7 +40,7 @@ class DeveloperApiKeyCreate(BaseModel):
     organization_id: int = Field(gt=0)
     name: str = Field(min_length=2, max_length=120)
     environment: str = Field(default="sandbox", pattern=r"^(sandbox|production)$")
-    scopes: list[str] = Field(default_factory=lambda: ["organization:read"], min_length=1, max_length=5)
+    scopes: list[str] = Field(default_factory=lambda: ["organization:read"], min_length=1, max_length=10)
     expires_in_days: int = Field(default=90, ge=1, le=365)
 
 
@@ -147,6 +153,9 @@ def developer_documentation(
         "key_prefixes": {"sandbox": "oc_test_", "production": "oc_live_"},
         "supported_scopes": sorted(ALLOWED_SCOPES),
         "organization_read_endpoint": "GET /api/v1/developer/v1/organization",
+        "finance_accounts_read_endpoint": "GET /api/v1/developer/v1/finance/accounts",
+        "hr_employees_read_endpoint": "GET /api/v1/developer/v1/hr/employees",
+        "pos_sales_read_endpoint": "GET /api/v1/developer/v1/pos/sales",
         "integration_api_families": [
             {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
             {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
@@ -163,6 +172,11 @@ def developer_documentation(
             {"method": "GET", "path": "/api/v1/developer/v1/procurement/suppliers", "scope": "procurement:read"},
             {"method": "GET", "path": "/api/v1/developer/v1/invoices", "scope": "invoices:read"},
             {"method": "GET", "path": "/api/v1/developer/v1/payments", "scope": "payments:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/inventory/products", "scope": "inventory:products:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/procurement/suppliers", "scope": "procurement:suppliers:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/finance/accounts", "scope": "finance:accounts:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/hr/employees", "scope": "hr:employees:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/pos/sales", "scope": "pos:sales:read"},
         ],
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
@@ -344,9 +358,10 @@ def current_developer_api_key(
     return key
 
 
-def _developer_scope_membership(db: Session, key: DeveloperApiKey, scope: str, module: str):
-    if scope not in (key.scopes or []):
-        raise HTTPException(403, f"API key does not grant {scope}")
+def _developer_scope_membership(db: Session, key: DeveloperApiKey, scope: str | tuple[str, ...], module: str):
+    accepted_scopes = (scope,) if isinstance(scope, str) else scope
+    if not any(item in (key.scopes or []) for item in accepted_scopes):
+        raise HTTPException(403, f"API key does not grant one of: {', '.join(accepted_scopes)}")
     if key.environment == "sandbox":
         raise HTTPException(
             403,
@@ -464,7 +479,7 @@ def developer_api_inventory_products(
     key: DeveloperApiKey = Depends(current_developer_api_key),
     db: Session = Depends(get_db),
 ):
-    _developer_scope_membership(db, key, "inventory:read", "inventory")
+    _developer_scope_membership(db, key, ("inventory:read", "inventory:products:read"), "inventory")
     if key.environment == "sandbox":
         products = []
         data_mode = "synthetic"
@@ -491,7 +506,7 @@ def developer_api_procurement_suppliers(
     key: DeveloperApiKey = Depends(current_developer_api_key),
     db: Session = Depends(get_db),
 ):
-    _developer_scope_membership(db, key, "procurement:read", "procurement")
+    _developer_scope_membership(db, key, ("procurement:read", "procurement:suppliers:read"), "procurement")
     if key.environment == "sandbox":
         suppliers = []
         data_mode = "synthetic"
@@ -550,3 +565,168 @@ def developer_api_organization(
             "data_mode": "synthetic" if key.environment == "sandbox" else "live",
         },
     }
+
+
+@router.get("/v1/finance/accounts")
+def developer_api_finance_accounts(
+    request: Request,
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    """Read-only tenant-scoped chart of accounts; no balances or journal access."""
+    if "finance:accounts:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant finance:accounts:read")
+
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+
+    membership = db.query(Membership).filter_by(
+        user_id=key.created_by_user_id,
+        organization_id=key.organization_id,
+        is_active=True,
+    ).first()
+    if (
+        not membership
+        or membership.role not in {"org_admin", "developer"}
+        or not _has_active_module_entitlement(db, key.organization_id, "finance")
+        or not has_effective_permission(db, membership, "finance", "read")
+    ):
+        raise HTTPException(403, "API key owner no longer has finance read access")
+
+    if key.environment == "sandbox":
+        accounts = [{
+            "id": "sandbox-account-1000",
+            "code": "1000",
+            "name": "Sandbox Cash",
+            "account_type": "asset",
+            "is_active": True,
+        }]
+        data_mode = "synthetic"
+    else:
+        rows = db.query(AccountingAccount).filter_by(
+            organization_id=key.organization_id,
+            is_active=True,
+        ).order_by(AccountingAccount.code.asc()).limit(500).all()
+        accounts = [{
+            "id": row.id,
+            "code": row.code,
+            "name": row.name,
+            "account_type": row.account_type,
+            "is_active": row.is_active,
+        } for row in rows]
+        data_mode = "live"
+
+    db.add(DeveloperApiKeyUsage(
+        api_key_id=key.id,
+        organization_id=key.organization_id,
+        endpoint=request.url.path[:255],
+        method=request.method,
+        status_code=200,
+    ))
+    key.last_used_at = _now()
+    db.commit()
+    return {
+        "count": len(accounts),
+        "accounts": accounts,
+        "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
+    }
+
+
+
+@router.get("/v1/hr/employees")
+def developer_api_hr_employees(
+    request: Request,
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    """Read-only minimal employee directory; salary, contact and payroll data are excluded."""
+    if "hr:employees:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant hr:employees:read")
+
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+
+    membership = db.query(Membership).filter_by(
+        user_id=key.created_by_user_id,
+        organization_id=key.organization_id,
+        is_active=True,
+    ).first()
+    allowed_roles = {
+        "org_admin", "branch_admin", "manager", "accountant",
+        "hr_admin", "hr_manager", "payroll_manager",
+        "payroll_approver", "payroll_payment", "payroll_accounting",
+    }
+    if (
+        not membership
+        or membership.role not in allowed_roles
+        or not _has_active_module_entitlement(db, key.organization_id, "hr")
+        or not has_effective_permission(db, membership, "hr", "read")
+    ):
+        raise HTTPException(403, "API key owner no longer has HR read access")
+
+    if key.environment == "sandbox":
+        employees = [{
+            "id": "sandbox-employee-1", "employee_number": "DEMO-001",
+            "first_name": "Demo", "last_name": "Employee",
+            "department": "Operations", "job_title": "Sample Role",
+            "employment_type": "permanent", "employment_status": "active",
+            "branch_id": "sandbox-branch",
+        }]
+        data_mode = "synthetic"
+    else:
+        query = db.query(HREmployee).filter_by(organization_id=key.organization_id)
+        branch_ids = branch_scope_ids(membership)
+        if branch_ids is not None:
+            query = query.filter(HREmployee.branch_id.in_(branch_ids)) if branch_ids else query.filter(False)
+        rows = query.order_by(HREmployee.employee_number.asc(), HREmployee.id.asc()).limit(500).all()
+        employees = [{
+            "id": row.id,
+            "employee_number": row.employee_number,
+            "first_name": row.first_name,
+            "last_name": row.last_name,
+            "department": row.department,
+            "job_title": row.job_title,
+            "employment_type": row.employment_type,
+            "employment_status": row.employment_status,
+            "branch_id": row.branch_id,
+        } for row in rows]
+        data_mode = "live"
+
+    db.add(DeveloperApiKeyUsage(
+        api_key_id=key.id, organization_id=key.organization_id,
+        endpoint=request.url.path[:255], method=request.method, status_code=200,
+    ))
+    key.last_used_at = _now()
+    db.commit()
+    return {
+        "employees": employees,
+        "count": len(employees),
+        "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
+    }
+
+
+@router.get("/v1/pos/sales")
+def developer_api_pos_sales(request: Request, key: DeveloperApiKey = Depends(current_developer_api_key), db: Session = Depends(get_db)):
+    """Read-only, branch-scoped sale summaries; excludes customer and tender details."""
+    if "pos:sales:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant pos:sales:read")
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+    membership = db.query(Membership).filter_by(user_id=key.created_by_user_id, organization_id=key.organization_id, is_active=True).first()
+    if not membership or membership.role not in {"org_admin", "developer"} or not _has_active_module_entitlement(db, key.organization_id, "pos") or not has_effective_permission(db, membership, "pos", "read"):
+        raise HTTPException(403, "API key owner no longer has POS read access")
+    if key.environment == "sandbox":
+        sales = [{"id": "sandbox-sale-1", "branch_id": "sandbox-branch", "shift_id": "sandbox-shift-1", "status": "posted", "subtotal_amount": "100.00", "discount_amount": "0.00", "tax_amount": "16.00", "total_amount": "116.00", "currency": "KES", "created_at": "2026-01-01T10:00:00+00:00"}]
+        data_mode = "synthetic"
+    else:
+        query = db.query(POSSale).filter_by(organization_id=key.organization_id)
+        branch_ids = branch_scope_ids(membership)
+        if branch_ids is not None:
+            query = query.filter(POSSale.branch_id.in_(branch_ids)) if branch_ids else query.filter(False)
+        rows = query.order_by(POSSale.created_at.desc(), POSSale.id.desc()).limit(500).all()
+        sales = [{"id": row.id, "branch_id": row.branch_id, "shift_id": row.shift_id, "status": row.status, "subtotal_amount": str(row.subtotal_amount), "discount_amount": str(row.discount_amount), "tax_amount": str(row.tax_amount), "total_amount": str(row.total_amount), "currency": row.currency, "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows]
+        data_mode = "live"
+    db.add(DeveloperApiKeyUsage(api_key_id=key.id, organization_id=key.organization_id, endpoint=request.url.path[:255], method=request.method, status_code=200))
+    key.last_used_at = _now()
+    db.commit()
+    return {"sales": sales, "count": len(sales), "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode}}
