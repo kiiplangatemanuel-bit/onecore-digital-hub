@@ -41,8 +41,7 @@ the configured Safaricom Daraja integration and is settled only after verified c
 - Return stock is added through append-only inventory receipt movements in the
   original sale branch. Return IDs are tenant-unique and canonical request hashes
   protect safe retries; conflicting reuse returns HTTP 409.
-- Cash/card/bank refund rows remain operational records; M-Pesa refunds can be sent
-  through the Daraja B2C flow and are marked paid only after a successful result callback.
+- Cash and bank-transfer refund rows remain operational records until independently confirmed. Configured physical card-terminal refunds can be initiated against the original provider-confirmed card payment and are recorded only after the provider refund response/status is validated. M-Pesa refunds can be sent through the Daraja B2C flow and are marked paid only after a successful result callback.
 - Return valuation uses the original tax-inclusive discounted line snapshots.
   POS returns create a pending accounting bridge until every allocated payout is confirmed.
 
