@@ -2974,7 +2974,7 @@ def get_organization_legal_compliance(
         raise HTTPException(404, "Organization not found")
     record = db.query(Record).filter_by(
         organization_id=organization_id, module_key="customer-admin",
-        record_key="organization_legal_compliance",
+        record_type="legal_compliance", branch_id=None,
     ).first()
     data = dict(record.data or {}) if record else {}
     return {
@@ -3017,7 +3017,7 @@ def update_organization_legal_compliance(
             raise HTTPException(422, "One or more evidence files do not belong to this organization")
     record = db.query(Record).filter_by(
         organization_id=organization_id, module_key="customer-admin",
-        record_key="organization_legal_compliance",
+        record_type="legal_compliance", branch_id=None,
     ).with_for_update().first()
     previous = dict(record.data or {}) if record else {}
     data = payload.model_dump(exclude={"reason"})
@@ -3029,7 +3029,7 @@ def update_organization_legal_compliance(
     })
     if record is None:
         record = Record(organization_id=organization_id, module_key="customer-admin",
-                        record_key="organization_legal_compliance", record_type="legal_compliance",
+                        record_type="legal_compliance", branch_id=None, record_type="legal_compliance",
                         branch_id=None, created_by=user.id, data=data)
         db.add(record)
     else:
@@ -3056,7 +3056,7 @@ def review_organization_legal_compliance(
 ):
     record = db.query(Record).filter_by(
         organization_id=organization_id, module_key="customer-admin",
-        record_key="organization_legal_compliance",
+        record_type="legal_compliance", branch_id=None,
     ).with_for_update().first()
     if record is None:
         raise HTTPException(404, "Legal/compliance submission not found")
