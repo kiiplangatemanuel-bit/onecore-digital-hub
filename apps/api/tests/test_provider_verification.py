@@ -13,7 +13,7 @@ def test_provider_configuration_is_not_misreported_as_connectivity_verification(
         "email": {"enabled": False, "configured": False},
     })
     status = public_provider_status()
-    assert status["mpesa"]["status"] == "ready"
+    assert status["mpesa"]["status"] == "configured_unverified"
     assert status["mpesa"]["connectivity_status"] == "not_verified"
     assert status["mpesa"]["connectivity_verified"] is False
     assert status["bank"]["status"] == "missing_environment"
