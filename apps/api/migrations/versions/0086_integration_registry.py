@@ -111,6 +111,18 @@ def upgrade():
                   AND u.is_active = true AND u.platform_role IN ('root_superadmin','developer_api_admin'))
             )
         """)
+        op.execute("""
+            CREATE POLICY integration_assignments_platform_admin ON public.organization_integration_assignments
+            FOR ALL USING (
+              EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role IN ('root_superadmin','developer_api_admin'))
+            ) WITH CHECK (
+              EXISTS (SELECT 1 FROM public.users u
+                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                  AND u.is_active = true AND u.platform_role IN ('root_superadmin','developer_api_admin'))
+            )
+        """)
         for table in ("organization_integration_assignments", "organization_integrations", "integration_verification_events"):
             op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")
@@ -155,6 +167,7 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS integration_assignments_platform_admin ON public.organization_integration_assignments")
         for table in ("integration_verification_events", "organization_integrations", "organization_integration_assignments"):
             op.execute(f"DROP POLICY IF EXISTS {table}_tenant_access ON public.{table}")
             op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
