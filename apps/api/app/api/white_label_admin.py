@@ -14,7 +14,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, CustomDomain, Organization, Record, User
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
-from app.core.security import require_platform_roles
+from app.core.security import require_root_superadmin
 from app.api.platform_admin import tenant_entitlement_state
 
 router = APIRouter(prefix="/api/v1/admin/white-label", tags=["Superadmin white-label"])
@@ -54,7 +54,7 @@ def _entitlement(db: Session, organization_id: int, key: str):
 
 @router.get("/organizations")
 def list_white_label_organizations(
-    user: User = Depends(require_platform_roles("root_superadmin")),
+    user: User = Depends(require_root_superadmin),
     db: Session = Depends(get_db),
 ):
     organizations = db.query(Organization).order_by(Organization.name.asc()).limit(2000).all()
