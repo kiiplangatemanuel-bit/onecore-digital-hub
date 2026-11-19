@@ -8,18 +8,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record
+from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record, SupportTicket, SupportMessage
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
-from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
+from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest
 from app.core.security import (require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
@@ -115,6 +116,76 @@ def platform_security_overview(
         "login_rate_limit_window_seconds": settings.login_rate_limit_window_seconds,
         "session_management_enabled": True,
         "audit_log_enabled": True,
+    }
+
+
+@router.get("/integrations/overview")
+def platform_integrations_overview(
+    user: User = Depends(require_platform_permission("integrations.read")),
+):
+    """Return credential-presence metadata only; never expose secret values or claim connectivity."""
+    providers = [
+        ("mpesa", settings.integration_mpesa_enabled, {
+            "MPESA_CONSUMER_KEY": settings.mpesa_consumer_key,
+            "MPESA_CONSUMER_SECRET": settings.mpesa_consumer_secret,
+            "MPESA_SHORTCODE": settings.mpesa_shortcode,
+            "MPESA_PASSKEY": settings.mpesa_passkey,
+            "MPESA_CALLBACK_URL": settings.mpesa_callback_url,
+        }, {"live_transactions_allowed": bool(settings.mpesa_allow_live_transactions)}),
+        ("etims", settings.integration_etims_enabled, {
+            "ETIMS_BASE_URL": settings.etims_base_url,
+            "ETIMS_CLIENT_ID": settings.etims_client_id,
+            "ETIMS_CLIENT_SECRET": settings.etims_client_secret,
+            "ETIMS_DEVICE_SERIAL": settings.etims_device_serial,
+        }, {}),
+        ("sha", settings.integration_sha_enabled, {
+            "SHA_CLIENT_ID": settings.sha_client_id,
+        }, {}),
+        ("bank", settings.integration_bank_enabled, {
+            "BANK_BASE_URL": settings.bank_base_url,
+            "BANK_CLIENT_ID": settings.bank_client_id,
+            "BANK_CLIENT_SECRET": settings.bank_client_secret,
+        }, {}),
+        ("email", settings.integration_email_enabled, {
+            "RESEND_API_KEY_or_SMTP": settings.resend_api_key or (
+                settings.email_host if settings.email_username and settings.email_password else ""
+            ),
+            "EMAIL_FROM": settings.email_from,
+        }, {}),
+        ("sms", settings.integration_sms_enabled, {
+            "SMS_BASE_URL": settings.sms_base_url,
+            "SMS_API_KEY": settings.sms_api_key,
+            "SMS_SENDER_ID": settings.sms_sender_id,
+        }, {"provider": settings.sms_provider}),
+        ("whatsapp", settings.integration_whatsapp_enabled, {
+            "WHATSAPP_BASE_URL": settings.whatsapp_base_url,
+            "WHATSAPP_TOKEN": settings.whatsapp_token,
+            "WHATSAPP_PHONE_NUMBER_ID": settings.whatsapp_phone_number_id,
+            "WHATSAPP_WEBHOOK_VERIFY_TOKEN": settings.whatsapp_webhook_verify_token,
+            "WHATSAPP_APP_SECRET": settings.whatsapp_app_secret,
+        }, {}),
+        ("ai", settings.integration_ai_enabled, {
+            "AI_API_KEY": settings.ai_api_key,
+        }, {}),
+    ]
+    items = []
+    for code, enabled, required, metadata in providers:
+        missing = [name for name, value in required.items() if not str(value or "").strip()]
+        configured = not missing
+        items.append({
+            "provider": code,
+            "enabled": bool(enabled),
+            "configured": configured,
+            "status": "enabled_but_incomplete" if enabled and not configured else (
+                "configured_enabled" if enabled else "configured_disabled" if configured else "not_configured"
+            ),
+            "missing_configuration": missing,
+            "connection_verified": False,
+            "metadata": metadata,
+        })
+    return {
+        "providers": items,
+        "note": "Configuration presence is not a connection test. No provider is reported connected until an authenticated sandbox or production probe is implemented and passes.",
     }
 
 
@@ -234,20 +305,38 @@ def set_platform_user_role(
 
 
 @router.get("/overview")
-def platform_overview(user: User = Depends(require_platform_permission("dashboard.read")), db: Session = Depends(get_db)):
-    """Return live, permission-aware platform metrics from persisted records."""
+def platform_overview(
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
+    user: User = Depends(require_platform_permission("dashboard.read")),
+    db: Session = Depends(get_db),
+):
+    """Return live, permission-aware platform metrics for a validated reporting window."""
     permissions = platform_permissions_for_user(user, db)
     now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    trend_start = day_start - timedelta(days=6)
+    window_end = date_to or now
+    window_start = date_from or (window_end - timedelta(days=6))
+    if window_start.tzinfo is None:
+        window_start = window_start.replace(tzinfo=timezone.utc)
+    if window_end.tzinfo is None:
+        window_end = window_end.replace(tzinfo=timezone.utc)
+    if window_start > window_end:
+        raise HTTPException(422, "date_from must be earlier than or equal to date_to")
+    if (window_end - window_start) > timedelta(days=366):
+        raise HTTPException(422, "Dashboard date range cannot exceed 366 days")
+    day_start = window_start
+    trend_start = window_start
+    trend_days = min(367, max(1, (window_end.date() - window_start.date()).days + 1))
 
     result = {
         "users": db.query(func.count(User.id)).scalar() or 0,
         "active_users": db.query(func.count(User.id)).filter_by(is_active=True).scalar() or 0,
+        "inactive_users": db.query(func.count(User.id)).filter_by(is_active=False).scalar() or 0,
         "organizations": db.query(func.count(Organization.id)).scalar() or 0,
         "active_organizations": db.query(func.count(Organization.id)).filter_by(is_active=True).scalar() or 0,
         "memberships": db.query(func.count(Membership.id)).filter_by(is_active=True).scalar() or 0,
         "enabled_modules": db.query(func.count(PlatformModule.id)).filter(PlatformModule.status.in_(("active", "beta"))).scalar() or 0,
+        "total_modules": db.query(func.count(PlatformModule.id)).scalar() or 0,
         "total_products": db.query(func.count(PlatformProduct.id)).scalar() or 0,
         "organizations_by_industry": [
             {"industry": str(industry or "general"), "count": int(count)}
@@ -256,8 +345,12 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         ],
     }
 
-    organizations = db.query(Organization.created_at).filter(Organization.created_at >= trend_start).all()
-    users = db.query(User.created_at).filter(User.created_at >= trend_start).all()
+    organizations = db.query(Organization.created_at).filter(
+        Organization.created_at >= window_start, Organization.created_at <= window_end
+    ).all()
+    users = db.query(User.created_at).filter(
+        User.created_at >= window_start, User.created_at <= window_end
+    ).all()
     org_counts = {}
     user_counts = {}
     for (created_at,) in organizations:
@@ -272,12 +365,12 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         {"date": (trend_start + timedelta(days=offset)).date().isoformat(),
          "organizations": org_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0),
          "users": user_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0)}
-        for offset in range(7)
+        for offset in range(trend_days)
     ]
 
     if "*" in permissions or "audit.read" in permissions:
         result["recent_audit_events"] = db.query(func.count(AuditEvent.id)).filter(
-            AuditEvent.created_at >= day_start
+            AuditEvent.created_at >= window_start, AuditEvent.created_at <= window_end
         ).scalar() or 0
         result["recent_activity"] = [
             {"id": event.id, "action": event.action, "resource_type": event.resource_type,
@@ -285,6 +378,7 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
              "actor": actor_name or "System", "created_at": event.created_at.isoformat() if event.created_at else None}
             for event, actor_name in db.query(AuditEvent, User.full_name)
                 .outerjoin(User, User.id == AuditEvent.actor_user_id)
+                .filter(AuditEvent.created_at >= window_start, AuditEvent.created_at <= window_end)
                 .order_by(AuditEvent.created_at.desc()).limit(8).all()
         ]
 
@@ -321,20 +415,305 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
     if "*" in permissions or "subscriptions.read" in permissions or "payments.read" in permissions:
         result["pending_subscription_payments"] = db.query(func.count(SubscriptionPayment.id)).filter_by(status="pending_verification").scalar() or 0
         result["active_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter_by(status="active").scalar() or 0
+        result["expired_subscriptions"] = db.query(func.count(OrganizationSubscription.id)).filter(
+            OrganizationSubscription.status == "active", OrganizationSubscription.ends_at.is_not(None),
+            OrganizationSubscription.ends_at <= now,
+        ).scalar() or 0
+        result["payment_status_counts"] = {str(status): int(count) for status, count in db.query(
+            SubscriptionPayment.status, func.count(SubscriptionPayment.id)
+        ).group_by(SubscriptionPayment.status).all()}
+        # Revenue uses only explicitly verified payment records; currencies remain separate.
+        result["verified_subscription_revenue_by_currency"] = [
+            {"currency": str(currency), "amount": str(amount or 0), "payments": int(count)}
+            for currency, amount, count in db.query(
+                SubscriptionPayment.currency, func.sum(SubscriptionPayment.amount),
+                func.count(SubscriptionPayment.id),
+            ).filter(SubscriptionPayment.status == "verified").group_by(
+                SubscriptionPayment.currency
+            ).order_by(SubscriptionPayment.currency.asc()).all()
+        ]
+
+    if "*" in permissions or "organizations.read" in permissions:
+        result["suspended_organizations"] = db.query(func.count(Organization.id)).filter_by(is_active=False).scalar() or 0
+        result["pending_owner_invitations"] = db.query(func.count(OrganizationInvitation.id)).filter(
+            OrganizationInvitation.accepted_at.is_(None), OrganizationInvitation.revoked_at.is_(None),
+            OrganizationInvitation.expires_at > now,
+        ).scalar() or 0
+        result["branches"] = db.query(func.count(Branch.id)).scalar() or 0
+        result["active_branches"] = db.query(func.count(Branch.id)).filter_by(is_active=True).scalar() or 0
+
+    if "*" in permissions or "products.read" in permissions:
+        result["products_by_status"] = {str(status): int(count) for status, count in db.query(
+            PlatformProduct.status, func.count(PlatformProduct.id)
+        ).group_by(PlatformProduct.status).all()}
+    if "*" in permissions or "modules.read" in permissions:
+        result["modules_by_status"] = {str(status): int(count) for status, count in db.query(
+            PlatformModule.status, func.count(PlatformModule.id)
+        ).group_by(PlatformModule.status).all()}
+
+    if "*" in permissions or "support.read" in permissions:
+        open_support_statuses = ("open", "in_progress", "waiting_on_customer")
+        result["open_support_tickets"] = db.query(func.count(SupportTicket.id)).filter(
+            SupportTicket.status.in_(open_support_statuses)
+        ).scalar() or 0
+        result["unassigned_support_tickets"] = db.query(func.count(SupportTicket.id)).filter(
+            SupportTicket.status.in_(open_support_statuses),
+            SupportTicket.assigned_to_user_id.is_(None),
+        ).scalar() or 0
+        last_message_at = db.query(
+            SupportMessage.ticket_id.label("ticket_id"),
+            func.max(SupportMessage.created_at).label("last_at"),
+        ).group_by(SupportMessage.ticket_id).subquery()
+        last_message = db.query(
+            SupportMessage.ticket_id.label("ticket_id"),
+            SupportMessage.is_staff.label("is_staff"),
+        ).join(
+            last_message_at,
+            (SupportMessage.ticket_id == last_message_at.c.ticket_id)
+            & (SupportMessage.created_at == last_message_at.c.last_at),
+        ).subquery()
+        result["unanswered_support_tickets"] = db.query(func.count(SupportTicket.id)).join(
+            last_message, last_message.c.ticket_id == SupportTicket.id
+        ).filter(
+            SupportTicket.status.in_(open_support_statuses),
+            last_message.c.is_staff.is_(False),
+        ).scalar() or 0
+
+    if "*" in permissions or "security.read" in permissions or "audit.read" in permissions:
+        security_filters = or_(
+            AuditEvent.action.ilike("%security%"), AuditEvent.action.ilike("%auth%"),
+            AuditEvent.action.ilike("%permission%"), AuditEvent.action.ilike("%denied%"),
+            AuditEvent.action.ilike("%failed%"),
+        )
+        result["security_events_last_7_days"] = db.query(func.count(AuditEvent.id)).filter(
+            AuditEvent.created_at >= now - timedelta(days=7), security_filters,
+        ).scalar() or 0
+        result["recent_security_events"] = [
+            {"id": event.id, "action": event.action, "resource_type": event.resource_type,
+             "resource_id": event.resource_id, "actor_user_id": event.actor_user_id,
+             "created_at": event.created_at.isoformat() if event.created_at else None}
+            for event in db.query(AuditEvent).filter(
+                AuditEvent.created_at >= now - timedelta(days=7), security_filters,
+            ).order_by(AuditEvent.created_at.desc()).limit(10).all()
+        ]
+
     return result
 
 
+@router.get("/security/events")
+def list_platform_security_events(
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
+    action: str = Query(default="", max_length=120),
+    actor_user_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    export: bool = Query(default=False),
+    user: User = Depends(require_platform_permission("security.read")),
+    db: Session = Depends(get_db),
+):
+    """Investigate security-relevant audit records with bounded pagination and CSV export."""
+    now = datetime.now(timezone.utc)
+    start = date_from or (now - timedelta(days=30))
+    end = date_to or now
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    if start > end or (end - start) > timedelta(days=366):
+        raise HTTPException(422, "Provide a valid security investigation window of at most 366 days")
+    security_filter = or_(
+        AuditEvent.action.ilike("%security%"), AuditEvent.action.ilike("%auth%"),
+        AuditEvent.action.ilike("%permission%"), AuditEvent.action.ilike("%denied%"),
+        AuditEvent.action.ilike("%failed%"), AuditEvent.action.ilike("%session%"),
+        AuditEvent.action.ilike("%mfa%"),
+    )
+    query = db.query(AuditEvent).filter(
+        AuditEvent.created_at >= start, AuditEvent.created_at <= end, security_filter
+    )
+    if action.strip():
+        query = query.filter(AuditEvent.action.ilike(f"%{action.strip()}%"))
+    if actor_user_id is not None:
+        query = query.filter(AuditEvent.actor_user_id == actor_user_id)
+    total = query.count()
+    rows = query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).offset(
+        offset if not export else 0
+    ).limit(10000 if export else limit).all()
+    data = [{
+        "id": row.id, "organization_id": row.organization_id,
+        "actor_user_id": row.actor_user_id, "action": row.action,
+        "resource_type": row.resource_type, "resource_id": row.resource_id,
+        "detail": row.detail, "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+    if export:
+        import csv
+        import io
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=list(data[0].keys()) if data else [
+            "id", "organization_id", "actor_user_id", "action", "resource_type",
+            "resource_id", "detail", "created_at",
+        ])
+        writer.writeheader()
+        writer.writerows(data)
+        _audit(db, user, None, "platform.security_events_exported", "security_event_export",
+               "csv", f"from={start.isoformat()};to={end.isoformat()};rows={len(data)}")
+        db.commit()
+        return Response(
+            content=output.getvalue(), media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="onecore-security-events.csv"',
+                     "X-Total-Count": str(total)},
+        )
+    return {"items": data, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(data) < total, "date_from": start.isoformat(),
+            "date_to": end.isoformat()}
+
+
+class SubscriptionChangeReviewIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    note: str = Field(min_length=3, max_length=500)
+    payment_method: Literal["mpesa", "bank_transfer", "card", "cash"] | None = None
+    payment_reference: str | None = Field(default=None, min_length=4, max_length=120)
+
+
+@router.get("/subscription-change-requests")
+def list_platform_subscription_change_requests(
+    status: Literal["pending_review", "approved", "rejected", "canceled"] | None = "pending_review",
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_platform_permission("subscriptions.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(SubscriptionChangeRequest)
+    if status:
+        query = query.filter(SubscriptionChangeRequest.status == status)
+    total = query.count()
+    rows = query.order_by(
+        SubscriptionChangeRequest.created_at.asc(), SubscriptionChangeRequest.id.asc()
+    ).offset(offset).limit(limit).all()
+    organization_ids = {row.organization_id for row in rows}
+    plan_ids = {value for row in rows for value in (row.current_plan_id, row.requested_plan_id)}
+    organizations = {org.id: org for org in db.query(Organization).filter(Organization.id.in_(organization_ids)).all()} if organization_ids else {}
+    plans = {plan.id: plan for plan in db.query(SubscriptionPlan).filter(SubscriptionPlan.id.in_(plan_ids)).all()} if plan_ids else {}
+    return {
+        "items": [{
+            "id": row.id, "organization_id": row.organization_id,
+            "organization_name": organizations[row.organization_id].name if row.organization_id in organizations else None,
+            "subscription_id": row.subscription_id, "change_type": row.change_type,
+            "status": row.status, "current_plan_id": row.current_plan_id,
+            "current_plan_name": plans[row.current_plan_id].name if row.current_plan_id in plans else None,
+            "requested_plan_id": row.requested_plan_id,
+            "requested_plan_name": plans[row.requested_plan_id].name if row.requested_plan_id in plans else None,
+            "request_reason": row.request_reason, "decision_note": row.decision_note,
+            "created_at": row.created_at.isoformat(),
+        } for row in rows],
+        "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(rows) < total,
+    }
+
+
+@router.post("/subscription-change-requests/{request_id}/review")
+def review_platform_subscription_change_request(
+    request_id: int,
+    payload: SubscriptionChangeReviewIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Approve or reject a tenant plan change; upgrades require a verified settlement reference."""
+    row = db.query(SubscriptionChangeRequest).filter_by(
+        id=request_id, status="pending_review"
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Pending subscription change request not found")
+    subscription = db.query(OrganizationSubscription).filter_by(
+        id=row.subscription_id, organization_id=row.organization_id
+    ).with_for_update().first()
+    requested_plan = db.query(SubscriptionPlan).filter_by(
+        id=row.requested_plan_id, is_active=True
+    ).first()
+    current_plan = db.get(SubscriptionPlan, row.current_plan_id)
+    if not subscription or subscription.status not in ("active", "trialing", "past_due"):
+        raise HTTPException(409, "The source subscription is no longer eligible for a plan change")
+    if not requested_plan or not current_plan or subscription.plan_id != row.current_plan_id:
+        raise HTTPException(409, "The source or requested plan changed; refresh the request before review")
+    if payload.decision == "approve":
+        if row.change_type == "upgrade":
+            if not payload.payment_method or not payload.payment_reference or not payload.payment_reference.strip():
+                raise HTTPException(422, "An upgrade requires a payment method and external settlement reference")
+            duplicate = db.query(SubscriptionPayment).filter_by(
+                organization_id=row.organization_id, method=payload.payment_method,
+                external_reference=payload.payment_reference.strip(),
+            ).first()
+            if duplicate:
+                raise HTTPException(409, "That settlement reference is already recorded")
+            payment_hash = hashlib.sha256(
+                f"plan-change:{row.id}:{requested_plan.id}:{payload.payment_reference.strip()}".encode()
+            ).hexdigest()
+            db.add(SubscriptionPayment(
+                organization_id=row.organization_id, subscription_id=subscription.id,
+                amount=requested_plan.amount, currency=requested_plan.currency,
+                method=payload.payment_method, external_reference=payload.payment_reference.strip(),
+                idempotency_key=f"plan-change-{row.id}", request_hash=payment_hash,
+                status="pending_verification", review_note="Awaiting independent settlement verification",
+                created_by=row.created_by,
+            ))
+            # Keep the current plan and entitlements until the payment-review
+            # workflow independently verifies the provider/bank settlement.
+        else:
+            subscription.plan_id = requested_plan.id
+            subscription.amount = requested_plan.amount
+            subscription.currency = requested_plan.currency
+            subscription.billing_interval = requested_plan.interval
+        row.status = "approved"
+    else:
+        row.status = "rejected"
+    row.decision_note = payload.note.strip()
+    row.decided_by = user.id
+    row.decided_at = datetime.now(timezone.utc)
+    _audit(
+        db, user, row.organization_id, f"platform.subscription_change_{row.status}",
+        "subscription_change_request", row.id,
+        f"subscription_id={subscription.id};from_plan={row.current_plan_id};to_plan={row.requested_plan_id};"
+        f"payment_reference={payload.payment_reference or 'not_required'};note={payload.note.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "status": row.status, "decision_note": row.decision_note,
+        "decided_by": row.decided_by, "decided_at": row.decided_at.isoformat(),
+        "subscription": {
+            "id": subscription.id, "plan_id": subscription.plan_id,
+            "amount": str(subscription.amount), "currency": subscription.currency,
+            "billing_interval": subscription.billing_interval, "status": subscription.status,
+        },
+    }
+
+
 @router.get("/organizations")
-def list_platform_organizations(q: str = Query(default="", max_length=120),
-                                active: bool | None = None, limit: int = Query(default=100, ge=1, le=500),
-                                user: User = Depends(require_platform_permission("organizations.read")), db: Session = Depends(get_db)):
+def list_platform_organizations(
+    q: str = Query(default="", max_length=120),
+    active: bool | None = None,
+    industry: str | None = Query(default=None, max_length=100),
+    created_from: datetime | None = Query(default=None),
+    created_to: datetime | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    """Search and page the tenant directory in the database, not in a truncated client-side list."""
     query = db.query(Organization)
     if q.strip():
         term = f"%{q.strip()}%"
         query = query.filter(or_(Organization.name.ilike(term), Organization.slug.ilike(term)))
     if active is not None:
         query = query.filter_by(is_active=active)
-    rows = query.order_by(Organization.created_at.desc()).limit(limit).all()
+    if industry and industry.strip():
+        query = query.filter(Organization.industry == industry.strip())
+    if created_from is not None:
+        query = query.filter(Organization.created_at >= created_from)
+    if created_to is not None:
+        query = query.filter(Organization.created_at <= created_to)
+    rows = query.order_by(Organization.created_at.desc(), Organization.id.desc()).offset(offset).limit(limit).all()
     counts = dict(db.query(Membership.organization_id, func.count(Membership.id)).filter(
         Membership.is_active.is_(True), Membership.organization_id.in_([x.id for x in rows])
     ).group_by(Membership.organization_id).all()) if rows else {}
@@ -1623,13 +2002,6 @@ def create_platform_maintenance_window(
     )
     db.add(row)
     db.flush()
-    if status == "scheduled":
-        db.add(SystemNotice(
-            organization_id=None, title=f"Scheduled maintenance: {payload.title.strip()}",
-            message=payload.description or f"OneCore maintenance is scheduled from {payload.starts_at.isoformat()} to {payload.ends_at.isoformat()}.",
-            severity="warning", audience={}, status="published", starts_at=datetime.now(timezone.utc),
-            created_by=user.id, approved_by=user.id,
-        ))
     _audit(db, user, None, "platform.maintenance_window_created", "maintenance_window", row.id,
            f"mode={payload.mode};scope={payload.scope};status={status};reason={payload.reason.strip()}")
     db.commit()
@@ -1674,6 +2046,66 @@ def cancel_platform_maintenance_window(
         raise HTTPException(409, "Maintenance window is already closed")
     row.status = "cancelled"
     _audit(db, user, None, "platform.maintenance_window_cancelled", "maintenance_window", row.id, reason.strip())
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.patch("/maintenance-windows/{window_id}")
+def update_platform_maintenance_window(
+    window_id: int,
+    payload: MaintenanceWindowIn,
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    """Root Superadmin can edit or extend a maintenance window without a second approver."""
+    if user.platform_role != "root_superadmin":
+        raise HTTPException(403, "Direct maintenance updates are reserved for Root Superadmin")
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Closed maintenance windows cannot be edited")
+    before = f"status={row.status};starts_at={row.starts_at.isoformat()};ends_at={row.ends_at.isoformat()}"
+    row.title = payload.title.strip()
+    row.description = payload.description
+    row.mode = payload.mode
+    row.scope = payload.scope
+    row.timezone = payload.timezone
+    row.starts_at = payload.starts_at
+    row.ends_at = payload.ends_at
+    row.reason = payload.reason.strip()
+    row.requires_approval = False
+    row.approved_by_user_id = user.id
+    now = datetime.now(timezone.utc)
+    if payload.ends_at <= now:
+        raise HTTPException(422, "Maintenance end time must be in the future")
+    row.status = "active" if payload.starts_at <= now else "scheduled"
+    _audit(db, user, None, "platform.maintenance_window_updated", "maintenance_window", row.id,
+           f"{before};new_status={row.status};reason={payload.reason.strip()}")
+    db.commit()
+    db.refresh(row)
+    return _maintenance(row)
+
+
+@router.post("/maintenance-windows/{window_id}/complete")
+def complete_platform_maintenance_window(
+    window_id: int,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("maintenance.manage")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Maintenance window not found")
+    if row.status in {"completed", "cancelled"}:
+        raise HTTPException(409, "Maintenance window is already closed")
+    now = datetime.now(timezone.utc)
+    if row.status == "pending_approval" or now < row.starts_at:
+        raise HTTPException(409, "A maintenance window cannot be completed before it is approved and starts")
+    row.status = "completed"
+    _audit(db, user, None, "platform.maintenance_window_completed", "maintenance_window", row.id,
+           reason.strip())
     db.commit()
     db.refresh(row)
     return _maintenance(row)
@@ -2512,3 +2944,171 @@ def require_tenant_entitlement(entitlement_key: str):
             raise HTTPException(403, detail={"code": "ENTITLEMENT_REQUIRED", "entitlement": entitlement_key, "source": state["source"]})
         return state
     return dependency
+
+
+class OrganizationLegalComplianceIn(BaseModel):
+    legal_name: str = Field(min_length=2, max_length=200)
+    trading_name: str = Field(default="", max_length=200)
+    business_type: str = Field(min_length=2, max_length=100)
+    registration_number: str = Field(min_length=2, max_length=100)
+    tax_pin: str = Field(default="", max_length=100)
+    vat_number: str = Field(default="", max_length=100)
+    registered_address: str = Field(min_length=5, max_length=500)
+    incorporation_date: str | None = Field(default=None, max_length=10)
+    compliance_notes: str = Field(default="", max_length=1000)
+    evidence_file_ids: list[int] = Field(default_factory=list, max_length=20)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("legal_name", "trading_name", "business_type", "registration_number",
+                     "tax_pin", "vat_number", "registered_address", "compliance_notes", "reason", mode="before")
+    @classmethod
+    def trim_legal_fields(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+@router.get("/organizations/{organization_id}/legal-compliance")
+def get_organization_legal_compliance(
+    organization_id: int,
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    record = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_type="legal_compliance", branch_id=None,
+    ).first()
+    data = dict(record.data or {}) if record else {}
+    return {
+        "organization_id": organization_id,
+        "profile": {key: value for key, value in data.items() if key not in {"verified_by_user_id"}},
+        "verification_status": data.get("verification_status", "not_submitted"),
+        "verified_at": data.get("verified_at"),
+        "verified_by_user_id": data.get("verified_by_user_id"),
+        "updated_at": record.updated_at.isoformat() if record else None,
+    }
+
+
+@router.put("/organizations/{organization_id}/legal-compliance")
+def update_organization_legal_compliance(
+    organization_id: int,
+    payload: OrganizationLegalComplianceIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    org = db.get(Organization, organization_id)
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    from datetime import date
+    if payload.incorporation_date:
+        try:
+            date.fromisoformat(payload.incorporation_date)
+        except ValueError as exc:
+            raise HTTPException(422, "incorporation_date must use YYYY-MM-DD") from exc
+    evidence_ids = sorted(set(payload.evidence_file_ids))
+    if len(evidence_ids) != len(payload.evidence_file_ids) or any(value <= 0 for value in evidence_ids):
+        raise HTTPException(422, "Evidence file IDs must be unique positive integers")
+    # Evidence references must resolve to this tenant's managed files. Never accept arbitrary URLs.
+    if evidence_ids:
+        from app.core.platform_commerce_models import ManagedFile
+        found = {row.id for row in db.query(ManagedFile).filter(
+            ManagedFile.organization_id == organization_id,
+            ManagedFile.id.in_(evidence_ids), ManagedFile.deleted_at.is_(None),
+        ).all()}
+        if found != set(evidence_ids):
+            raise HTTPException(422, "One or more evidence files do not belong to this organization")
+    record = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_type="legal_compliance", branch_id=None,
+    ).with_for_update().first()
+    previous = dict(record.data or {}) if record else {}
+    data = payload.model_dump(exclude={"reason"})
+    data.update({
+        "verification_status": "pending_review",
+        "verified_at": None,
+        "verified_by_user_id": None,
+        "updated_by_user_id": user.id,
+    })
+    if record is None:
+        record = Record(organization_id=organization_id, module_key="customer-admin",
+                        record_type="legal_compliance",
+                        branch_id=None, created_by=user.id, data=data)
+        db.add(record)
+    else:
+        record.data = data
+    _audit(db, user, organization_id, "platform.organization_legal_compliance_submitted",
+           "organization_legal_compliance", organization_id,
+           f"previous_status={previous.get('verification_status', 'not_submitted')};reason={payload.reason}")
+    db.commit()
+    return {"organization_id": organization_id, "verification_status": "pending_review",
+            "updated": True}
+
+
+class OrganizationLegalComplianceReviewIn(BaseModel):
+    decision: Literal["verified", "rejected", "requires_changes"]
+    note: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/organizations/{organization_id}/legal-compliance/review")
+def review_organization_legal_compliance(
+    organization_id: int,
+    payload: OrganizationLegalComplianceReviewIn,
+    user: User = Depends(require_platform_permission("organizations.manage")),
+    db: Session = Depends(get_db),
+):
+    record = db.query(Record).filter_by(
+        organization_id=organization_id, module_key="customer-admin",
+        record_type="legal_compliance", branch_id=None,
+    ).with_for_update().first()
+    if record is None:
+        raise HTTPException(404, "Legal/compliance submission not found")
+    data = dict(record.data or {})
+    if data.get("verification_status") != "pending_review":
+        raise HTTPException(409, "Only pending legal/compliance submissions can be reviewed")
+    data.update({
+        "verification_status": payload.decision,
+        "verified_at": datetime.now(timezone.utc).isoformat() if payload.decision == "verified" else None,
+        "verified_by_user_id": user.id,
+        "verification_note": payload.note.strip(),
+    })
+    record.data = data
+    _audit(db, user, organization_id, f"platform.organization_legal_compliance_{payload.decision}",
+           "organization_legal_compliance", organization_id, payload.note.strip())
+    db.commit()
+    return {"organization_id": organization_id, "verification_status": payload.decision,
+            "verified_by_user_id": user.id, "updated": True}
+
+
+@router.get("/organizations/page")
+def page_platform_organizations(
+    q: str = Query(default="", max_length=120),
+    active: bool | None = None,
+    industry: str | None = Query(default=None, max_length=100),
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Organization)
+    if q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(or_(Organization.name.ilike(term), Organization.slug.ilike(term)))
+    if active is not None:
+        query = query.filter(Organization.is_active.is_(active))
+    if industry and industry.strip():
+        query = query.filter(Organization.industry == industry.strip())
+    if created_from:
+        query = query.filter(Organization.created_at >= created_from)
+    if created_to:
+        query = query.filter(Organization.created_at <= created_to)
+    total = query.count()
+    rows = query.order_by(Organization.created_at.desc(), Organization.id.desc()).offset(offset).limit(limit).all()
+    member_counts = dict(db.query(Membership.organization_id, func.count(Membership.id)).filter(
+        Membership.is_active.is_(True), Membership.organization_id.in_([item.id for item in rows])
+    ).group_by(Membership.organization_id).all()) if rows else {}
+    return {"items": [_org(item, member_counts.get(item.id, 0)) for item in rows],
+            "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(rows) < total}

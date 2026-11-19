@@ -47,6 +47,9 @@ jobs:
     env:
       PYTHONPATH: ${{ github.workspace }}/apps/api
       SUPABASE_DB_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
+      # Explicitly opt the concurrency acceptance test into this disposable CI
+      # PostgreSQL database after migrations; never point this at production.
+      ONECORE_POSTGRES_ACCEPTANCE_URL: postgresql+psycopg://postgres@localhost:5432/onecore_test
       ONECORE_CI_RLS_ROLE: onecore_ci_runtime
       # Ephemeral test-only key; never used by Render or production deployments.
       MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
