@@ -1,6 +1,7 @@
 """Read-only retrieval over the versioned OneCore repository knowledge index."""
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import os
@@ -28,7 +29,8 @@ def load_index() -> dict:
     if _CACHE["mtime"] == stat.st_mtime and _CACHE["payload"] is not None:
         return _CACHE["payload"]
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw = gzip.open(path, "rt", encoding="utf-8").read() if path.suffix == ".gz" else path.read_text(encoding="utf-8")
+        payload = json.loads(raw)
         if payload.get("version") != 1 or not isinstance(payload.get("chunks"), list):
             return {"version": 1, "chunks": [], "dossiers": {}}
     except (OSError, ValueError, TypeError):
