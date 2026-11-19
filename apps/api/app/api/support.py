@@ -632,7 +632,17 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
     _set_guest_context(db, provisional_access)
     ticket.status = "pending_verification"
     now = datetime.now(timezone.utc)
-    verification, _raw_token, email_queued = _issue_support_verification(ticket, db)
+    try:
+        verification, _raw_token, email_queued = _issue_support_verification(ticket, db)
+    except Exception:
+        # Ticket creation is committed before verification is issued. A failure
+        # in the secondary verification/outbox transaction must not turn a
+        # successfully-created ticket into a lost HTTP response (which makes
+        # the browser report a network error and can cause duplicate tickets).
+        db.rollback()
+        return {"ticket_number": ticket.ticket_number, "status": ticket.status,
+                "verification_required": True,
+                "verification_delivery_status": "blocked_verification_error"}
     return {"ticket_number": ticket.ticket_number, "status": ticket.status,
             "verification_required": True,
             "verification_delivery_status": "queued" if email_queued else "blocked_missing_encryption_key",
