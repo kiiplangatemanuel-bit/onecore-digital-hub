@@ -30,7 +30,7 @@ Embedding secrets are optional for lexical indexing. Configure all three embeddi
 - `GET /api/v1/ai/hosting/diagnose?hostname=...`: read-only DNS and HTTPS certificate checks; it does not modify DNS, hosting or domain settings.
 - `POST /api/v1/ai/chat`: combines organisation knowledge, published platform knowledge and indexed repository evidence; response includes source metadata.
 
-All endpoints require the existing authenticated organisation membership and AI feature access. Non-superadmin users retrieve only `platform_public` repository chunks and published `platform_public` articles. Root Superadmin retrieval may include `platform_internal` material. The indexer must not place tenant-specific data or secrets in the global corpus.
+All endpoints require the existing authenticated organisation membership and AI feature access. Ordinary organisation users retrieve only `platform_public` repository chunks. Users with effective `developer:read` permission may retrieve `developer` chunks as well. Root Superadmin retrieval may include `platform_internal`, `developer` and public material. Published platform articles remain audience-scoped. Hosting diagnostics require the hostname to be registered to the active organisation; Root Superadmin may inspect any valid public hostname. The indexer must not place tenant-specific data or secrets in the global corpus.
 
 ## Knowledge correction approvals
 - Root Superadmin submits a correction candidate at `POST /api/v1/knowledge-base/platform/corrections` with a source reference and evidence summary.
