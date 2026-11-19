@@ -244,7 +244,8 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Rotate signing secret",path:"/developer/webhooks/{id}/rotate-secret"},
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
-      {label:"Send test event",path:"/developer/webhooks/{id}/test"}
+      {label:"Send test event",path:"/developer/webhooks/{id}/test"},
+      {label:"Retry failed delivery (enter webhook ID, event ID)",path:"/developer/webhooks/{id}/deliveries/{line_id}/retry"}
     ]},
     resource("monitoring","Application Monitoring",org=>"/developer/overview?organization_id="+encodeURIComponent(org)),
     resource("integration-docs","Integrations & Developer Documentation","/developer/documentation")
@@ -700,6 +701,7 @@ function ModulePage() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState("");
   const [payload, setPayload] = useState(config?.resources[0]?.payload ?? "{}");
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(["organization:read"]);
   const [targetId, setTargetId] = useState("");
   const [selectedAction, setSelectedAction] = useState(config?.resources[0]?.actions?.[0]?.label ?? "");
   const [actionPayload, setActionPayload] = useState(config?.resources[0]?.actions?.[0]?.body ?? "{}");
@@ -730,6 +732,7 @@ function ModulePage() {
     try {
       const body = JSON.parse(payload);
       if (module === "developer") body.organization_id = Number(org);
+      if (module === "developer" && current.id === "keys") body.scopes = selectedScopes;
       const result = await apiRequest<unknown>(current.createPath,{method:"POST",body});
       setResultText(json(result)); toast.success("Saved to the OneCore database"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The JSON payload is invalid" : describeApiError(error)); }
@@ -814,7 +817,7 @@ function ModulePage() {
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
           <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}{access.data.modules.includes("ai") && <a href="/app/ai" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">OneCore AI</a>}{access.data.modules.includes("workflows") && <a href="/app/workflows" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">Workflows</a>}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
-            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
+            {config.resources.map(item=><button key={item.id} onClick={()=>{setSelected(item.id);setPayload(item.payload ?? "{}");if(item.id==="keys"){try{const parsed=JSON.parse(item.payload ?? "{}");setSelectedScopes(Array.isArray(parsed.scopes)?parsed.scopes:["organization:read"]);}catch{setSelectedScopes(["organization:read"]);}}setSelectedAction(item.actions?.[0]?.label ?? "");setActionPayload(item.actions?.[0]?.body ?? "{}");setResultText("");}} className={"w-full rounded-lg px-3 py-2 text-left text-sm "+((current?.id===item.id)?"bg-primary text-primary-foreground":"hover:bg-muted")}>{item.label}</button>)}
           </nav>
           <div className="min-w-0 space-y-5">
             <div className="rounded-xl border bg-card p-5">
@@ -827,7 +830,7 @@ function ModulePage() {
             {viewRecord && <div role="dialog" aria-modal="true" aria-label="Persisted record details" className="rounded-xl border-2 border-primary/30 bg-card p-5"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">Persisted record details</h3><p className="text-xs text-muted-foreground">Loaded from {endpoint}; changes are not made in this view.</p></div><Button type="button" size="sm" variant="outline" onClick={()=>setViewRecord(null)}>Close</Button></div><dl className="mt-4 grid gap-3 sm:grid-cols-2">{Object.entries(viewRecord).map(([key,value])=><div key={key} className="min-w-0 rounded-lg bg-muted/40 p-3"><dt className="text-xs font-medium capitalize text-muted-foreground">{key.replaceAll("_"," ")}</dt><dd className="mt-1 break-words text-sm">{value===null||value===undefined?"—":typeof value==="object"?<pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(value,null,2)}</pre>:String(value)}</dd></div>)}</dl><p className="mt-4 text-xs text-muted-foreground">Edit and delete are intentionally unavailable here until this resource exposes a dedicated, permission-checked API operation. Financial and approval-controlled records must be changed through their domain workflow actions.</p></div>}{current?.createPath && <div className="rounded-xl border bg-card p-5">
               <div className="flex items-center gap-2"><Plus className="size-5 text-primary"/><h3 className="font-semibold">Create record</h3></div>
               <p className="mt-1 text-xs text-muted-foreground">POST {current.createPath.startsWith("/api/v1/") ? current.createPath : "/api/v1" + current.createPath} · The backend validates the request and applies tenant permissions.</p>
-              <form onSubmit={createRecord} className="mt-4 space-y-4"><GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit">Save record</Button></form>
+              <form onSubmit={createRecord} className="mt-4 space-y-4">{module==="developer" && current.id==="keys" && <fieldset className="space-y-3 rounded-lg border p-4"><legend className="px-1 text-sm font-semibold">API key permissions (least privilege)</legend><p className="text-xs text-muted-foreground">Select only the read access this integration requires. Production keys can only be issued by an organization administrator. Never put a production key in browser-side code.</p><div className="grid gap-2 sm:grid-cols-2">{[["organization:read","Organization profile"],["procurement:suppliers:read","Procurement supplier directory"],["finance:accounts:read","Finance chart of accounts"],["inventory:products:read","Inventory product catalogue"],["hr:employees:read","HR employee directory (branch-scoped)"],["pos:sales:read","POS sale summaries (branch-scoped)"]].map(([scope,label])=><label key={scope} className="flex items-start gap-2 rounded-md border p-3 text-sm"><input type="checkbox" className="mt-0.5 size-4" checked={selectedScopes.includes(scope)} onChange={event=>setSelectedScopes(current=>event.target.checked?[...current,scope]:current.filter(item=>item!==scope))}/><span><span className="font-medium">{label}</span><span className="block text-xs text-muted-foreground">{scope}</span></span></label>)}</div>{selectedScopes.length===0&&<p role="alert" className="text-xs text-destructive">Select at least one scope.</p>}</fieldset>}<GuidedPayloadForm value={payload} onChange={setPayload}/><Button type="submit" disabled={module==="developer" && current.id==="keys" && selectedScopes.length===0}>Save record</Button></form>
             </div>}
             {module === "finance" && current?.id === "bank-statements" && <BankStatementMatchPanel org={org} onComplete={refresh}/>}
             {actions.length>0 && !(module === "finance" && current?.id === "bank-statements") && <div className="rounded-xl border bg-card p-5">
