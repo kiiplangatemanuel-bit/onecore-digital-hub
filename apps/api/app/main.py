@@ -275,7 +275,7 @@ trusted_hosts = [x.strip() for x in settings.trusted_hosts.split(",") if x.strip
 if trusted_hosts and "*" not in trusted_hosts:
     app.add_middleware(HealthProbeTrustedHostMiddleware, allowed_hosts=trusted_hosts)
 app.add_middleware(CORSMiddleware,
-                   allow_origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()],
+                   allow_origins=list(dict.fromkeys([x.strip() for x in settings.cors_origins.split(",") if x.strip()] + ["https://onecore-digital-hub.vercel.app"])),
                    # Verified customer domains serve public white-label websites; no cookies are enabled.
                    allow_origin_regex=r"https?://([a-z0-9-]+\.)+[a-z]{2,63}",
                    allow_credentials=False,
