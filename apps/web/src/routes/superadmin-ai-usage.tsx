@@ -41,17 +41,11 @@ function SuperadminAIUsage(){
     if(!overview.data)return;
     setPlatformEnabled(overview.data.platform.enabled);
     setDefaultTokens(overview.data.platform.default_monthly_tokens==null?"":String(overview.data.platform.default_monthly_tokens));
-    setOrgEdits(current=>{
-      const next={...current};
-      for(const org of overview.data.organizations){
-        if(!next[org.organization_id])next[org.organization_id]={
-          enabled:org.override_enabled??org.enabled,
-          monthlyTokens:org.monthly_token_limit==null?"":String(org.monthly_token_limit),
-          reason:"Approved organisation AI usage adjustment",
-        };
-      }
-      return next;
-    });
+    setOrgEdits(Object.fromEntries(overview.data.organizations.map(org=>[org.organization_id,{
+      enabled:org.override_enabled??org.enabled,
+      monthlyTokens:org.monthly_token_limit==null?"":String(org.monthly_token_limit),
+      reason:"Approved organisation AI usage adjustment",
+    }])));
   },[overview.data]);
 
   async function savePlatform(event:React.FormEvent<HTMLFormElement>){
