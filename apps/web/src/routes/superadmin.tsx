@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 
-type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations";
+type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations";
 type Row = Record<string,unknown>;
 export const ORGANIZATION_INVITATION_ROLES = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
@@ -23,7 +23,7 @@ export const ORGANIZATION_INVITATION_ROLES = [
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
   {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"},{id:"integrations",label:"Integrations"}
+  {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"},{id:"integrations",label:"Integrations"},{id:"operations",label:"Platform operations"}
 ];
 function localDateTimeValue(value:unknown):string {
   const date=new Date(String(value??""));
@@ -52,7 +52,7 @@ const TAB_PERMISSIONS: Record<Tab, string> = {
   audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
   incidents: "incidents.read", products: "products.read", modules: "modules.read",
   globalConfig: "global_config.read", entitlements: "tenant_entitlements.read",
-  support: "support.read", partners: "partners.read", integrations: "integrations.read",
+  support: "support.read", partners: "partners.read", integrations: "integrations.read", operations: "dashboard.read",
 };
 export const Route = createFileRoute("/superadmin")({
   // This authenticated administration console depends on browser session state.
@@ -120,7 +120,7 @@ export function Superadmin() {
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
   const visibleTabs=useMemo(()=>{
     const effective = new Set(grantKey.split(",").filter(Boolean));
-    return isPlatformAdministrator?tabs.filter(item=>effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
+    return isPlatformAdministrator?tabs.filter(item=>item.id==="operations" ? ["maintenance.read","incidents.read","integrations.read","security.read"].some(permission=>effective.has("*")||effective.has(permission)) : effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
   },[isPlatformAdministrator,grantKey]);
   useEffect(()=>{
     const selectHashTab=()=>{const requested=window.location.hash.slice(1) as Tab; if(tabs.some(item=>item.id===requested)&&visibleTabs.some(item=>item.id===requested))setTab(requested);};
@@ -130,7 +130,12 @@ export function Superadmin() {
   },[visibleTabs]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
-  const integrations=useQuery({queryKey:["superadmin-integrations"],queryFn:()=>apiRequest<Row>("/admin/platform/integrations/overview"),enabled:!!token&&tab==="integrations"&&can("integrations.read"),retry:false});
+  const integrations=useQuery({queryKey:["superadmin-integrations"],queryFn:()=>apiRequest<Row>("/admin/platform/integrations/overview"),enabled:!!token&&(tab==="integrations"||tab==="operations")&&can("integrations.read"),retry:false});
+  // Platform Operations is a permission-aware aggregation of existing operational APIs.
+  // Each request is made only when the current administrator has its server-side grant.
+  const operationsMaintenance=useQuery({queryKey:["superadmin-operations-maintenance"],queryFn:()=>apiRequest<Row[]>("/admin/platform/maintenance-windows"),enabled:!!token&&tab==="operations"&&can("maintenance.read"),retry:false});
+  const operationsIncidents=useQuery({queryKey:["superadmin-operations-incidents"],queryFn:()=>apiRequest<Row[]>("/admin/platform/incidents"),enabled:!!token&&tab==="operations"&&can("incidents.read"),retry:false});
+  const operationsSecurity=useQuery({queryKey:["superadmin-operations-security-events"],queryFn:()=>apiRequest<Row[]>("/admin/platform/security/events"),enabled:!!token&&tab==="operations"&&can("security.read"),retry:false});
   const dashboardTrend = Array.isArray(overview.data?.registration_trend) ? overview.data.registration_trend as Row[] : [];
   const dashboardIndustries = Array.isArray(overview.data?.organizations_by_industry) ? overview.data.organizations_by_industry as Row[] : [];
   const dashboardActivity = Array.isArray(overview.data?.recent_activity) ? overview.data.recent_activity as Row[] : [];
@@ -171,7 +176,7 @@ export function Superadmin() {
   const [tenantOrgId,setTenantOrgId]=useState("");
   const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId&&can("tenant_entitlements.read"),retry:false});
   const busy=overview.isFetching||access.isFetching||securityOverview.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||subscriptionChangeRequests.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-subscription-change-requests","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-subscription-change-requests","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements","superadmin-integrations","superadmin-operations-maintenance","superadmin-operations-incidents","superadmin-operations-security-events"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
 
   async function provisionOrganization(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -603,6 +608,23 @@ export function Superadmin() {
               </>;
             })()}
           </>}
+        </section>}
+        {tab==="operations"&&<section className="space-y-5">
+          <div className="rounded-xl border bg-card p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><h2 className="font-semibold">Platform operations</h2><p className="mt-1 text-sm text-muted-foreground">Live operational records from the OneCore API. Each panel is loaded only when your effective platform permissions allow it.</p></div>
+              <Button size="sm" variant="outline" onClick={()=>{void operationsMaintenance.refetch();void operationsIncidents.refetch();void operationsSecurity.refetch();void integrations.refetch();}}>Refresh operations</Button>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {can("maintenance.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Maintenance windows</p><p className="mt-1 text-2xl font-semibold tabular-nums">{operationsMaintenance.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsMaintenance.isError?"Could not load":operationsMaintenance.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("maintenance")}>Manage maintenance</Button></article>}
+              {can("incidents.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Incident records</p><p className="mt-1 text-2xl font-semibold tabular-nums">{operationsIncidents.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsIncidents.isError?"Could not load":operationsIncidents.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("incidents")}>Manage incidents</Button></article>}
+              {can("security.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Security events</p><p className="mt-1 text-2xl font-semibold tabular-nums">{operationsSecurity.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsSecurity.isError?"Could not load":operationsSecurity.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("security")}>Review security</Button></article>}
+              {can("integrations.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Configured integrations</p><p className="mt-1 text-2xl font-semibold tabular-nums">{rowsFrom(integrations.data?.providers).length||"—"}</p><p className="mt-1 text-xs text-muted-foreground">{integrations.isError?"Could not load":integrations.isPending?"Loading":"Configuration inventory; not a live health probe"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("integrations")}>Review integrations</Button></article>}
+            </div>
+          </div>
+          {can("maintenance.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent maintenance windows</h3>{operationsMaintenance.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsMaintenance.error)}</p>:operationsMaintenance.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading maintenance records…</p>:!operationsMaintenance.data?.length?<p className="mt-2 text-sm text-muted-foreground">No maintenance windows recorded.</p>:<div className="mt-3 space-y-2">{operationsMaintenance.data.slice(0,8).map(item=><div key={String(item.id)} className="flex flex-wrap justify-between gap-2 rounded-md border p-3 text-sm"><span className="font-medium">{String(item.title??"Maintenance window")}</span><span className="text-xs text-muted-foreground">{String(item.status??"unknown")} · {String(item.starts_at??"")}</span></div>)}</div>}</section>}
+          {can("incidents.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent incidents</h3>{operationsIncidents.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsIncidents.error)}</p>:operationsIncidents.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading incident records…</p>:!operationsIncidents.data?.length?<p className="mt-2 text-sm text-muted-foreground">No incidents recorded.</p>:<div className="mt-3 space-y-2">{operationsIncidents.data.slice(0,8).map(item=><div key={String(item.id)} className="flex flex-wrap justify-between gap-2 rounded-md border p-3 text-sm"><span className="font-medium">{String(item.title??"Incident")}</span><span className="text-xs text-muted-foreground">{String(item.severity??"")} · {String(item.status??"unknown")}</span></div>)}</div>}</section>}
+          {can("security.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent security events</h3>{operationsSecurity.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsSecurity.error)}</p>:operationsSecurity.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading security events…</p>:!operationsSecurity.data?.length?<p className="mt-2 text-sm text-muted-foreground">No security events returned.</p>:<div className="mt-3 space-y-2">{operationsSecurity.data.slice(0,8).map(item=><div key={String(item.id)} className="rounded-md border p-3 text-sm"><p className="font-medium">{String(item.action??item.event_type??"Security event")}</p><p className="mt-1 text-xs text-muted-foreground">{String(item.created_at??"")} · {String(item.resource_type??"")}</p></div>)}</div>}</section>}
         </section>}
         {tab==="support"&&can("support.read")&&<SupportInbox/>}
         {(tab==="products"||tab==="modules"||tab==="globalConfig"||tab==="entitlements")&&<CatalogControls tab={tab} can={can} isRoot={role==="root_superadmin"}/>} 
