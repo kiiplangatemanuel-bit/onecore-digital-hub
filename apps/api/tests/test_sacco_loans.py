@@ -1328,6 +1328,8 @@ def test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation():
     web = (root / "apps/web/src/routes/app.$module.tsx").read_text(encoding="utf-8")
     assert "/sacco/loan-accounting-mapping" in web
     assert "/sacco/loan-portfolio/general-ledger-reconciliation" in web
+    assert "/sacco/portfolio/accounting-reconciliation" in web
+    assert "/sacco/loan-applications/{id}/accounting-reconciliation" in web
 
 
 def test_sacco_disbursement_and_application_accounting_reconciliation_routes_are_registered():
