@@ -9,6 +9,12 @@ import ssl
 
 def _normalize_hostname(hostname: str) -> str:
     value = (hostname or "").strip().rstrip(".").encode("idna").decode("ascii").lower()
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("Provide a DNS hostname, not an IP address.")
     if len(value) > 253 or not value or "/" in value or ":" in value or "@" in value:
         raise ValueError("Provide a valid DNS hostname, not a URL or IP address.")
     labels = value.split(".")
