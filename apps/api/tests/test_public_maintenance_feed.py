@@ -27,7 +27,7 @@ def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
                 mode="partial_restriction", status="scheduled", scope={"services": ["Portal", "API"]},
                 timezone="Africa/Nairobi", starts_at=now + timedelta(hours=1),
                 ends_at=now + timedelta(hours=2), requires_approval=False,
-                created_by_user_id=actor.id, reason="Planned release window",
+                created_by_user_id=actor.id, approved_by_user_id=actor.id, reason="Planned release window",
             )
             active = PlatformMaintenanceWindow(
                 title="Maintenance in progress", description="Database maintenance is underway.",
