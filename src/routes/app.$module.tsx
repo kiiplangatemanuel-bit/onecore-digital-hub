@@ -850,6 +850,7 @@ function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
   const [busy,setBusy]=useState(false);
   const organizationId=getActiveOrganizationId();
   const branches=useQuery({queryKey:["finance-bank-statement-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!organizationId,retry:false});
+  const accounts=useQuery({queryKey:["finance-bank-statement-accounts",organizationId],queryFn:()=>apiRequest<Array<{id:number;code:string;name:string;account_type:string}>>("/accounting/accounts"),enabled:!!organizationId,retry:false});
   async function submit(event:React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -870,11 +871,11 @@ function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
     <h3 className="font-semibold">Import a bank statement CSV</h3>
     <p className="mt-1 text-xs text-muted-foreground">Use ISO dates (YYYY-MM-DD) and signed amounts: deposits are positive, withdrawals are negative. Required headers: transaction_date, description, amount. Optional header: reference.</p>
     <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
-      <label className="text-sm">Bank ledger account ID<input required type="number" min="1" value={bankAccountId} onChange={e=>setBankAccountId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Bank ledger account<select required value={bankAccountId} onChange={e=>setBankAccountId(e.target.value)} disabled={accounts.isPending||accounts.isError} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">{accounts.isPending?"Loading asset accounts…":"Select a bank/cash asset account"}</option>{accounts.data?.filter(account=>account.account_type==="asset").map(account=><option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}</select>{accounts.isError&&<span className="text-xs text-destructive">{describeApiError(accounts.error)}</span>}</label>
       <label className="text-sm">Branch (required for branch-scoped users)<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(branch=><option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label>
       <label className="text-sm">Statement reference<input required minLength={2} maxLength={80} value={reference} onChange={e=>setReference(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
       <label className="text-sm">Start date<input required type="date" value={startDate} onChange={e=>setStartDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
-      <label className="text-sm">End date<input required type="date" value={endDate} onChange={e=>setEndDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">End date<input required type="date" min={startDate} value={endDate} onChange={e=>setEndDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
       <label className="text-sm">Opening balance<input required type="number" step="0.01" value={opening} onChange={e=>setOpening(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
       <label className="text-sm">Closing balance<input required type="number" step="0.01" value={closing} onChange={e=>setClosing(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
       <label className="text-sm sm:col-span-2">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];if(file){try{setCsvText(await file.text());}catch{toast.error("Could not read the selected CSV file.");}}}} className="mt-1 block w-full text-xs"/></label>
