@@ -26,6 +26,22 @@ from app.api.routes import (_accounting_make_journal, _accounting_assert_period_
 router = APIRouter(prefix="/api/v1/accounting", tags=["accounting-completion"])
 CENT = Decimal("0.01")
 
+INDUSTRY_SOURCE_RECONCILIATION_FAMILIES = (
+    "school_fees", "healthcare_encounters", "pharmacy_dispensing",
+    "laboratory_orders", "sacco_loans", "property_rent",
+    "hotel_folios", "restaurant_consumption", "service_work_orders",
+)
+
+
+def industry_source_reconciliation_status() -> dict:
+    """Fail closed until every operational source has a verified ledger adapter."""
+    return {
+        family: {"status": "not_implemented", "checked": 0, "mismatches": []}
+        for family in INDUSTRY_SOURCE_RECONCILIATION_FAMILIES
+    }
+
+
+
 
 class ProcurementAPLineMapping(BaseModel):
     supplier_invoice_line_id: int = Field(gt=0)
@@ -804,15 +820,7 @@ def accounting_industry_reconciliation(
 
     # Do not report a green cross-industry close while any operational source
     # family lacks an immutable source-to-ledger reconciliation adapter.
-    industry_source_families = (
-        "school_fees", "healthcare_encounters", "pharmacy_dispensing",
-        "laboratory_orders", "sacco_loans", "property_rent",
-        "hotel_folios", "restaurant_consumption", "service_work_orders",
-    )
-    industry_source_adapters = {
-        family: {"status": "not_implemented", "checked": 0, "mismatches": []}
-        for family in industry_source_families
-    }
+    industry_source_adapters = industry_source_reconciliation_status()
     blockers.append({
         "check": "industry_source_reconciliation_adapters",
         "count": len(industry_source_adapters),
