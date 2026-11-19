@@ -20,7 +20,7 @@ from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
 from app.core.platform_catalog_models import PlatformProduct, PlatformModule, PlatformGlobalConfig, TenantEntitlement
-from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan
+from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPayment, SubscriptionPlan, SubscriptionChangeRequest
 from app.core.security import (require_root_superadmin, require_platform_permission, require_any_platform_permission, platform_permissions_for_role, platform_permissions_for_user, PLATFORM_PERMISSION_CATALOG)
 
 router = APIRouter(prefix="/api/v1/admin/platform", tags=["platform administration"])
@@ -566,6 +566,123 @@ def list_platform_security_events(
     return {"items": data, "total": total, "limit": limit, "offset": offset,
             "has_more": offset + len(data) < total, "date_from": start.isoformat(),
             "date_to": end.isoformat()}
+
+
+class SubscriptionChangeReviewIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    note: str = Field(min_length=3, max_length=500)
+    payment_method: Literal["mpesa", "bank_transfer", "card", "cash"] | None = None
+    payment_reference: str | None = Field(default=None, min_length=4, max_length=120)
+
+
+@router.get("/subscription-change-requests")
+def list_platform_subscription_change_requests(
+    status: Literal["pending_review", "approved", "rejected", "canceled"] | None = "pending_review",
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_platform_permission("subscriptions.read")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(SubscriptionChangeRequest)
+    if status:
+        query = query.filter(SubscriptionChangeRequest.status == status)
+    total = query.count()
+    rows = query.order_by(
+        SubscriptionChangeRequest.created_at.asc(), SubscriptionChangeRequest.id.asc()
+    ).offset(offset).limit(limit).all()
+    organization_ids = {row.organization_id for row in rows}
+    plan_ids = {value for row in rows for value in (row.current_plan_id, row.requested_plan_id)}
+    organizations = {org.id: org for org in db.query(Organization).filter(Organization.id.in_(organization_ids)).all()} if organization_ids else {}
+    plans = {plan.id: plan for plan in db.query(SubscriptionPlan).filter(SubscriptionPlan.id.in_(plan_ids)).all()} if plan_ids else {}
+    return {
+        "items": [{
+            "id": row.id, "organization_id": row.organization_id,
+            "organization_name": organizations[row.organization_id].name if row.organization_id in organizations else None,
+            "subscription_id": row.subscription_id, "change_type": row.change_type,
+            "status": row.status, "current_plan_id": row.current_plan_id,
+            "current_plan_name": plans[row.current_plan_id].name if row.current_plan_id in plans else None,
+            "requested_plan_id": row.requested_plan_id,
+            "requested_plan_name": plans[row.requested_plan_id].name if row.requested_plan_id in plans else None,
+            "request_reason": row.request_reason, "decision_note": row.decision_note,
+            "created_at": row.created_at.isoformat(),
+        } for row in rows],
+        "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(rows) < total,
+    }
+
+
+@router.post("/subscription-change-requests/{request_id}/review")
+def review_platform_subscription_change_request(
+    request_id: int,
+    payload: SubscriptionChangeReviewIn,
+    user: User = Depends(require_platform_permission("subscriptions.manage")),
+    db: Session = Depends(get_db),
+):
+    """Approve or reject a tenant plan change; upgrades require a verified settlement reference."""
+    row = db.query(SubscriptionChangeRequest).filter_by(
+        id=request_id, status="pending_review"
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Pending subscription change request not found")
+    subscription = db.query(OrganizationSubscription).filter_by(
+        id=row.subscription_id, organization_id=row.organization_id
+    ).with_for_update().first()
+    requested_plan = db.query(SubscriptionPlan).filter_by(
+        id=row.requested_plan_id, is_active=True
+    ).first()
+    current_plan = db.get(SubscriptionPlan, row.current_plan_id)
+    if not subscription or subscription.status not in ("active", "trialing", "past_due"):
+        raise HTTPException(409, "The source subscription is no longer eligible for a plan change")
+    if not requested_plan or not current_plan or subscription.plan_id != row.current_plan_id:
+        raise HTTPException(409, "The source or requested plan changed; refresh the request before review")
+    if payload.decision == "approve":
+        if row.change_type == "upgrade":
+            if not payload.payment_method or not payload.payment_reference or not payload.payment_reference.strip():
+                raise HTTPException(422, "An upgrade requires a verified payment method and external settlement reference")
+            duplicate = db.query(SubscriptionPayment).filter_by(
+                organization_id=row.organization_id, method=payload.payment_method,
+                external_reference=payload.payment_reference.strip(),
+            ).first()
+            if duplicate:
+                raise HTTPException(409, "That settlement reference is already recorded")
+            payment_hash = hashlib.sha256(
+                f"plan-change:{row.id}:{requested_plan.id}:{payload.payment_reference.strip()}".encode()
+            ).hexdigest()
+            db.add(SubscriptionPayment(
+                organization_id=row.organization_id, subscription_id=subscription.id,
+                amount=requested_plan.amount, currency=requested_plan.currency,
+                method=payload.payment_method, external_reference=payload.payment_reference.strip(),
+                idempotency_key=f"plan-change-{row.id}", request_hash=payment_hash,
+                status="verified", verified_by=user.id, verified_at=datetime.now(timezone.utc),
+                review_note=payload.note.strip(), created_by=row.created_by,
+            ))
+        subscription.plan_id = requested_plan.id
+        subscription.amount = requested_plan.amount
+        subscription.currency = requested_plan.currency
+        subscription.billing_interval = requested_plan.interval
+        row.status = "approved"
+    else:
+        row.status = "rejected"
+    row.decision_note = payload.note.strip()
+    row.decided_by = user.id
+    row.decided_at = datetime.now(timezone.utc)
+    _audit(
+        db, user, row.organization_id, f"platform.subscription_change_{row.status}",
+        "subscription_change_request", row.id,
+        f"subscription_id={subscription.id};from_plan={row.current_plan_id};to_plan={row.requested_plan_id};"
+        f"payment_reference={payload.payment_reference or 'not_required'};note={payload.note.strip()}",
+    )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "status": row.status, "decision_note": row.decision_note,
+        "decided_by": row.decided_by, "decided_at": row.decided_at.isoformat(),
+        "subscription": {
+            "id": subscription.id, "plan_id": subscription.plan_id,
+            "amount": str(subscription.amount), "currency": subscription.currency,
+            "billing_interval": subscription.billing_interval, "status": subscription.status,
+        },
+    }
 
 
 @router.get("/organizations")
