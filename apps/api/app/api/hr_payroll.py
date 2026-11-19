@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.core.database import get_db
 from app.core.hr_payroll_models import HREmployee, HRLeaveRequest, HRAttendanceRecord, PayrollRuleSet, PayrollRun, PayrollPayslip, PayrollAccountingMapping, PayrollAccountingLink, PayrollPaymentBatch, PayrollPaymentBatchItem, PayrollBankStatementLine, PayrollAdjustment
-from app.core.models import AuditEvent, Branch, Organization, User, Membership, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
+from app.core.models import AuditEvent, Branch, Organization, User, Membership, Record, AccountingAccount, AccountingJournal, AccountingJournalLine, AccountingFiscalPeriod
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.services.accounting import validate_journal_lines
@@ -118,6 +118,7 @@ class EmployeeIn(BaseModel):
     email: str = Field(default="", max_length=320)
     phone: str = Field(default="", max_length=32)
     department: str = Field(default="", max_length=120)
+    department_record_id: int | None = Field(default=None, gt=0)
     job_title: str = Field(default="", max_length=120)
     manager_employee_id: int | None = Field(default=None, gt=0)
     employment_type: str = Field(default="permanent", pattern="^(permanent|contract|casual|intern)$")
@@ -150,6 +151,7 @@ class EmployeeUpdateIn(BaseModel):
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=32)
     department: str | None = Field(default=None, max_length=120)
+    department_record_id: int | None = Field(default=None, gt=0)
     job_title: str | None = Field(default=None, max_length=120)
     manager_employee_id: int | None = Field(default=None, gt=0)
     scheduled_minutes_per_day: int | None = Field(default=None, ge=60, le=1440)
@@ -157,7 +159,7 @@ class EmployeeUpdateIn(BaseModel):
 
     @model_validator(mode="after")
     def reject_null_non_nullable_fields(self):
-        nullable_fields = {"branch_id", "scheduled_workdays_per_month", "manager_employee_id"}
+        nullable_fields = {"branch_id", "scheduled_workdays_per_month", "manager_employee_id", "department_record_id"}
         for field_name in self.model_fields_set:
             if getattr(self, field_name) is None and field_name not in nullable_fields:
                 raise ValueError(f"{field_name} cannot be null")
@@ -315,7 +317,8 @@ def employee_out(x, include_compensation=False):
         "planned_termination_date": x.planned_termination_date.date().isoformat() if x.planned_termination_date else None,
         "planned_termination_status": x.planned_termination_status, "branch_id": x.branch_id,
         "employee_number": x.employee_number, "first_name": x.first_name, "last_name": x.last_name,
-        "email": x.email, "phone": x.phone, "department": x.department, "job_title": x.job_title,
+        "email": x.email, "phone": x.phone, "department": x.department,
+        "department_record_id": x.department_record_id, "job_title": x.job_title,
         "manager_employee_id": x.manager_employee_id, "employment_type": x.employment_type,
         "employment_status": x.employment_status, "hire_date": x.hire_date.date().isoformat(),
         "currency": x.currency, "scheduled_minutes_per_day": x.scheduled_minutes_per_day,
@@ -484,6 +487,21 @@ def list_employees(membership=Depends(active_membership), db: Session=Depends(ge
 
 
 @router.post("/hr/employees", status_code=201)
+def _validate_employee_department(db, organization_id: int, branch_id: str | None,
+                                   department_record_id: int | None):
+    if department_record_id is None:
+        return None
+    row = db.query(Record).filter_by(
+        id=department_record_id, organization_id=organization_id,
+        module_key="hr", record_type="department",
+    ).first()
+    if not row or not (row.data or {}).get("is_active", True):
+        raise HTTPException(422, "Department must be an active department in the same organization")
+    if row.branch_id not in {None, branch_id}:
+        raise HTTPException(422, "Department must be organization-wide or assigned to the employee branch")
+    return row
+
+
 def _validate_employee_manager(db, organization_id: int, branch_id: str | None,
                                 manager_employee_id: int | None, employee_id: int | None = None):
     if manager_employee_id is None:
@@ -521,9 +539,11 @@ def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
         raise HTTPException(403, "Creating an employee with compensation requires an authorized HR role")
     branch_or_404(db, membership, payload.branch_id)
     _validate_employee_manager(db, membership.organization_id, payload.branch_id, payload.manager_employee_id)
+    department_record = _validate_employee_department(db, membership.organization_id, payload.branch_id, payload.department_record_id)
     row = HREmployee(organization_id=membership.organization_id, branch_id=payload.branch_id,
         employee_number=payload.employee_number, first_name=payload.first_name, last_name=payload.last_name,
-        email=payload.email, phone=payload.phone, department=payload.department, job_title=payload.job_title,
+        email=payload.email, phone=payload.phone, department=(department_record.data or {}).get("name", payload.department) if department_record else payload.department,
+        department_record_id=payload.department_record_id, job_title=payload.job_title,
         manager_employee_id=payload.manager_employee_id,
         employment_type=payload.employment_type, employment_status=payload.employment_status,
         hire_date=datetime.combine(payload.hire_date, time.min, tzinfo=timezone.utc),
@@ -581,11 +601,20 @@ def update_employee(employee_id: int, payload: EmployeeUpdateIn,
         if allowed is not None and (target_branch is None or str(target_branch) not in allowed):
             raise HTTPException(404, "Branch not found")
         branch_or_404(db, membership, target_branch)
+    if "department" in changes and row.department_record_id and "department_record_id" not in changes:
+        raise HTTPException(422, "Choose an organization department record when changing a linked employee department")
     if "manager_employee_id" in changes or "branch_id" in changes:
         _validate_employee_manager(
             db, membership.organization_id, changes.get("branch_id", row.branch_id),
             changes.get("manager_employee_id", row.manager_employee_id), row.id,
         )
+    if "department_record_id" in changes or "branch_id" in changes:
+        department_record = _validate_employee_department(
+            db, membership.organization_id, changes.get("branch_id", row.branch_id),
+            changes.get("department_record_id", row.department_record_id),
+        )
+        if "department_record_id" in changes and department_record:
+            changes["department"] = (department_record.data or {}).get("name", row.department)
     for key, value in changes.items():
         setattr(row, key, value)
     try:
