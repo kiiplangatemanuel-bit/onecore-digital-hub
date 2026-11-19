@@ -3068,6 +3068,7 @@ def decide_accounting_invoice_approval(invoice_id:int,payload:AccountingInvoiceA
     row=db.query(AccountingInvoiceApproval).filter_by(
         organization_id=membership.organization_id,invoice_id=invoice.id).with_for_update().first()
     if not row or row.status!="pending": raise HTTPException(409,"Invoice has no pending approval")
+    if invoice.created_by==user.id: raise HTTPException(409,"Invoice creator cannot approve their own invoice")
     if row.submitted_by==user.id: raise HTTPException(409,"Invoice submitter cannot approve their own invoice")
     if row.approver_user_id==user.id: raise HTTPException(409,"Approver has already acted on this invoice")
     row.status=payload.decision
@@ -3135,12 +3136,13 @@ def cancel_accounting_invoice(invoice_id:int,membership=Depends(active_membershi
     return {"id":invoice.id,"status":invoice.status}
 
 
-def _accounting_assert_invoice_approved(approval: AccountingInvoiceApproval | None) -> None:
+def _accounting_assert_invoice_approved(approval: AccountingInvoiceApproval | None, invoice: AccountingInvoice | None = None) -> None:
     if approval is None:
         raise HTTPException(409, "Invoice must be submitted for independent approval before posting")
     if approval.status != "approved":
         raise HTTPException(409, "Invoice must be approved before posting")
-    if not approval.approver_user_id or approval.approver_user_id == approval.submitted_by:
+    if (not approval.approver_user_id or approval.approver_user_id == approval.submitted_by
+            or (invoice is not None and approval.approver_user_id == invoice.created_by)):
         raise HTTPException(409, "Invoice approval must be recorded by a different authorized reviewer")
 
 
