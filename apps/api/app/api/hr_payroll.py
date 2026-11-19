@@ -1398,7 +1398,7 @@ def send_payroll_payslips(
                                    "email": account.email, "status": existing_status, "delivery_id": existing.id})
                 continue
             pdf = _render_single_payslip_pdf(organization, run, slip)
-            queue_payroll_payslip_email(
+            delivery = queue_payroll_payslip_email(
                 db, user_id=account.id, email=account.email, employee_name=slip.employee_name,
                 organization_name=organization.name if organization else "your organisation",
                 period_start=run.period_start.date().isoformat(), period_end=run.period_end.date().isoformat(),
@@ -1407,7 +1407,7 @@ def send_payroll_payslips(
             )
             queued += 1
             deliveries.append({"payslip_id": slip.id, "employee_name": slip.employee_name,
-                               "email": account.email, "status": "queued"})
+                               "email": account.email, "status": "queued", "delivery_id": delivery.id})
         audit(db, user, membership.organization_id, "payroll.payslips.email_queued",
               "payroll_run", run.id,
               f"Queued {queued} payslip emails; {existing_count} already had an email event; {len(skipped)} skipped")
@@ -1428,7 +1428,7 @@ def payroll_payslip_email_status(
     run_id: int, membership=Depends(active_membership), db: Session=Depends(get_db)
 ):
     require_permission(membership, "read")
-    require_hr_read(membership)
+    require_payroll_action(membership, "prepare")
     run = db.query(PayrollRun).filter_by(id=run_id, organization_id=membership.organization_id).first()
     if not run or not can_access_branch(membership, run.branch_id):
         raise HTTPException(404, "Payroll run not found")
