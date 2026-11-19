@@ -1845,6 +1845,11 @@ def reconcile_sacco_loan_portfolio_general_ledger(
         SaccoLoanDisbursement.organization_id == membership.organization_id,
         SaccoLoanDisbursement.status == "verified",
     )
+    if allowed is not None:
+        if not allowed:
+            disbursements = disbursements.filter(SaccoLoanDisbursement.id == -1)
+        else:
+            disbursements = disbursements.filter(SaccoLoanApplication.branch_id.in_(allowed))
     repayments = _repayment_query(db, membership).filter(SaccoLoanRepayment.status == "verified").all()
     disbursement_rows = disbursements.all()
     source_mismatches = []
