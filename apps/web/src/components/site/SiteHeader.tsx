@@ -121,7 +121,7 @@ export function SiteHeader() {
       <a href="/app/support" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Support centre</a>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
       <p className="eyebrow mt-4 px-3 pb-1 text-muted-foreground">Business modules</p>
-      {modules.map(key=><a key={key} href={key==="support"?"/support":"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
+      {modules.map(key=><a key={key} href={key==="support"?"/app/support":"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
       {!modules.length && <p className="px-3 py-2 text-xs text-muted-foreground">{access.isPending?"Loading assigned modules…":access.isError?describeApiError(access.error):"No modules are assigned to this organization."}</p>}
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
