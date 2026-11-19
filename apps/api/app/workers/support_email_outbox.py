@@ -64,7 +64,7 @@ def process_due_support_email_outbox(db: Session, now: datetime | None = None, l
             row.status = "failed" if row.attempts >= 5 else "queued"
             row.next_attempt_at = now + timedelta(seconds=backoff[min(row.attempts - 1, len(backoff) - 1)])
             if row.verification_id:
-                verification = db.query(SupportTicketVerification).filter_by(id=row.verification_id).first()
+                verification = db.query(SupportTicketVerification).options(load_only(SupportTicketVerification.id, SupportTicketVerification.last_sent_at, SupportTicketVerification.last_error)).filter_by(id=row.verification_id).first()
                 if verification:
                     verification.last_error = row.last_error[:500]
             db.add(SupportTicketEvent(ticket_id=row.ticket_id, actor_user_id=None,
