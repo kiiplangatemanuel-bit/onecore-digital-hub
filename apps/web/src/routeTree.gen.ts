@@ -20,6 +20,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AdminLoginRouteImport } from './routes/admin.login'
 import { Route as SuperadminRouteImport } from './routes/superadmin'
+import { Route as SuperadminWhiteLabelRouteImport } from './routes/superadmin-white-label'
 import { Route as PartnersRouteImport } from './routes/partners'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as ProductsRouteImport } from './routes/products'
@@ -82,6 +83,7 @@ const LoginRoute = LoginRouteImport.update({
 const AdminRoute = AdminRouteImport.update({ id: '/admin', path: '/admin', getParentRoute: () => rootRouteImport } as any)
 const AdminLoginRoute = AdminLoginRouteImport.update({ id: '/admin/login', path: '/admin/login', getParentRoute: () => rootRouteImport } as any)
 const SuperadminRoute = SuperadminRouteImport.update({ id: '/superadmin', path: '/superadmin', getParentRoute: () => rootRouteImport } as any)
+const SuperadminWhiteLabelRoute = SuperadminWhiteLabelRouteImport.update({ id: '/superadmin-white-label', path: '/superadmin-white-label', getParentRoute: () => rootRouteImport } as any)
 const PartnersRoute = PartnersRouteImport.update({
   id: '/partners',
   path: '/partners',
@@ -149,6 +151,9 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AdminRoute
   '/admin/login': typeof AdminLoginRoute
   '/superadmin': typeof SuperadminRoute
+  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
+  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
+  '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/careers/login': typeof CareersLoginRoute
   '/careers/register': typeof CareersRegisterRoute
   '/developers/login': typeof DevelopersLoginRoute
@@ -240,6 +245,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/admin/login'
     | '/superadmin'
+    | '/superadmin-white-label'
     | '/careers/login'
     | '/careers/register'
     | '/developers/login'
@@ -329,6 +335,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRoute
   AdminLoginRoute: typeof AdminLoginRoute
   SuperadminRoute: typeof SuperadminRoute
+  SuperadminWhiteLabelRoute: typeof SuperadminWhiteLabelRoute
   CareersLoginRoute: typeof CareersLoginRoute
   CareersRegisterRoute: typeof CareersRegisterRoute
   DevelopersLoginRoute: typeof DevelopersLoginRoute
@@ -551,6 +558,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRoute,
   AdminLoginRoute: AdminLoginRoute,
   SuperadminRoute: SuperadminRoute,
+  SuperadminWhiteLabelRoute: SuperadminWhiteLabelRoute,
   CareersLoginRoute: CareersLoginRoute,
   CareersRegisterRoute: CareersRegisterRoute,
   DevelopersLoginRoute: DevelopersLoginRoute,
