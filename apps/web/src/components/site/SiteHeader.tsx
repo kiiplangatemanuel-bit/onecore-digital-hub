@@ -64,10 +64,17 @@ export function SiteHeader() {
   const administrationPath = role === "root_superadmin" ? "/superadmin" : "/admin";
   const tenantBrand = useQuery({
     queryKey:["tenant-header-brand",typeof window==="undefined"?"":window.location.hostname,organizationId],
-    queryFn:()=>apiRequest<{custom_domain:boolean;organization_id:number;organization_name:string;brand:{name:string;logo_url:string;primary_color:string;accent_color:string}}>("/website/host-context"),
+    queryFn:()=>apiRequest<{custom_domain:boolean;organization_id:number;organization_name:string;brand:{name:string;logo_url:string;favicon_url?:string;primary_color:string;accent_color:string}}>("/website/host-context"),
     enabled:ready&&!!token&&user.isSuccess&&!isPlatformAdmin,
     retry:false,staleTime:60_000,
   });
+  useEffect(()=>{
+    const faviconUrl=tenantBrand.data?.brand?.favicon_url||"";
+    if(!/^https?:\/\//i.test(faviconUrl))return;
+    let icon=document.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
+    if(!icon){icon=document.createElement("link");icon.rel="icon";document.head.appendChild(icon);}
+    icon.href=faviconUrl;
+  },[tenantBrand.data]);
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const access = useQuery({queryKey:["workspace-access",organizationId],queryFn:api.workspaceAccess,enabled:ready && !!token && user.isSuccess && !!organizationId && !isPlatformAdmin,retry:false,staleTime:15_000});
   const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready && !!token && user.isSuccess && isPlatformAdmin,retry:false,staleTime:15_000});
