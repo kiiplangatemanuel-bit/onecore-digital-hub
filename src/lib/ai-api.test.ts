@@ -4,10 +4,10 @@ import { buildAiTenantHeaders } from "@/lib/ai-api";
 
 describe("OneCore AI tenant request context", () => {
   it("sends bearer authentication and the selected organization header", () => {
-    expect(buildAiTenantHeaders("access-token", "5")).toEqual({
+    expect(buildAiTenantHeaders("access-token", "42")).toEqual({
       Accept: "application/json",
       Authorization: "Bearer access-token",
-      "X-Organization-ID": "5",
+      "X-Organization-ID": "42",
     });
   });
 
@@ -21,6 +21,6 @@ describe("OneCore AI tenant request context", () => {
   });
 
   it("requires authentication before constructing an AI tenant request", () => {
-    expect(() => buildAiTenantHeaders(null, "5")).toThrow(ApiError);
+    expect(() => buildAiTenantHeaders(null, "42")).toThrow(ApiError);
   });
 });
