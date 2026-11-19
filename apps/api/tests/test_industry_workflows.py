@@ -950,6 +950,24 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
         assert reconciliation["verified_journal_count"] == 4
         assert reconciliation["recomputed_balance_due"] == "8000.00"
         assert reconciliation["recomputed_deposit_balance"] == "0.00"
+
+        # A balanced journal is not sufficient if its effective date or line branch
+        # no longer matches the immutable folio source event.
+        first_entry = folio.data["entries"][0]
+        first_journal = db.query(AccountingJournal).filter_by(id=first_entry["journal_id"]).one()
+        original_entry_date = first_journal.entry_date
+        first_journal.entry_date = original_entry_date.replace(day=16)
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "exception"
+        first_journal.entry_date = original_entry_date
+        first_line = db.query(AccountingJournalLine).filter_by(journal_id=first_journal.id).first()
+        original_line_branch = first_line.branch_id
+        first_line.branch_id = "unexpected-branch"
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "exception"
+        first_line.branch_id = original_line_branch
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "reconciled"
     finally:
         db.close()
         Base.metadata.drop_all(engine)
