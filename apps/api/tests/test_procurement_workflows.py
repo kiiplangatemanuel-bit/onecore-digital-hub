@@ -374,3 +374,125 @@ def test_supplier_statement_reconciliation_requires_all_lines_and_balanced_closi
     retry = workflows.reconcile_supplier_statement(81, membership, user, db)
     assert retry["status"] == "already_reconciled"
     db.close()
+
+
+
+def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(monkeypatch):
+    """Positive evidence path: exact imported debit is linked to the posted cash journal."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import app.api.procurement_workflows as workflows
+    from app.api.procurement_workflows import SettlementVerifyIn
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AccountingInvoicePayment,
+        AccountingBankStatement, AccountingBankStatementLine,
+        AccountingJournal, AccountingJournalLine,
+    )
+
+    db = _procurement_settlement_session()
+    # The helper creates the accounting evidence and payment tables; add journal
+    # tables because the production path posts and then links the cash journal line.
+    AccountingJournal.__table__.create(db.bind, checkfirst=True)
+    AccountingJournalLine.__table__.create(db.bind, checkfirst=True)
+
+    payable = AccountingAccount(
+        id=11, organization_id=1, code="2100", name="Accounts payable",
+        account_type="liability", created_by=1,
+    )
+    bank = AccountingAccount(
+        id=12, organization_id=1, code="1000", name="Operating bank",
+        account_type="asset", created_by=1,
+    )
+    invoice = AccountingInvoice(
+        id=21, organization_id=1, invoice_type="payable", supplier_id=31,
+        invoice_number="SUP-INV-21", issue_date=datetime(2026, 11, 1),
+        due_date=datetime(2026, 11, 30), currency="KES", control_account_id=11,
+        subtotal=Decimal("100.00"), tax_total=Decimal("0.00"),
+        total=Decimal("100.00"), amount_paid=Decimal("0.00"),
+        status="posted", created_by=1,
+    )
+    settlement = ProcurementSettlement(
+        id=41, organization_id=1, supplier_id=31, payment_account_id=12,
+        amount=Decimal("100.00"), currency="KES", provider="bank_transfer",
+        provider_reference="", reference="SUP-PAY-41", status="pending_verification",
+        payment_date=datetime(2026, 11, 8), idempotency_key="settlement-positive-0041",
+        created_by=1,
+    )
+    allocation = ProcurementSettlementAllocation(
+        id=51, organization_id=1, settlement_id=41, invoice_id=21,
+        amount=Decimal("100.00"),
+    )
+    statement = AccountingBankStatement(
+        id=61, organization_id=1, bank_account_id=12, branch_id=None,
+        statement_reference="BANK-STMT-61",
+        start_date=datetime(2026, 11, 1), end_date=datetime(2026, 11, 30),
+        opening_balance=Decimal("1000.00"), closing_balance=Decimal("900.00"),
+        status="draft", created_by=1,
+    )
+    evidence = AccountingBankStatementLine(
+        id=71, organization_id=1, statement_id=61, line_number=1,
+        transaction_date=datetime(2026, 11, 8), description="Supplier transfer",
+        reference="BANK-TRACE-41", amount=Decimal("-100.00"),
+    )
+    db.add_all([payable, bank, invoice, settlement, allocation, statement, evidence])
+    db.commit()
+
+    def post_journal(session, membership, user, entry_date, reference, memo, lines, branch_id):
+        journal = AccountingJournal(
+            id=91, organization_id=membership.organization_id, branch_id=branch_id,
+            journal_number="JRN-SUP-91", reference=reference, memo=memo,
+            status="posted", entry_date=datetime.combine(entry_date, datetime.min.time()),
+            created_by=user.id, posted_by=user.id, posted_at=datetime.now(timezone.utc),
+        )
+        session.add(journal)
+        session.flush()
+        for item in lines:
+            session.add(AccountingJournalLine(
+                organization_id=membership.organization_id, journal_id=journal.id,
+                account_id=item["account_id"], branch_id=branch_id,
+                description=item["description"], debit=item["debit"], credit=item["credit"],
+            ))
+        session.flush()
+        return journal
+
+    monkeypatch.setattr(workflows, "_accounting_assert_period_open", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflows, "_accounting_make_journal", post_journal)
+    membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
+    user = SimpleNamespace(id=1)
+
+    result = workflows.verify_supplier_settlement(
+        41, SettlementVerifyIn(
+            provider_reference="BANK-TRACE-41",
+            verification_note="Confirmed against imported bank statement",
+        ), membership, user, db,
+    )
+
+    db.refresh(invoice)
+    db.refresh(settlement)
+    db.refresh(evidence)
+    assert result["status"] == "settled"
+    assert settlement.status == "settled"
+    assert settlement.provider_reference == "BANK-TRACE-41"
+    assert settlement.journal_id == 91
+    assert invoice.amount_paid == Decimal("100.00")
+    assert invoice.status == "paid"
+    assert evidence.matched_journal_line_id is not None
+    assert evidence.matched_by == user.id
+    cash_line = db.query(AccountingJournalLine).filter_by(
+        id=evidence.matched_journal_line_id, organization_id=1, journal_id=91,
+        account_id=12,
+    ).one()
+    assert cash_line.credit == Decimal("100.00")
+    assert cash_line.debit == Decimal("0.00")
+
+    # A replay is idempotent and cannot create a second AP payment or journal.
+    replay = workflows.verify_supplier_settlement(
+        41, SettlementVerifyIn(provider_reference="BANK-TRACE-41"),
+        membership, user, db,
+    )
+    assert replay["status"] == "already_settled"
+    assert db.query(AccountingInvoicePayment).filter_by(
+        organization_id=1, invoice_id=21,
+    ).count() == 1
+    assert db.query(AccountingJournal).filter_by(organization_id=1).count() == 1
+    db.close()
