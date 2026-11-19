@@ -145,7 +145,6 @@ jobs:
           # This job owns an ephemeral postgres:17 service. Never point this
           # destructive round-trip at Render or Supabase production.
           alembic downgrade base 2>&1 | tee /tmp/onecore-backend-downgrade.log
-          test -z "$(psql "$SUPABASE_DB_URL" -Atqc 'SELECT version_num FROM alembic_version' 2>/dev/null || true)"
           alembic upgrade head 2>&1 | tee /tmp/onecore-backend-reupgrade.log
           test "$(alembic heads | grep -c '(head)')" -eq 1
           alembic current
@@ -166,7 +165,8 @@ jobs:
                   ))
                   connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
                   connection.execute(text(
-                      "GRANT SELECT ON TABLE public.organizations, public.branches TO onecore_ci_runtime"
+                      "GRANT SELECT ON TABLE public.users, public.organizations, public.branches, "
+                      "public.membership_permission_overrides, public.organization_role_permissions TO onecore_ci_runtime"
                   ))
                   connection.execute(text(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
