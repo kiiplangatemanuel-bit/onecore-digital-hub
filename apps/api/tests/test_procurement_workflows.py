@@ -345,7 +345,7 @@ def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatc
         return journal
     monkeypatch.setattr(workflows, "_accounting_make_journal", make_journal)
     membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
-    user = SimpleNamespace(id=1)
+    user = SimpleNamespace(id=2)
     result = workflows.verify_supplier_settlement(
         41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41", bank_statement_line_id=61),
         membership, user, db,
@@ -411,3 +411,18 @@ def test_supplier_statement_reconciliation_requires_all_lines_and_balanced_closi
     retry = workflows.reconcile_supplier_statement(81, membership, user, db)
     assert retry["status"] == "already_reconciled"
     db.close()
+
+
+def test_supplier_settlement_creator_cannot_verify_own_payment():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.procurement_workflows import _require_independent_settlement_verifier
+
+    with pytest.raises(HTTPException) as exc:
+        _require_independent_settlement_verifier(
+            SimpleNamespace(created_by=9), SimpleNamespace(id=9)
+        )
+    assert exc.value.status_code == 403
+    _require_independent_settlement_verifier(
+        SimpleNamespace(created_by=9), SimpleNamespace(id=10)
+    )
