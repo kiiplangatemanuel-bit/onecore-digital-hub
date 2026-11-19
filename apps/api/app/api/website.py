@@ -56,9 +56,13 @@ def _settings(db: Session, org_id: int):
     row = _record(db, org_id, SETTINGS_TYPE)
     return (row.data or {}) if row else {}
 
-def _require_feature(db: Session, organization_id: int, entitlement_key: str):
+def _feature_state(db: Session, organization_id: int, entitlement_key: str):
     from app.api.platform_admin import tenant_entitlement_state
-    state = tenant_entitlement_state(db, organization_id, entitlement_key)
+    return tenant_entitlement_state(db, organization_id, entitlement_key)
+
+
+def _require_feature(db: Session, organization_id: int, entitlement_key: str):
+    state = _feature_state(db, organization_id, entitlement_key)
     if not state.get("enabled"):
         label = "custom domains" if entitlement_key == "custom-domain" else "white-label branding"
         raise HTTPException(403, f"{label.capitalize()} is not enabled for this organisation's subscription")
@@ -130,7 +134,7 @@ def resolve_website_host(
         raise HTTPException(404, "Organisation is unavailable")
     set_verified_organization_context(db, org.id)
     _require_feature(db, org.id, "custom-domain")
-    branding_enabled = bool(_require_feature(db, org.id, "white-label-branding").get("enabled"))
+    branding_enabled = bool(_feature_state(db, org.id, "white-label-branding").get("enabled"))
     settings = _settings(db, org.id) if branding_enabled else {}
     return {
         "custom_domain": True,
@@ -180,7 +184,7 @@ def get_website_host_context(
     set_verified_user_context(db, user.id)
     set_verified_organization_context(db, organization.id)
     _require_feature(db, organization.id, "custom-domain")
-    branding_enabled = bool(_require_feature(db, organization.id, "white-label-branding").get("enabled"))
+    branding_enabled = bool(_feature_state(db, organization.id, "white-label-branding").get("enabled"))
     brand_settings = _settings(db, organization.id) if branding_enabled else {}
     return {
         "custom_domain": True,
@@ -391,7 +395,7 @@ def add_website_domain(payload: DomainIn, membership=Depends(active_membership),
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     _manage(membership)
     _require_feature(db, membership.organization_id, "custom-domain")
-    if db.query(CustomDomain).filter_by(hostname=payload.hostname).first()
+    if db.query(CustomDomain).filter_by(hostname=payload.hostname).first():
         raise HTTPException(409, "This domain is already registered")
     row = CustomDomain(
         organization_id=membership.organization_id, hostname=payload.hostname,
