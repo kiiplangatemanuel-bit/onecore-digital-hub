@@ -638,3 +638,111 @@ def test_postgres_webhook_worker_claim_uses_skip_locked_for_concurrent_workers()
             cleanup.execute(text("DELETE FROM memberships WHERE user_id=:id"), {"id": user_id})
             cleanup.execute(text("DELETE FROM organizations WHERE id=:id"), {"id": org_id})
             cleanup.execute(text("DELETE FROM users WHERE id=:id"), {"id": user_id})
+
+
+def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch):
+    """Exercise the real FastAPI branch endpoint through PostgreSQL RLS."""
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from sqlalchemy import delete, insert
+    from app.core.config import settings
+    from app.core.security import current_user
+    from app.main import app
+
+    if not re.fullmatch(r"^[a-z_][a-z0-9_]{0,62}$", CI_RUNTIME_ROLE):
+        pytest.fail("ONECORE_CI_RLS_ROLE must be a safe PostgreSQL role identifier")
+    suffix = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    with engine.begin() as connection:
+        user_a = connection.execute(insert(User).values(
+            email=f"api-rls-a-{suffix}@example.test", full_name="API tenant A", phone="",
+            password_hash="not-a-login-hash", is_active=True, platform_role="customer",
+            auth_version=0, supabase_auth_user_id=None, created_at=now,
+        ).returning(User.id)).scalar_one()
+        user_b = connection.execute(insert(User).values(
+            email=f"api-rls-b-{suffix}@example.test", full_name="API tenant B", phone="",
+            password_hash="not-a-login-hash", is_active=True, platform_role="customer",
+            auth_version=0, supabase_auth_user_id=None, created_at=now,
+        ).returning(User.id)).scalar_one()
+        org_a = connection.execute(insert(Organization).values(
+            name=f"API tenant A {suffix}", slug=f"api-a-{suffix}", owner_user_id=user_a,
+            industry="general", country="KE", currency="KES", timezone="Africa/Nairobi",
+            is_active=True, created_at=now,
+        ).returning(Organization.id)).scalar_one()
+        org_b = connection.execute(insert(Organization).values(
+            name=f"API tenant B {suffix}", slug=f"api-b-{suffix}", owner_user_id=user_b,
+            industry="general", country="KE", currency="KES", timezone="Africa/Nairobi",
+            is_active=True, created_at=now,
+        ).returning(Organization.id)).scalar_one()
+        connection.execute(insert(Membership).values(
+            user_id=user_a, organization_id=org_a, role="org_admin",
+            branch_scope=f"api-a1-{suffix[:20]}", is_active=True,
+        ))
+        connection.execute(insert(Membership).values(
+            user_id=user_b, organization_id=org_b, role="org_admin",
+            branch_scope="*", is_active=True,
+        ))
+        branch_a1 = f"api-a1-{suffix[:20]}"
+        branch_a2 = f"api-a2-{suffix[:20]}"
+        branch_b1 = f"api-b1-{suffix[:20]}"
+        for branch_id, organization_id, code in (
+            (branch_a1, org_a, "A1"), (branch_a2, org_a, "A2"), (branch_b1, org_b, "B1"),
+        ):
+            connection.execute(insert(Branch).values(
+                id=branch_id, organization_id=organization_id, code=code,
+                name=f"API test branch {code}", address="", is_active=True, created_at=now,
+            ))
+
+    state = {"user": SimpleNamespace(id=user_a)}
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", CI_RUNTIME_ROLE)
+    app.dependency_overrides[current_user] = lambda: state["user"]
+    client = TestClient(app)
+    try:
+        headers_a = {"X-Organization-ID": str(org_a)}
+        response = client.get("/api/v1/branches", headers=headers_a)
+        assert response.status_code == 200, response.text
+        assert {row["id"] for row in response.json()} == {branch_a1}
+
+        # An assigned multi-branch membership may see both assigned branches.
+        with engine.begin() as connection:
+            connection.execute(
+                __import__("sqlalchemy").update(Membership)
+                .where(Membership.user_id == user_a, Membership.organization_id == org_a)
+                .values(branch_scope=f"{branch_a1},{branch_a2}")
+            )
+        response = client.get("/api/v1/branches", headers=headers_a)
+        assert response.status_code == 200, response.text
+        assert {row["id"] for row in response.json()} == {branch_a1, branch_a2}
+
+        # Selecting a branch outside the authenticated membership is denied.
+        with engine.begin() as connection:
+            connection.execute(
+                __import__("sqlalchemy").update(Membership)
+                .where(Membership.user_id == user_a, Membership.organization_id == org_a)
+                .values(branch_scope=branch_a1)
+            )
+        denied_branch = client.get("/api/v1/branches", headers={
+            **headers_a, "X-Branch-ID": branch_a2,
+        })
+        assert denied_branch.status_code == 403, denied_branch.text
+
+        # A tenant A user cannot switch to tenant B, even with B's organization ID.
+        denied_tenant = client.get("/api/v1/branches", headers={
+            "X-Organization-ID": str(org_b),
+        })
+        assert denied_tenant.status_code == 403, denied_tenant.text
+
+        state["user"] = SimpleNamespace(id=user_b)
+        visible_b = client.get("/api/v1/branches", headers={
+            "X-Organization-ID": str(org_b),
+        })
+        assert visible_b.status_code == 200, visible_b.text
+        assert {row["id"] for row in visible_b.json()} == {branch_b1}
+    finally:
+        app.dependency_overrides.pop(current_user, None)
+        with engine.begin() as connection:
+            connection.execute(delete(Membership).where(Membership.organization_id.in_([org_a, org_b])))
+            connection.execute(delete(Branch).where(Branch.id.in_([branch_a1, branch_a2, branch_b1])))
+            connection.execute(delete(Organization).where(Organization.id.in_([org_a, org_b])))
+            connection.execute(delete(User).where(User.id.in_([user_a, user_b])))
