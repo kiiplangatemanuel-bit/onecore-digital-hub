@@ -167,6 +167,7 @@ def _settlement_response(row):
         "currency": row.currency, "provider": row.provider, "provider_reference": row.provider_reference,
         "provider_phone": ("••••" + row.provider_phone_number[-4:]) if row.provider_phone_number else "",
         "reference": row.reference, "status": row.status, "journal_id": row.journal_id,
+        "bank_statement_line_id": row.bank_statement_line_id,
         "payment_date": row.payment_date.date().isoformat(),
     }
 
