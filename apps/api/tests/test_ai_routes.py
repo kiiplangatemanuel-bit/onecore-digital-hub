@@ -95,7 +95,9 @@ def test_public_ai_routes_are_registered_without_authentication_dependencies():
     assert "get" in paths["/api/v1/ai/public/status"]
     assert "post" in paths["/api/v1/ai/public/chat"]
     from inspect import signature
-    assert set(signature(public_ai_chat).parameters) == {"payload", "request"}
+    assert {"payload", "request", "db", "x_onecore_visitor"} <= set(signature(public_ai_chat).parameters)
+    assert "user" not in signature(public_ai_chat).parameters
+    assert "membership" not in signature(public_ai_chat).parameters
 
 
 def test_public_chat_input_is_bounded_and_language_is_normalized_by_handler():
@@ -121,10 +123,23 @@ def test_public_ai_chat_uses_public_rate_limit_and_no_tenant_context(monkeypatch
 
     monkeypatch.setattr(ai_routes, "_configured_providers", lambda: [{"name": "test", "model": "test-model"}])
     monkeypatch.setattr(ai_routes, "_provider_chat", lambda provider, messages: ("Hello visitor", {"total_tokens": 2}))
+    monkeypatch.setattr(ai_routes, "_reserve_public_ai_message", lambda db, visitor_hash: 1)
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(public_write_rate_limiter=Limiter())),
         client=SimpleNamespace(host="203.0.113.10"),
     )
-    result = ai_routes.public_ai_chat(ai_routes.PublicChatIn(prompt="Hello"), request)
+    result = ai_routes.public_ai_chat(ai_routes.PublicChatIn(prompt="Hello"), request, db=object())
     assert result["answer"] == "Hello visitor"
+    assert result["messages_remaining"] == 1
+    assert ai_routes._verified_public_visitor_id(result["visitor_token"]) is not None
     assert calls == ["onecore-public-ai-chat:203.0.113.10"]
+
+
+def test_public_ai_visitor_tokens_are_signed_and_tamper_resistant():
+    from app.api.ai_routes import _public_visitor_token, _verified_public_visitor_id
+    import uuid
+    visitor_id = str(uuid.uuid4())
+    token = _public_visitor_token(visitor_id)
+    assert _verified_public_visitor_id(token) == visitor_id
+    assert _verified_public_visitor_id(token + 'x') is None
+    assert _verified_public_visitor_id('not-a-token') is None
