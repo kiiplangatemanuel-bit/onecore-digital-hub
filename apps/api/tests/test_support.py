@@ -1022,3 +1022,22 @@ def test_organization_support_ticket_sets_verified_tenant_and_branch_rls_context
             assert calls == [("organization", org.id), ("branch_scope", branch.id)]
     finally:
         engine.dispose()
+
+
+def test_support_notification_static_route_precedes_ticket_number_route():
+    from app.main import app
+
+    route_entries = [
+        (index, route.path, getattr(route, "methods", set()))
+        for index, route in enumerate(app.routes)
+        if hasattr(route, "path")
+    ]
+    notifications = next(
+        index for index, path, methods in route_entries
+        if path == "/api/v1/support/tickets/notifications" and "GET" in methods
+    )
+    ticket_detail = next(
+        index for index, path, methods in route_entries
+        if path == "/api/v1/support/tickets/{ticket_number}" and "GET" in methods
+    )
+    assert notifications < ticket_detail
