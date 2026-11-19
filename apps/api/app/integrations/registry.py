@@ -23,6 +23,7 @@ def public_provider_status():
             else "disabled" if not v["enabled"]
             else "missing_environment"
         ),
+        "verification": "not_verified",
         "connectivity_status": "not_verified",
         "connectivity_verified": False,
     } for name, v in PROVIDERS.items()}
