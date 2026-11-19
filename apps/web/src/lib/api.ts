@@ -310,7 +310,7 @@ export const api = {
   reopenMySupportTicket: (ticket_number:string,reason:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/reopen",{method:"POST",body:{reason}}),
   submitMySupportFeedback: (ticket_number:string,rating:number,comment:string) => apiRequest<Record<string,unknown>>("/support/tickets/"+encodeURIComponent(ticket_number)+"/feedback",{method:"POST",body:{rating,comment}}),
   verifyPublicSupportTicket: (ticket_number:string,token:string) => publicJsonRequest<{ticket_number:string;status:string;access_token:string}>("/api/v1/support/public/tickets/verify",{ticket_number,token}),
-  resendPublicSupportVerification: (ticket_number:string,email:string) => publicJsonRequest<{status:string;message:string}>("/api/v1/support/public/tickets/resend-verification",{ticket_number,email}),
+  resendPublicSupportVerification: (ticket_number:string,email:string) => publicJsonRequest<{message:string}>("/api/v1/support/public/tickets/verification/resend",{ticket_number,email}),
   reopenPublicSupportTicket: async (ticket_number:string,token:string,reason:string) => {
     const base=getApiBaseUrl();if(!base)throw new ApiNotConfiguredError();
     return parseResponse<{status:string}>(await fetch(`${base}/api/v1/support/public/tickets/${encodeURIComponent(ticket_number)}/reopen`,{method:"POST",headers:{Accept:"application/json","Content-Type":"application/json","X-Support-Access-Token":token.trim()},body:JSON.stringify({reason}),cache:"no-store"}));
