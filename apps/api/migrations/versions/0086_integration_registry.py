@@ -38,6 +38,7 @@ def upgrade():
         sa.Column("capabilities", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),
         sa.Column("status", sa.String(24), nullable=False, server_default="draft"),
         sa.Column("is_available", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("certification_reference", sa.String(500), nullable=False, server_default=""),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.CheckConstraint("status IN ('draft','sandbox','certified','active','deprecated','disabled')", name="ck_integration_provider_status"),
@@ -157,10 +158,10 @@ def upgrade():
             sa.column("provider_key", sa.String), sa.column("name", sa.String),
             sa.column("category", sa.String), sa.column("capabilities", sa.JSON),
             sa.column("description", sa.Text), sa.column("status", sa.String),
-            sa.column("is_available", sa.Boolean)),
+            sa.column("is_available", sa.Boolean), sa.column("certification_reference", sa.String)),
         [{"provider_key": key, "name": name, "category": category, "capabilities": caps,
           "description": "Provider catalogue entry; configure credentials through an approved secret manager.",
-          "status": "draft", "is_available": False} for key, name, category, caps in PROVIDERS],
+          "status": "draft", "is_available": False, "certification_reference": ""} for key, name, category, caps in PROVIDERS],
     )
 
 
