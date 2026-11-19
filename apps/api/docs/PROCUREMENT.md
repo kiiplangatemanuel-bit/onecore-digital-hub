@@ -79,7 +79,11 @@ Managers and organization administrators can cancel a draft or approved PO using
 The current mainline includes the requisition, PO approval, RFQ/quotation, supplier invoice matching, returns, AP integration, supplier settlement/remittance, supplier statement reconciliation, delegated approval, supplier portal and discrepancy/reconciliation workflows described below. Do not use the earlier "Remaining gaps" bullets as a current statement that those delivered features are absent.
 
 Still not evidenced as complete in the current repository:
-- Scheduled delivery milestones and supplier acknowledgement of delivery dates remain outstanding. Versioned PO amendment proposals and supplier acknowledgement are now implemented on the feature branch; see the amendment workflow below. Controlled cancellation remains available only before any GRN or supplier invoice exists.
+- Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
+- Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
+- Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
+
+Versioned PO amendments, supplier acknowledgement, scheduled delivery milestones, GRN evidence and supplier CSV workflows are implemented in this release; PostgreSQL concurrency and staging acceptance remain release gates.
 - Complete tax/freight/discount/landed-cost allocation across receipt and AP accounting.
 - Automated supplier email/RFQ/remittance notifications and reliable delivery tracking beyond supplier-reported updates.
 - Full CSV bulk import/export and detailed on-time delivery analytics/dashboard exports.
@@ -214,8 +218,7 @@ Branch: `feature/procurement-settlement-governance`; migration `0033_procurement
 
 ## Versioned purchase-order amendments
 
-The amendment workflow is implemented on branch `feat/procurement-amendments-landed-cost-readiness`
-and is not considered released until migration, API, frontend and PostgreSQL acceptance pass.
+The amendment workflow is implemented in the OneCore repository. Production acceptance remains gated on migration, API, frontend and PostgreSQL acceptance evidence.
 
 - An organization manager creates a versioned amendment against an approved, partially received or received PO. The proposal stores immutable before/after values and a reason; it does not immediately mutate the PO.
 - Supplier portal tokens must carry the explicit `acknowledge_amendments` scope. Suppliers can list proposals for their own POs and accept or reject each pending version. Rejection requires a reason.
@@ -229,12 +232,12 @@ API:
 - `POST /api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond`
 - `POST /api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve`
 
-Migration: `0106_procurement_amendments`, reversible after `0105_pos_peripheral_delivery_retry_lease`.
+Migration: `0109_procurement_amendments`, reversible after `0105_pos_peripheral_delivery_retry_lease`.
 
 
 ## Supplier delivery milestones
 
-Migration `0107_procurement_delivery_milestones` adds tenant-owned, branch-checked delivery plans linked to individual purchase-order lines.
+Migration `0110_procurement_delivery_milestones` adds tenant-owned, branch-checked delivery plans linked to individual purchase-order lines.
 
 - Buyers can create one or more future, timezone-aware delivery milestones against an approved PO.
 - Each milestone records a positive expected quantity, expected delivery timestamp, sequence number, and supplier acknowledgement state.
@@ -254,7 +257,7 @@ This records supplier-confirmed planned dates, not actual shipment tracking, pro
 
 ## Delivery receipt evidence and supplier performance analytics
 
-Migration `0108_procurement_delivery_receipt_evidence` adds an optional, unique goods-receipt-line reference and actual receipt timestamp to each delivery milestone.
+Migration `0111_procurement_delivery_receipt_evidence` adds an optional, unique goods-receipt-line reference and actual receipt timestamp to each delivery milestone.
 
 - A buyer can complete a supplier-acknowledged milestone only by linking an inspected GRN line from the same PO and PO line.
 - The received quantity and accepted quantity must both exactly match the milestone quantity. Rejected or partially accepted deliveries cannot falsely complete a milestone.

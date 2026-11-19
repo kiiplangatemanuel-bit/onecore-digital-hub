@@ -47,7 +47,9 @@ CENT = Decimal("0.01")
 
 class SupplierCsvImportIn(BaseModel):
     csv_text: str = Field(min_length=1, max_length=1_000_000)
-\n\nclass SettlementAllocationIn(BaseModel):
+
+
+class SettlementAllocationIn(BaseModel):
     invoice_id: int = Field(gt=0)
     amount: Decimal = Field(gt=0, multiple_of=CENT, le=Decimal("9999999999999999"))
 
