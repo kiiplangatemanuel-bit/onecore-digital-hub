@@ -124,6 +124,7 @@ A release is not complete until all of the following are attached to the release
 
 - Organization MFA is an opt-in tenant policy stored on the organization record and defaults to disabled for existing tenants.
 - Organization Admin can change the setting through the existing organization profile/settings API. The endpoint remains protected by active organization membership and the `org_admin` role, and changes are recorded in organization audit history.
+- Because OneCore accounts can belong to multiple organizations, an active MFA requirement in any organization membership applies to that account until the user leaves that organization or its administrator disables the requirement.
 - Customer sign-in checks active memberships for an organization requiring MFA. Members without an enrolled factor receive the existing restricted MFA-enrollment token; members with an enabled factor receive the existing single-use MFA challenge. The shared authenticated-user resolver also rejects non-MFA sessions as soon as any active membership requires MFA, so the policy is not limited to future logins.
 - The existing platform-role MFA check and administrator login audience restrictions remain unchanged. No Superadmin MFA enrollment, challenge, recovery, or disable endpoint is changed by this feature.
 - Turning the organization requirement off does not remove users' personally enrolled MFA factors. It removes only the organization-level requirement; users who independently enabled MFA continue to use it.
