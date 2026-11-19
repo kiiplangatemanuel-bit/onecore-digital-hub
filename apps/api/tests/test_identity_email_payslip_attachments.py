@@ -1,6 +1,5 @@
-from datetime import datetime, timedelta, timezone
-
 from cryptography.fernet import Fernet
+from app.workers.identity_email_delivery import _send_email
 
 from app.core.config import settings
 from app.services.identity_email import (
@@ -54,3 +53,35 @@ def test_payroll_payslip_email_event_key_is_stable_per_employee_and_attempt():
     assert first != retry
     assert first != other_employee
     assert len(first.split(":", 1)[1]) == 64
+
+
+def test_email_worker_passes_pdf_attachment_to_resend(monkeypatch):
+    monkeypatch.setattr(settings, "integration_email_enabled", True)
+    monkeypatch.setattr(settings, "resend_api_key", "test-resend-key")
+    monkeypatch.setattr(settings, "email_from", "payroll@example.test")
+    captured = {}
+
+    class _Response:
+        is_error = False
+
+        @staticmethod
+        def json():
+            return {"id": "resend-message-123"}
+
+    def fake_post(url, *, headers, json, timeout):
+        captured.update({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return _Response()
+
+    monkeypatch.setattr("app.workers.identity_email_delivery.httpx.post", fake_post)
+    _send_email({
+        "recipient_email": "employee@example.test",
+        "subject": "Payslip",
+        "body": "Your payslip is attached.",
+        "attachments": [{"filename": "payslip-2026-11-123.pdf", "content": "JVBERi0xLjQK"}],
+    }, 77)
+
+    assert captured["json"]["attachments"] == [{
+        "filename": "payslip-2026-11-123.pdf",
+        "content": "JVBERi0xLjQK",
+    }]
+    assert captured["headers"]["Idempotency-Key"] == "onecore-identity-email-77"
