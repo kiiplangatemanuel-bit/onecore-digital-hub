@@ -63,7 +63,17 @@ def login(
     factor = db.query(UserMFAFactor).filter_by(user_id=user.id).first()
     if factor and factor.enabled_at is not None:
         return issue_mfa_challenge(db, user)
-    if platform_role_requires_mfa(user.platform_role):
+    # Organization MFA is an independent tenant policy. Platform administrator
+    # MFA remains governed exclusively by platform_role_requires_mfa above.
+    organization_mfa_required = db.query(Organization.id).join(
+        Membership, Membership.organization_id == Organization.id
+    ).filter(
+        Membership.user_id == user.id,
+        Membership.is_active.is_(True),
+        Organization.is_active.is_(True),
+        Organization.mfa_required.is_(True),
+    ).first() is not None
+    if platform_role_requires_mfa(user.platform_role) or organization_mfa_required:
         audit(db, user.id, None, "account.mfa.enrollment_required", "user", user.id)
         return {
             "mfa_enrollment_required": True,
