@@ -105,7 +105,7 @@ def upgrade():
             FOR ALL USING (
               EXISTS (SELECT 1 FROM public.users u
                 WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                  AND u.is_active = true AND u.platform_role IN ('root_superadmin','developer_api_admin'))
+                  AND u.is_active = true AND u.platform_role IN ('root_superadmin','platform_admin','developer_api_admin'))
             ) WITH CHECK (
               EXISTS (SELECT 1 FROM public.users u
                 WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
