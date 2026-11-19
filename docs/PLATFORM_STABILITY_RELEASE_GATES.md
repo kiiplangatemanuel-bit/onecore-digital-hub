@@ -109,3 +109,12 @@ A release is not complete until all of the following are attached to the release
 - Keep the API, AI worker, frontend and database in their existing hosting/project boundaries.
 - Any new worker or service must be verified against the Render inventory first to avoid duplicates.
 - If a gate fails, stop promotion, retain logs and rollback evidence, and fix the failing gate before continuing.
+
+## 2026-11-19 read-only acceptance inspection
+
+- The connected production database is at Alembic revision `0130_public_support_audit_rls`. No Supabase development branch is available, so production must not be used as a substitute for isolated migration testing.
+- The `onecore_api` database role is `NOBYPASSRLS`. RLS and FORCE RLS are enabled on `support_ticket_verifications`, `support_ticket_events`, and `support_notifications`; however, production privilege metadata shows that `onecore_api` lacks the table privileges needed by the support API and SLA worker. Render logs show repeated `permission denied for table support_ticket_verifications` failures after the 0130 deploy. PR #334 adds migration `0131_support_api_grants` with narrow grants; it is not applied and requires staging acceptance first.
+- The Render workspace inventory contains the existing OneCore API and identity-email service but no provisioned `onecore-ai-agent-worker`. The identity-email service is a Free web service, not a dedicated always-on background worker. Do not create or upgrade paid resources without approval.
+- The latest frontend and backend GitHub Actions jobs failed before any steps executed. The Vercel preview check is blocked by the project's daily build quota. These are infrastructure/runner failures, not test passes.
+- Organization-admin query caches for integrations, billing, departments, notices, role permissions and member overrides must remain keyed by the active organization ID to prevent stale cross-tenant display after switching organizations.
+- No production data, schema, credentials, deployment, provider transaction or external integration was changed or fabricated during this inspection.
