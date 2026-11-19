@@ -90,6 +90,24 @@ function Support() {
     lookupMutation.mutate({ number: ticketNumber.trim(), token: accessToken.trim() });
   };
 
+  const onPublicFeedback = async (e:FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    try {
+      await api.submitPublicSupportFeedback(ticketNumber.trim(),accessToken.trim(),feedbackRating,feedbackComment.trim());
+      await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
+      toast.success("Thank you for your feedback.");
+    } catch(error) { toast.error(describeApiError(error)); }
+  };
+  const onPublicReopen = async (e:FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if(reopenReason.trim().length<5)return;
+    try {
+      await api.reopenPublicSupportTicket(ticketNumber.trim(),accessToken.trim(),reopenReason.trim());
+      setReopenReason("");
+      await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
+      toast.success("Your ticket has been reopened.");
+    } catch(error) { toast.error(describeApiError(error)); }
+  };
   const onReply = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (reply.trim().length < 2) return toast.error("Your reply must contain at least 2 characters.");
@@ -206,7 +224,12 @@ function Support() {
                 </div>
                 {!!guestTicket.attachments?.length&&<div className="mt-4 rounded-lg border p-3"><h4 className="text-sm font-semibold">Attachments</h4>{guestTicket.attachments.map(file=><div key={file.id} className="mt-2 flex items-center justify-between gap-2 text-xs"><span>{file.file_name} · {file.status.replaceAll("_"," ")}</span>{file.status==="available"&&<button className="text-primary underline" onClick={async()=>{try{const result=await api.downloadPublicSupportAttachment(guestTicket.ticket_number,accessToken,file.id);window.open(result.download_url,"_blank","noopener,noreferrer");}catch(error){toast.error(describeApiError(error));}}}>Download</button>}</div>)}</div>}
                 {["resolved", "closed", "rejected"].includes(guestTicket.status) ? (
-                  <p className="mt-5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">This ticket is {guestTicket.status}. You may rate the resolution or request reopening within the support window.</p>
+                  <div className="mt-5 space-y-4 rounded-lg border p-4">
+                    <p className="text-sm text-muted-foreground">This ticket is {guestTicket.status}. Feedback and reopening are subject to the support policy.</p>
+                    {["resolved","closed"].includes(guestTicket.status)&&!guestTicket.feedback_rating&&<form onSubmit={onPublicFeedback} className="space-y-3"><h4 className="font-semibold">Rate your support experience</h4><label className="block text-sm">Rating<select value={feedbackRating} onChange={event=>setFeedbackRating(Number(event.target.value))} className={controlClass}>{[5,4,3,2,1].map(value=><option key={value} value={value}>{value} / 5</option>)}</select></label><label className="block text-sm">Feedback (optional)<textarea rows={3} maxLength={2000} value={feedbackComment} onChange={event=>setFeedbackComment(event.target.value)} className={textAreaClass}/></label><Button type="submit" variant="outline">Submit feedback</Button></form>}
+                    {guestTicket.feedback_rating&&<p className="text-sm text-muted-foreground">Your feedback rating: {guestTicket.feedback_rating}/5</p>}
+                    {["resolved","closed"].includes(guestTicket.status)&&<form onSubmit={onPublicReopen} className="space-y-3 border-t pt-4"><h4 className="font-semibold">Need more help?</h4><label className="block text-sm">Reason for reopening<textarea required minLength={5} maxLength={2000} value={reopenReason} onChange={event=>setReopenReason(event.target.value)} className={textAreaClass}/></label><Button type="submit" variant="outline" disabled={reopenReason.trim().length<5}>Request reopening</Button></form>}
+                  </div>
                 ) : (
                   <form onSubmit={onReply} className="mt-5 space-y-3">
                     <Label htmlFor="guest-ticket-reply">Your reply</Label>
@@ -222,6 +245,8 @@ function Support() {
                   setTicketNumber("");
                   setAccessToken("");
                   setReply("");
+                  setReopenReason("");
+                  setFeedbackComment("");
                 }}>Look up another ticket</Button>
               </div>
             )}
