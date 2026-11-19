@@ -317,3 +317,46 @@ def archive_platform_article(article_id: int, user: User = Depends(require_root_
     _audit(db, user, None, "knowledge_base.platform_article.archived", row.id, row.title)
     db.commit()
     return {"id": row.id, "status": "archived"}
+
+
+@router.get("/organization/articles")
+def list_organization_articles(membership=Depends(active_membership),
+                               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.organization_id == membership.organization_id,
+        KnowledgeBaseArticle.audience == "organization",
+    ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
+    return [_article_dict(row, include_content=True) for row in rows]
+
+
+@router.get("/platform/articles")
+def list_platform_articles(user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    rows = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public"]),
+    ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
+    return [_article_dict(row, include_content=True) for row in rows]
+
+
+@router.post("/platform/search/ai")
+def ai_search_platform_knowledge(payload: SearchIn,
+                                 user: User = Depends(require_root_superadmin),
+                                 db: Session = Depends(get_db)):
+    query = db.query(KnowledgeBaseArticle).filter(KnowledgeBaseArticle.status == "published")
+    if payload.category:
+        query = query.filter(KnowledgeBaseArticle.category == payload.category)
+    ranked = _rank(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), payload.query)
+    candidates = [{**_article_dict(row), "relevance": score} for score, row in ranked[:30]]
+    ai_result = _ai_order(payload.query, candidates) if payload.ai_assist else None
+    if ai_result:
+        results, reason = ai_result
+        mode = "ai_ranked"
+    else:
+        results, reason, mode = candidates, (
+            "AI ranking unavailable; showing keyword-ranked platform articles."
+            if payload.ai_assist else "Keyword-ranked platform articles."
+        ), "keyword_fallback" if payload.ai_assist else "keyword"
+    _audit(db, user, None, "knowledge_base.platform_search", "search",
+           f"mode={mode}; query_length={len(payload.query)}")
+    db.commit()
+    return {"query": payload.query, "mode": mode, "reason": reason, "results": results[:payload.limit]}
