@@ -3443,7 +3443,7 @@ def record_accounting_invoice_payment(invoice_id:int,payload:AccountingInvoicePa
     except IntegrityError:
         db.rollback();raise HTTPException(409,"Payment conflicts with an existing request")
     audit(db,user.id,membership.organization_id,"accounting.invoice.payment","accounting_invoice",invoice.id,
-        f"{payload.amount}:{payload.reference}")
+        f"{payload.amount}:{payload.reference};bank_statement_line_id={payment.bank_statement_line_id}")
     return {"id":payment.id,"status":invoice.status,"amount_paid":str(invoice.amount_paid),
         "balance":str(invoice.total-invoice.amount_paid),"journal_id":journal.id,
         "crm_attribution_created":crm_attribution_created,"bank_statement_line_id":payment.bank_statement_line_id}
