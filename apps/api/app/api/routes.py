@@ -3135,6 +3135,13 @@ def cancel_accounting_invoice(invoice_id:int,membership=Depends(active_membershi
     return {"id":invoice.id,"status":invoice.status}
 
 
+def _accounting_assert_invoice_approved(approval: AccountingInvoiceApproval | None) -> None:
+    if approval is None:
+        raise HTTPException(409, "Invoice must be submitted for independent approval before posting")
+    if approval.status != "approved":
+        raise HTTPException(409, "Invoice must be approved before posting")
+
+
 @router.post("/accounting/invoices/{invoice_id}/post")
 def post_accounting_invoice(invoice_id:int,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -3145,8 +3152,7 @@ def post_accounting_invoice(invoice_id:int,membership=Depends(active_membership)
     if invoice.status!="draft": raise HTTPException(409,"Only draft invoices can be posted")
     approval=db.query(AccountingInvoiceApproval).filter_by(
         organization_id=membership.organization_id,invoice_id=invoice.id).first()
-    if approval and approval.status!="approved":
-        raise HTTPException(409,"Invoice must be approved before posting")
+    _accounting_assert_invoice_approved(approval)
 
     if invoice.branch_id and not can_access_branch(membership,invoice.branch_id):
         raise HTTPException(404,"Invoice not found")
