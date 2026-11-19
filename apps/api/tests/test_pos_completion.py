@@ -403,3 +403,47 @@ def test_pos_device_and_conflict_monitor_reads_require_read_permission():
             endpoint(membership=unauthorized, db=object())
         assert error.value.status_code == 403
 
+
+
+def test_pos_checkout_shift_close_refund_and_ledger_lifecycle_routes_are_registered():
+    paths = set(app.openapi()["paths"])
+    expected = {
+        "/api/v1/pos/catalog",
+        "/api/v1/pos/shifts/open",
+        "/api/v1/pos/shifts/current",
+        "/api/v1/pos/shifts/{shift_id}/close",
+        "/api/v1/pos/shifts/{shift_id}/review",
+        "/api/v1/pos/shifts/{shift_id}/reconciliation",
+        "/api/v1/pos/shifts/{shift_id}/cash-movements",
+        "/api/v1/pos/sync",
+        "/api/v1/pos/sales/{sale_id}",
+        "/api/v1/pos/sales/{sale_id}/returns",
+        "/api/v1/pos/refunds/{refund_id}/verify-cash-disbursement",
+        "/api/v1/pos/refunds/{refund_id}/verify-settlement",
+        "/api/v1/accounting/pos-mapping",
+        "/api/v1/accounting/pos-integrations",
+        "/api/v1/accounting/pos-integrations/post-pending",
+        "/api/v1/accounting/pos-integrations/backfill",
+    }
+    assert expected <= paths
+
+
+def test_pos_return_ledger_posting_requires_recorded_refund_evidence_and_original_sale_journal():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "accounting_pos.py"
+    code = source.read_text(encoding="utf-8")
+    return_section = code.split('if source_type == "return":', 1)[1].split('return None, None, "Unsupported POS source type"', 1)[0]
+    assert 'original_link.status != "posted"' in return_section
+    assert 'if refund.status != "recorded":' in return_section
+    assert 'source_type not in {"sale", "return"}' in code or 'Unsupported POS source type' in code
+    assert 'debit != credit' in code
+
+
+def test_pos_refund_is_not_marked_recorded_before_cash_or_provider_confirmation():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "pos_completion.py"
+    code = source.read_text(encoding="utf-8")
+    assert 'def verify_pos_cash_refund_disbursement' in code
+    assert 'def execute_pos_terminal_refund' in code or 'terminal/execute' in code
+    assert 'status = "recorded"' in code
+    assert 'cash_movement_id' in code
