@@ -444,6 +444,26 @@ def verify_website_domain(domain_id: int, membership=Depends(active_membership),
             "next_step": "Attach this hostname to the OneCore production Vercel project, apply the exact DNS target Vercel displays, wait for HTTPS certificate issuance, then ask Superadmin to activate it."}
 
 
+@router.post("/domains/{domain_id}/primary")
+def set_primary_website_domain(domain_id: int, membership=Depends(active_membership),
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _manage(membership)
+    _require_feature(db, membership.organization_id, "custom-domain")
+    row = db.query(CustomDomain).filter_by(
+        id=domain_id, organization_id=membership.organization_id,
+        status="active", tls_status="active",
+    ).first()
+    if not row:
+        raise HTTPException(409, "Only an active HTTPS domain can be primary")
+    db.query(CustomDomain).filter_by(organization_id=membership.organization_id).update({"is_primary": False})
+    row.is_primary = True
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=membership.organization_id,
+        action="website.domain.primary_changed", resource_type="custom_domain",
+        resource_id=str(row.id), detail=row.hostname))
+    db.commit()
+    return {"id": row.id, "hostname": row.hostname, "is_primary": True}
+
+
 @router.delete("/domains/{domain_id}")
 def remove_website_domain(domain_id: int, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
