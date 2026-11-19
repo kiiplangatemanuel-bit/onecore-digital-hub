@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 TEXT_SUFFIXES = {".md", ".mdx", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".toml", ".ini", ".sql", ".sh", ".txt"}
-EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", ".next", ".turbo", "vendor", "backups", "fixtures_private"}
+EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", ".next", ".turbo", "vendor", "backups", "fixtures_private", "data"}
 EXCLUDED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "credentials.json", "secrets.json"}
 SECRET_PATTERNS = [
     re.compile(r"(?i)(api[_-]?key|secret|password|token|private[_-]?key)\s*([=:])\s*(['\"]?)[A-Za-z0-9_./+=:-]{12,}\3"),
@@ -224,7 +224,13 @@ def main():
                "commit": _commit(root), "generated_at": datetime.now(timezone.utc).isoformat(),
                "chunk_count": len(chunks), "dossiers": _module_dossiers(chunks), "chunks": chunks}
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if output.suffix == ".gz":
+        import gzip
+        with gzip.open(output, "wt", encoding="utf-8", compresslevel=9) as handle:
+            handle.write(serialized)
+    else:
+        output.write_text(serialized, encoding="utf-8")
     print(json.dumps({"output": str(output), "chunks": len(chunks), "modules": len(payload["dossiers"]),
                       "commit": payload["commit"], "vectors": sum(1 for x in chunks if x.get("embedding"))}))
 
