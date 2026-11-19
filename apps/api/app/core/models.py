@@ -638,6 +638,7 @@ class AccountingInvoicePayment(Base):
     invoice_id: Mapped[int] = mapped_column(ForeignKey("accounting_invoices.id"), index=True)
     payment_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id"))
     journal_id: Mapped[int] = mapped_column(ForeignKey("accounting_journals.id"))
+    bank_statement_line_id: Mapped[int | None] = mapped_column(ForeignKey("accounting_bank_statement_lines.id"), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     payment_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     reference: Mapped[str] = mapped_column(String(120), default="")
@@ -646,6 +647,7 @@ class AccountingInvoicePayment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         Index("ix_accounting_invoice_payment_org_idempotency", "organization_id", "idempotency_key", unique=True),
+        UniqueConstraint("organization_id", "bank_statement_line_id", name="uq_accounting_invoice_payment_bank_line"),
     )
 
 
