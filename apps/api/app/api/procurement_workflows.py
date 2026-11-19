@@ -2068,6 +2068,7 @@ def create_delivery_milestones(order_id: int, payload: DeliveryMilestonesIn,
     ).with_for_update().first()
     if not order or not can_access_branch(membership, order.branch_id):
         raise HTTPException(404, "Purchase order not found")
+    _procurement_branch_check(db, membership, order.branch_id)
     if order.status not in {"approved", "partially_received", "received"}:
         raise HTTPException(409, "Delivery milestones require an approved purchase order")
     lines = db.query(ProcurementPurchaseOrderLine).filter_by(
