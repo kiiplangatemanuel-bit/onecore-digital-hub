@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 TEXT_SUFFIXES = {".md", ".mdx", ".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".toml", ".ini", ".sql", ".sh", ".txt"}
-EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", ".next", ".turbo", "vendor", "backups", "fixtures_private", "data"}
+EXCLUDED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", ".next", ".turbo", "vendor", "backups", "fixtures_private", "data", "generated"}
 EXCLUDED_NAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "credentials.json", "secrets.json"}
 SECRET_PATTERNS = [
     re.compile(r"(?i)(api[_-]?key|secret|password|token|private[_-]?key)\s*([=:])\s*(['\"]?)[A-Za-z0-9_./+=:-]{12,}\3"),
@@ -193,6 +193,7 @@ def main():
     parser.add_argument("--root", default=".")
     parser.add_argument("--output", default="apps/api/app/data/onecore_knowledge_index.json")
     parser.add_argument("--embed", action="store_true")
+    parser.add_argument("--dossiers-dir", default="")
     args = parser.parse_args()
     root = Path(args.root).resolve()
     output = Path(args.output).resolve()
@@ -231,6 +232,22 @@ def main():
             handle.write(serialized)
     else:
         output.write_text(serialized, encoding="utf-8")
+    if args.dossiers_dir:
+        dossier_root = Path(args.dossiers_dir).resolve()
+        dossier_root.mkdir(parents=True, exist_ok=True)
+        for module, dossier in payload["dossiers"].items():
+            sections = [f"# {module.replace('_', ' ').title()} — repository evidence dossier", "",
+                        "> Generated from repository source. Discovery evidence is not proof of deployed acceptance.", "",
+                        f"**Status:** {dossier['evidence_status']}", "",
+                        "## API routes", *[f"- `{item}`" for item in dossier["routes"]], "",
+                        "## Database tables", *[f"- `{item}`" for item in dossier["models"]], "",
+                        "## Migrations", *[f"- `{item}`" for item in dossier["migrations"]], "",
+                        "## Permission references", *[f"- `{item}`" for item in dossier["permissions"]], "",
+                        "## Test references", *[f"- `{item}`" for item in dossier["tests"]], "",
+                        "## Source files", *[f"- `{item}`" for item in dossier["sources"]], "",
+                        "## Symbols", *[f"- `{item}`" for item in dossier["symbols"]], "",
+                        dossier["warning"], ""]
+            (dossier_root / f"{module}.md").write_text("\\n".join(sections), encoding="utf-8")
     print(json.dumps({"output": str(output), "chunks": len(chunks), "modules": len(payload["dossiers"]),
                       "commit": payload["commit"], "vectors": sum(1 for x in chunks if x.get("embedding"))}))
 
