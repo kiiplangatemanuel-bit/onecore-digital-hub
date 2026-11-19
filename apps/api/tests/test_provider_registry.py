@@ -11,6 +11,7 @@ def test_provider_registry_never_calls_environment_configuration_a_verified_conn
     assert status["mpesa"] == {
         "enabled": True, "configured": True,
         "status": "configured_unverified", "verification": "not_verified",
+        "connectivity_status": "not_verified", "connectivity_verified": False,
     }
     assert status["etims"]["status"] == "missing_environment"
     assert status["bank"]["status"] == "disabled"
