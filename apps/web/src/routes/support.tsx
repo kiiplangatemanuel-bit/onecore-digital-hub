@@ -53,6 +53,8 @@ function Support() {
   const [ticketNumber, setTicketNumber] = useState("");
   const [accessToken, setAccessToken] = useState("");
   const [reply, setReply] = useState("");
+  const [guestAttachmentFile, setGuestAttachmentFile] = useState<File|null>(null);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
   const mutation = useMutation({
     mutationFn: api.createSupportRequest,
     onError: (e) => toast.error(describeApiError(e)),
@@ -90,6 +92,20 @@ function Support() {
     lookupMutation.mutate({ number: ticketNumber.trim(), token: accessToken.trim() });
   };
 
+  const uploadGuestAttachment = async () => {
+    if(!guestTicket||!guestAttachmentFile)return;
+    if(guestAttachmentFile.size>10*1024*1024){toast.error("Attachments must be 10 MB or smaller.");return;}
+    if(!["application/pdf","image/jpeg","image/png","text/plain","text/csv"].includes(guestAttachmentFile.type)){toast.error("Upload a PDF, JPG, PNG, TXT or CSV file.");return;}
+    setAttachmentBusy(true);
+    try{
+      await api.createPublicSupportAttachment(guestTicket.ticket_number,accessToken,guestAttachmentFile);
+      setGuestAttachmentFile(null);
+      replyMutation.reset();
+      await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
+      toast.success("Attachment uploaded and submitted for security scanning.");
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setAttachmentBusy(false);}
+  };
   const onPublicFeedback = async (e:FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     try {
@@ -225,6 +241,7 @@ function Support() {
                   ))}
                 </div>
                 {!!guestTicket.attachments?.length&&<div className="mt-4 rounded-lg border p-3"><h4 className="text-sm font-semibold">Attachments</h4>{guestTicket.attachments.map(file=><div key={file.id} className="mt-2 flex items-center justify-between gap-2 text-xs"><span>{file.file_name} · {file.status.replaceAll("_"," ")}</span>{file.status==="available"&&<button className="text-primary underline" onClick={async()=>{try{const result=await api.downloadPublicSupportAttachment(guestTicket.ticket_number,accessToken,file.id);window.open(result.download_url,"_blank","noopener,noreferrer");}catch(error){toast.error(describeApiError(error));}}}>Download</button>}</div>)}</div>}
+                <div className="mt-4 space-y-3 rounded-lg border p-4"><h4 className="text-sm font-semibold">Add a supporting attachment</h4><p className="text-xs text-muted-foreground">PDF, JPG, PNG, TXT or CSV · maximum 10 MB. Files remain private until security scanning completes.</p><input type="file" accept=".pdf,.jpg,.jpeg,.png,.txt,.csv,application/pdf,image/jpeg,image/png,text/plain,text/csv" onChange={event=>setGuestAttachmentFile(event.target.files?.[0]??null)} className="block w-full text-xs"/><Button type="button" variant="outline" disabled={!guestAttachmentFile||attachmentBusy} onClick={uploadGuestAttachment}>{attachmentBusy?"Uploading and scanning…":"Upload attachment"}</Button></div>
                 {["resolved", "closed", "rejected"].includes(guestTicket.status) ? (
                   <div className="mt-5 space-y-4 rounded-lg border p-4">
                     <p className="text-sm text-muted-foreground">This ticket is {guestTicket.status}. Feedback and reopening are subject to the support policy.</p>
