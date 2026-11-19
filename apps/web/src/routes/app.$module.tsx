@@ -19,8 +19,9 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   const ids = targetId.split(",").map(value => value.trim());
   if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
   if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
+  if (template.includes("{event_id}") && !ids[1]) throw new Error("Enter webhook ID and event ID separated by a comma");
   if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
 }
 // Resource examples are schemas, never real customer records. Strip illustrative foreign keys
 // so a new transaction cannot silently target database row 1 from a copied template.
@@ -245,7 +246,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Deactivate webhook",path:"/developer/webhooks/{id}/deactivate"},
       {label:"View delivery attempts",method:"GET",path:"/developer/webhooks/{id}/deliveries"},
       {label:"Send test event",path:"/developer/webhooks/{id}/test"},
-      {label:"Retry failed delivery (enter webhook ID, event ID)",path:"/developer/webhooks/{id}/deliveries/{line_id}/retry"}
+      {label:"Retry failed delivery (enter webhook ID, event ID)",path:"/developer/webhooks/{id}/deliveries/{event_id}/retry"}
     ]},
     resource("monitoring","Application Monitoring",org=>"/developer/overview?organization_id="+encodeURIComponent(org)),
     resource("integration-docs","Integrations & Developer Documentation","/developer/documentation")
