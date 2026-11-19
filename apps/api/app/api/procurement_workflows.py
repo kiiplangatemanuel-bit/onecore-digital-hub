@@ -24,6 +24,7 @@ from app.core.models import (
     ProcurementPurchaseOrderLine, ProcurementApprovalRule, ProcurementApprovalAction,
     ProcurementRFQ, ProcurementRFQLine, ProcurementRFQInvitation, ProcurementRFQQuote, ProcurementRFQQuoteLine,
     ProcurementSupplierReturn, ProcurementSupplierReturnLine, ProcurementGoodsReceipt, ProcurementGoodsReceiptLine,
+    InventoryProduct,
     AccountingInvoiceApproval,
     ProcurementSupplierInvoice, ProcurementSupplierInvoiceLine, MpesaPaymentIntent, MpesaRefundIntent,
     Record, Membership, User, Organization,
@@ -36,7 +37,7 @@ from app.core.procurement_workflow_models import (
 )
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
-from app.core.inventory_models import InventoryBatch
+from app.core.inventory_models import InventoryBatch, InventoryWarehouse
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
 from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, _procurement_branch_check, audit
@@ -1524,9 +1525,14 @@ def create_landed_cost(receipt_id: int, payload: LandedCostCreateIn,
             continue
         if not line.inventory_batch_id:
             raise HTTPException(409, "Every accepted GRN line must be batch-linked before landed-cost capitalization")
-        batch = db.query(InventoryBatch).filter_by(
-            id=line.inventory_batch_id, organization_id=membership.organization_id,
-            status="available", warehouse_id=InventoryBatch.warehouse_id, product_id=line.product_id,
+        batch = db.query(InventoryBatch).filter(
+            InventoryBatch.id == line.inventory_batch_id,
+            InventoryBatch.organization_id == membership.organization_id,
+            InventoryBatch.status == "available",
+            InventoryBatch.product_id == line.product_id,
+            InventoryBatch.warehouse_id.in_(db.query(InventoryWarehouse.id).filter_by(
+                organization_id=membership.organization_id, branch_id=receipt.branch_id, is_active=True,
+            )),
         ).with_for_update().first()
         if not batch:
             raise HTTPException(409, "An accepted receipt batch is no longer available for landed-cost allocation")
