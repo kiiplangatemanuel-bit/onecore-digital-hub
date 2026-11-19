@@ -125,3 +125,25 @@ class ProcurementSupplierStatementLine(Base):
     matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (Index("ix_procurement_supplier_statement_line_no", "statement_id", "line_number", unique=True),)
+
+
+class ProcurementPurchaseOrderAmendment(Base):
+    """Immutable supplier-facing amendment proposal with explicit supplier and buyer approval."""
+    __tablename__ = "procurement_purchase_order_amendments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("procurement_purchase_orders.id"), index=True)
+    amendment_number: Mapped[int] = mapped_column()
+    reason: Mapped[str] = mapped_column(String(500))
+    changes: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="pending_supplier_acknowledgement")
+    supplier_response_note: Mapped[str] = mapped_column(String(500), default="")
+    supplier_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    supplier_responded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("ix_procurement_po_amendment_number", "organization_id", "purchase_order_id", "amendment_number", unique=True),
+    )
