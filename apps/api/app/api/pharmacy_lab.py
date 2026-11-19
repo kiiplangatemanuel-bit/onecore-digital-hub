@@ -140,35 +140,18 @@ def _patient_event(db, m, u, patient, action, detail, resource_id=None, key=None
 
 
 def _journal_reconciliation(db, membership, posting, branch_id, expected_total, expected_accounts=None):
-    """Verify a healthcare posting against a tenant-owned, posted and balanced GL journal."""
-    journal = db.query(AccountingJournal).filter_by(
-        id=posting.journal_id, organization_id=membership.organization_id,
-    ).first()
-    if not journal:
-        return {"matched": False, "journal_id": None, "debit": Decimal("0.00"),
-            "credit": Decimal("0.00"), "status": "journal_missing"}
-    lines = db.query(AccountingJournalLine).filter_by(
-        organization_id=membership.organization_id, journal_id=journal.id,
-    ).all()
-    account_ids = {line.account_id for line in lines}
-    valid_accounts = {row.id for row in db.query(AccountingAccount).filter(
-        AccountingAccount.organization_id == membership.organization_id,
-        AccountingAccount.id.in_(list(account_ids) or [-1]),
-    ).all()}
-    debit = sum((Decimal(line.debit or 0) for line in lines), Decimal("0.00"))
-    credit = sum((Decimal(line.credit or 0) for line in lines), Decimal("0.00"))
-    matched = (
-        posting.posting_type == "invoice"
-        and journal.status == "posted"
-        and journal.branch_id == branch_id
-        and bool(lines)
-        and valid_accounts == account_ids
-        and (expected_accounts is None or account_ids == set(expected_accounts))
-        and debit == credit == Decimal(expected_total)
+    """Use the shared tenant-safe ledger verifier for healthcare sources."""
+    from app.services.accounting_reconciliation import reconcile_posted_journal
+    result = reconcile_posted_journal(
+        db, organization_id=membership.organization_id,
+        journal_id=posting.journal_id, branch_id=branch_id,
+        expected_total=expected_total, expected_accounts=expected_accounts,
     )
-    return {"matched": bool(matched), "journal_id": journal.id,
-        "debit": debit, "credit": credit,
-        "status": "matched" if matched else "mismatch"}
+    result["status"] = result["status"] if result["status"] != "matched" else (
+        "matched" if posting.posting_type == "invoice" else "posting_type_mismatch"
+    )
+    result["matched"] = bool(result["matched"] and posting.posting_type == "invoice")
+    return result
 
 
 def _movement(db, m, u, product_id, branch_id, delta, kind, reference, key):

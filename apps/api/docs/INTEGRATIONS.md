@@ -1,6 +1,6 @@
 # External integration setup
 
-All provider integrations are disabled by default. `.env.example` lists supported configuration keys. Environment variables are not a substitute for provider onboarding, legal authority, certification or UAT. The public integration registry reports `configured_unverified` when required environment values are present; it does not perform a network handshake and must never be treated as a provider health check, successful transaction, certification or customer acceptance. `verification: not_performed` is explicit until a provider-specific sandbox probe and transaction/callback reconciliation are implemented and evidenced.
+All provider integrations are disabled by default. `.env.example` lists supported configuration keys. Environment variables are not a substitute for provider onboarding, legal authority, certification or UAT.
 
 | Provider | Environment prefix | Notes |
 |---|---|---|
@@ -77,3 +77,6 @@ Production must use production Daraja credentials and the official `https://api.
 Set explicit HTTP timeouts and ensure the backend service is on a paid always-on instance suitable for receiving provider callbacks; do not use a sleeping/free web service for production payment callbacks. Confirm the public callback URLs are reachable over HTTPS, with no login redirect, browser challenge or IP restriction that blocks Safaricom.
 
 Safaricom documents Transaction Status as asynchronous and as a secondary reconciliation path when callbacks are missing. A successful HTTP acceptance response is not proof that the underlying M-Pesa transaction completed; correlate the later result callback to the stored intent and update ledgers only after a validated final result.
+
+
+The public integration registry reports `configured_unverified` when required environment values are present. It does not perform a network handshake and must not be treated as a provider health check, successful transaction, certification or customer acceptance. Connectivity remains `not_verified` with `connectivity_verified: false` until provider-specific sandbox probes and transaction/callback reconciliation are implemented and evidenced.
