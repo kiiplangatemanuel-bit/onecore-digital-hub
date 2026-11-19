@@ -1548,6 +1548,8 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
         is_active=True,
     ).with_for_update().all() if receipt.branch_id else []
     receipt_warehouse = branch_warehouses[0] if len(branch_warehouses) == 1 else None
+    if not receipt_warehouse and any(item.expiry_date for item in payload.lines):
+        raise HTTPException(409,"Expiry tracking requires a branch with exactly one active inventory warehouse")
     purchase_order_lines = {
         x.id: x for x in db.query(ProcurementPurchaseOrderLine).filter(
             ProcurementPurchaseOrderLine.organization_id == membership.organization_id,
@@ -1575,6 +1577,8 @@ def inspect_goods_receipt(receipt_id:int,payload:GoodsReceiptInspectionIn,
                         warehouse_id=receipt_warehouse.id,
                         product_id=row.product_id,
                         lot_number=batch_lot,
+                        expiry_date=(datetime.combine(item.expiry_date, datetime.max.time(), tzinfo=timezone.utc)
+                                     if item.expiry_date else None),
                         quantity_on_hand=item.quantity_accepted,
                         unit_cost=po_line.unit_cost,
                         status="available",
