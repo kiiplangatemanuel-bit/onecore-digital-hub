@@ -1948,6 +1948,12 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
         .filter(
             PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
             PlatformMaintenanceWindow.ends_at > now,
+            # Never expose an unapproved restrictive action, even if an older
+            # record was incorrectly persisted as scheduled/active.
+            or_(
+                PlatformMaintenanceWindow.mode == "announcement_only",
+                PlatformMaintenanceWindow.approved_by_user_id.isnot(None),
+            ),
         )
         .order_by(PlatformMaintenanceWindow.starts_at.asc())
         .limit(50)
