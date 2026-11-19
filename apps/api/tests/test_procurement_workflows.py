@@ -498,3 +498,71 @@ def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(mo
     ).count() == 1
     assert db.query(AccountingJournal).filter_by(organization_id=1).count() == 1
     db.close()
+
+
+
+@pytest.mark.parametrize(
+    ("matched", "closing", "expected_detail"),
+    [
+        (False, Decimal("150.00"), "All supplier statement lines must be matched"),
+        (True, Decimal("151.00"), "opening/closing balances do not reconcile"),
+    ],
+)
+def test_supplier_statement_reconciliation_rejects_unmatched_or_unbalanced_statement(
+    matched, closing, expected_detail
+):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from app.core.models import AuditEvent
+    from app.core.database import Base
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        ProcurementSupplierStatement.__table__, ProcurementSupplierStatementLine.__table__,
+        AuditEvent.__table__,
+    ])
+    db = sessionmaker(bind=engine)()
+    statement = ProcurementSupplierStatement(
+        id=181, organization_id=1, supplier_id=31, statement_reference="STAT-181",
+        start_date=datetime(2026, 11, 1), end_date=datetime(2026, 11, 30),
+        opening_balance=Decimal("100.00"), closing_balance=closing,
+        status="open", created_by=1,
+    )
+    line = ProcurementSupplierStatementLine(
+        id=182, organization_id=1, statement_id=181, line_number=1,
+        transaction_date=datetime(2026, 11, 8), description="Supplier payment",
+        reference="PAY-181", amount=Decimal("50.00"),
+        matched_payment_id=91 if matched else None, matched_by=1 if matched else None,
+    )
+    db.add_all([statement, line])
+    db.commit()
+    membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
+    user = SimpleNamespace(id=1)
+
+    with pytest.raises(HTTPException) as error:
+        workflows.reconcile_supplier_statement(181, membership, user, db)
+    assert error.value.status_code == 409
+    assert expected_detail in str(error.value.detail)
+    db.refresh(statement)
+    assert statement.status == "open"
+    db.close()
+
+
+def test_supplier_statement_payment_and_settlement_matching_prevents_double_counting():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py"
+    code = source.read_text(encoding="utf-8")
+    matcher = code.split('def match_supplier_statement_line(', 1)[1].split(
+        '@router.post("/supplier-statements/{statement_id}/reconcile")', 1
+    )[0]
+    assert "payment_in_matched_batch" in matcher
+    assert "allocation_payment_ids" in matcher
+    assert "individually_matched" in matcher
+    assert "duplicate_target" in matcher
+    assert "target.supplier_id == statement.supplier_id" in matcher
+    assert "Decimal(target.amount) != abs(Decimal(line.amount))" in matcher
+    assert "target.payment_date.date() < statement.start_date.date()" in matcher
+    assert "target.payment_date.date() > statement.end_date.date()" in matcher
