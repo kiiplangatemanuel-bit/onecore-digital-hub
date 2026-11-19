@@ -16,7 +16,8 @@ export function AuthShell({ title, subtitle, children, footer, brand }: { title:
           <h1 className="text-3xl font-semibold">{title}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{subtitle}</p>
           <div className="mt-8">{children}</div>
-          <div className="mt-8 text-sm text-muted-foreground">{footer}</div>\n          {brand && <p className="mt-4 text-xs text-muted-foreground">Powered by OneCore Technologies Ltd</p>}
+          <div className="mt-8 text-sm text-muted-foreground">{footer}</div>
+          {brand && <p className="mt-4 text-xs text-muted-foreground">Powered by OneCore Technologies Ltd</p>}
         </main>
         <p className="text-xs text-muted-foreground">
           <Link to="/" className="hover:text-foreground">← Back to {brand ? "organisation website" : "onecore.co.ke"}</Link>
