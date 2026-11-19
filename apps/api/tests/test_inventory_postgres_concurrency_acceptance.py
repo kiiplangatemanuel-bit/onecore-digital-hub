@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.core.database import get_db
@@ -35,6 +36,11 @@ pytestmark = pytest.mark.skipif(
 def test_postgres_concurrent_reservations_never_oversell_one_product():
     engine = create_engine(POSTGRES_URL, pool_size=5, max_overflow=0, pool_pre_ping=True)
     assert engine.dialect.name == "postgresql", "Concurrency acceptance must run on PostgreSQL"
+    database_name = make_url(POSTGRES_URL).database or ""
+    assert (
+        database_name == "onecore_test"
+        or database_name.endswith(("_test", "_staging", "_acceptance"))
+    ), "Refusing inventory concurrency acceptance against a database not explicitly named for test/staging"
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
     suffix = uuid4().hex[:16]
