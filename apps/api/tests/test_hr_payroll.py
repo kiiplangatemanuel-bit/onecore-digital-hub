@@ -851,3 +851,21 @@ def test_employee_department_record_validation_enforces_tenant_branch_and_active
     finally:
         engine.dispose()
 
+
+
+def test_payroll_run_supports_all_eligible_without_explicit_employee_ids():
+    payload = PayrollRunIn(
+        period_start="2026-02-01", period_end="2026-02-28",
+        all_eligible=True, employee_ids=[], idempotency_key="payroll-feb-all",
+    )
+    assert payload.all_eligible is True
+    with pytest.raises(ValidationError):
+        PayrollRunIn(
+            period_start="2026-02-01", period_end="2026-02-28",
+            all_eligible=False, employee_ids=[], idempotency_key="payroll-feb-empty",
+        )
+    with pytest.raises(ValidationError):
+        PayrollRunIn(
+            period_start="2026-02-01", period_end="2026-02-28",
+            all_eligible=True, employee_ids=[1], idempotency_key="payroll-feb-mixed",
+        )
