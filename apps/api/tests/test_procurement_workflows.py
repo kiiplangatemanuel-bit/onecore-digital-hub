@@ -283,7 +283,7 @@ def test_manual_supplier_settlement_posts_balanced_ap_allocation_once(monkeypatc
     from datetime import datetime
     from types import SimpleNamespace
     import app.api.procurement_workflows as workflows
-    from app.core.models import AccountingAccount, AccountingInvoice, AccountingInvoicePayment
+    from app.core.models import (AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, AccountingBankStatement, AccountingBankStatementLine)
     from app.api.procurement_workflows import SettlementVerifyIn
     db = _procurement_settlement_session()
     payable = AccountingAccount(
