@@ -13,7 +13,7 @@ from app.core.models import (
     AccountingInvoice, AccountingInvoicePayment, AuditEvent, DeveloperApiKey,
     DeveloperApiKeyUsage, DeveloperWebhookDelivery, DeveloperWebhookEndpoint,
     InventoryProduct, InventoryStockMovement, Membership, Organization,
-    ProcurementPurchaseOrder, User,
+    ProcurementPurchaseOrder, ProcurementSupplier, User,
 )
 from app.core.authorization import branch_scope_ids
 from app.core.security import current_user
@@ -158,7 +158,9 @@ def developer_documentation(
         "scoped_endpoints": [
             {"method": "GET", "path": "/api/v1/developer/v1/organization", "scope": "organization:read"},
             {"method": "GET", "path": "/api/v1/developer/v1/inventory/movements", "scope": "inventory:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/inventory/products", "scope": "inventory:read"},
             {"method": "GET", "path": "/api/v1/developer/v1/procurement/orders", "scope": "procurement:read"},
+            {"method": "GET", "path": "/api/v1/developer/v1/procurement/suppliers", "scope": "procurement:read"},
             {"method": "GET", "path": "/api/v1/developer/v1/invoices", "scope": "invoices:read"},
             {"method": "GET", "path": "/api/v1/developer/v1/payments", "scope": "payments:read"},
         ],
@@ -453,6 +455,57 @@ def developer_api_payments(
         "payment_date": payment.payment_date.isoformat(), "reference": payment.reference,
         "journal_id": payment.journal_id, "branch_id": invoice.branch_id}
         for payment, invoice in rows]
+
+
+@router.get("/v1/inventory/products")
+def developer_api_inventory_products(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    _developer_scope_membership(db, key, "inventory:read", "inventory")
+    if key.environment == "sandbox":
+        products = []
+        data_mode = "synthetic"
+    else:
+        rows = db.query(InventoryProduct).filter_by(
+            organization_id=key.organization_id, is_active=True,
+        ).order_by(InventoryProduct.id).limit(limit).all()
+        products = [{
+            "id": row.id, "sku": row.sku, "name": row.name,
+            "description": row.description, "unit": row.unit,
+            "sale_price": str(row.sale_price), "currency": "organization_base",
+        } for row in rows]
+        data_mode = "live"
+    _record_api_usage(db, key, request)
+    db.commit()
+    return {"items": products, "count": len(products), "data_mode": data_mode,
+            "limit": limit, "next_cursor": None}
+
+
+@router.get("/v1/procurement/suppliers")
+def developer_api_procurement_suppliers(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    _developer_scope_membership(db, key, "procurement:read", "procurement")
+    if key.environment == "sandbox":
+        suppliers = []
+        data_mode = "synthetic"
+    else:
+        rows = db.query(ProcurementSupplier).filter_by(
+            organization_id=key.organization_id, is_active=True,
+        ).order_by(ProcurementSupplier.id).limit(limit).all()
+        suppliers = [{"id": row.id, "name": row.name, "is_active": row.is_active} for row in rows]
+        data_mode = "live"
+    _record_api_usage(db, key, request)
+    db.commit()
+    return {"items": suppliers, "count": len(suppliers), "data_mode": data_mode,
+            "limit": limit, "next_cursor": None}
+
 
 
 @router.get("/v1/organization")
