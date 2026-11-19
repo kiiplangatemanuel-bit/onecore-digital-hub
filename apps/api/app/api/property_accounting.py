@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.models import AccountingJournal, AccountingJournalLine, AuditEvent, Record, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership
-from app.core.authorization import require_permission, can_access_branch
+from app.core.authorization import require_permission, can_access_branch, branch_scope_ids
 from app.api.industry_workflows import _assert_industry_branch
 from app.api.routes import _accounting_get_accounts, _accounting_make_journal
 
@@ -112,7 +112,7 @@ def create_rent_invoice(payload: RentInvoiceIn, membership=Depends(active_member
             "invoice_number": payload.invoice_number, "amount": str(amount),
             "currency": payload.currency.upper(), "issue_date": payload.issue_date.isoformat(),
             "due_date": payload.due_date.isoformat(), "receivable_account_id": payload.receivable_account_id,
-            "revenue_account_id": payload.revenue_account_id, "journal_id": journal.id,
+            "revenue_account_id": payload.revenue_account_id, "journal_id": journal.id, "journal_account_ids": [payload.receivable_account_id, payload.revenue_account_id],
             "entries": [], "balance_due": str(amount), "deposit_balance": "0.00",
         },
     )
@@ -209,6 +209,7 @@ def post_rent_entry(invoice_id: int, payload: RentEntryIn, membership=Depends(ac
         "description": payload.description.strip(), "idempotency_key": payload.idempotency_key,
         "provider_reference": payload.provider_reference.strip(), "journal_id": journal.id,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "account_ids": sorted(ids),
     }
     entries.append(event)
     data.update(entries=entries, balance_due=str(due), deposit_balance=str(deposit),
@@ -241,6 +242,7 @@ def _reconcile_rent_invoice(db, membership, invoice):
             organization_id=membership.organization_id, journal_id=invoice_journal.id).all()
         if (len(jl) != 2 or sum((Decimal(x.debit) for x in jl), Decimal("0")) != amount
                 or sum((Decimal(x.credit) for x in jl), Decimal("0")) != amount
+                or {x.account_id for x in jl} != set(data.get("journal_account_ids") or [])
                 or any(x.branch_id != invoice.branch_id for x in jl)):
             issues.append("rent_invoice_journal_lines_mismatch")
     for entry in data.get("entries") or []:
@@ -262,6 +264,7 @@ def _reconcile_rent_invoice(db, membership, invoice):
                 organization_id=membership.organization_id, journal_id=journal.id).all()
             if (len(lines) != 2 or sum((Decimal(x.debit) for x in lines), Decimal("0")) != value
                     or sum((Decimal(x.credit) for x in lines), Decimal("0")) != value
+                    or {x.account_id for x in lines} != set(entry.get("account_ids") or [])
                     or any(x.branch_id != invoice.branch_id for x in lines)):
                 issues.append("rent_entry_journal_lines_mismatch")
         kind = entry.get("entry_type")
@@ -304,21 +307,34 @@ def property_rent_arrears(membership=Depends(active_membership), db: Session = D
     query = db.query(Record).filter_by(
         organization_id=membership.organization_id, module_key="industry_operations",
         record_type="property.rent_invoices")
-    allowed = __import__("app.core.authorization", fromlist=["branch_scope_ids"]).branch_scope_ids(membership)
+    allowed = branch_scope_ids(membership)
     if allowed is not None:
         if not allowed:
-            return {"total_arrears": "0.00", "invoices": []}
+            return {"total_arrears": "0.00", "outstanding_balance": "0.00", "invoices": []}
         query = query.filter(Record.branch_id.in_(allowed))
     invoices = query.order_by(Record.id.asc()).all()
+    today = date.today()
+    overdue_total = Decimal("0.00")
+    outstanding_total = Decimal("0.00")
     rows = []
-    total = Decimal("0.00")
     for invoice in invoices:
         data = invoice.data or {}
         balance = _money(data.get("balance_due", "0"))
-        if balance > 0:
-            total += balance
-            rows.append({"invoice_id": invoice.id, "invoice_number": data.get("invoice_number"),
-                         "tenant_id": data.get("tenant_id"), "lease_id": data.get("lease_id"),
-                         "due_date": data.get("due_date"), "balance_due": str(balance),
-                         "status": data.get("status"), "branch_id": invoice.branch_id})
-    return {"total_arrears": str(total), "invoice_count": len(rows), "invoices": rows}
+        if balance <= 0:
+            continue
+        outstanding_total += balance
+        try:
+            due_date = date.fromisoformat(str(data.get("due_date")))
+        except (TypeError, ValueError):
+            due_date = None
+        overdue = bool(due_date and due_date < today)
+        if overdue:
+            overdue_total += balance
+        rows.append({"invoice_id": invoice.id, "invoice_number": data.get("invoice_number"),
+                     "tenant_id": data.get("tenant_id"), "lease_id": data.get("lease_id"),
+                     "due_date": data.get("due_date"), "days_overdue": (today - due_date).days if overdue else 0,
+                     "is_overdue": overdue, "balance_due": str(balance),
+                     "status": data.get("status"), "branch_id": invoice.branch_id})
+    return {"total_arrears": str(overdue_total), "outstanding_balance": str(outstanding_total),
+            "invoice_count": len(rows), "overdue_invoice_count": sum(1 for row in rows if row["is_overdue"]),
+            "invoices": rows}
