@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import Base, get_db
 from app.core.models import (
     AuditEvent, Branch, Membership, MembershipPermissionOverride,
-    Organization, OrganizationInvitation, OrganizationRolePermission, User,
+    Organization, OrganizationInvitation, OrganizationRolePermission, Record, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
@@ -24,7 +24,7 @@ def admin_api(monkeypatch):
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
         Branch.__table__, OrganizationInvitation.__table__, AuditEvent.__table__,
-        MembershipPermissionOverride.__table__, OrganizationRolePermission.__table__,
+        MembershipPermissionOverride.__table__, OrganizationRolePermission.__table__, Record.__table__,
     ])
     db = Session(engine)
     admin = User(email="admin@tenant-a.test", full_name="Tenant A Admin", password_hash="x")
@@ -600,3 +600,113 @@ def test_branch_http_create_update_deactivate_and_permission_denial(admin_api):
     assert deactivated.status_code == 200, deactivated.text
     api.db.refresh(api.db.query(Branch).filter_by(id=branch_id).one())
     assert api.db.query(Branch).filter_by(id=branch_id).one().is_active is False
+
+
+def test_workflow_definition_instance_approval_rejection_and_tenant_isolation(admin_api, monkeypatch):
+    import app.api.workflow_engine as workflow_engine
+
+    api = admin_api
+    api.invited_membership.role = "manager"
+    api.db.commit()
+    monkeypatch.setattr(workflow_engine, "queue_workflow_notifications", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflow_engine, "set_verified_user_context", lambda *args, **kwargs: None)
+
+    definition = api.client.post("/api/v1/workflows/definitions", json={
+        "name": "Finance maker-checker",
+        "description": "Tenant A approval acceptance test",
+        "module_keys": ["finance"],
+        "maker_checker": True,
+        "steps": [{
+            "key": "finance-review",
+            "name": "Finance review",
+            "assignee_user_ids": [api.invited.id],
+            "approval_mode": "any",
+            "sla_hours": 24,
+        }],
+        "branch_id": api.branch_a.id,
+    })
+    assert definition.status_code == 201, definition.text
+    definition_id = definition.json()["id"]
+
+    started = api.client.post("/api/v1/workflows/instances", json={
+        "definition_id": definition_id,
+        "module_key": "finance",
+        "resource_type": "journal",
+        "resource_id": "journal-acceptance-1",
+        "title": "Approve finance journal",
+        "description": "Verify the journal approval route.",
+        "branch_id": api.branch_a.id,
+    })
+    assert started.status_code == 201, started.text
+    instance_id = started.json()["id"]
+    assert started.json()["status"] == "pending"
+
+    # Maker/checker prevents the submitting administrator from approving their own item.
+    maker_decision = api.client.post(
+        f"/api/v1/workflows/instances/{instance_id}/decision",
+        json={"decision": "approve", "comment": "Self approval attempt"},
+    )
+    assert maker_decision.status_code == 403
+
+    # A member in another tenant cannot discover or decide the workflow by ID.
+    api.state["user"] = api.wrong_email
+    api.state["membership"] = api.other_tenant_membership
+    cross_tenant = api.client.post(
+        f"/api/v1/workflows/instances/{instance_id}/decision",
+        json={"decision": "approve", "comment": "Cross tenant attempt"},
+    )
+    assert cross_tenant.status_code == 404
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    approved = api.client.post(
+        f"/api/v1/workflows/instances/{instance_id}/decision",
+        json={"decision": "approve", "comment": "Reviewed and approved"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+
+    # A second instance exercises the rejection transition and persisted history.
+    api.state["user"] = api.admin
+    api.state["membership"] = api.admin_membership
+    second = api.client.post("/api/v1/workflows/instances", json={
+        "definition_id": definition_id,
+        "module_key": "finance",
+        "resource_type": "journal",
+        "resource_id": "journal-acceptance-2",
+        "title": "Reject finance journal",
+        "branch_id": api.branch_a.id,
+    })
+    assert second.status_code == 201, second.text
+
+    api.state["user"] = api.invited
+    api.state["membership"] = api.invited_membership
+    rejected = api.client.post(
+        f"/api/v1/workflows/instances/{second.json()['id']}/decision",
+        json={"decision": "reject", "comment": "Supporting evidence is incomplete"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "rejected"
+    assert any(item["decision"] == "reject" for item in rejected.json()["history"])
+
+
+def test_workflow_branch_scope_rejects_foreign_branch_and_requires_branch_for_scoped_admin(admin_api):
+    api = admin_api
+    api.state["membership"] = api.other_tenant_membership
+    api.state["user"] = api.invited
+    foreign_branch = api.client.post("/api/v1/workflows/definitions", json={
+        "name": "Foreign branch workflow",
+        "steps": [{"name": "Review", "assignee_role": "org_admin"}],
+        "branch_id": api.branch_a.id,
+    })
+    assert foreign_branch.status_code == 404
+
+    api.state["membership"] = api.admin_membership
+    api.state["user"] = api.admin
+    api.admin_membership.branch_scope = api.branch_a.id
+    api.db.commit()
+    missing_branch = api.client.post("/api/v1/workflows/definitions", json={
+        "name": "Branch scoped workflow",
+        "steps": [{"name": "Review", "assignee_role": "org_admin"}],
+    })
+    assert missing_branch.status_code == 422
