@@ -18,7 +18,8 @@ def test_procurement_workflow_tables_are_registered():
     assert ProcurementSupplierPortalToken.__tablename__ == "procurement_supplier_portal_tokens"
     assert ProcurementInvoiceDiscrepancy.__tablename__ == "procurement_invoice_discrepancies"
     assert ProcurementSupplierStatement.__tablename__ == "procurement_supplier_statements"
-    assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"\n    assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
+    assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"
+    assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
 
 
 def test_procurement_workflow_routes_are_registered():
@@ -45,7 +46,13 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/supplier-returns/{return_id}/post-credit-note",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/resolve",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/auto-resolve",
-        "/api/v1/procurement/accounting-reconciliation",\n        "/api/v1/procurement/orders/{order_id}/amendments",\n        "/api/v1/procurement/purchase-order-amendments",\n        "/api/v1/procurement/purchase-order-amendments/{amendment_id}/approve",\n        "/api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve",\n        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments",\n        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond",
+        "/api/v1/procurement/accounting-reconciliation",
+        "/api/v1/procurement/orders/{order_id}/amendments",
+        "/api/v1/procurement/purchase-order-amendments",
+        "/api/v1/procurement/purchase-order-amendments/{amendment_id}/approve",
+        "/api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments",
+        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond",
     }
     assert expected <= paths
 
