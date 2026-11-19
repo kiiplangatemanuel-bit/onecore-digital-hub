@@ -11,14 +11,14 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import (
     AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery,
-    DeveloperWebhookEndpoint, Membership, Organization, User,
+    DeveloperWebhookEndpoint, Membership, Organization, ProcurementSupplier, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
-ALLOWED_SCOPES = {"organization:read"}
+ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read"}
 
 
 class DeveloperApiKeyCreate(BaseModel):
@@ -138,6 +138,7 @@ def developer_documentation(
         "key_prefixes": {"sandbox": "oc_test_", "production": "oc_live_"},
         "supported_scopes": sorted(ALLOWED_SCOPES),
         "organization_read_endpoint": "GET /api/v1/developer/v1/organization",
+        "procurement_suppliers_read_endpoint": "GET /api/v1/developer/v1/procurement/suppliers",
         "integration_api_families": [
             {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
             {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
@@ -145,8 +146,8 @@ def developer_documentation(
             {"name": "Approval workflows", "api_prefix": "/api/v1/workflows", "module": "workflows"},
             {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
         ],
-        "current_api_key_scope_limit": "organization:read",
-        "scope_note": "The currently issued developer API keys are limited to organization:read. Other module APIs require their own user-session authorization and subscription entitlement until additional least-privilege API scopes are implemented.",
+        "current_api_key_scope_limit": "Scopes are enforced per developer API endpoint; only the documented read-only endpoints are available to API-key credentials.",
+        "scope_note": "procurement:suppliers:read exposes minimal supplier directory fields only, and requires the key owner to retain active procurement entitlement and read permission.",
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
@@ -367,5 +368,80 @@ def developer_api_organization(
             "prefix": key.key_prefix,
             "environment": key.environment,
             "data_mode": "synthetic" if key.environment == "sandbox" else "live",
+        },
+    }
+
+
+
+@router.get("/v1/procurement/suppliers")
+def developer_api_procurement_suppliers(
+    request: Request,
+    key: DeveloperApiKey = Depends(current_developer_api_key),
+    db: Session = Depends(get_db),
+):
+    """Read-only, tenant-scoped supplier directory for approved integrations."""
+    if "procurement:suppliers:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant procurement:suppliers:read")
+
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+
+    membership = db.query(Membership).filter_by(
+        user_id=key.created_by_user_id,
+        organization_id=key.organization_id,
+        is_active=True,
+    ).first()
+    if (
+        not membership
+        or membership.role not in {"org_admin", "developer"}
+        or not _has_active_module_entitlement(db, key.organization_id, "procurement")
+        or not has_effective_permission(db, membership, "procurement", "read")
+    ):
+        raise HTTPException(403, "API key owner no longer has procurement read access")
+
+    if key.environment == "sandbox":
+        suppliers = [{
+            "id": "sandbox-supplier-1",
+            "name": "OneCore Sandbox Supplier",
+            "email": "supplier@example.test",
+            "phone": "+254700000000",
+            "tax_pin": "P000000000X",
+            "is_active": True,
+        }]
+        data_mode = "synthetic"
+    else:
+        query = db.query(ProcurementSupplier).filter_by(
+            organization_id=key.organization_id, is_active=True,
+        )
+        # Developer credentials inherit the issuing user's branch boundary.
+        # The supplier master is organization-wide; do not expose it through a
+        # branch-limited key until supplier-to-branch access rules are explicit.
+        branch_scope = (membership.branch_scope or "").strip()
+        if branch_scope not in {"", "*"}:
+            raise HTTPException(403, "Procurement supplier directory requires organization-wide branch access")
+        rows = query.order_by(ProcurementSupplier.name, ProcurementSupplier.id).limit(500).all()
+        suppliers = [{
+            "id": row.id,
+            "name": row.name,
+            "email": row.email,
+            "phone": row.phone,
+            "tax_pin": row.tax_pin,
+            "is_active": row.is_active,
+        } for row in rows]
+        data_mode = "live"
+
+    db.add(DeveloperApiKeyUsage(
+        api_key_id=key.id, organization_id=key.organization_id,
+        endpoint=request.url.path[:255], method=request.method, status_code=200,
+    ))
+    key.last_used_at = _now()
+    db.commit()
+    return {
+        "suppliers": suppliers,
+        "count": len(suppliers),
+        "api_key": {
+            "prefix": key.key_prefix,
+            "environment": key.environment,
+            "data_mode": data_mode,
         },
     }
