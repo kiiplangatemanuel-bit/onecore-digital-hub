@@ -446,14 +446,14 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
             direct_termination = client.post(
                 f"/api/v1/hr/employees/{new_employee.json()['id']}/employment-status",
-                json={"status": "terminated", "termination_date": "2027-01-15",
+                json={"status": "terminated", "termination_date": "2026-11-15",
                       "reason": "Employment contract ended"},
             )
             assert direct_termination.status_code == 422, direct_termination.text
 
             # Approved offboarding schedules final-pay proration but does not deactivate access yet.
             offboarding = client.post(f"/api/v1/hr/employees/{employee_id}/offboarding", json={
-                "final_status": "terminated", "final_working_date": "2027-01-15",
+                "final_status": "terminated", "final_working_date": "2026-11-15",
                 "reason": "Employment contract ended after approved notice",
                 "assets_to_return": [],
             })
@@ -466,9 +466,9 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert offboarding_approved.status_code == 200, offboarding_approved.text
             actor["user"], actor["role"] = users[0], "payroll_manager"
             final_run = client.post("/api/v1/payroll/runs", json={
-                "branch_id": branch_id, "period_start": "2027-01-01",
-                "period_end": "2027-01-31", "employee_ids": [employee_id],
-                "idempotency_key": "payroll-final-employee-january-2027",
+                "branch_id": branch_id, "period_start": "2026-11-01",
+                "period_end": "2026-11-30", "employee_ids": [employee_id],
+                "idempotency_key": "payroll-final-employee-november-2026",
             })
             assert final_run.status_code == 201, final_run.text
             final_run_id = final_run.json()["id"]
@@ -482,7 +482,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert final_posted.status_code == 201, final_posted.text
             actor["user"], actor["role"] = users[2], "payroll_payment"
             final_batch = client.post("/api/v1/payroll/payment-batches", json={
-                "payroll_run_ids": [final_run_id], "idempotency_key": "payroll-final-batch-2027-01"
+                "payroll_run_ids": [final_run_id], "idempotency_key": "payroll-final-batch-2026-11"
             })
             assert final_batch.status_code == 201, final_batch.text
             final_batch_id = final_batch.json()["id"]
@@ -492,7 +492,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert final_batch_approved.status_code == 200, final_batch_approved.text
             actor["user"], actor["role"] = users[2], "payroll_payment"
             final_instruction = client.post(f"/api/v1/payroll/payment-batches/{final_batch_id}/settlements", json={
-                "items": [{"payroll_run_id": final_run_id, "payment_reference": "BANK-REF-FINAL-EMPLOYEE-2027-01"}]
+                "items": [{"payroll_run_id": final_run_id, "payment_reference": "BANK-REF-FINAL-EMPLOYEE-2026-11"}]
             })
             assert final_instruction.status_code == 200, final_instruction.text
             with TestingSession() as check_db:
@@ -504,8 +504,8 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
                 final_batch_item_id = final_batch_item.id
             actor["user"], actor["role"] = users[3], "payroll_accounting"
             final_statement = client.post("/api/v1/payroll/bank-statements/import", json={
-                "lines": [{"transaction_date": "2027-01-31",
-                           "reference": "BANK-REF-FINAL-EMPLOYEE-2027-01",
+                "lines": [{"transaction_date": "2026-11-30",
+                           "reference": "BANK-REF-FINAL-EMPLOYEE-2026-11",
                            "amount": final_statement_amount, "currency": "KES"}]
             })
             assert final_statement.status_code == 201, final_statement.text
@@ -523,7 +523,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             })
             assert offboarding_completed.status_code == 200, offboarding_completed.text
             assert offboarding_completed.json()["employment_status"] == "terminated"
-            assert offboarding_completed.json()["termination_date"] == "2027-01-15T23:59:59.999999+00:00"
+            assert offboarding_completed.json()["termination_date"] == "2026-11-15T23:59:59.999999+00:00"
             immutable_terminated_profile = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
                 "job_title": "Archived role",
             })
@@ -531,9 +531,9 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
             actor["user"], actor["role"] = users[0], "payroll_manager"
             excluded = client.post("/api/v1/payroll/runs", json={
-                "branch_id": branch_id, "period_start": "2027-02-01",
-                "period_end": "2027-02-28", "employee_ids": [employee_id],
-                "idempotency_key": "payroll-terminated-employee-february-2027",
+                "branch_id": branch_id, "period_start": "2026-12-01",
+                "period_end": "2026-12-31", "employee_ids": [employee_id],
+                "idempotency_key": "payroll-terminated-employee-december-2026",
             })
             assert excluded.status_code == 404
     finally:
