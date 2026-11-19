@@ -68,3 +68,18 @@ def test_repository_retrieval_uses_semantic_vector_similarity_when_available(tmp
     knowledge._CACHE.update(path=None, mtime=None, payload=None)
     result = knowledge.retrieve_repository_knowledge("unmatched", audience="platform_public")
     assert result[0]["path"] == "docs/dns.md"
+
+def test_developer_audience_can_access_code_but_public_audience_cannot(tmp_path, monkeypatch):
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({
+        "version": 1, "commit": "abc123", "chunks": [{
+            "title": "API route", "path": "apps/api/app/api/routes.py",
+            "start_line": 10, "end_line": 20, "audience": "developer",
+            "content": "FastAPI route registration and permissions",
+        }]
+    }), encoding="utf-8")
+    monkeypatch.setenv("ONECORE_AI_KNOWLEDGE_INDEX_PATH", str(index))
+    knowledge._CACHE.update(path=None, mtime=None, payload=None)
+    assert knowledge.retrieve_repository_knowledge("FastAPI route", audience="platform_public") == []
+    assert knowledge.retrieve_repository_knowledge("FastAPI route", audience="developer")
+    assert knowledge.retrieve_repository_knowledge("FastAPI route", audience="platform_internal")
