@@ -94,6 +94,7 @@ function Support() {
     e.preventDefault();
     try {
       await api.submitPublicSupportFeedback(ticketNumber.trim(),accessToken.trim(),feedbackRating,feedbackComment.trim());
+      replyMutation.reset();
       await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
       toast.success("Thank you for your feedback.");
     } catch(error) { toast.error(describeApiError(error)); }
@@ -104,6 +105,7 @@ function Support() {
     try {
       await api.reopenPublicSupportTicket(ticketNumber.trim(),accessToken.trim(),reopenReason.trim());
       setReopenReason("");
+      replyMutation.reset();
       await lookupMutation.mutateAsync({number:ticketNumber.trim(),token:accessToken.trim()});
       toast.success("Your ticket has been reopened.");
     } catch(error) { toast.error(describeApiError(error)); }
