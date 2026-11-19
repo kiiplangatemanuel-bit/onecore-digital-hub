@@ -122,3 +122,13 @@ describe("multi-record workflow action paths", () => {
     )).toThrow("Enter candidate ID and interview ID separated by a comma");
   });
 });
+
+
+describe("procurement requisition conversion action path", () => {
+  it("resolves the backend requisition_id placeholder from the record ID field", () => {
+    expect(resolveWorkflowActionPath(
+      "/procurement/requisitions/{requisition_id}/convert-to-order",
+      "314",
+    )).toBe("/procurement/requisitions/314/convert-to-order");
+  });
+});
