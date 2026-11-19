@@ -26,7 +26,7 @@ from app.core.models import (
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
-    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment,
+    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
 )
 from app.core.security import current_user, set_provider_callback_token_context, set_verified_organization_context, set_verified_branch_scope
 from app.core.config import settings
@@ -2024,3 +2024,160 @@ def approve_purchase_order_amendment(order_id: int, amendment_id: int,
           "purchase_order_amendment", amendment.id, f"order:{order.id};version:{amendment.amendment_number}")
     return {"id": amendment.id, "purchase_order_id": order.id,
             "amendment_number": amendment.amendment_number, "status": amendment.status}
+
+
+class DeliveryMilestoneLineIn(BaseModel):
+    purchase_order_line_id: int = Field(gt=0)
+    quantity_expected: Decimal = Field(gt=0, multiple_of=Decimal("0.001"), le=Decimal("999999999999"))
+    expected_delivery_at: datetime
+
+    @field_validator("expected_delivery_at")
+    @classmethod
+    def delivery_date_must_be_aware_and_future(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Expected delivery date must include a timezone")
+        if value <= datetime.now(timezone.utc):
+            raise ValueError("Expected delivery date must be in the future")
+        return value
+
+
+class DeliveryMilestonesIn(BaseModel):
+    lines: list[DeliveryMilestoneLineIn] = Field(min_length=1, max_length=200)
+
+
+class SupplierDeliveryMilestoneResponseIn(BaseModel):
+    decision: str = Field(pattern=r"^(accept|reject)$")
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def rejection_reason_required(self):
+        if self.decision == "reject" and len(self.note.strip()) < 5:
+            raise ValueError("A rejection requires a reason of at least five characters")
+        return self
+
+
+@router.post("/orders/{order_id}/delivery-milestones", status_code=201)
+def create_delivery_milestones(order_id: int, payload: DeliveryMilestonesIn,
+        membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order not found")
+    if order.status not in {"approved", "partially_received", "received"}:
+        raise HTTPException(409, "Delivery milestones require an approved purchase order")
+    lines = db.query(ProcurementPurchaseOrderLine).filter_by(
+        organization_id=membership.organization_id, purchase_order_id=order.id
+    ).order_by(ProcurementPurchaseOrderLine.id).with_for_update().all()
+    by_id = {line.id: line for line in lines}
+    requested = {}
+    for item in payload.lines:
+        if item.purchase_order_line_id not in by_id:
+            raise HTTPException(404, "A delivery milestone line does not belong to this purchase order")
+        requested[item.purchase_order_line_id] = requested.get(item.purchase_order_line_id, Decimal("0")) + item.quantity_expected
+    for line_id, quantity in requested.items():
+        line = by_id[line_id]
+        scheduled = db.query(func.coalesce(func.sum(ProcurementDeliveryMilestone.quantity_expected), 0)).filter(
+            ProcurementDeliveryMilestone.organization_id == membership.organization_id,
+            ProcurementDeliveryMilestone.purchase_order_line_id == line_id,
+            ProcurementDeliveryMilestone.status.in_(["awaiting_supplier_acknowledgement", "supplier_acknowledged"]),
+        ).scalar() or Decimal("0")
+        outstanding = Decimal(line.quantity_ordered) - Decimal(line.quantity_received) - Decimal(scheduled)
+        if quantity > outstanding:
+            raise HTTPException(409, f"Scheduled quantity exceeds outstanding PO quantity for line {line_id}")
+    next_number = (db.query(func.coalesce(func.max(ProcurementDeliveryMilestone.milestone_number), 0)).filter_by(
+        organization_id=membership.organization_id, purchase_order_id=order.id
+    ).scalar() or 0) + 1
+    created = []
+    try:
+        for offset, item in enumerate(payload.lines):
+            row = ProcurementDeliveryMilestone(
+                organization_id=membership.organization_id, purchase_order_id=order.id,
+                purchase_order_line_id=item.purchase_order_line_id, milestone_number=next_number + offset,
+                quantity_expected=item.quantity_expected, expected_delivery_at=item.expected_delivery_at,
+                status="awaiting_supplier_acknowledgement", created_by=user.id,
+            )
+            db.add(row)
+            created.append(row)
+        db.flush()
+        audit(db, user.id, membership.organization_id, "procurement.delivery_milestones.created",
+              "purchase_order", order.id, f"milestones:{len(created)}")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return [{"id": row.id, "milestone_number": row.milestone_number,
+             "purchase_order_line_id": row.purchase_order_line_id,
+             "quantity_expected": str(row.quantity_expected),
+             "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status} for row in created]
+
+
+@router.get("/delivery-milestones")
+def list_delivery_milestones(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = db.query(ProcurementDeliveryMilestone).filter_by(
+        organization_id=membership.organization_id
+    ).order_by(ProcurementDeliveryMilestone.expected_delivery_at.asc()).limit(500).all()
+    result = []
+    for row in rows:
+        order = db.query(ProcurementPurchaseOrder).filter_by(
+            id=row.purchase_order_id, organization_id=membership.organization_id
+        ).first()
+        if order and can_access_branch(membership, order.branch_id):
+            result.append({"id": row.id, "purchase_order_id": order.id, "order_number": order.order_number,
+                           "milestone_number": row.milestone_number, "purchase_order_line_id": row.purchase_order_line_id,
+                           "quantity_expected": str(row.quantity_expected),
+                           "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
+                           "supplier_note": row.supplier_note,
+                           "supplier_acknowledged_at": row.supplier_acknowledged_at.isoformat() if row.supplier_acknowledged_at else None})
+    return result
+
+
+@router.get("/supplier-portal/purchase-orders/{order_id}/delivery-milestones")
+def supplier_portal_delivery_milestones(order_id: int,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("delivery_updates", False):
+        raise HTTPException(403, "Supplier portal token lacks delivery update scope")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    rows = db.query(ProcurementDeliveryMilestone).filter_by(
+        organization_id=access.organization_id, purchase_order_id=order.id
+    ).order_by(ProcurementDeliveryMilestone.milestone_number).all()
+    return [{"id": row.id, "milestone_number": row.milestone_number,
+             "purchase_order_line_id": row.purchase_order_line_id,
+             "quantity_expected": str(row.quantity_expected),
+             "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
+             "supplier_note": row.supplier_note} for row in rows]
+
+
+@router.post("/supplier-portal/purchase-orders/{order_id}/delivery-milestones/{milestone_id}/respond")
+def supplier_portal_respond_to_delivery_milestone(order_id: int, milestone_id: int,
+        payload: SupplierDeliveryMilestoneResponseIn,
+        token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
+    access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("delivery_updates", False):
+        raise HTTPException(403, "Supplier portal token lacks delivery update scope")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
+    ).with_for_update().first()
+    if not order:
+        raise HTTPException(404, "Purchase order not found")
+    row = db.query(ProcurementDeliveryMilestone).filter_by(
+        id=milestone_id, organization_id=access.organization_id, purchase_order_id=order.id
+    ).with_for_update().first()
+    if not row or row.status != "awaiting_supplier_acknowledgement":
+        raise HTTPException(409, "Pending delivery milestone not found")
+    row.status = "supplier_acknowledged" if payload.decision == "accept" else "supplier_rejected"
+    row.supplier_note = payload.note.strip()
+    row.supplier_acknowledged_at = datetime.now(timezone.utc)
+    row.supplier_acknowledged_by = access.created_by
+    audit(db, access.created_by, access.organization_id, "procurement.delivery_milestone.supplier_response",
+          "procurement_delivery_milestone", row.id, f"supplier:{supplier.id};decision:{payload.decision}")
+    db.commit()
+    return {"id": row.id, "purchase_order_id": order.id, "status": row.status,
+            "supplier_note": row.supplier_note}
