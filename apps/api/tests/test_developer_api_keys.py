@@ -10,6 +10,7 @@ from app.core.models import (
     OrganizationRolePermission, MembershipPermissionOverride, ProcurementSupplier,
 )
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
+from app.core.hr_payroll_models import HREmployee
 from app.api.developer_api_keys import (
     DeveloperApiKeyCreate, create_developer_api_key, list_developer_api_keys,
     revoke_developer_api_key, current_developer_api_key, developer_api_organization,
@@ -23,7 +24,7 @@ def _db():
         AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__, AccountingAccount.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
-        ProcurementSupplier.__table__, InventoryProduct.__table__,
+        ProcurementSupplier.__table__, InventoryProduct.__table__, HREmployee.__table__,
     ])
     return engine
 
@@ -166,6 +167,7 @@ def test_developer_api_key_routes_are_registered():
     assert "/api/v1/developer/v1/procurement/suppliers" in paths
     assert "/api/v1/developer/v1/finance/accounts" in paths
     assert "/api/v1/developer/v1/inventory/products" in paths
+    assert "/api/v1/developer/v1/hr/employees" in paths
 
 
 def test_developer_api_key_cannot_be_managed_by_another_tenant():
@@ -601,4 +603,117 @@ def test_developer_documentation_advertises_inventory_scope_and_endpoint():
     assert "inventory:products:read" in response["supported_scopes"]
     assert response["inventory_products_read_endpoint"] == (
         "GET /api/v1/developer/v1/inventory/products"
+    )
+
+
+
+def test_hr_employee_scope_is_tenant_scoped_and_excludes_sensitive_payroll_fields(monkeypatch):
+    import app.api.developer_api_keys as developer_api
+    import app.core.tenancy as tenancy
+    import app.core.authorization as authorization
+
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="HR Tenant", slug="hr-tenant")
+        other = Organization(name="Other HR Tenant", slug="other-hr-tenant")
+        db.add_all([org, other])
+        db.flush()
+        developer = _user(db, org, "hr-dev@example.com", role="org_admin")
+        db.add_all([
+            HREmployee(
+                organization_id=org.id, employee_number="EMP-001",
+                first_name="Visible", last_name="Employee", email="private@example.com",
+                phone="+254700000000", department="Finance", job_title="Analyst",
+                employment_type="permanent", employment_status="active",
+                hire_date=__import__("datetime").datetime(2024, 1, 1),
+                base_salary="125000.00", currency="KES", created_by=developer.id,
+            ),
+            HREmployee(
+                organization_id=other.id, employee_number="EMP-SECRET",
+                first_name="Foreign", last_name="Employee", email="secret@example.com",
+                phone="+254711111111", department="Secret", job_title="Hidden",
+                employment_type="permanent", employment_status="active",
+                hire_date=__import__("datetime").datetime(2024, 1, 1),
+                base_salary="999999.00", currency="KES", created_by=developer.id,
+            ),
+        ])
+        db.commit()
+        created = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="HR employee read",
+                environment="production", scopes=["hr:employees:read"],
+            ), developer, db,
+        )
+        monkeypatch.setattr(tenancy, "_has_active_module_entitlement", lambda *args: True)
+        monkeypatch.setattr(authorization, "has_effective_permission", lambda *args: True)
+        request = Request({
+            "type": "http", "method": "GET",
+            "path": "/api/v1/developer/v1/hr/employees",
+            "headers": [], "query_string": b"", "scheme": "https",
+            "server": ("api.example.com", 443), "client": ("127.0.0.1", 1234),
+        })
+        key = current_developer_api_key(request, created["secret"], db)
+        response = developer_api.developer_api_hr_employees(request, key, db)
+        assert response["count"] == 1
+        employee = response["employees"][0]
+        assert employee["employee_number"] == "EMP-001"
+        assert employee["department"] == "Finance"
+        for sensitive in ("email", "phone", "base_salary", "currency", "hire_date", "pension_contribution"):
+            assert sensitive not in employee
+        assert "Foreign Employee" not in str(response)
+        assert response["api_key"]["data_mode"] == "live"
+    engine.dispose()
+
+
+def test_hr_employee_endpoint_rejects_missing_scope_and_missing_entitlement(monkeypatch):
+    import app.api.developer_api_keys as developer_api
+    import app.core.tenancy as tenancy
+    import app.core.authorization as authorization
+
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="HR Tenant", slug="hr-denied-tenant")
+        db.add(org)
+        db.flush()
+        developer = _user(db, org, "hr-denied@example.com")
+        db.commit()
+        no_scope = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="No HR scope",
+                scopes=["organization:read"],
+            ), developer, db,
+        )
+        key = db.query(DeveloperApiKey).filter_by(id=no_scope["id"]).one()
+        with pytest.raises(HTTPException) as denied_scope:
+            developer_api.developer_api_hr_employees(_api_request(), key, db)
+        assert denied_scope.value.status_code == 403
+        assert "hr:employees:read" in denied_scope.value.detail
+
+        with_scope = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="HR scope",
+                scopes=["hr:employees:read"],
+            ), developer, db,
+        )
+        scoped_key = db.query(DeveloperApiKey).filter_by(id=with_scope["id"]).one()
+        monkeypatch.setattr(tenancy, "_has_active_module_entitlement", lambda *args: False)
+        monkeypatch.setattr(authorization, "has_effective_permission", lambda *args: True)
+        with pytest.raises(HTTPException) as denied_entitlement:
+            developer_api.developer_api_hr_employees(_api_request(), scoped_key, db)
+        assert denied_entitlement.value.status_code == 403
+        assert "HR read access" in denied_entitlement.value.detail
+    engine.dispose()
+
+
+def test_developer_documentation_advertises_hr_employee_scope_and_endpoint():
+    from app.api.developer_api_keys import developer_documentation
+    from types import SimpleNamespace
+
+    response = developer_documentation(
+        user=SimpleNamespace(id=1),
+        active=SimpleNamespace(role="developer"),
+    )
+    assert "hr:employees:read" in response["supported_scopes"]
+    assert response["hr_employees_read_endpoint"] == (
+        "GET /api/v1/developer/v1/hr/employees"
     )
