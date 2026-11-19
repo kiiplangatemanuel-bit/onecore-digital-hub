@@ -189,6 +189,8 @@ async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, {
     method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+    // Public requests must never carry browser cookies or implicit session credentials.
+    credentials: "omit",
     body: JSON.stringify(body), cache: "no-store",
   }));
 }
