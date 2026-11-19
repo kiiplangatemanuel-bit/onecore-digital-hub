@@ -3723,7 +3723,7 @@ def _validate_unique_bank_statement_references(db, organization_id: int, bank_ac
                 item.transaction_date, time.min, tzinfo=timezone.utc),
             AccountingBankStatementLine.transaction_date < datetime.combine(
                 item.transaction_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
-            AccountingBankStatementLine.reference == reference,
+            AccountingBankStatementLine.reference == reference.upper(),
         ).first()
         if existing:
             raise HTTPException(409, "Bank statement reference has already been imported for this account and date")
