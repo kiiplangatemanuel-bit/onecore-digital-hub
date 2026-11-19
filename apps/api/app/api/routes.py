@@ -3701,6 +3701,34 @@ def accounting_financial_statements(start_date:date|None=None,end_date:date|None
             "balanced":assets==liabilities+equity+cumulative_profit}}
 
 
+def _validate_unique_bank_statement_references(db, organization_id: int, bank_account_id: int, lines) -> None:
+    """Reject a bank reference already imported for the same account and transaction date."""
+    seen = set()
+    for item in lines:
+        reference = (item.reference or "").strip()
+        if not reference:
+            continue
+        key = (item.transaction_date, reference.casefold())
+        if key in seen:
+            raise HTTPException(422, "Bank statement contains a duplicate reference on the same date")
+        seen.add(key)
+        existing = db.query(AccountingBankStatementLine.id).join(
+            AccountingBankStatement,
+            AccountingBankStatement.id == AccountingBankStatementLine.statement_id,
+        ).filter(
+            AccountingBankStatementLine.organization_id == organization_id,
+            AccountingBankStatement.organization_id == organization_id,
+            AccountingBankStatement.bank_account_id == bank_account_id,
+            AccountingBankStatementLine.transaction_date >= datetime.combine(
+                item.transaction_date, time.min, tzinfo=timezone.utc),
+            AccountingBankStatementLine.transaction_date < datetime.combine(
+                item.transaction_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
+            AccountingBankStatementLine.reference == reference,
+        ).first()
+        if existing:
+            raise HTTPException(409, "Bank statement reference has already been imported for this account and date")
+
+
 @router.post("/accounting/bank-statements",status_code=201)
 def import_accounting_bank_statement(payload:AccountingBankStatementIn,membership=Depends(active_membership),
     user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -3716,6 +3744,8 @@ def import_accounting_bank_statement(payload:AccountingBankStatementIn,membershi
     for item in payload.lines:
         if item.transaction_date<payload.start_date or item.transaction_date>payload.end_date:
             raise HTTPException(422,"Statement transaction date falls outside the statement period")
+    _validate_unique_bank_statement_references(
+        db, membership.organization_id, payload.bank_account_id, payload.lines)
     statement=AccountingBankStatement(organization_id=membership.organization_id,
         bank_account_id=payload.bank_account_id,branch_id=payload.branch_id,
         statement_reference=payload.statement_reference.strip(),start_date=datetime.combine(payload.start_date,time.min,tzinfo=timezone.utc),
