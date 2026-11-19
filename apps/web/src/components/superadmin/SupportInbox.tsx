@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, describeApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,7 @@ export function SupportInbox() {
     enabled:!!selected,
     retry:false,
   });
+  useEffect(()=>{setAssignee(ticket.data?.assigned_to_user_id?String(ticket.data.assigned_to_user_id):"");},[ticket.data?.id,ticket.data?.assigned_to_user_id]);
   const events = useQuery({queryKey:["superadmin-support-events",selected],queryFn:()=>apiRequest<Row[]>(`/support/admin/tickets/${encodeURIComponent(selected)}/events`),enabled:!!selected,retry:false});
   const notifications = useQuery({queryKey:["superadmin-support-notifications"],queryFn:()=>apiRequest<{unread_count:number;items:Row[]}>("/support/admin/notifications"),retry:false});
   const failedEmails = useQuery({queryKey:["superadmin-support-email-failures"],queryFn:()=>apiRequest<Row[]>("/support/admin/email-outbox?status=failed&limit=20"),retry:false});
