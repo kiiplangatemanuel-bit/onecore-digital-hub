@@ -861,10 +861,11 @@ def reconcile_service_work_invoice(
         organization_id=membership.organization_id, journal_id=journal.id,
     ).all() if journal else []
     expected = {invoice.control_account_id: (Decimal(str(invoice.total)), Decimal("0.00"))}
+    issues = []
     source_subtotal = sum((Decimal(str(line.subtotal)) for line in lines), Decimal("0.00"))
     source_tax = sum((Decimal(str(line.tax_amount)) for line in lines), Decimal("0.00"))
     source_total = sum((Decimal(str(line.total)) for line in lines), Decimal("0.00"))
-    if (source_subtotal != Decimal(str(invoice.subtotal))
+    if (not lines or source_subtotal != Decimal(str(invoice.subtotal))
             or source_tax != Decimal(str(invoice.tax_total))
             or source_total != Decimal(str(invoice.total))
             or source_subtotal + source_tax != source_total):
@@ -879,7 +880,6 @@ def reconcile_service_work_invoice(
     for line in journal_lines:
         debit, credit = actual.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
         actual[line.account_id] = (debit + Decimal(str(line.debit)), credit + Decimal(str(line.credit)))
-    issues = []
     if (not journal or journal.reference != invoice.invoice_number
             or journal.entry_date.date() != invoice.issue_date.date()
             or actual != expected or any(line.branch_id != source.branch_id for line in journal_lines)
