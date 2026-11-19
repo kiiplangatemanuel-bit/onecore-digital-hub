@@ -25,8 +25,9 @@ def upgrade() -> None:
         return
 
     op.execute("""
-        GRANT SELECT (id, branch_id, ticket_number, subject, status, assigned_to_user_id,
-                      created_by_user_id, first_response_at, response_due_at, sla_due_at,
+        GRANT SELECT (id, organization_id, branch_id, ticket_number, subject, contact_email, guest_token_hash,
+                      status, assigned_to_user_id, created_by_user_id, first_response_at,
+                      response_due_at, sla_due_at,
                       updated_at, response_sla_warning_at, response_sla_breached_at,
                       resolution_sla_warning_at, resolution_sla_breached_at)
             ON TABLE public.support_tickets TO onecore_identity_email_worker;
@@ -34,7 +35,7 @@ def upgrade() -> None:
                       response_sla_breached_at, resolution_sla_warning_at,
                       resolution_sla_breached_at)
             ON TABLE public.support_tickets TO onecore_identity_email_worker;
-        GRANT SELECT (id, last_sent_at, last_error) ON TABLE public.support_ticket_verifications
+        GRANT SELECT (id, ticket_id, ticket_number, email, token_hash, guest_token_hash, last_sent_at, last_error) ON TABLE public.support_ticket_verifications
             TO onecore_identity_email_worker;
         GRANT UPDATE (last_sent_at, last_error) ON TABLE public.support_ticket_verifications
             TO onecore_identity_email_worker;
@@ -93,14 +94,15 @@ def downgrade() -> None:
         REVOKE SELECT ON TABLE public.support_email_outbox FROM onecore_identity_email_worker;
         REVOKE UPDATE (last_sent_at, last_error) ON TABLE public.support_ticket_verifications
             FROM onecore_identity_email_worker;
-        REVOKE SELECT (id, last_sent_at, last_error) ON TABLE public.support_ticket_verifications
+        REVOKE SELECT (id, ticket_id, ticket_number, email, token_hash, guest_token_hash, last_sent_at, last_error) ON TABLE public.support_ticket_verifications
             FROM onecore_identity_email_worker;
         REVOKE UPDATE (status, updated_at, response_sla_warning_at,
                        response_sla_breached_at, resolution_sla_warning_at,
                        resolution_sla_breached_at)
             ON TABLE public.support_tickets FROM onecore_identity_email_worker;
-        REVOKE SELECT (id, branch_id, ticket_number, subject, status, assigned_to_user_id,
-                       created_by_user_id, first_response_at, response_due_at, sla_due_at,
+        REVOKE SELECT (id, organization_id, branch_id, ticket_number, subject, contact_email, guest_token_hash,
+                       status, assigned_to_user_id, created_by_user_id, first_response_at,
+                       response_due_at, sla_due_at,
                        updated_at, response_sla_warning_at, response_sla_breached_at,
                        resolution_sla_warning_at, resolution_sla_breached_at)
             ON TABLE public.support_tickets FROM onecore_identity_email_worker;
