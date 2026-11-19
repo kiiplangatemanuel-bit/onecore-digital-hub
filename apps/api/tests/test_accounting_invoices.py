@@ -219,3 +219,16 @@ def test_accounting_budget_list_route_is_registered_and_exposes_period_filter():
     from app.main import app
     operation = app.openapi()["paths"]["/api/v1/accounting/budgets"]["get"]
     assert "fiscal_period_id" in {item["name"] for item in operation["parameters"]}
+
+
+def test_invoice_posting_requires_an_explicit_independent_approval():
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_assert_invoice_approved
+
+    with pytest.raises(HTTPException) as missing:
+        _accounting_assert_invoice_approved(None)
+    assert missing.value.status_code == 409
+    with pytest.raises(HTTPException) as pending:
+        _accounting_assert_invoice_approved(SimpleNamespace(status="pending"))
+    assert pending.value.status_code == 409
+    _accounting_assert_invoice_approved(SimpleNamespace(status="approved"))
