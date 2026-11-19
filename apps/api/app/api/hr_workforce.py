@@ -561,6 +561,8 @@ def record_contract_signature(
     db: Session=Depends(get_db),
 ):
     require_hr_write(membership)
+    if not _can_view_compensation(membership):
+        raise HTTPException(403, "Contract signature administration requires authorized HR compensation access")
     contract = _scope(db, membership, "contract", record_id).with_for_update().first()
     if contract is None:
         raise HTTPException(404, "Contract not found")
