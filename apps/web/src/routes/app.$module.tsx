@@ -196,9 +196,9 @@ const modules: Record<string, ModuleConfig> = {
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
       {label:"Create goods receipt",path:"/procurement/orders/{id}/goods-receipts",body:json({lines:[{line_id:1,quantity:"1",idempotency_key:"replace-with-unique-key"}]})},
-      {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})}
+      {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})},\n      {label:"Schedule supplier delivery milestones",path:"/procurement/orders/{id}/delivery-milestones",body:json({lines:[{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-10T09:00:00+03:00"},{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-17T09:00:00+03:00"}]})}
     ]),
-    resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[
+    resource("delivery-milestones","Supplier Delivery Milestones","/procurement/delivery-milestones"),\n    resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[
       {label:"Approve supplier-accepted amendment",path:"/procurement/purchase-order-amendments/{id}/approve"}
     ]),
     resource("rfqs","Requests for Quotation (RFQs)","/procurement/rfqs","/procurement/rfqs",{closing_date:"2026-12-15T17:00:00Z",notes:"Request supplier pricing and delivery terms",supplier_ids:[1,2],lines:[{product_id:1,quantity:"10"}]},[
