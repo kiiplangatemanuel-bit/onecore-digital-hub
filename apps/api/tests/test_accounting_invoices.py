@@ -232,3 +232,49 @@ def test_invoice_posting_requires_an_explicit_independent_approval():
         _accounting_assert_invoice_approved(SimpleNamespace(status="pending"))
     assert pending.value.status_code == 409
     _accounting_assert_invoice_approved(SimpleNamespace(status="approved"))
+
+
+def test_supplier_invoice_payment_requires_imported_bank_statement_evidence():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_validate_payment_bank_evidence
+
+    invoice = SimpleNamespace(invoice_type="payable", branch_id=None)
+    account = SimpleNamespace(id=3)
+    membership = SimpleNamespace(organization_id=4, branch_scope=None, _effective_permissions={"manage"})
+    payload = SimpleNamespace(bank_statement_line_id=None, amount=Decimal("125.00"),
+                              payment_date=date(2026, 11, 19), reference="PAY-001")
+    with pytest.raises(HTTPException) as missing:
+        _accounting_validate_payment_bank_evidence(object(), membership, invoice, account, payload)
+    assert missing.value.status_code == 409
+
+
+def test_supplier_invoice_payment_requires_matching_unmatched_bank_evidence():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.api.routes import _accounting_validate_payment_bank_evidence
+    from app.core.models import AccountingBankStatementLine, AccountingBankStatement
+
+    bank_line = SimpleNamespace(
+        id=10, statement_id=7, bank_account_id=3, matched_journal_line_id=None,
+        amount=Decimal("-125.00"), transaction_date=datetime(2026, 11, 19, tzinfo=timezone.utc),
+        reference="PAY-001",
+    )
+    statement = SimpleNamespace(bank_account_id=3, branch_id=None)
+    class Query:
+        def __init__(self, model): self.model=model
+        def filter_by(self, **kwargs): return self
+        def with_for_update(self): return self
+        def first(self): return bank_line if self.model is AccountingBankStatementLine else statement
+    class DB:
+        def query(self, model): return Query(model)
+    membership = SimpleNamespace(organization_id=4, branch_scope=None, _effective_permissions={"manage"})
+    invoice = SimpleNamespace(invoice_type="payable", branch_id=None)
+    account = SimpleNamespace(id=3)
+    payload = SimpleNamespace(bank_statement_line_id=10, amount=Decimal("125.00"),
+                              payment_date=date(2026, 11, 19), reference="pay-001")
+    assert _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload) is bank_line
+    bank_line.matched_journal_line_id = 99
+    with pytest.raises(HTTPException) as duplicate:
+        _accounting_validate_payment_bank_evidence(DB(), membership, invoice, account, payload)
+    assert duplicate.value.status_code == 409
