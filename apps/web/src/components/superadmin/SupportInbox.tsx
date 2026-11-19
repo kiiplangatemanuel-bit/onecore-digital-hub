@@ -79,12 +79,9 @@ export function SupportInbox() {
   async function markRead(id:number){try{await apiRequest(`/support/admin/notifications/${id}/read`,{method:"POST"});await qc.invalidateQueries({queryKey:["superadmin-support-notifications"]});}catch(error){toast.error(describeApiError(error));}}
   async function changeStatus(status:string){
     if(!selected)return;
-    let reason = "";
-    if(["closed","reopened","rejected","escalated"].includes(status)){
-      const entered = window.prompt("Enter the reason for this status change:");
-      if(!entered || entered.trim().length<4){toast.error("A reason of at least four characters is required.");return;}
-      reason = entered.trim();
-    }
+    const entered = window.prompt("Enter the reason for this status change:");
+    if(!entered || entered.trim().length<4){toast.error("A reason of at least four characters is required.");return;}
+    const reason = entered.trim();
     try{
       await apiRequest(`/support/admin/tickets/${encodeURIComponent(selected)}`,{method:"PATCH",body:{status,reason}});
       toast.success("Ticket status updated");
