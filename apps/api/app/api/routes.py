@@ -757,7 +757,7 @@ class AccountingJournalReverseIn(BaseModel):
 def _accounting_reversal_lines(lines):
     return [{
         "account_id": line.account_id,
-        "description": "Reversal: " + (line.description or "Journal line"),
+        "description": ("Reversal: " + (line.description or "Journal line"))[:240],
         "debit": Decimal(line.credit),
         "credit": Decimal(line.debit),
         "branch_id": line.branch_id,
