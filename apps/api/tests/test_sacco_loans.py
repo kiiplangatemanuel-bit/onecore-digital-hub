@@ -1366,13 +1366,11 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
         assert other_branch["totals"]["applications"] == 0
         assert other_branch["loans"] == []
 
-        usd_product = _create_product(
-            db, manager, org
+        from app.api.sacco_loans import create_loan_product
+        usd_product = create_loan_product(
+            _product_payload(code="USD-LOAN", currency="USD"),
+            manager, _membership(org.id, "sacco_manager"), db,
         )
-        db.query(SaccoLoanProduct).filter_by(
-            organization_id=org.id, id=usd_product["id"]
-        ).update({"currency": "USD", "code": "USD-LOAN"})
-        db.commit()
         _create_application(
             db, creator, org, borrower, usd_product["id"],
             idempotency_key="loan-application-usd-0001",
