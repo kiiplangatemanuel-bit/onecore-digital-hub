@@ -9,7 +9,7 @@ import { apiRequest, apiUpload, apiDownloadCsv, describeApiError, getAccessToken
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 
-type Action = { label: string; method?: string; path: string; body?: string; download?: boolean; filename?: string };
+type Action = { label: string; method?: string; path: string; body?: string; download?: boolean; filename?: string; csvImport?: boolean };
 type Resource = { id: string; label: string; endpoint: string | ((org: string) => string); createPath?: string; payload?: string; actions?: Action[] };
 type ModuleConfig = { title: string; description: string; resources: Resource[] };
 
@@ -192,7 +192,7 @@ const modules: Record<string, ModuleConfig> = {
     resource("shift-reconciliation","Shift Reconciliation","/pos/shifts/current")
   ]},
   procurement: { title:"Procurement", description:"Supplier management, requisitions, purchase orders, goods receiving, settlements and reconciliation.", resources:[
-    resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""},[{label:"Export suppliers CSV",method:"GET",path:"/procurement/suppliers/export.csv",download:true,filename:"procurement-suppliers.csv"}]),
+    resource("suppliers","Suppliers","/procurement/suppliers","/procurement/suppliers",{name:"Supplier",email:"supplier@example.com",phone:"+254700000000",tax_pin:""},[{label:"Import suppliers from CSV (validate then confirm)",method:"POST",path:"/procurement/suppliers/import/preview",csvImport:true},{label:"Export suppliers CSV",method:"GET",path:"/procurement/suppliers/export.csv",download:true,filename:"procurement-suppliers.csv"}]),
     resource("orders","Purchase Orders","/procurement/orders","/procurement/orders",{supplier_id:1,currency:"KES",notes:"",lines:[{product_id:1,quantity:"1",unit_cost:"1000"}]},[
       {label:"Export purchase orders CSV",method:"GET",path:"/procurement/orders/export.csv",download:true,filename:"procurement-purchase-orders.csv"},
       {label:"Approve order",path:"/procurement/orders/{id}/approve"},{label:"Cancel order",path:"/procurement/orders/{id}/cancel",body:json({reason:"Supplier or business requirement changed"})},
@@ -748,6 +748,34 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
+      if (action.csvImport) {
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.accept = ".csv,text/csv";
+        picker.onchange = async () => {
+          const file = picker.files?.[0];
+          if (!file) return;
+          try {
+            if (file.size > 1_000_000) throw new Error("Supplier CSV must be no larger than 1 MB");
+            const csv_text = await file.text();
+            const preview = await apiRequest<{valid:boolean;row_count:number;errors:Array<{row:number;field:string;message:string}>}>(
+              "/procurement/suppliers/import/preview", {method:"POST",body:{csv_text}},
+            );
+            setResultText(json(preview));
+            if (!preview.valid) {
+              toast.error(`Supplier CSV has ${preview.errors.length} validation issue(s). Review the preview before importing.`);
+              return;
+            }
+            if (!window.confirm(`Import ${preview.row_count} supplier(s) into this organisation? This action cannot be automatically undone.`)) return;
+            const result = await apiRequest<unknown>("/procurement/suppliers/import", {method:"POST",body:{csv_text}});
+            setResultText(json(result));
+            toast.success("Supplier CSV imported");
+            await refresh();
+          } catch (error) { toast.error(describeApiError(error)); }
+        };
+        picker.click();
+        return;
+      }
       if (action.download) {
         const blob = await apiDownloadCsv(path);
         const url = window.URL.createObjectURL(blob);
