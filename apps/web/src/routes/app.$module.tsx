@@ -17,11 +17,15 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 export function resolveWorkflowActionPath(template: string, targetId: string): string {
   const ids = targetId.split(",").map(value => value.trim());
-  if (["{id}", "{requisition_id}", "{receipt_id}", "{landed_cost_id}"].some(token => template.includes(token)) && !ids[0]) throw new Error("Enter the record ID");
-  if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
-  if (template.includes("{event_id}") && !ids[1]) throw new Error("Enter webhook ID and event ID separated by a comma");
-  if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{requisition_id}", encodeURIComponent(ids[0] ?? "")).replace("{receipt_id}", encodeURIComponent(ids[0] ?? "")).replace("{landed_cost_id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  const placeholders = [...template.matchAll(/\\{([a-z_]+)\\}/g)].map(match => match[1]);
+  const secondary = new Set(["line_id", "event_id", "item_id"]);
+  if (placeholders.some(name => !secondary.has(name)) && !ids[0]) throw new Error("Enter the record ID");
+  if (placeholders.some(name => secondary.has(name)) && !ids[1]) throw new Error("Enter the parent record ID and related record ID separated by a comma");
+  const hasInterviewPair = placeholders.includes("candidate_id") && placeholders.includes("interview_id");
+  return template.replace(/\\{([a-z_]+)\\}/g, (_match, name: string) => {
+    const index = secondary.has(name) || (name === "interview_id" && hasInterviewPair) ? 1 : 0;
+    return encodeURIComponent(ids[index] ?? "");
+  });
 }
 // Resource examples are schemas, never real customer records. Strip illustrative foreign keys
 // so a new transaction cannot silently target database row 1 from a copied template.
@@ -1017,7 +1021,7 @@ function ModulePage() {
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}") || !!action?.path.includes("{interview_id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.match(/\\{[a-z_]+\\}/)} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{candidate_id}") && action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.match(/\\{[a-z_]+\\}/)?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <div className="rounded-lg border p-3"><p className="mb-3 text-sm font-medium">Workflow details</p><GuidedPayloadForm value={actionPayload} onChange={setActionPayload}/></div>}
                 <Button type="submit">Run workflow action</Button>
               </form>
