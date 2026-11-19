@@ -319,6 +319,36 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
         assert role_flags["is_superuser"] is False
         assert role_flags["bypasses_rls"] is False
 
+        # Verify PostgreSQL's actual catalog flags while executing as the
+        # restricted role; ENABLE RLS alone is insufficient without FORCE.
+        rls_catalog = connection.execute(text("""
+            SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+                   count(p.oid) AS policy_count
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_policy p ON p.polrelid = c.oid
+            WHERE n.nspname = 'public'
+              AND c.relname IN (
+                'memberships', 'organizations', 'branches', 'records',
+                'payroll_statutory_batches',
+                'procurement_landed_costs', 'procurement_landed_cost_allocations'
+              )
+            GROUP BY c.relname, c.relrowsecurity, c.relforcerowsecurity
+        """)).mappings().all()
+        rls_by_table = {row["relname"]: row for row in rls_catalog}
+        required_rls_tables = {
+            "memberships", "organizations", "branches", "records",
+            "payroll_statutory_batches",
+            "procurement_landed_costs", "procurement_landed_cost_allocations",
+        }
+        assert set(rls_by_table) == required_rls_tables
+        assert all(
+            row["relrowsecurity"] is True
+            and row["relforcerowsecurity"] is True
+            and row["policy_count"] > 0
+            for row in rls_by_table.values()
+        ), rls_by_table
+
         # No organization override is set: access must be derived from the
         # authenticated user's active tenant membership.
         connection.execute(
