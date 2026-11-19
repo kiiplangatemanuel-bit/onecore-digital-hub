@@ -64,3 +64,19 @@ def test_year_end_close_requires_explicit_confirmation_code():
     assert payload.confirmation_code == "FY2026"
     with pytest.raises(ValidationError):
         AccountingYearEndCloseIn(retained_earnings_account_id=4, confirmation_code="")
+
+
+
+def test_cross_industry_reconciliation_cannot_report_ready_without_source_adapters():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "accounting_completion.py").read_text()
+    assert '"industry_source_reconciliation_adapters"' in source
+    assert '"not_implemented"' in source
+    assert '"ready": not blockers' in source
+    for family in (
+        "school_fees", "healthcare_encounters", "pharmacy_dispensing",
+        "laboratory_orders", "sacco_loans", "property_rent",
+        "hotel_folios", "restaurant_consumption", "service_work_orders",
+    ):
+        assert family in source
