@@ -272,7 +272,7 @@ services:
     envVars:
       - key: INVENTORY_EXPIRY_API_URL
         value: https://onecore-digital-hub.onrender.com
-      - key: INVENTORY_EXPIRY_ORGANIZATION_ID
+      - key: INVENTORY_EXPIRY_ORGANIZATION_IDS
         sync: false
       - key: INVENTORY_EXPIRY_LOGIN_EMAIL
         sync: false
