@@ -950,9 +950,12 @@ def _post_sacco_disbursement_to_general_ledger(
             id=disbursement.general_ledger_journal_id,
             organization_id=membership.organization_id,
         ).first()
-        if journal:
+        if (journal and journal.status == "posted"
+                and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
+                and journal.branch_id == application.branch_id
+                and journal.entry_date.date() == disbursement.value_date):
             return journal
-        raise HTTPException(409, "SACCO disbursement has a broken general-ledger journal link")
+        raise HTTPException(409, "SACCO disbursement has a broken or mismatched general-ledger journal link")
 
     if disbursement.amount != application.principal:
         raise HTTPException(409, "Verified disbursement does not equal the approved loan principal")
@@ -1047,9 +1050,12 @@ def _post_sacco_repayment_to_general_ledger(
             id=repayment.general_ledger_journal_id,
             organization_id=membership.organization_id,
         ).first()
-        if journal:
+        if (journal and journal.status == "posted"
+                and journal.reference == f"SACCO-LOAN-REPAYMENT-{repayment.id}"
+                and journal.branch_id == application.branch_id
+                and journal.entry_date.date() == repayment.value_date):
             return journal
-        raise HTTPException(409, "SACCO repayment has a broken general-ledger journal link")
+        raise HTTPException(409, "SACCO repayment has a broken or mismatched general-ledger journal link")
 
     mapping = db.query(SaccoLoanAccountingMapping).filter_by(
         organization_id=membership.organization_id
@@ -1615,7 +1621,8 @@ def reconcile_loan_repayment_general_ledger(
         actual[line.account_id] = (debit + line.debit, credit + line.credit)
 
     expected_reference = f"SACCO-LOAN-REPAYMENT-{repayment.id}"
-    line_branches_match = all(line.branch_id == application.branch_id for line in gl_lines)
+    line_branches_match = (all(line.branch_id == application.branch_id for line in gl_lines)
+                           and all(line.branch_id == application.branch_id for line in subledger))
     subledger_balanced = (
         bool(subledger)
         and subledger_debits == repayment.amount
@@ -1627,7 +1634,9 @@ def reconcile_loan_repayment_general_ledger(
         and sum((line.credit for line in gl_lines), Decimal("0.00")) == repayment.amount
     )
     matches = (
-        bool(mapping)
+        bool(mapping) and mapping.currency == repayment.currency
+        and len(set([mapping.cash_clearing_account_id, mapping.loan_principal_receivable_account_id,
+                     mapping.loan_interest_income_account_id])) == 3
         and subledger_balanced
         and general_ledger_balanced
         and bool(expected)
@@ -1721,12 +1730,23 @@ def reconcile_loan_disbursement_general_ledger(
             debit + line.debit, credit + line.credit,
         )
 
-    matches = bool(mapping) and bool(gl_lines) and expected == actual
-    matches = matches and journal.status == "posted"
-    matches = matches and journal.branch_id == application.branch_id
-    matches = matches and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
-    matches = matches and disbursement.amount == application.principal
-    matches = matches and journal.entry_date.date() == disbursement.value_date
+    matches = (
+        bool(mapping) and mapping.currency == disbursement.currency
+        and len(set([
+            mapping.cash_clearing_account_id,
+            mapping.loan_principal_receivable_account_id,
+            mapping.loan_interest_income_account_id,
+        ])) == 3
+        and len(gl_lines) == 2 and expected == actual
+        and sum((line.debit for line in gl_lines), Decimal("0.00")) == disbursement.amount
+        and sum((line.credit for line in gl_lines), Decimal("0.00")) == disbursement.amount
+        and all(line.branch_id == application.branch_id for line in gl_lines)
+        and journal.status == "posted"
+        and journal.branch_id == application.branch_id
+        and journal.reference == f"SACCO-LOAN-DISBURSEMENT-{disbursement.id}"
+        and disbursement.amount == application.principal
+        and journal.entry_date.date() == disbursement.value_date
+    )
     return {
         "disbursement_id": disbursement.id,
         "general_ledger_journal_id": journal.id,
@@ -1747,4 +1767,117 @@ def reconcile_loan_disbursement_general_ledger(
             }
             for key, value in actual.items()
         },
+    }
+
+
+@router.get("/loan-portfolio/general-ledger-reconciliation")
+def reconcile_sacco_loan_portfolio_general_ledger(
+    membership: Membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    """Reconcile loan principal subledger to the dedicated GL control account and all verified source journals."""
+    _require_permission(membership, "read")
+    mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+        organization_id=membership.organization_id,
+    ).first()
+    if not mapping:
+        return {"status": "not_configured", "reconciled": False,
+                "issues": ["sacco_ledger_mapping_missing"]}
+    if len({mapping.cash_clearing_account_id, mapping.loan_principal_receivable_account_id,
+            mapping.loan_interest_income_account_id}) != 3:
+        return {"status": "exception", "reconciled": False,
+                "issues": ["sacco_ledger_mapping_accounts_not_distinct"]}
+    accounts = db.query(AccountingAccount).filter(
+        AccountingAccount.organization_id == membership.organization_id,
+        AccountingAccount.id.in_([
+            mapping.cash_clearing_account_id, mapping.loan_principal_receivable_account_id,
+            mapping.loan_interest_income_account_id,
+        ]),
+        AccountingAccount.is_active.is_(True),
+    ).all()
+    account_types = {row.id: row.account_type for row in accounts}
+    if (len(account_types) != 3
+            or account_types.get(mapping.cash_clearing_account_id) != "asset"
+            or account_types.get(mapping.loan_principal_receivable_account_id) != "asset"
+            or account_types.get(mapping.loan_interest_income_account_id) != "income"):
+        return {"status": "exception", "reconciled": False,
+                "issues": ["sacco_ledger_mapping_account_type_or_tenant_mismatch"]}
+
+    applications = _application_query(db, membership).all()
+    active_ids = [row.id for row in applications if row.status == "active"]
+    principal_outstanding = Decimal("0.00")
+    if active_ids:
+        installments = db.query(SaccoLoanInstallment).filter(
+            SaccoLoanInstallment.organization_id == membership.organization_id,
+            SaccoLoanInstallment.application_id.in_(active_ids),
+        ).all()
+        principal_outstanding = sum(
+            (max(Decimal("0.00"), Decimal(str(row.principal_due)) - Decimal(str(row.principal_paid)))
+             for row in installments),
+            Decimal("0.00"),
+        )
+
+    allowed = branch_scope_ids(membership)
+    principal_lines_query = db.query(AccountingJournalLine).join(
+        AccountingJournal,
+        (AccountingJournal.id == AccountingJournalLine.journal_id)
+        & (AccountingJournal.organization_id == AccountingJournalLine.organization_id),
+    ).filter(
+        AccountingJournalLine.organization_id == membership.organization_id,
+        AccountingJournalLine.account_id == mapping.loan_principal_receivable_account_id,
+        AccountingJournal.status == "posted",
+    )
+    if allowed is not None:
+        if not allowed:
+            principal_lines_query = principal_lines_query.filter(AccountingJournalLine.id == -1)
+        else:
+            principal_lines_query = principal_lines_query.filter(AccountingJournalLine.branch_id.in_(allowed))
+    principal_lines = principal_lines_query.all()
+    gl_principal_balance = sum(
+        (Decimal(str(row.debit)) - Decimal(str(row.credit)) for row in principal_lines),
+        Decimal("0.00"),
+    )
+
+    disbursements = db.query(SaccoLoanDisbursement).join(
+        SaccoLoanApplication,
+        (SaccoLoanApplication.organization_id == SaccoLoanDisbursement.organization_id)
+        & (SaccoLoanApplication.id == SaccoLoanDisbursement.application_id),
+    ).filter(
+        SaccoLoanDisbursement.organization_id == membership.organization_id,
+        SaccoLoanDisbursement.status == "verified",
+    )
+    if allowed is not None:
+        if not allowed:
+            disbursements = disbursements.filter(SaccoLoanDisbursement.id == -1)
+        else:
+            disbursements = disbursements.filter(SaccoLoanApplication.branch_id.in_(allowed))
+    repayments = _repayment_query(db, membership).filter(SaccoLoanRepayment.status == "verified").all()
+    disbursement_rows = disbursements.all()
+    source_mismatches = []
+    for row in disbursement_rows:
+        result = reconcile_loan_disbursement_general_ledger(row.id, membership=membership, db=db)
+        if not result.get("reconciled"):
+            source_mismatches.append({"type": "disbursement", "id": row.id, "status": result.get("status")})
+    for row in repayments:
+        result = reconcile_loan_repayment_general_ledger(row.id, membership=membership, db=db)
+        if not result.get("reconciled"):
+            source_mismatches.append({"type": "repayment", "id": row.id, "status": result.get("status")})
+
+    balance_matches = gl_principal_balance == principal_outstanding
+    issues = []
+    if not balance_matches:
+        issues.append("principal_receivable_gl_balance_differs_from_loan_subledger")
+    if source_mismatches:
+        issues.append("verified_source_journal_mismatches")
+    return {
+        "status": "reconciled" if not issues else "exception",
+        "reconciled": not issues,
+        "currency": mapping.currency,
+        "active_loan_count": len(active_ids),
+        "verified_disbursement_count": len(disbursement_rows),
+        "verified_repayment_count": len(repayments),
+        "principal_subledger_outstanding": str(principal_outstanding),
+        "principal_gl_control_balance": str(gl_principal_balance),
+        "principal_balance_matches": balance_matches,
+        "source_mismatches": source_mismatches,
+        "issues": issues,
     }
