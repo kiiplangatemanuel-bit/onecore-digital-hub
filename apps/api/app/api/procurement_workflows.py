@@ -1,4 +1,6 @@
 from datetime import date, datetime, time, timezone, timedelta
+import csv
+import io
 from urllib.parse import urljoin
 
 from fastapi import Request
@@ -7,6 +9,7 @@ import hashlib
 import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator, field_validator
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -2181,3 +2184,135 @@ def supplier_portal_respond_to_delivery_milestone(order_id: int, milestone_id: i
     db.commit()
     return {"id": row.id, "purchase_order_id": order.id, "status": row.status,
             "supplier_note": row.supplier_note}
+
+
+class DeliveryMilestoneReceiptIn(BaseModel):
+    goods_receipt_line_id: int = Field(gt=0)
+
+
+@router.post("/delivery-milestones/{milestone_id}/confirm-receipt")
+def confirm_delivery_milestone_receipt(milestone_id: int, payload: DeliveryMilestoneReceiptIn,
+        membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    milestone = db.query(ProcurementDeliveryMilestone).filter_by(
+        id=milestone_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not milestone:
+        raise HTTPException(404, "Delivery milestone not found")
+    order = db.query(ProcurementPurchaseOrder).filter_by(
+        id=milestone.purchase_order_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not order or not can_access_branch(membership, order.branch_id):
+        raise HTTPException(404, "Purchase order not found")
+    if milestone.status != "supplier_acknowledged":
+        raise HTTPException(409, "Supplier must acknowledge the delivery milestone before receipt confirmation")
+    receipt_line = db.query(ProcurementGoodsReceiptLine).filter_by(
+        id=payload.goods_receipt_line_id, organization_id=membership.organization_id
+    ).with_for_update().first()
+    if not receipt_line:
+        raise HTTPException(404, "Goods receipt line not found")
+    receipt = db.query(ProcurementGoodsReceipt).filter_by(
+        id=receipt_line.goods_receipt_id, organization_id=membership.organization_id,
+        purchase_order_id=order.id, status="inspected",
+    ).first()
+    if not receipt or receipt_line.purchase_order_line_id != milestone.purchase_order_line_id:
+        raise HTTPException(409, "Receipt line must belong to this purchase order line and be fully inspected")
+    if Decimal(receipt_line.quantity_received) != Decimal(milestone.quantity_expected):
+        raise HTTPException(409, "Goods receipt delivered quantity must exactly match the scheduled milestone quantity")
+    if Decimal(receipt_line.quantity_accepted) != Decimal(milestone.quantity_expected):
+        raise HTTPException(409, "Only a fully accepted goods receipt can complete this delivery milestone")
+    if milestone.goods_receipt_line_id is not None:
+        raise HTTPException(409, "Delivery milestone already has receipt evidence")
+    duplicate = db.query(ProcurementDeliveryMilestone).filter(
+        ProcurementDeliveryMilestone.organization_id == membership.organization_id,
+        ProcurementDeliveryMilestone.goods_receipt_line_id == receipt_line.id,
+    ).first()
+    if duplicate:
+        raise HTTPException(409, "Goods receipt line is already linked to another delivery milestone")
+    milestone.goods_receipt_line_id = receipt_line.id
+    milestone.actual_received_at = receipt.created_at
+    milestone.status = "completed"
+    audit(db, user.id, membership.organization_id, "procurement.delivery_milestone.receipt_confirmed",
+          "procurement_delivery_milestone", milestone.id,
+          f"goods_receipt:{receipt.id};receipt_line:{receipt_line.id}")
+    db.commit()
+    return {"id": milestone.id, "status": milestone.status,
+            "actual_received_at": milestone.actual_received_at.isoformat(),
+            "goods_receipt_id": receipt.id, "goods_receipt_line_id": receipt_line.id}
+
+
+def _supplier_delivery_analytics(membership, db):
+    query = db.query(ProcurementDeliveryMilestone, ProcurementPurchaseOrder, ProcurementSupplier).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementDeliveryMilestone.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementDeliveryMilestone.organization_id),
+    ).join(
+        ProcurementSupplier,
+        (ProcurementSupplier.id == ProcurementPurchaseOrder.supplier_id) &
+        (ProcurementSupplier.organization_id == ProcurementPurchaseOrder.organization_id),
+    ).filter(
+        ProcurementDeliveryMilestone.organization_id == membership.organization_id,
+        ProcurementDeliveryMilestone.status == "completed",
+        ProcurementDeliveryMilestone.actual_received_at.is_not(None),
+    )
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(ProcurementPurchaseOrder.id == -1)
+    aggregates = {}
+    for milestone, order, supplier in query.order_by(ProcurementDeliveryMilestone.actual_received_at).all():
+        bucket = aggregates.setdefault(supplier.id, {
+            "supplier_id": supplier.id, "supplier": supplier.name, "completed_milestones": 0,
+            "on_time_milestones": 0, "late_milestones": 0, "expected_quantity": Decimal("0"),
+            "received_quantity": Decimal("0"), "total_variance_days": 0.0,
+        })
+        expected = milestone.expected_delivery_at
+        actual = milestone.actual_received_at
+        if expected.tzinfo is None:
+            expected = expected.replace(tzinfo=timezone.utc)
+        if actual.tzinfo is None:
+            actual = actual.replace(tzinfo=timezone.utc)
+        variance = (actual - expected).total_seconds() / 86400
+        bucket["completed_milestones"] += 1
+        bucket["on_time_milestones"] += int(variance <= 0)
+        bucket["late_milestones"] += int(variance > 0)
+        bucket["expected_quantity"] += Decimal(milestone.quantity_expected)
+        bucket["received_quantity"] += Decimal(milestone.quantity_expected)
+        bucket["total_variance_days"] += variance
+    result = []
+    for row in aggregates.values():
+        count = row["completed_milestones"]
+        result.append({
+            "supplier_id": row["supplier_id"], "supplier": row["supplier"],
+            "completed_milestones": count, "on_time_milestones": row["on_time_milestones"],
+            "late_milestones": row["late_milestones"],
+            "on_time_rate_percent": round(row["on_time_milestones"] * 100 / count, 2) if count else 0,
+            "expected_quantity": str(row["expected_quantity"]),
+            "accepted_quantity": str(row["received_quantity"]),
+            "average_variance_days": round(row["total_variance_days"] / count, 2) if count else 0,
+        })
+    return result
+
+
+@router.get("/supplier-performance/delivery-analytics")
+def supplier_delivery_analytics(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    return _supplier_delivery_analytics(membership, db)
+
+
+@router.get("/supplier-performance/delivery-analytics.csv")
+def export_supplier_delivery_analytics(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    rows = _supplier_delivery_analytics(membership, db)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["supplier_id", "supplier", "completed_milestones", "on_time_milestones",
+                     "late_milestones", "on_time_rate_percent", "expected_quantity",
+                     "accepted_quantity", "average_variance_days"])
+    for row in rows:
+        writer.writerow([row[key] for key in ["supplier_id", "supplier", "completed_milestones",
+            "on_time_milestones", "late_milestones", "on_time_rate_percent", "expected_quantity",
+            "accepted_quantity", "average_variance_days"]])
+    return Response(
+        content=output.getvalue(), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="supplier-delivery-analytics.csv"'},
+    )
