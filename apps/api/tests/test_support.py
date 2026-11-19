@@ -723,3 +723,21 @@ def test_support_email_outbox_encrypts_payload_and_retries_until_provider_accept
             assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="email_delivery").count()==2
     finally:
         engine.dispose()
+
+
+def test_support_notification_targets_include_assignee_and_requester():
+    from types import SimpleNamespace
+    from app.api import support as support_api
+    ticket = SimpleNamespace(id=71, assigned_to_user_id=12, created_by_user_id=34)
+    added = []
+    class FakeQuery:
+        def filter(self, *args): return self
+        def all(self): return [(56,)]
+    class FakeDB:
+        def add(self, row): added.append(row)
+        def query(self, model): return FakeQuery()
+    support_api._queue_support_notifications(
+        FakeDB(), ticket, "ticket_status_changed", "Status changed", "Updated",
+        requester=True,
+    )
+    assert {row.recipient_user_id for row in added} == {12, 34, 56}
