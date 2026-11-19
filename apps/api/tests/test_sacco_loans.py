@@ -1264,3 +1264,67 @@ def test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_
     finally:
         db.close()
         engine.dispose()
+
+
+def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account():
+    from app.api.sacco_loans import (
+        _post_sacco_disbursement_to_general_ledger,
+        reconcile_sacco_loan_portfolio_general_ledger,
+    )
+    from app.core.models import AccountingJournal, AccountingJournalLine
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        disbursement = db.query(SaccoLoanDisbursement).filter_by(
+            organization_id=org.id, application_id=application.id, status="verified",
+        ).one()
+        journal = _post_sacco_disbursement_to_general_ledger(
+            db, _membership(org.id, "sacco_manager"), requester, application, disbursement,
+        )
+        db.commit()
+        assert journal.status == "posted"
+        result = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
+        )
+        assert result["status"] == "reconciled"
+        assert result["reconciled"] is True
+        assert result["principal_subledger_outstanding"] == "10000.00"
+        assert result["principal_gl_control_balance"] == "10000.00"
+        assert result["verified_disbursement_count"] == 1
+
+        line = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=journal.id,
+            account_id=disbursement.general_ledger_journal_id,
+        ).first()
+        # Tamper the principal control posting and require the portfolio gate to fail closed.
+        principal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=journal.id,
+        ).filter(AccountingJournalLine.debit > 0).one()
+        principal_line.debit = Decimal("9999.99")
+        db.flush()
+        mismatch = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
+        )
+        assert mismatch["status"] == "exception"
+        assert mismatch["reconciled"] is False
+        assert "principal_receivable_gl_balance_differs_from_loan_subledger" in mismatch["issues"]
+        principal_line.debit = Decimal("10000.00")
+        db.commit()
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_sacco_loan_portfolio_reconciliation_route_is_registered():
+    from app.main import app
+    assert "/api/v1/sacco/loan-portfolio/general-ledger-reconciliation" in app.openapi()["paths"]
+
+
+def test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    web = (root / "apps/web/src/routes/app.$module.tsx").read_text(encoding="utf-8")
+    assert "/sacco/loan-accounting-mapping" in web
+    assert "/sacco/loan-portfolio/general-ledger-reconciliation" in web
