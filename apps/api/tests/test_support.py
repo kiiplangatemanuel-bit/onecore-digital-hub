@@ -674,6 +674,7 @@ def test_support_sla_worker_emits_warning_and_breach_once():
             db.commit()
             assert process_due_support_sla_alerts(db,now)==1
             assert ticket.response_sla_breached_at is not None
+            assert ticket.status == "escalated"
             assert db.query(SupportTicketEvent).filter_by(ticket_id=ticket.id,event_type="sla_breach").count()==1
     finally:
         engine.dispose()
