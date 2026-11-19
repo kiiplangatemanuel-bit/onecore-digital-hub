@@ -799,6 +799,7 @@ class AccountingBankStatementLine(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
     statement_id: Mapped[int] = mapped_column(ForeignKey("accounting_bank_statements.id"), index=True)
+    bank_account_id: Mapped[int] = mapped_column(ForeignKey("accounting_accounts.id"), index=True)
     line_number: Mapped[int] = mapped_column()
     transaction_date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     description: Mapped[str] = mapped_column(String(240))
@@ -811,7 +812,7 @@ class AccountingBankStatementLine(Base):
     __table_args__ = (
         Index("ix_accounting_bank_statement_line_number", "statement_id", "line_number", unique=True),
         Index("ix_accounting_bank_match_org_journal", "organization_id", "matched_journal_line_id", unique=True),
-        Index("uq_accounting_bank_reference_day", "organization_id", "statement_id", "transaction_date", "reference",
+        Index("uq_accounting_bank_reference_day", "organization_id", "bank_account_id", "transaction_date", "reference",
               unique=True, sqlite_where=text("reference <> ''"), postgresql_where=text("reference <> ''")),
     )
 
