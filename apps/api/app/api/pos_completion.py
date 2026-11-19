@@ -649,28 +649,15 @@ def operations_report(branch_id:str|None=None,membership=Depends(active_membersh
 
 @router.post("/refunds/{refund_id}/confirm-execution")
 def confirm_refund_execution(refund_id:int,payload:SettlementIn,membership=Depends(active_membership),user=Depends(current_user),db:Session=Depends(get_db)):
+    """Reject legacy manual settlement; each tender must use its evidence-specific verifier."""
     require_permission(membership,"manage")
-    refund=db.query(POSRefund).filter_by(id=refund_id,organization_id=membership.organization_id).with_for_update().first()
-    if not refund: raise HTTPException(404,"Refund not found")
-    if refund.method=="mpesa": raise HTTPException(409,"M-Pesa refund execution must be confirmed by the Daraja B2C result callback")
-    from app.core.models import POSReturn
-    ret=db.query(POSReturn).filter_by(id=refund.return_id,organization_id=membership.organization_id).first()
-    sale=db.query(POSSale).filter_by(id=ret.sale_id,organization_id=membership.organization_id).first() if ret else None
-    if not sale: raise HTTPException(404,"Original sale not found")
-    _branch(membership,sale.branch_id)
-    if refund.status=="recorded":
-        if refund.provider_reference==payload.provider_reference:return {"refund_id":refund.id,"status":"recorded","idempotent":True}
-        raise HTTPException(409,"Refund already confirmed with another reference")
-    refund.provider_reference=payload.provider_reference
-    refund.status="recorded"
-    _audit(db,user,membership.organization_id,"pos.refund.execution_confirmed","pos_refund",refund.id,payload.evidence_note.strip())
-    from app.api.accounting_pos import post_pos_source
-    accounting_link=post_pos_source(db,membership.organization_id,sale.branch_id,"return",ret.id,user.id)
-    db.commit()
-    return {"refund_id":refund.id,"status":refund.status,
-        "accounting_status":accounting_link.status,"accounting_journal_id":accounting_link.journal_id,
-        "accounting_failure_reason":accounting_link.failure_reason,
-        "note":"Supervisor-confirmed physical/provider evidence recorded; no payment gateway is called by this endpoint."}
+    refund=db.query(POSRefund).filter_by(id=refund_id,organization_id=membership.organization_id).first()
+    if not refund:
+        raise HTTPException(404,"Refund not found")
+    _branch(membership, db.query(POSReturn.branch_id).filter_by(
+        id=refund.return_id, organization_id=membership.organization_id
+    ).scalar())
+    raise HTTPException(409, "Generic refund confirmation is disabled. Use the cash movement, imported bank statement, configured card-terminal provider, or Daraja callback verification flow for this refund method.")
 
 @router.post("/devices/{device_id}/bind-shift")
 def bind_device_shift(device_id:int,shift_id:int=Query(gt=0),x_pos_device_token:str=Header(default=""),
