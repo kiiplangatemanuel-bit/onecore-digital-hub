@@ -809,3 +809,45 @@ def test_branch_admin_cannot_create_employee_compensation_record(monkeypatch):
         payroll.create_employee(payload, membership, user, object())
     assert error.value.status_code == 403
 
+def test_employee_department_record_validation_enforces_tenant_branch_and_active_status():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.models import Record
+    from app.api.hr_payroll import _validate_employee_department
+
+    engine = create_engine("sqlite://")
+    Record.__table__.create(engine)
+    try:
+        with Session(engine) as db:
+            finance = Record(
+                id=1, organization_id=1, module_key="hr", record_type="department",
+                data={"name": "Finance", "is_active": True}, branch_id="branch-a", created_by=1,
+            )
+            inactive = Record(
+                id=2, organization_id=1, module_key="hr", record_type="department",
+                data={"name": "Closed", "is_active": False}, branch_id="branch-a", created_by=1,
+            )
+            other_branch = Record(
+                id=3, organization_id=1, module_key="hr", record_type="department",
+                data={"name": "Operations", "is_active": True}, branch_id="branch-b", created_by=1,
+            )
+            other_tenant = Record(
+                id=4, organization_id=2, module_key="hr", record_type="department",
+                data={"name": "Other tenant", "is_active": True}, branch_id="branch-a", created_by=1,
+            )
+            db.add_all([finance, inactive, other_branch, other_tenant])
+            db.commit()
+
+            assert _validate_employee_department(db, 1, "branch-a", 1).data["name"] == "Finance"
+            with pytest.raises(HTTPException) as inactive_error:
+                _validate_employee_department(db, 1, "branch-a", 2)
+            assert inactive_error.value.status_code == 422
+            with pytest.raises(HTTPException) as branch_error:
+                _validate_employee_department(db, 1, "branch-a", 3)
+            assert branch_error.value.status_code == 422
+            with pytest.raises(HTTPException) as tenant_error:
+                _validate_employee_department(db, 1, "branch-a", 4)
+            assert tenant_error.value.status_code == 422
+    finally:
+        engine.dispose()
+
