@@ -14,7 +14,7 @@ from app.api.auth_mfa import MFAChallengeIn, MFAConfirmIn, MFAEnrollIn, MFASensi
 from app.api.auth_mfa import _totp_code, complete_mfa_challenge, confirm_mfa_enrollment, disable_mfa, issue_mfa_challenge, start_mfa_enrollment
 from app.core.config import settings
 from app.core.database import Base
-from app.core.models import AuditEvent, MFAChallenge, MFARecoveryCode, PortalAuthorizationCode, User, UserMFAFactor
+from app.core.models import AuditEvent, MFAChallenge, MFARecoveryCode, PortalAuthorizationCode, User, UserMFAFactor, Organization, Membership
 from app.core.identity_models import UserSession
 from app.core.security import current_user, current_user_for_mfa_setup, create_access_token, hash_password
 from app.api.routes import login
@@ -23,7 +23,7 @@ from app.api.routes import login
 def _engine():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
-        User.__table__, AuditEvent.__table__, MFAChallenge.__table__,
+        User.__table__, Organization.__table__, Membership.__table__, AuditEvent.__table__, MFAChallenge.__table__,
         MFARecoveryCode.__table__, PortalAuthorizationCode.__table__, UserMFAFactor.__table__, UserSession.__table__,
     ])
     return engine
@@ -357,6 +357,53 @@ def test_login_audience_separates_customer_and_platform_administrator_sign_in(pl
         admin_form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="admin")
         admin_result = login(admin_form, db)
         assert admin_result["mfa_enrollment_required"] is True
+    engine.dispose()
+
+
+def test_organization_mfa_policy_requires_enrollment_and_then_challenge():
+    monkeypatch_key = mfa.Fernet.generate_key().decode()
+    original_key = settings.mfa_encryption_key
+    settings.mfa_encryption_key = monkeypatch_key
+    engine = _engine()
+    try:
+        with Session(engine) as db:
+            user = _user(db)
+            organization = Organization(name="MFA Tenant", slug="mfa-tenant", owner_user_id=user.id, mfa_required=True)
+            db.add(organization)
+            db.flush()
+            db.add(Membership(user_id=user.id, organization_id=organization.id, role="org_admin", is_active=True))
+            db.commit()
+
+            form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="customer")
+            first = login(form, db)
+            assert first["mfa_enrollment_required"] is True
+            assert db.query(UserSession).filter_by(user_id=user.id).count() == 0
+
+            _enable(db, user)
+            second = login(form, db)
+            assert second["mfa_required"] is True
+            assert "challenge_token" in second
+            assert db.query(UserSession).filter_by(user_id=user.id).count() == 0
+    finally:
+        settings.mfa_encryption_key = original_key
+        engine.dispose()
+
+
+def test_organization_mfa_disabled_preserves_password_login():
+    engine = _engine()
+    with Session(engine) as db:
+        user = _user(db)
+        organization = Organization(name="Standard Tenant", slug="standard-tenant", owner_user_id=user.id, mfa_required=False)
+        db.add(organization)
+        db.flush()
+        db.add(Membership(user_id=user.id, organization_id=organization.id, role="org_admin", is_active=True))
+        db.commit()
+        form = OAuth2PasswordRequestForm(username=user.email, password="correct-password", scope="customer")
+        result = login(form, db)
+        assert result["token_type"] == "bearer"
+        assert "mfa_required" not in result
+        assert "mfa_enrollment_required" not in result
+        assert db.query(UserSession).filter_by(user_id=user.id).one().mfa_verified is False
     engine.dispose()
 
 
