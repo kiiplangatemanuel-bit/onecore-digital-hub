@@ -335,3 +335,19 @@ Install and configure the bridge using \`apps/pos-bridge/README.md\` and \`confi
 The bridge accepts bounded text receipt lines only; it does not accept arbitrary printer bytes, shell commands, serial paths or network destinations from the browser. Network printers must be preconfigured with a private IP and TCP 9100. Proprietary BLE GATT printers require a vendor-specific adapter and are not claimed as supported by this bridge.
 
 A successful API acknowledgement proves the bridge reported the command result; it does not prove paper quality or physical output. Complete real-device acceptance for each model/OS/firmware before marking it supported.
+
+
+## Checkout-to-ledger, returns and shift-close acceptance
+
+The supported end-to-end transaction sequence is:
+
+1. Configure tenant POS ledger mappings for cash, card clearing, bank clearing, credit receivables, sales revenue, discounts, output tax and sales returns.
+2. Open a cashier shift for an authorized branch. Checkout reads the server catalogue price/tax, checks stock and shift ownership, validates tender allocations, writes inventory issue movements and persists the sale atomically.
+3. A posted sale automatically creates a balanced `POS-S` journal and a source link when mappings are valid. Missing mappings/currency or a closed fiscal period leave a visible pending link for later posting; the operational sale is not silently treated as reconciled.
+4. Create a manager-authorized return against original sale lines. The server locks the original sale, enforces remaining returnable quantities, reverses the original line tax/discount snapshots and writes an append-only stock receipt movement.
+5. Refund records remain pending until cash-out movement verification, imported bank-statement matching, M-Pesa B2C success callback or signed card-terminal provider confirmation is received. Failed/unknown provider outcomes are not treated as paid.
+6. Once refund evidence is recorded, the return accounting bridge posts a balanced `POS-R` journal reversing sales/discount/tax and crediting the corresponding tender clearing/cash accounts. The original sale journal must already be posted.
+7. Cashier submits denomination counts at shift close. The API calculates expected cash from opening float, recorded cash tenders, confirmed cash refunds and cash movements. Non-zero variances require an independent manager review; zero variances are recorded as reconciled.
+8. Finance reviews `/api/v1/accounting/pos-integrations` and posts any pending sale/return links after correcting mappings or period issues. Bank and M-Pesa settlement journals require independent external evidence.
+
+Acceptance tests must cover split tenders, tax and discounts, partial returns, cumulative return caps, duplicate checkout/return/callback requests, failed/timeout provider refunds, cash refund cash-out evidence, terminal refund status, branch isolation, shift variance review and balanced GL totals. Hardware acceptance must separately test the actual terminal/printer/drawer bridge and provider sandbox/live certification; API command acknowledgement is not proof that a physical device completed the action.
