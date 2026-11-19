@@ -124,3 +124,17 @@ def test_industry_reconciliation_never_reports_ready_without_source_adapters(mon
     assert len(adapters) == 9
     assert all(value["status"] == "not_implemented" for value in adapters.values())
     assert any(item["check"] == "industry_source_reconciliation_adapters" for item in result["blockers"])
+
+
+
+def test_industry_reconciliation_fails_closed_for_unimplemented_source_adapters():
+    from app.api.accounting_completion import (
+        INDUSTRY_SOURCE_RECONCILIATION_FAMILIES,
+        industry_source_reconciliation_status,
+    )
+
+    status = industry_source_reconciliation_status()
+    assert set(status) == set(INDUSTRY_SOURCE_RECONCILIATION_FAMILIES)
+    assert len(status) == 9
+    assert all(row["status"] == "not_implemented" for row in status.values())
+    assert all(row["checked"] == 0 and row["mismatches"] == [] for row in status.values())
