@@ -40,7 +40,7 @@ def process_due_support_sla_alerts(db: Session, now: datetime | None = None) -> 
     admin_ids = {
         row[0] for row in db.query(User.id).filter(
             User.is_active.is_(True),
-            User.platform_role.in_(("root_superadmin", "platform_admin")),
+            User.platform_role.in_(("root_superadmin", "platform_admin", "support_admin")),
         ).all()
     }
     processed = 0
