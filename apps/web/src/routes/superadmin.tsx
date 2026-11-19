@@ -368,7 +368,7 @@ export function Superadmin() {
       setMaintenanceEditId(null);
       setMaintenanceScope({});
       setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
-      toast.success(editingId?"Maintenance window updated":me.data?.platform_role==="root_superadmin"||maintenance.mode==="announcement_only"?"Maintenance update published to OneCore users":"Maintenance window submitted for independent approval");
+      toast.success(maintenance.mode!=="announcement_only"?"Restrictive maintenance submitted for independent approval":editingId?"Announcement updated and published to OneCore users":"Announcement published to OneCore users");
       await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
