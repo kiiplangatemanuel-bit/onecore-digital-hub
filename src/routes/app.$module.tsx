@@ -45,7 +45,9 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Post invoice",path:"/accounting/invoices/{id}/post"},
       {label:"Cancel invoice",path:"/accounting/invoices/{id}/cancel"},
       {label:"Record payment",path:"/accounting/invoices/{id}/payments",body:json({payment_account_id:1,amount:"1000.00",payment_date:"2026-11-13",reference:"BANK-REF",idempotency_key:"replace-with-unique-key"})},
-      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})}
+      {label:"Approval decision",path:"/accounting/invoices/{id}/approval-decision",body:json({decision:"approved",note:"Reviewed"})},{label:"Create credit note",path:"/accounting/invoices/{id}/credit-notes",body:json({credit_note_number:"CN-001",issue_date:"2026-11-13",reason:"Approved credit",idempotency_key:"credit-note-001",lines:[{invoice_line_id:1,quantity:"1"}]})},
+      {label:"View customer statement (enter customer contact ID)",method:"GET",path:"/accounting/statements/customer/{id}?start_date=2026-01-01&end_date=2026-12-31"},
+      {label:"View supplier statement (enter supplier ID)",method:"GET",path:"/accounting/statements/supplier/{id}?start_date=2026-01-01&end_date=2026-12-31"}
     ]),
     resource("aging","Receivables & Payables Aging","/accounting/aging"),
     resource("plans","Available Subscription Plans","/subscription-plans"),
