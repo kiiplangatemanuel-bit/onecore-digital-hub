@@ -108,6 +108,7 @@ def activate_domain(domain_id:int,user:User=Depends(require_platform_roles("root
     row=db.get(CustomDomain,domain_id)
     if not row or row.status!="verified":
         raise HTTPException(409,"Domain must pass DNS verification before activation")
+    _require_custom_domain_entitlement(db, row.organization_id)
     try:
         context=ssl.create_default_context()
         with socket.create_connection((row.hostname,443),timeout=5) as raw:
