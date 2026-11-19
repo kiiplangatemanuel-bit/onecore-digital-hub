@@ -2843,9 +2843,8 @@ def set_tenant_entitlement(organization_id: int, payload: TenantEntitlementIn,
         raise HTTPException(404, "Organization not found")
     module_exists = db.query(PlatformModule).filter_by(module_key=payload.entitlement_key).first()
     product_exists = db.query(PlatformProduct).filter_by(product_key=payload.entitlement_key).first()
-    custom_feature_keys = {"white-label-branding", "custom-domain"}
-    if not module_exists and not product_exists and payload.entitlement_key not in custom_feature_keys:
-        raise HTTPException(422, "Entitlement key must reference an existing OneCore product, module, or supported platform feature")
+    if not module_exists and not product_exists:
+        raise HTTPException(422, "Entitlement key must reference an existing OneCore product or module")
     if payload.enabled and module_exists:
         parent_product = db.get(PlatformProduct, module_exists.product_id)
         if module_exists.status not in {"active", "beta", "deprecated"}:
