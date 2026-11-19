@@ -328,7 +328,7 @@ def submit_subscription_payment(subscription_id: int, payload: SubscriptionPayme
     db.refresh(row)
     return {"id": row.id, "status": row.status, "amount": str(row.amount), "currency": row.currency,
             "message": ("Renewal payment reference recorded. The expired subscription and its entitlements remain inactive until OneCore verifies settlement."
-                        if subscription.status == "expired" else
+                        if _subscription_effective_status(subscription) == "expired" else
                         "Payment reference recorded. Subscription activates or renews only after OneCore verifies settlement.")}
 
 
