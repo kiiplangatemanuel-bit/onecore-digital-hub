@@ -162,9 +162,12 @@ class ProcurementDeliveryMilestone(Base):
     supplier_note: Mapped[str] = mapped_column(String(500), default="")
     supplier_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     supplier_responded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    goods_receipt_line_id: Mapped[int | None] = mapped_column(ForeignKey("procurement_goods_receipt_lines.id"), nullable=True)
+    actual_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         Index("ix_procurement_delivery_milestone_number", "organization_id", "purchase_order_id", "milestone_number", unique=True),
         Index("ix_procurement_delivery_milestone_org_po", "organization_id", "purchase_order_id"),
+        Index("ix_procurement_delivery_milestone_grn_line", "goods_receipt_line_id", unique=True),
     )
