@@ -60,6 +60,68 @@ def upgrade() -> None:
         TO onecore_api
     """)
 
+
+    op.execute("""
+        CREATE OR REPLACE FUNCTION public.onecore_support_notification_recipient_allowed(
+            p_ticket_id bigint,
+            p_recipient_user_id bigint
+        )
+        RETURNS boolean
+        LANGUAGE sql
+        STABLE
+        SECURITY DEFINER
+        SET search_path = pg_catalog, public
+        AS $function$
+            SELECT EXISTS (
+                SELECT 1
+                FROM public.users AS recipient
+                WHERE recipient.id = p_recipient_user_id
+                  AND recipient.is_active = true
+                  AND (
+                    recipient.platform_role IN ('root_superadmin', 'platform_admin', 'support_admin')
+                    OR EXISTS (
+                        SELECT 1
+                        FROM public.support_tickets AS ticket
+                        WHERE ticket.id = p_ticket_id
+                          AND (
+                            ticket.created_by_user_id = p_recipient_user_id
+                            OR ticket.assigned_to_user_id = p_recipient_user_id
+                          )
+                    )
+                  )
+            )
+        $function$
+    """)
+    op.execute("""
+        ALTER FUNCTION public.onecore_support_notification_recipient_allowed(bigint, bigint)
+        OWNER TO postgres
+    """)
+    op.execute("""
+        REVOKE ALL ON FUNCTION public.onecore_support_notification_recipient_allowed(bigint, bigint)
+        FROM PUBLIC
+    """)
+    op.execute("""
+        GRANT EXECUTE ON FUNCTION public.onecore_support_notification_recipient_allowed(bigint, bigint)
+        TO onecore_api
+    """)
+    op.execute("""
+        DROP POLICY IF EXISTS support_notification_insert
+        ON public.support_notifications
+    """)
+    op.execute("""
+        DROP POLICY IF EXISTS support_notification_api_staff_insert
+        ON public.support_notifications
+    """)
+    op.execute("""
+        CREATE POLICY support_notification_api_insert
+        ON public.support_notifications
+        FOR INSERT
+        TO onecore_api
+        WITH CHECK (
+            public.onecore_support_notification_recipient_allowed(ticket_id, recipient_user_id)
+        )
+    """)
+
     op.execute("""
         DROP POLICY IF EXISTS onecore_branch_scope_restrictive
         ON public.support_notifications
