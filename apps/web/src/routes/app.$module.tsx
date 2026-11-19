@@ -199,7 +199,7 @@ const modules: Record<string, ModuleConfig> = {
       {label:"Propose PO amendment (supplier acknowledgement required)",path:"/procurement/orders/{id}/amendments",body:json({reason:"Supplier revised confirmed delivery",lines:[{line_id:1,quantity_ordered:"12",unit_cost:"1000"}]})},
       {label:"Schedule supplier delivery milestones",path:"/procurement/orders/{id}/delivery-milestones",body:json({lines:[{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-10T09:00:00+03:00"},{purchase_order_line_id:1,quantity_expected:"5",expected_delivery_at:"2026-12-17T09:00:00+03:00"}]})}
     ]),
-    resource("delivery-milestones","Supplier Delivery Milestones","/procurement/delivery-milestones"),
+    resource("delivery-milestones","Supplier Delivery Milestones","/procurement/delivery-milestones",undefined,undefined,[{label:"Confirm inspected goods receipt",path:"/procurement/delivery-milestones/{id}/confirm-receipt",body:json({goods_receipt_line_id:1})}]),\n    resource("delivery-analytics","Supplier On-time Delivery Analytics","/procurement/supplier-performance/delivery-analytics"),
     resource("amendments","Purchase Order Amendments","/procurement/purchase-order-amendments",undefined,undefined,[
       {label:"Approve supplier-accepted amendment",path:"/procurement/purchase-order-amendments/{id}/approve"}
     ]),
