@@ -505,7 +505,7 @@ def pos_accounting_reconciliation(branch_id: str | None = None,
     unbalanced_journals = [
         {"journal_id": jid, "debits": str(totals_by_journal.get(jid, (ZERO, ZERO))[0]),
          "credits": str(totals_by_journal.get(jid, (ZERO, ZERO))[1])}
-        for jid in journal_map if totals_by_journal.get(jid, (ZERO, ZERO))[0] != totals_by_journal.get(jid, (ZERO, ZERO))[1]
+        for jid in journal_map if jid not in totals_by_journal or totals_by_journal[jid][0] != totals_by_journal[jid][1]
     ]
     unsettled = payments_query.filter(POSPayment.status == "unsettled").all()
     pending_refunds = refunds_query.filter(POSRefund.status == "pending").all()
