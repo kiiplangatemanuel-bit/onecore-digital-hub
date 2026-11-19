@@ -247,7 +247,7 @@ def main():
                         "## Source files", *[f"- `{item}`" for item in dossier["sources"]], "",
                         "## Symbols", *[f"- `{item}`" for item in dossier["symbols"]], "",
                         dossier["warning"], ""]
-            (dossier_root / f"{module}.md").write_text("\\n".join(sections), encoding="utf-8")
+            (dossier_root / f"{module}.md").write_text("\n".join(sections), encoding="utf-8")
     print(json.dumps({"output": str(output), "chunks": len(chunks), "modules": len(payload["dossiers"]),
                       "commit": payload["commit"], "vectors": sum(1 for x in chunks if x.get("embedding"))}))
 
