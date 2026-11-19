@@ -4,6 +4,7 @@ Set ONECORE_POSTGRES_ACCEPTANCE_URL to a migrated, disposable staging database.
 This test intentionally skips on SQLite and never uses the production URL.
 """
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -12,6 +13,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -34,6 +36,12 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_postgres_concurrent_reservations_never_oversell_one_product():
+    parsed_url = make_url(POSTGRES_URL)
+    database_name = (parsed_url.database or "").lower()
+    assert re.search(r"(test|staging|acceptance|ci)", database_name), (
+        "Refusing to run destructive acceptance fixtures against a database "
+        "whose name does not explicitly identify it as test/staging/acceptance/CI"
+    )
     engine = create_engine(POSTGRES_URL, pool_size=5, max_overflow=0, pool_pre_ping=True)
     assert engine.dialect.name == "postgresql", "Concurrency acceptance must run on PostgreSQL"
     database_name = make_url(POSTGRES_URL).database or ""
