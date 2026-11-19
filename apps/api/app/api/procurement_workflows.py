@@ -35,7 +35,7 @@ from app.core.security import current_user, set_provider_callback_token_context,
 from app.core.config import settings
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
-from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, audit
+from app.api.routes import _accounting_make_journal, _accounting_assert_period_open, _procurement_branch_check, audit
 
 router = APIRouter(prefix="/api/v1/procurement", tags=["procurement-settlement-and-governance"])
 CENT = Decimal("0.01")
@@ -2119,22 +2119,28 @@ def create_delivery_milestones(order_id: int, payload: DeliveryMilestonesIn,
 @router.get("/delivery-milestones")
 def list_delivery_milestones(membership=Depends(active_membership), db: Session = Depends(get_db)):
     require_permission(membership, "read")
-    rows = db.query(ProcurementDeliveryMilestone).filter_by(
-        organization_id=membership.organization_id
-    ).order_by(ProcurementDeliveryMilestone.expected_delivery_at.asc()).limit(500).all()
-    result = []
-    for row in rows:
-        order = db.query(ProcurementPurchaseOrder).filter_by(
-            id=row.purchase_order_id, organization_id=membership.organization_id
-        ).first()
-        if order and can_access_branch(membership, order.branch_id):
-            result.append({"id": row.id, "purchase_order_id": order.id, "order_number": order.order_number,
-                           "milestone_number": row.milestone_number, "purchase_order_line_id": row.purchase_order_line_id,
-                           "quantity_expected": str(row.quantity_expected),
-                           "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
-                           "supplier_note": row.supplier_note,
-                           "supplier_responded_at": row.supplier_responded_at.isoformat() if row.supplier_responded_at else None})
-    return result
+    query = db.query(ProcurementDeliveryMilestone, ProcurementPurchaseOrder).join(
+        ProcurementPurchaseOrder,
+        (ProcurementPurchaseOrder.id == ProcurementDeliveryMilestone.purchase_order_id) &
+        (ProcurementPurchaseOrder.organization_id == ProcurementDeliveryMilestone.organization_id),
+    ).filter(ProcurementDeliveryMilestone.organization_id == membership.organization_id)
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        query = query.filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else query.filter(
+            ProcurementPurchaseOrder.id == -1
+        )
+    rows = query.order_by(
+        ProcurementDeliveryMilestone.expected_delivery_at.asc(),
+        ProcurementDeliveryMilestone.id.asc(),
+    ).limit(500).all()
+    return [{
+        "id": row.id, "purchase_order_id": order.id, "order_number": order.order_number,
+        "milestone_number": row.milestone_number, "purchase_order_line_id": row.purchase_order_line_id,
+        "quantity_expected": str(row.quantity_expected),
+        "expected_delivery_at": row.expected_delivery_at.isoformat(), "status": row.status,
+        "supplier_note": row.supplier_note,
+        "supplier_responded_at": row.supplier_responded_at.isoformat() if row.supplier_responded_at else None,
+    } for row, order in rows]
 
 
 @router.get("/supplier-portal/purchase-orders/{order_id}/delivery-milestones")
@@ -2204,6 +2210,7 @@ def confirm_delivery_milestone_receipt(milestone_id: int, payload: DeliveryMiles
     ).with_for_update().first()
     if not order or not can_access_branch(membership, order.branch_id):
         raise HTTPException(404, "Purchase order not found")
+    _procurement_branch_check(db, membership, order.branch_id)
     if milestone.status != "supplier_acknowledged":
         raise HTTPException(409, "Supplier must acknowledge the delivery milestone before receipt confirmation")
     receipt_line = db.query(ProcurementGoodsReceiptLine).filter_by(
