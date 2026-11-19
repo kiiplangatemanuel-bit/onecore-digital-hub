@@ -429,3 +429,13 @@ These additions are code-level changes. PostgreSQL migrations, live Render worke
 ### Mandatory invoice maker-checker posting
 
 Invoice posting now rejects both invoices with no approval record and invoices whose approval is pending or rejected. The only valid posting path is draft invoice → submit for approval → independent approval decision → post. The legacy static `/accounting` interface now follows the same sequence; it no longer offers direct posting of unsubmitted drafts.
+
+
+### Supplier payment evidence control
+
+- Direct AP invoice payment posting now requires an unmatched imported bank statement line. The bank account, signed amount (outflow), payment date and external reference must all match the invoice payment instruction. The line is linked atomically to the resulting cash journal line and cannot be reused.
+- The unmatched evidence worklist is available at `GET /api/v1/accounting/bank-statements/unmatched`.
+- Procurement supplier settlements use their own approval/evidence lifecycle. Manual and bank-transfer settlements require an imported unmatched bank statement line before they can be marked settled. The settlement and its cash journal are linked to that evidence line. M-Pesa settlements instead require the successful, correlated provider B2C callback and receipt; a bank-line ID is not accepted for that provider flow.
+- Supplier settlement instructions spanning multiple branches are rejected so branch-level journal balancing is preserved; create one settlement per branch.
+
+Migration 0117 adds invoice-payment evidence linkage. Migration 0118 adds settlement-level evidence linkage for procurement allocations.
