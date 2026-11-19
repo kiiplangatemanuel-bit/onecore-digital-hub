@@ -160,7 +160,7 @@ def test_inventory_expiry_job_requires_configured_constant_time_token_check():
     code = source.read_text(encoding="utf-8")
     assert "hmac.compare_digest(x_onecore_job_token, configured)" in code
     assert "InventoryReservation.expires_at <= now" in code
-    assert "func.date(InventoryBatch.expiry_date) < now.date()" in code
+    assert "InventoryBatch.expiry_date < expiry_cutoff" in code
     assert "batch-{batch.id}-disposition" in code
 
 
@@ -169,5 +169,5 @@ def test_inventory_expiry_is_after_the_expiry_calendar_day_not_at_midnight():
     source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
     code = source.read_text(encoding="utf-8")
     assert "datetime.combine(payload.expiry_date,datetime.max.time()" in code
-    assert "func.date(InventoryBatch.expiry_date)>=today.date()" in code
-    assert "exp.date()>=datetime.now(timezone.utc).date()" in code
+    assert "InventoryBatch.expiry_date>=datetime.combine(today.date(),datetime.min.time(),tzinfo=timezone.utc)" in code
+    assert "exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc)" in code
