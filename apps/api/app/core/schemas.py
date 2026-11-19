@@ -576,6 +576,14 @@ class GoodsReceiptInspectionLineIn(BaseModel):
     quantity_accepted: Decimal = Field(ge=0, le=Decimal("999999999999"))
     quantity_rejected: Decimal = Field(ge=0, le=Decimal("999999999999"))
     rejection_reason: str = Field(default="", max_length=500)
+    expiry_date: date | None = None
+
+    @field_validator("expiry_date")
+    @classmethod
+    def expiry_not_in_past(cls, value):
+        if value and value < date.today():
+            raise ValueError("Batch expiry date cannot be in the past")
+        return value
 
     @model_validator(mode="after")
     def positive_inspection_total(self):
