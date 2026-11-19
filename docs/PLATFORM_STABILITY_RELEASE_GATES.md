@@ -130,3 +130,13 @@ A release is not complete until all of the following are attached to the release
 - Turning the organization requirement off does not remove users' personally enrolled MFA factors. It removes only the organization-level requirement; users who independently enabled MFA continue to use it.
 - Enabling the setting immediately blocks existing non-MFA authenticated sessions on their next API request; members must sign in again and enroll or verify MFA. Disabling the setting removes only the organization requirement; individually enabled MFA factors and Superadmin MFA remain enforced.
 - Required acceptance: verify default-off legacy login, enabled-policy enrollment, enabled-factor challenge, disabled-policy password login, tenant-boundary denial, and unchanged Superadmin MFA tests before release.
+
+## 2026-11-19 organization MFA boundary
+
+- Organization MFA is an organization-level opt-in policy stored as `organizations.mfa_required`; migration `0132_organization_mfa_policy` defaults existing organizations to `false`.
+- Only the active `org_admin` membership may change the selected organization's setting through `/api/v1/workspace/organization`. The API records changes in the organization's audit history.
+- Login and subsequent API requests enforce the policy for active memberships. Disabling the policy removes the organization-level requirement for existing unverified sessions; a user's separately enrolled personal MFA factor remains their own security choice.
+- A requirement in any active organization membership applies to the shared user account because login is account-wide. The Organization Admin UI discloses this behavior.
+- Platform administrator identities are explicitly excluded from tenant-policy evaluation. Their existing privileged MFA requirement remains controlled by `platform_role_requires_mfa`; do not modify the Superadmin login or MFA lifecycle as part of organization MFA work.
+- Regression coverage includes organization enable/disable, non-admin denial, tenant scoping, enrollment/challenge flow, immediate release of existing non-MFA sessions after policy disablement, and platform administrator MFA enforcement.
+- These source-level changes are not accepted until migrations `0131` and `0132` are applied and tested in isolated staging, and the backend/frontend CI jobs execute and pass. Neither migration has been applied to production.
