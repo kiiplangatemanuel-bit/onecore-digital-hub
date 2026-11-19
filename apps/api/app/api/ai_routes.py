@@ -6,9 +6,13 @@ import io
 import logging
 import os
 import zipfile
+import hashlib
+import hmac
+import uuid
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
@@ -132,19 +136,97 @@ def _session_query(db, membership, user_id, session_id):
         raise HTTPException(404, "AI conversation not found")
     return row
 
+PUBLIC_AI_MESSAGE_LIMIT = 2
+
+
+def _public_visitor_token(visitor_id: str) -> str:
+    signature = hmac.new(settings.secret_key.encode("utf-8"), visitor_id.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{visitor_id}.{signature}"
+
+
+def _verified_public_visitor_id(token: str | None) -> str | None:
+    if not token or len(token) > 256 or "." not in token:
+        return None
+    visitor_id, signature = token.rsplit(".", 1)
+    try:
+        uuid.UUID(visitor_id)
+    except (ValueError, AttributeError):
+        return None
+    expected = _public_visitor_token(visitor_id).rsplit(".", 1)[1]
+    return visitor_id if hmac.compare_digest(signature, expected) else None
+
+
+def _public_visitor_hash(visitor_id: str) -> str:
+    return hashlib.sha256(("onecore-public-ai:" + visitor_id).encode("ascii")).hexdigest()
+
+
+def _reserve_public_ai_message(db: Session, visitor_hash: str) -> int | None:
+    """Atomically reserve one of two lifetime guest replies across API workers."""
+    row = db.execute(text("""
+        INSERT INTO public_ai_visitors (visitor_hash, messages_used, created_at, updated_at)
+        VALUES (:visitor_hash, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT (visitor_hash) DO UPDATE
+        SET messages_used = public_ai_visitors.messages_used + 1,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE public_ai_visitors.messages_used < :message_limit
+        RETURNING messages_used
+    """), {"visitor_hash": visitor_hash, "message_limit": PUBLIC_AI_MESSAGE_LIMIT}).first()
+    db.commit()
+    return int(row[0]) if row else None
+
+
+def _release_public_ai_message(db: Session, visitor_hash: str) -> None:
+    """Return a reservation when no AI reply was successfully generated."""
+    db.execute(text("""
+        UPDATE public_ai_visitors
+        SET messages_used = CASE WHEN messages_used > 0 THEN messages_used - 1 ELSE 0 END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE visitor_hash = :visitor_hash
+    """), {"visitor_hash": visitor_hash})
+    db.commit()
+
+
+def _public_ai_messages_remaining(db: Session, visitor_id: str | None) -> int:
+    if not visitor_id:
+        return PUBLIC_AI_MESSAGE_LIMIT
+    row = db.execute(text(
+        "SELECT messages_used FROM public_ai_visitors WHERE visitor_hash = :visitor_hash"
+    ), {"visitor_hash": _public_visitor_hash(visitor_id)}).first()
+    return max(0, PUBLIC_AI_MESSAGE_LIMIT - int(row[0])) if row else PUBLIC_AI_MESSAGE_LIMIT
+
+
 @router.get("/public/status")
-def public_ai_status():
-    """Expose only whether public AI chat is configured; never expose provider details."""
-    return {"configured": bool(_configured_providers())}
+def public_ai_status(
+    x_onecore_visitor: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Expose public configuration and this browser's remaining guest allowance only."""
+    visitor_id = _verified_public_visitor_id(x_onecore_visitor)
+    return {"configured": bool(_configured_providers()),
+            "messages_remaining": _public_ai_messages_remaining(db, visitor_id),
+            "message_limit": PUBLIC_AI_MESSAGE_LIMIT}
 
 
 @router.post("/public/chat")
-def public_ai_chat(payload: PublicChatIn, request: Request):
+def public_ai_chat(
+    payload: PublicChatIn,
+    request: Request,
+    x_onecore_visitor: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
     """Unauthenticated visitor help, isolated from tenant data and persistent history."""
     enforce_public_write_limit(request, "onecore-public-ai-chat")
     providers = _configured_providers()
     if not providers:
         raise HTTPException(503, "OneCore AI visitor assistance is temporarily unavailable.")
+    visitor_id = _verified_public_visitor_id(x_onecore_visitor) or str(uuid.uuid4())
+    visitor_hash = _public_visitor_hash(visitor_id)
+    used = _reserve_public_ai_message(db, visitor_hash)
+    if used is None:
+        raise HTTPException(
+            429,
+            "Your two free public AI messages have been used. Sign in to continue with the authenticated OneCore AI experience.",
+        )
     language = payload.language if payload.language in SUPPORTED_LANGUAGES else "en"
     system = (
         "You are OneCore AI, the public website information assistant for OneCore Technologies Ltd. "
@@ -170,8 +252,11 @@ def public_ai_chat(payload: PublicChatIn, request: Request):
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.warning("Public AI provider %s failed (%s)", provider["name"], type(exc).__name__)
     if answer is None:
+        _release_public_ai_message(db, visitor_hash)
         raise HTTPException(502, "OneCore AI is temporarily unavailable. Please try again shortly.")
-    return {"answer": answer, "language": language}
+    return {"answer": answer, "language": language,
+            "visitor_token": _public_visitor_token(visitor_id),
+            "messages_remaining": max(0, PUBLIC_AI_MESSAGE_LIMIT - used)}
 
 
 @router.get("/status")
