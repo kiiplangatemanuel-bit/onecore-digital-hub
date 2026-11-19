@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.models import (
-    AccountingAccount, AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery, InventoryProduct,
+    AccountingAccount, AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, DeveloperWebhookDelivery, InventoryProduct, POSSale,
     DeveloperWebhookEndpoint, Membership, Organization, ProcurementSupplier, User,
 )
 from app.core.hr_payroll_models import HREmployee
@@ -20,7 +20,7 @@ from app.core.tenancy import active_membership
 
 router = APIRouter(prefix="/api/v1/developer", tags=["developer API credentials"])
 
-ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read", "finance:accounts:read", "inventory:products:read", "hr:employees:read"}
+ALLOWED_SCOPES = {"organization:read", "procurement:suppliers:read", "finance:accounts:read", "inventory:products:read", "hr:employees:read", "pos:sales:read"}
 
 
 class DeveloperApiKeyCreate(BaseModel):
@@ -144,6 +144,7 @@ def developer_documentation(
         "finance_accounts_read_endpoint": "GET /api/v1/developer/v1/finance/accounts",
         "inventory_products_read_endpoint": "GET /api/v1/developer/v1/inventory/products",
         "hr_employees_read_endpoint": "GET /api/v1/developer/v1/hr/employees",
+        "pos_sales_read_endpoint": "GET /api/v1/developer/v1/pos/sales",
         "integration_api_families": [
             {"name": "M-Pesa", "api_prefix": "/api/v1/integrations/mpesa", "module": "billing"},
             {"name": "Accounting", "api_prefix": "/api/v1/accounting", "module": "finance"},
@@ -152,7 +153,7 @@ def developer_documentation(
             {"name": "Developer webhooks", "api_prefix": "/api/v1/developer/webhooks", "module": "developer"},
         ],
         "current_api_key_scope_limit": "Scopes are enforced per developer API endpoint; only the documented read-only endpoints are available to API-key credentials.",
-        "scope_note": "Each module scope is checked independently at its endpoint. Procurement supplier reads require procurement entitlement and read permission; finance account reads require finance entitlement and read permission; inventory product reads require inventory entitlement and read permission; HR employee reads require HR entitlement and read permission. Sandbox keys receive synthetic data.",
+        "scope_note": "Each module scope is checked independently at its endpoint. Procurement supplier reads require procurement entitlement and read permission; finance account reads require finance entitlement and read permission; inventory product reads require inventory entitlement and read permission; HR employee reads require HR entitlement and read permission; POS sale summaries require POS entitlement and read permission and inherit branch scope. Sandbox keys receive synthetic data.",
         "webhook_signature_headers": {
             "event": "X-OneCore-Event",
             "event_id": "X-OneCore-Event-Id",
@@ -649,3 +650,30 @@ def developer_api_hr_employees(
         "count": len(employees),
         "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode},
     }
+
+
+@router.get("/v1/pos/sales")
+def developer_api_pos_sales(request: Request, key: DeveloperApiKey = Depends(current_developer_api_key), db: Session = Depends(get_db)):
+    """Read-only, branch-scoped sale summaries; excludes customer and tender details."""
+    if "pos:sales:read" not in (key.scopes or []):
+        raise HTTPException(403, "API key does not grant pos:sales:read")
+    from app.core.tenancy import _has_active_module_entitlement
+    from app.core.authorization import has_effective_permission
+    membership = db.query(Membership).filter_by(user_id=key.created_by_user_id, organization_id=key.organization_id, is_active=True).first()
+    if not membership or membership.role not in {"org_admin", "developer"} or not _has_active_module_entitlement(db, key.organization_id, "pos") or not has_effective_permission(db, membership, "pos", "read"):
+        raise HTTPException(403, "API key owner no longer has POS read access")
+    if key.environment == "sandbox":
+        sales = [{"id": "sandbox-sale-1", "branch_id": "sandbox-branch", "shift_id": "sandbox-shift-1", "status": "posted", "subtotal_amount": "100.00", "discount_amount": "0.00", "tax_amount": "16.00", "total_amount": "116.00", "currency": "KES", "created_at": "2026-01-01T10:00:00+00:00"}]
+        data_mode = "synthetic"
+    else:
+        query = db.query(POSSale).filter_by(organization_id=key.organization_id)
+        branch_ids = branch_scope_ids(membership)
+        if branch_ids is not None:
+            query = query.filter(POSSale.branch_id.in_(branch_ids)) if branch_ids else query.filter(False)
+        rows = query.order_by(POSSale.created_at.desc(), POSSale.id.desc()).limit(500).all()
+        sales = [{"id": row.id, "branch_id": row.branch_id, "shift_id": row.shift_id, "status": row.status, "subtotal_amount": str(row.subtotal_amount), "discount_amount": str(row.discount_amount), "tax_amount": str(row.tax_amount), "total_amount": str(row.total_amount), "currency": row.currency, "created_at": row.created_at.isoformat() if row.created_at else None} for row in rows]
+        data_mode = "live"
+    db.add(DeveloperApiKeyUsage(api_key_id=key.id, organization_id=key.organization_id, endpoint=request.url.path[:255], method=request.method, status_code=200))
+    key.last_used_at = _now()
+    db.commit()
+    return {"sales": sales, "count": len(sales), "api_key": {"prefix": key.key_prefix, "environment": key.environment, "data_mode": data_mode}}
