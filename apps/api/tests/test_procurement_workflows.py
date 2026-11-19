@@ -857,11 +857,12 @@ def test_landed_cost_payload_validates_currency_basis_and_dates():
     from app.api.procurement_workflows import LandedCostCreateIn
     valid = LandedCostCreateIn(
         invoice_number="FREIGHT-001", invoice_date="2026-11-19", due_date="2026-12-19",
-        reference="Container freight", amount="1250.00", currency="KES",
-        allocation_basis="value", inventory_asset_account_id=10,
+        reference="Container freight", amount="1250.00", tax_total="200.00", tax_account_id=12,
+        currency="KES", allocation_basis="value", inventory_asset_account_id=10,
         payable_control_account_id=11, idempotency_key="landed-cost-001",
     )
     assert valid.amount == Decimal("1250.00")
+    assert valid.tax_total == Decimal("200.00")
     assert valid.allocation_basis == "value"
     with pytest.raises(ValidationError):
         LandedCostCreateIn(
