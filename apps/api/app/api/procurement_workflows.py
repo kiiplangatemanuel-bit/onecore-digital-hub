@@ -942,7 +942,7 @@ def create_supplier_portal_token(payload: PortalTokenIn, membership=Depends(acti
     row = ProcurementSupplierPortalToken(
         organization_id=membership.organization_id, supplier_id=supplier.id,
         token_hash=hashlib.sha256(raw.encode()).hexdigest(),
-        scopes={"read_purchase_orders": True, "read_invoices": True, "read_rfqs": True, "delivery_updates": True},
+        scopes={"read_purchase_orders": True, "read_invoices": True, "read_rfqs": True, "delivery_updates": True, "acknowledge_amendments": True},
         expires_at=expires, created_by=user.id,
     )
     db.add(row)
@@ -1879,6 +1879,8 @@ def create_purchase_order_amendment(order_id: int, payload: PurchaseOrderAmendme
 def supplier_portal_purchase_order_amendments(order_id: int,
         token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
     access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("acknowledge_amendments", False):
+        raise HTTPException(403, "Supplier portal token lacks amendment acknowledgement scope")
     order = db.query(ProcurementPurchaseOrder).filter_by(
         id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
     ).first()
@@ -1897,6 +1899,8 @@ def supplier_portal_respond_to_purchase_order_amendment(order_id: int, amendment
         payload: SupplierAmendmentResponseIn,
         token: str = Header(default="", alias="X-Supplier-Portal-Token"), db: Session = Depends(get_db)):
     access, supplier = _portal_supplier(token, db)
+    if not access.scopes.get("acknowledge_amendments", False):
+        raise HTTPException(403, "Supplier portal token lacks amendment acknowledgement scope")
     order = db.query(ProcurementPurchaseOrder).filter_by(
         id=order_id, organization_id=access.organization_id, supplier_id=supplier.id
     ).with_for_update().first()
