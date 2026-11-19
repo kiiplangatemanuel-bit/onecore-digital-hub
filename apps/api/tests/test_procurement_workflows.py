@@ -405,9 +405,9 @@ def test_purchase_order_amendment_payload_requires_unique_changed_lines():
 
 def test_purchase_order_amendment_migration_is_reversible_and_chained():
     from pathlib import Path
-    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0060_procurement_amendments.py"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0106_procurement_amendments.py"
     source = migration.read_text(encoding="utf-8")
-    assert 'revision = "0060_procurement_amendments"' in source
-    assert 'down_revision = "0059_tenant_domain_row_level_security"' in source
+    assert 'revision = "0106_procurement_amendments"' in source
+    assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
     assert 'def upgrade():' in source and 'def downgrade():' in source
     assert '"procurement_purchase_order_amendments"' in source
