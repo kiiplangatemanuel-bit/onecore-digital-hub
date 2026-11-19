@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
@@ -304,12 +305,28 @@ def set_platform_user_role(
 
 
 @router.get("/overview")
-def platform_overview(user: User = Depends(require_platform_permission("dashboard.read")), db: Session = Depends(get_db)):
-    """Return live, permission-aware platform metrics from persisted records."""
+def platform_overview(
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
+    user: User = Depends(require_platform_permission("dashboard.read")),
+    db: Session = Depends(get_db),
+):
+    """Return live, permission-aware platform metrics for a validated reporting window."""
     permissions = platform_permissions_for_user(user, db)
     now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    trend_start = day_start - timedelta(days=6)
+    window_end = date_to or now
+    window_start = date_from or (window_end - timedelta(days=6))
+    if window_start.tzinfo is None:
+        window_start = window_start.replace(tzinfo=timezone.utc)
+    if window_end.tzinfo is None:
+        window_end = window_end.replace(tzinfo=timezone.utc)
+    if window_start > window_end:
+        raise HTTPException(422, "date_from must be earlier than or equal to date_to")
+    if (window_end - window_start) > timedelta(days=366):
+        raise HTTPException(422, "Dashboard date range cannot exceed 366 days")
+    day_start = window_start
+    trend_start = window_start
+    trend_days = min(367, max(1, (window_end.date() - window_start.date()).days + 1))
 
     result = {
         "users": db.query(func.count(User.id)).scalar() or 0,
@@ -328,8 +345,12 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         ],
     }
 
-    organizations = db.query(Organization.created_at).filter(Organization.created_at >= trend_start).all()
-    users = db.query(User.created_at).filter(User.created_at >= trend_start).all()
+    organizations = db.query(Organization.created_at).filter(
+        Organization.created_at >= window_start, Organization.created_at <= window_end
+    ).all()
+    users = db.query(User.created_at).filter(
+        User.created_at >= window_start, User.created_at <= window_end
+    ).all()
     org_counts = {}
     user_counts = {}
     for (created_at,) in organizations:
@@ -344,12 +365,12 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
         {"date": (trend_start + timedelta(days=offset)).date().isoformat(),
          "organizations": org_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0),
          "users": user_counts.get((trend_start + timedelta(days=offset)).date().isoformat(), 0)}
-        for offset in range(7)
+        for offset in range(trend_days)
     ]
 
     if "*" in permissions or "audit.read" in permissions:
         result["recent_audit_events"] = db.query(func.count(AuditEvent.id)).filter(
-            AuditEvent.created_at >= day_start
+            AuditEvent.created_at >= window_start, AuditEvent.created_at <= window_end
         ).scalar() or 0
         result["recent_activity"] = [
             {"id": event.id, "action": event.action, "resource_type": event.resource_type,
@@ -357,6 +378,7 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
              "actor": actor_name or "System", "created_at": event.created_at.isoformat() if event.created_at else None}
             for event, actor_name in db.query(AuditEvent, User.full_name)
                 .outerjoin(User, User.id == AuditEvent.actor_user_id)
+                .filter(AuditEvent.created_at >= window_start, AuditEvent.created_at <= window_end)
                 .order_by(AuditEvent.created_at.desc()).limit(8).all()
         ]
 
@@ -478,17 +500,100 @@ def platform_overview(user: User = Depends(require_platform_permission("dashboar
     return result
 
 
+@router.get("/security/events")
+def list_platform_security_events(
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
+    action: str = Query(default="", max_length=120),
+    actor_user_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    export: bool = Query(default=False),
+    user: User = Depends(require_platform_permission("security.read")),
+    db: Session = Depends(get_db),
+):
+    """Investigate security-relevant audit records with bounded pagination and CSV export."""
+    now = datetime.now(timezone.utc)
+    start = date_from or (now - timedelta(days=30))
+    end = date_to or now
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    if start > end or (end - start) > timedelta(days=366):
+        raise HTTPException(422, "Provide a valid security investigation window of at most 366 days")
+    security_filter = or_(
+        AuditEvent.action.ilike("%security%"), AuditEvent.action.ilike("%auth%"),
+        AuditEvent.action.ilike("%permission%"), AuditEvent.action.ilike("%denied%"),
+        AuditEvent.action.ilike("%failed%"), AuditEvent.action.ilike("%session%"),
+        AuditEvent.action.ilike("%mfa%"),
+    )
+    query = db.query(AuditEvent).filter(
+        AuditEvent.created_at >= start, AuditEvent.created_at <= end, security_filter
+    )
+    if action.strip():
+        query = query.filter(AuditEvent.action.ilike(f"%{action.strip()}%"))
+    if actor_user_id is not None:
+        query = query.filter(AuditEvent.actor_user_id == actor_user_id)
+    total = query.count()
+    rows = query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).offset(
+        offset if not export else 0
+    ).limit(10000 if export else limit).all()
+    data = [{
+        "id": row.id, "organization_id": row.organization_id,
+        "actor_user_id": row.actor_user_id, "action": row.action,
+        "resource_type": row.resource_type, "resource_id": row.resource_id,
+        "detail": row.detail, "created_at": row.created_at.isoformat() if row.created_at else None,
+    } for row in rows]
+    if export:
+        import csv
+        import io
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=list(data[0].keys()) if data else [
+            "id", "organization_id", "actor_user_id", "action", "resource_type",
+            "resource_id", "detail", "created_at",
+        ])
+        writer.writeheader()
+        writer.writerows(data)
+        _audit(db, user, None, "platform.security_events_exported", "security_event_export",
+               "csv", f"from={start.isoformat()};to={end.isoformat()};rows={len(data)}")
+        db.commit()
+        return Response(
+            content=output.getvalue(), media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="onecore-security-events.csv"',
+                     "X-Total-Count": str(total)},
+        )
+    return {"items": data, "total": total, "limit": limit, "offset": offset,
+            "has_more": offset + len(data) < total, "date_from": start.isoformat(),
+            "date_to": end.isoformat()}
+
+
 @router.get("/organizations")
-def list_platform_organizations(q: str = Query(default="", max_length=120),
-                                active: bool | None = None, limit: int = Query(default=100, ge=1, le=500),
-                                user: User = Depends(require_platform_permission("organizations.read")), db: Session = Depends(get_db)):
+def list_platform_organizations(
+    q: str = Query(default="", max_length=120),
+    active: bool | None = None,
+    industry: str | None = Query(default=None, max_length=100),
+    created_from: datetime | None = Query(default=None),
+    created_to: datetime | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_platform_permission("organizations.read")),
+    db: Session = Depends(get_db),
+):
+    """Search and page the tenant directory in the database, not in a truncated client-side list."""
     query = db.query(Organization)
     if q.strip():
         term = f"%{q.strip()}%"
         query = query.filter(or_(Organization.name.ilike(term), Organization.slug.ilike(term)))
     if active is not None:
         query = query.filter_by(is_active=active)
-    rows = query.order_by(Organization.created_at.desc()).limit(limit).all()
+    if industry and industry.strip():
+        query = query.filter(Organization.industry == industry.strip())
+    if created_from is not None:
+        query = query.filter(Organization.created_at >= created_from)
+    if created_to is not None:
+        query = query.filter(Organization.created_at <= created_to)
+    rows = query.order_by(Organization.created_at.desc(), Organization.id.desc()).offset(offset).limit(limit).all()
     counts = dict(db.query(Membership.organization_id, func.count(Membership.id)).filter(
         Membership.is_active.is_(True), Membership.organization_id.in_([x.id for x in rows])
     ).group_by(Membership.organization_id).all()) if rows else {}
