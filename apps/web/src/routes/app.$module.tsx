@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Download, KeyRound, Users, FileText } from "lucide-react";
@@ -552,6 +552,52 @@ function BankStatementMatchPanel({org,onComplete}:{org:string;onComplete:()=>Pro
   </div>;
 }
 
+function BankStatementCsvImport({onComplete}:{onComplete:()=>Promise<void>}) {
+  const [bankAccountId,setBankAccountId]=useState("");
+  const [branchId,setBranchId]=useState("");
+  const [reference,setReference]=useState("");
+  const [startDate,setStartDate]=useState("");
+  const [endDate,setEndDate]=useState("");
+  const [opening,setOpening]=useState("0.00");
+  const [closing,setClosing]=useState("0.00");
+  const [csvText,setCsvText]=useState("transaction_date,description,reference,amount\\n2026-11-01,Opening adjustment,REF-001,100.00");
+  const [busy,setBusy]=useState(false);
+  const organizationId=getActiveOrganizationId();
+  const branches=useQuery({queryKey:["finance-bank-statement-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!organizationId,retry:false});
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result=await apiRequest<{id:number;statement_reference:string;line_count:number;status:string}>("/accounting/bank-statements/import-csv",{
+        method:"POST",
+        body:{bank_account_id:Number(bankAccountId),branch_id:branchId.trim()||null,
+          statement_reference:reference,start_date:startDate,end_date:endDate,
+          opening_balance:opening,closing_balance:closing,csv_text:csvText},
+      });
+      toast.success(`Imported ${result.line_count} bank statement lines`);
+      setReference("");
+      await onComplete();
+    } catch(error) { toast.error(describeApiError(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="rounded-xl border bg-card p-4">
+    <h3 className="font-semibold">Import a bank statement CSV</h3>
+    <p className="mt-1 text-xs text-muted-foreground">Use ISO dates (YYYY-MM-DD) and signed amounts: deposits are positive, withdrawals are negative. Required headers: transaction_date, description, amount. Optional header: reference.</p>
+    <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">Bank ledger account ID<input required type="number" min="1" value={bankAccountId} onChange={e=>setBankAccountId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Branch (required for branch-scoped users)<select value={branchId} onChange={e=>setBranchId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">All branches / not branch-specific</option>{(branches.data??[]).map(branch=><option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label>
+      <label className="text-sm">Statement reference<input required minLength={2} maxLength={80} value={reference} onChange={e=>setReference(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Start date<input required type="date" value={startDate} onChange={e=>setStartDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">End date<input required type="date" value={endDate} onChange={e=>setEndDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Opening balance<input required type="number" step="0.01" value={opening} onChange={e=>setOpening(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm">Closing balance<input required type="number" step="0.01" value={closing} onChange={e=>setClosing(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+      <label className="text-sm sm:col-span-2">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];if(file){try{setCsvText(await file.text());}catch{toast.error("Could not read the selected CSV file.");}}}} className="mt-1 block w-full text-xs"/></label>
+      <label className="text-sm sm:col-span-2">CSV contents<textarea required rows={7} value={csvText} onChange={e=>setCsvText(e.target.value)} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label>
+      <Button type="submit" disabled={busy||!bankAccountId||!reference.trim()||!startDate||!endDate||!csvText.trim()} className="sm:col-span-2">{busy?"Validating and importing…":"Import CSV statement"}</Button>
+    </form>
+  </section>;
+}
+
 type OrganizationModuleSettings = {
   enabled_modules: string[];
   entitled_modules: string[];
@@ -833,6 +879,7 @@ function ModulePage() {
         {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
         {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
+        {module==="finance" && current?.id==="bank-statements" && <BankStatementCsvImport onComplete={refresh}/>}
         {module==="finance" && current?.id==="cash-flow" && <form onSubmit={event=>{event.preventDefault();if(cashFlowEndDate<cashFlowStartDate){toast.error("End date must not precede start date");return;}if(!cashFlowAccountIds.length){toast.error("Select at least one cash or bank asset account");return;}setCashFlowRequested(true);}} className="space-y-4 rounded-xl border bg-card p-5"><div><h3 className="font-semibold">Cash-flow report filters</h3><p className="mt-1 text-sm text-muted-foreground">Choose the cash and bank asset accounts included in this ledger-derived report. Do not select receivable or fixed-asset accounts.</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Start date<input required type="date" value={cashFlowStartDate} onChange={event=>setCashFlowStartDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">End date<input required type="date" min={cashFlowStartDate} value={cashFlowEndDate} onChange={event=>setCashFlowEndDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>{cashFlowAccounts.isPending?<p className="text-sm text-muted-foreground">Loading organization asset accounts…</p>:cashFlowAccounts.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(cashFlowAccounts.error)}</p>:<fieldset className="space-y-2"><legend className="text-sm font-medium">Cash and bank accounts</legend><div className="grid gap-2 sm:grid-cols-2">{cashFlowAccounts.data?.filter(account=>account.account_type==="asset").map(account=><label key={account.id} className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={cashFlowAccountIds.includes(String(account.id))} onChange={event=>setCashFlowAccountIds(current=>event.target.checked?[...current,String(account.id)]:current.filter(id=>id!==String(account.id)))} className="size-4"/><span><strong>{account.code}</strong> · {account.name}</span></label>)}</div></fieldset>}<Button type="submit" disabled={cashFlowAccounts.isPending||cashFlowAccounts.isError||!cashFlowAccountIds.length}>Run cash-flow report</Button></form>}
         {module==="finance" && current?.id==="tax-summary" && <form onSubmit={event=>{event.preventDefault();if(taxEndDate<taxStartDate){toast.error("End date must not precede start date");return;}if(!taxAccountIds.length){toast.error("Select at least one input/output tax ledger account");return;}setTaxRequested(true);}} className="space-y-4 rounded-xl border bg-card p-5"><div><h3 className="font-semibold">Tax ledger workpaper filters</h3><p className="mt-1 text-sm text-muted-foreground">Select input-tax asset and output-tax liability accounts. This is a ledger reconciliation workpaper, not a statutory tax filing or KRA certification.</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm">Start date<input required type="date" value={taxStartDate} onChange={event=>setTaxStartDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">End date<input required type="date" min={taxStartDate} value={taxEndDate} onChange={event=>setTaxEndDate(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div>{cashFlowAccounts.isPending?<p className="text-sm text-muted-foreground">Loading organization tax accounts…</p>:cashFlowAccounts.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(cashFlowAccounts.error)}</p>:<fieldset className="space-y-2"><legend className="text-sm font-medium">Input/output tax accounts</legend><div className="grid gap-2 sm:grid-cols-2">{cashFlowAccounts.data?.filter(account=>account.account_type==="asset"||account.account_type==="liability").map(account=><label key={account.id} className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={taxAccountIds.includes(String(account.id))} onChange={event=>setTaxAccountIds(current=>event.target.checked?[...current,String(account.id)]:current.filter(id=>id!==String(account.id)))} className="size-4"/><span><strong>{account.code}</strong> · {account.name} <span className="text-muted-foreground">({account.account_type})</span></span></label>)}</div></fieldset>}<Button type="submit" disabled={cashFlowAccounts.isPending||cashFlowAccounts.isError||!taxAccountIds.length}>Run tax workpaper</Button></form>}
         {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
