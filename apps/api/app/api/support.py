@@ -22,7 +22,7 @@ from app.core.models import (
     AuditEvent, Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SystemNotice, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn, SupportReopenIn, SupportFeedbackIn
-from app.core.security import current_user, require_platform_admin, require_platform_permission
+from app.core.security import current_user, require_platform_admin, require_platform_permission, set_verified_organization_context, set_verified_branch_scope
 from app.core.authorization import can_access_branch, branch_scope_ids
 from app.core.public_rate_limit import enforce_public_write_limit
 
@@ -231,6 +231,16 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         branch = db.query(Branch).filter_by(id=payload.branch_id, organization_id=organization.id, is_active=True).first()
         if not branch or not can_access_branch(membership, branch.id):
             raise HTTPException(403, "You do not have access to the selected branch")
+
+    # The support route authenticates the user directly rather than through
+    # active_membership. Bind the verified tenant and membership-derived branch
+    # scope before inserting the ticket and its dependent support records, or
+    # PostgreSQL's restrictive branch RLS policy correctly rejects branch rows.
+    if organization is not None and membership is not None:
+        set_verified_organization_context(db, organization.id)
+        verified_branch_scope = str(payload.branch_id) if payload.branch_id else (membership.branch_scope or "")
+        set_verified_branch_scope(db, verified_branch_scope)
+
     created_at = datetime.now(timezone.utc)
     ticket_priority = payload.priority if user and membership and membership.role in {"org_admin", "branch_admin"} else "normal"
     ticket = SupportTicket(
