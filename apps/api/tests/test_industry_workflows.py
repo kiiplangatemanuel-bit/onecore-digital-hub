@@ -1376,3 +1376,20 @@ def test_property_and_restaurant_frontend_use_domain_accounting_actions():
         assert "/restaurant/waste/{id}/accounting-posting" in source
         assert "/restaurant/waste/{id}/accounting-reconciliation" in source
         assert "/pos/shifts/{id}/reconciliation" in source
+
+
+def test_all_industry_families_expose_source_to_ledger_reconciliation_controls():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    expected = (
+        "/api/v1/school/fees/learners/{learner_id}/accounting-reconciliation",
+        "/api/v1/healthcare/accounting/reconciliation/{resource_id}",
+        "/api/v1/pharmacy/reports/stock-reconciliation",
+        "/api/v1/lab/reports/billing-reconciliation",
+        "/api/v1/sacco/portfolio/accounting-reconciliation",
+        "/api/v1/property/rent-invoices/{invoice_id}/reconciliation",
+        "/api/v1/hotel/folios/{folio_id}/reconciliation",
+        "/api/v1/restaurant/orders/{order_id}/accounting-reconciliation",
+        "/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation",
+    )
+    assert all(path in paths for path in expected)
