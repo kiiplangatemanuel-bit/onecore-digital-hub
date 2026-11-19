@@ -271,3 +271,18 @@ of biometric identity. Statutory rules remain organization-configured and must b
 approved against current official KRA, NSSF and SHA evidence. The platform records
 external payment/filed evidence but does not claim to submit statutory returns or
 initiate bank transfers without a configured, certified provider.
+
+
+## HR operational acceptance sequence
+
+1. Create an employee in draft with a tenant-unique employee number, valid active department and branch, and an allowed reporting manager. Compensation fields are restricted to HR/payroll roles.
+2. Submit the profile for independent approval and follow the permitted employment-state transitions. Recruitment hiring requires authenticated offer acceptance and creates a pending-onboarding employee.
+3. Complete each required onboarding checklist item and have a different HR approver activate the employee. Self-service access is not enabled before activation.
+4. Record contract evidence, probation, suspension, resignation, retirement or termination through the controlled lifecycle. Final offboarding requires the final working date, leave-balance review, returned/cleared assets, final documents, a final payroll run and confirmed net-pay settlement before linked organization membership is deactivated.
+5. Employees submit leave through `/api/v1/hr/self-service/leave`; HR submits on behalf of employees through `/api/v1/hr/employees/{employee_id}/leave`. Both paths enforce employee/branch ownership, active employment, valid date ranges and overlap checks. Pending requests do not affect payroll. An independent HR approver accepts or rejects each request. Approved unpaid leave is prorated into the corresponding payroll calculation.
+6. HR submits daily timezone-aware attendance with an idempotency key. The API derives worked/overtime minutes, rejects duplicate employee/day submissions and requires independent approval. Only approved attendance and explicit employee overtime policy are included in payroll.
+7. Payroll preparation, submission, independent approval, GL posting, payment-batch approval and bank-statement confirmation are separate stages. Payslips are available as tenant/employee-scoped PDF downloads and employee self-service records.
+
+## Explicit HR release boundaries
+
+Employee onboarding/offboarding, attendance submission and approval, leave request/approval, payroll calculation and accounting/payment controls are implemented as API workflows. Leave entitlement accrual/balance calculation is not yet a configured policy engine in this release; offboarding requires HR to review and attest the employee leave balance externally. Do not represent leave balances as automatically accrued until the organization configures and accepts a leave policy implementation. Biometric clock identity, statutory filing and external payment initiation also require provider/device acceptance.
