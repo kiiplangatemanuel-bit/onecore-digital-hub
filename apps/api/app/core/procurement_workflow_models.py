@@ -147,3 +147,24 @@ class ProcurementPurchaseOrderAmendment(Base):
     __table_args__ = (
         Index("ix_procurement_po_amendment_number", "organization_id", "purchase_order_id", "amendment_number", unique=True),
     )
+
+
+class ProcurementDeliveryMilestone(Base):
+    __tablename__ = "procurement_delivery_milestones"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    purchase_order_id: Mapped[int] = mapped_column(ForeignKey("procurement_purchase_orders.id"), index=True)
+    purchase_order_line_id: Mapped[int] = mapped_column(ForeignKey("procurement_purchase_order_lines.id"), index=True)
+    milestone_number: Mapped[int] = mapped_column()
+    quantity_expected: Mapped[Decimal] = mapped_column(Numeric(18, 3))
+    expected_delivery_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(32), default="awaiting_supplier_acknowledgement")
+    supplier_note: Mapped[str] = mapped_column(String(500), default="")
+    supplier_acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    supplier_acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("ix_procurement_delivery_milestone_number", "organization_id", "purchase_order_id", "milestone_number", unique=True),
+        Index("ix_procurement_delivery_milestone_org_po", "organization_id", "purchase_order_id"),
+    )
