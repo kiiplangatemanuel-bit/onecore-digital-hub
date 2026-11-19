@@ -21,7 +21,7 @@ export function resolveWorkflowActionPath(template: string, targetId: string): s
   const secondary = new Set(["line_id", "event_id", "item_id"]);
   if (placeholders.some(name => !secondary.has(name)) && !ids[0]) throw new Error("Enter the record ID");
   if (placeholders.some(name => secondary.has(name)) && !ids[1]) throw new Error("Enter the parent record ID and related record ID separated by a comma");
-  const hasInterviewPair = placeholders.includes("candidate_id") && placeholders.includes("interview_id");
+  const hasInterviewPair = placeholders.includes("interview_id") && placeholders.some(name => name !== "interview_id");
   return template.replace(/\{([a-z_]+)\}/g, (_match, name: string) => {
     const index = secondary.has(name) || (name === "interview_id" && hasInterviewPair) ? 1 : 0;
     return encodeURIComponent(ids[index] ?? "");
