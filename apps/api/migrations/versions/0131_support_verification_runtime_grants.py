@@ -48,7 +48,7 @@ def downgrade() -> None:
         return
 
     api_role_exists = bind.execute(
-        sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api'"
+        sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api'")
     ).scalar_one_or_none()
     if not api_role_exists:
         return
