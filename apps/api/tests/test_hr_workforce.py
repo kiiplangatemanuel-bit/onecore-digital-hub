@@ -694,3 +694,26 @@ def test_employee_self_service_resignation_supports_probation_and_leave_statuses
     finally:
         engine.dispose()
 
+def test_workforce_records_redact_compensation_for_general_hr_read_roles():
+    from types import SimpleNamespace
+    from app.api.hr_workforce import _can_view_compensation, _redact_compensation
+
+    source = {
+        "department": "Finance",
+        "agreed_salary": "125000.00",
+        "expected_salary": "130000.00",
+        "pension_contribution": "5000.00",
+        "benefits": {"medical": "5000.00"},
+        "contract": {"start_date": "2026-11-01", "salary_currency": "KES"},
+    }
+    masked = _redact_compensation(source)
+    assert masked["department"] == "Finance"
+    assert masked["agreed_salary"] == "[REDACTED]"
+    assert masked["expected_salary"] == "[REDACTED]"
+    assert masked["pension_contribution"] == "[REDACTED]"
+    assert masked["benefits"] == "[REDACTED]"
+    assert masked["contract"]["salary_currency"] == "[REDACTED]"
+    assert _can_view_compensation(SimpleNamespace(role="branch_admin")) is False
+    assert _can_view_compensation(SimpleNamespace(role="manager")) is False
+    assert _can_view_compensation(SimpleNamespace(role="hr_manager")) is True
+
