@@ -71,6 +71,8 @@ class LandedCostCreateIn(BaseModel):
     due_date: date
     reference: str = Field(min_length=2, max_length=100)
     amount: Decimal = Field(gt=0, multiple_of=CENT, le=Decimal("9999999999999999"))
+    tax_total: Decimal = Field(default=Decimal("0.00"), ge=0, multiple_of=CENT, le=Decimal("9999999999999999"))
+    tax_account_id: int | None = Field(default=None, gt=0)
     currency: str = Field(default="KES", pattern=r"^[A-Z]{3}$")
     allocation_basis: str = Field(default="value", pattern=r"^(value|quantity|equal)$")
     inventory_asset_account_id: int = Field(gt=0)
@@ -1481,8 +1483,12 @@ def create_landed_cost(receipt_id: int, payload: LandedCostCreateIn,
         organization_id=membership.organization_id, idempotency_key=payload.idempotency_key
     ).first()
     if existing:
+        existing_invoice = db.query(AccountingInvoice).filter_by(
+            id=existing.accounting_invoice_id, organization_id=membership.organization_id
+        ).first()
         if (existing.goods_receipt_id != receipt_id or existing.invoice_number != payload.invoice_number.strip()
-                or Decimal(existing.amount) != payload.amount or existing.allocation_basis != payload.allocation_basis):
+                or Decimal(existing.amount) != payload.amount or existing.allocation_basis != payload.allocation_basis
+                or not existing_invoice or Decimal(existing_invoice.tax_total) != payload.tax_total):
             raise HTTPException(409, "Landed-cost idempotency key was used with different data")
         return {"id": existing.id, "accounting_invoice_id": existing.accounting_invoice_id,
                 "status": existing.status, "result": "already_exists"}
@@ -1516,6 +1522,17 @@ def create_landed_cost(receipt_id: int, payload: LandedCostCreateIn,
         raise HTTPException(422, "Landed-cost capitalization requires an active inventory asset account")
     if not payable or payable.account_type != "liability":
         raise HTTPException(422, "Landed-cost supplier invoice requires an active AP liability control account")
+    tax_account = None
+    if payload.tax_total > 0:
+        if not payload.tax_account_id:
+            raise HTTPException(422, "A recoverable input-tax asset account is required when landed-cost tax is supplied")
+        tax_account = db.query(AccountingAccount).filter_by(
+            id=payload.tax_account_id, organization_id=membership.organization_id, is_active=True
+        ).first()
+        if not tax_account or tax_account.account_type != "asset":
+            raise HTTPException(422, "Landed-cost input-tax account must be an active asset account")
+    elif payload.tax_account_id:
+        raise HTTPException(422, "Omit the tax account when landed-cost tax is zero")
     receipt_lines = db.query(ProcurementGoodsReceiptLine).filter_by(
         goods_receipt_id=receipt.id, organization_id=membership.organization_id
     ).order_by(ProcurementGoodsReceiptLine.id).with_for_update().all()
@@ -1568,16 +1585,19 @@ def create_landed_cost(receipt_id: int, payload: LandedCostCreateIn,
         issue_date=datetime.combine(payload.invoice_date, time.min, tzinfo=timezone.utc),
         due_date=datetime.combine(payload.due_date, time.min, tzinfo=timezone.utc),
         currency=payload.currency, control_account_id=payable.id, subtotal=payload.amount,
-        tax_total=Decimal("0.00"), total=payload.amount, amount_paid=Decimal("0.00"),
+        tax_total=payload.tax_total, total=payload.amount + payload.tax_total, amount_paid=Decimal("0.00"),
         status="draft", created_by=user.id,
     )
     db.add(invoice)
     db.flush()
     db.add(AccountingInvoiceLine(
         organization_id=membership.organization_id, invoice_id=invoice.id,
-        account_id=asset.id, description=f"Landed cost {payload.reference.strip()} · GRN {receipt.receipt_number}",
+        account_id=asset.id, tax_account_id=tax_account.id if tax_account else None,
+        description=f"Landed cost {payload.reference.strip()} · GRN {receipt.receipt_number}",
         quantity=Decimal("1.000"), unit_price=payload.amount, subtotal=payload.amount,
-        tax_rate=Decimal("0.0000"), tax_amount=Decimal("0.00"), total=payload.amount,
+        tax_rate=((payload.tax_total * Decimal("100") / payload.amount).quantize(Decimal("0.0001"))
+                  if payload.tax_total else Decimal("0.0000")),
+        tax_amount=payload.tax_total, total=payload.amount + payload.tax_total,
     ))
     db.add(AccountingInvoiceApproval(
         organization_id=membership.organization_id, invoice_id=invoice.id, submitted_by=user.id, status="pending"
