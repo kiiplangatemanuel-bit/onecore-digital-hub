@@ -9,7 +9,7 @@ export function AuthShell({ title, subtitle, children, footer, brand }: { title:
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="flex flex-col px-5 py-6 md:px-10">
         <div className="flex items-center justify-between">
-          {brand?.logo_url && /^https?:\\/\\//i.test(brand.logo_url) ? <img src={brand.logo_url} alt={brand.name} className="max-h-12 max-w-40 object-contain"/> : brand ? <span className="text-lg font-semibold" style={{color:brand.primary_color||"#173b67"}}>{brand.name}</span> : <Logo />}
+          {brand?.logo_url && /^https?:\/\//i.test(brand.logo_url) ? <img src={brand.logo_url} alt={brand.name} className="max-h-12 max-w-40 object-contain"/> : brand ? <span className="text-lg font-semibold" style={{color:brand.primary_color||"#173b67"}}>{brand.name}</span> : <Logo />}
           <ThemeToggle />
         </div>
         <main id="main" className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-12">
