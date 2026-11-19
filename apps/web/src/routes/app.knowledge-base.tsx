@@ -12,7 +12,7 @@ export const Route = createFileRoute("/app/knowledge-base")({
 function OrganizationKnowledgeBase() {
   return <SiteLayout>
     <Section>
-      <PageHero eyebrow="Organisation workspace" title="Knowledge Base" description="Find verified OneCore instructions, module guides, FAQs and your organisation's approved procedures." />
+      <PageHero eyebrow="Organisation workspace" title="Knowledge Base" intro="Find verified OneCore instructions, module guides, FAQs and your organisation's approved procedures." />
       <KnowledgeBasePanel audience="organization" />
       <p className="mt-4 text-xs text-muted-foreground">Private organisation content is protected by your active OneCore membership. Platform-internal articles are never shown here.</p>
     </Section>
