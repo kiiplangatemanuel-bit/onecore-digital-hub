@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
-    ProcurementSupplierStatement, ProcurementSupplierStatementLine,
+    ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment,
 )
 from app.main import app
 
@@ -18,7 +18,7 @@ def test_procurement_workflow_tables_are_registered():
     assert ProcurementSupplierPortalToken.__tablename__ == "procurement_supplier_portal_tokens"
     assert ProcurementInvoiceDiscrepancy.__tablename__ == "procurement_invoice_discrepancies"
     assert ProcurementSupplierStatement.__tablename__ == "procurement_supplier_statements"
-    assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"
+    assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"\n    assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
 
 
 def test_procurement_workflow_routes_are_registered():
@@ -45,7 +45,7 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/supplier-returns/{return_id}/post-credit-note",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/resolve",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/auto-resolve",
-        "/api/v1/procurement/accounting-reconciliation",
+        "/api/v1/procurement/accounting-reconciliation",\n        "/api/v1/procurement/orders/{order_id}/amendments",\n        "/api/v1/procurement/orders/{order_id}/amendments/{amendment_id}/approve",\n        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments",\n        "/api/v1/procurement/supplier-portal/purchase-orders/{order_id}/amendments/{amendment_id}/respond",
     }
     assert expected <= paths
 
@@ -380,3 +380,34 @@ def test_supplier_statement_reconciliation_requires_all_lines_and_balanced_closi
     retry = workflows.reconcile_supplier_statement(81, membership, user, db)
     assert retry["status"] == "already_reconciled"
     db.close()
+
+
+
+def test_purchase_order_amendment_payload_requires_unique_changed_lines():
+    from app.api.procurement_workflows import PurchaseOrderAmendmentIn, SupplierAmendmentResponseIn
+    amendment = PurchaseOrderAmendmentIn(
+        reason="Supplier revised the confirmed delivery quantity",
+        lines=[{"line_id": 7, "quantity_ordered": "12.000"},
+               {"line_id": 8, "unit_cost": "125.50"}],
+    )
+    assert len(amendment.lines) == 2
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(
+            reason="Duplicate amendment line",
+            lines=[{"line_id": 7, "quantity_ordered": "12"},
+                   {"line_id": 7, "unit_cost": "125"}],
+        )
+    with pytest.raises(ValidationError):
+        PurchaseOrderAmendmentIn(reason="No actual changes", lines=[{"line_id": 7}])
+    with pytest.raises(ValidationError):
+        SupplierAmendmentResponseIn(decision="reject", note="no")
+
+
+def test_purchase_order_amendment_migration_is_reversible_and_chained():
+    from pathlib import Path
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0034_procurement_amendments.py"
+    source = migration.read_text(encoding="utf-8")
+    assert 'revision = "0034_procurement_amendments"' in source
+    assert 'down_revision = "0033_procurement_workflows"' in source
+    assert 'def upgrade():' in source and 'def downgrade():' in source
+    assert '"procurement_purchase_order_amendments"' in source
