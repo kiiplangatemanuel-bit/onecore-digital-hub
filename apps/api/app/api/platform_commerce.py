@@ -693,16 +693,39 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
         id=payment.subscription_id, organization_id=payment.organization_id).with_for_update().first()
     if not subscription:
         raise HTTPException(409, "Subscription record is inconsistent")
+    change_request = None
+    requested_change_plan = None
+    if payment.idempotency_key.startswith("plan-change-"):
+        try:
+            change_request_id = int(payment.idempotency_key.removeprefix("plan-change-"))
+        except ValueError as exc:
+            raise HTTPException(409, "Plan-change payment reference is malformed") from exc
+        change_request = db.query(SubscriptionChangeRequest).filter_by(
+            id=change_request_id, organization_id=payment.organization_id,
+            subscription_id=subscription.id, status="approved",
+        ).with_for_update().first()
+        if not change_request:
+            raise HTTPException(409, "Approved plan-change request not found")
+        requested_change_plan = db.query(SubscriptionPlan).filter_by(
+            id=change_request.requested_plan_id, is_active=True
+        ).first()
+        if not requested_change_plan:
+            raise HTTPException(409, "Requested plan is no longer active")
     payment.status = payload.decision
     payment.verified_by = user.id
     payment.verified_at = _utc()
     payment.review_note = payload.note.strip()
     if payload.decision == "verified":
-        plan = db.get(SubscriptionPlan, subscription.plan_id)
+        plan = requested_change_plan or db.get(SubscriptionPlan, subscription.plan_id)
         if not plan or not plan.is_active:
             raise HTTPException(409, "The subscription plan is inactive; payment cannot activate or renew it")
-        if payment.amount != subscription.amount or payment.currency != subscription.currency:
-            raise HTTPException(409, "Verified payment does not match the subscription amount and currency")
+        if payment.amount != plan.amount or payment.currency != plan.currency:
+            raise HTTPException(409, "Verified payment does not match the target plan amount and currency")
+        if change_request:
+            subscription.plan_id = plan.id
+            subscription.amount = plan.amount
+            subscription.currency = plan.currency
+            subscription.billing_interval = plan.interval
         now = _utc()
         months = 12 if subscription.billing_interval == "yearly" else 1
         if subscription.status == "pending_payment":
@@ -723,7 +746,13 @@ def review_subscription_payment(payment_id: int, payload: PaymentReviewIn,
             raise HTTPException(409, "Subscription cannot be activated or renewed in its current state")
         subscription.status = "active"
     else:
-        subscription.status = "payment_rejected"
+        if change_request:
+            change_request.status = "rejected"
+            change_request.decided_by = user.id
+            change_request.decided_at = _utc()
+            change_request.decision_note = payload.note.strip()
+        else:
+            subscription.status = "payment_rejected"
     _audit(db, user.id, payment.organization_id, "subscription.payment_reviewed",
            "subscription_payment", payment.id, f"decision={payload.decision};note={payment.review_note}")
     db.commit()
