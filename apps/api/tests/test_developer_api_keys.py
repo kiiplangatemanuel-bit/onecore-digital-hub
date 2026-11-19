@@ -7,7 +7,7 @@ import pytest
 from app.core.database import Base
 from app.core.models import (
     AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, Record, User,
-    OrganizationRolePermission, MembershipPermissionOverride,
+    OrganizationRolePermission, MembershipPermissionOverride, ProcurementSupplier,
 )
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
 from app.api.developer_api_keys import (
@@ -23,6 +23,7 @@ def _db():
         AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
+        ProcurementSupplier.__table__,
     ])
     return engine
 
@@ -299,3 +300,90 @@ def test_developer_monitoring_and_documentation_routes_are_registered():
     assert "get" in paths["/api/v1/developer/overview"]
     assert "/api/v1/developer/documentation" in paths
     assert "get" in paths["/api/v1/developer/documentation"]
+
+
+
+def test_procurement_supplier_scope_is_issued_and_endpoint_is_read_only_and_tenant_scoped(monkeypatch):
+    import app.api.developer_api_keys as developer_api
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Supplier Tenant", slug="supplier-tenant")
+        other = Organization(name="Other Tenant", slug="other-tenant")
+        db.add_all([org, other])
+        db.flush()
+        developer = _user(db, org, "supplier-dev@example.com")
+        db.commit()
+        created = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="Supplier sync",
+                environment="sandbox",
+                scopes=["organization:read", "procurement:suppliers:read"],
+            ), developer, db,
+        )
+        key = db.query(DeveloperApiKey).filter_by(id=created["id"]).one()
+        assert "procurement:suppliers:read" in key.scopes
+
+        request = Request({
+            "type": "http", "method": "GET",
+            "path": "/api/v1/developer/v1/procurement/suppliers",
+            "headers": [], "query_string": b"", "scheme": "https",
+            "server": ("api.example.com", 443), "client": ("127.0.0.1", 1234),
+        })
+        monkeypatch.setattr(developer_api, "_has_active_module_entitlement", lambda *args: True)
+        monkeypatch.setattr(developer_api, "has_effective_permission", lambda *args: True)
+        monkeypatch.setattr(developer_api, "_now", lambda: developer_api.datetime.now(developer_api.timezone.utc))
+        # The sandbox must return synthetic supplier fixtures, never tenant rows.
+        db.add(ProcurementSupplier(
+            organization_id=org.id, name="CONFIDENTIAL Supplier",
+            email="private@example.com", phone="+254711111111",
+            tax_pin="A000000000Z", is_active=True, created_by=developer.id,
+        ))
+        db.commit()
+        authenticated = current_developer_api_key(request, created["secret"], db)
+        response = developer_api.developer_api_procurement_suppliers(request, authenticated, db)
+        assert response["count"] == 1
+        assert response["suppliers"][0]["name"] == "OneCore Sandbox Supplier"
+        assert "CONFIDENTIAL" not in str(response)
+        assert response["api_key"]["data_mode"] == "synthetic"
+        assert db.query(DeveloperApiKeyUsage).filter_by(
+            api_key_id=key.id, endpoint=request.url.path,
+        ).count() == 1
+    engine.dispose()
+
+
+def test_procurement_supplier_endpoint_rejects_keys_without_scope():
+    import app.api.developer_api_keys as developer_api
+    engine = _db()
+    with Session(engine) as db:
+        org = Organization(name="Tenant", slug="tenant")
+        db.add(org)
+        db.flush()
+        developer = _user(db, org, "no-supplier-scope@example.com")
+        db.commit()
+        created = create_developer_api_key(
+            DeveloperApiKeyCreate(
+                organization_id=org.id, name="Organization only",
+                scopes=["organization:read"],
+            ), developer, db,
+        )
+        key = db.query(DeveloperApiKey).filter_by(id=created["id"]).one()
+        with pytest.raises(HTTPException) as denied:
+            developer_api.developer_api_procurement_suppliers(_api_request(), key, db)
+        assert denied.value.status_code == 403
+        assert "procurement:suppliers:read" in denied.value.detail
+    engine.dispose()
+
+
+def test_developer_documentation_lists_only_implemented_scoped_endpoints():
+    from app.api.developer_api_keys import developer_documentation
+    from types import SimpleNamespace
+
+    response = developer_documentation(
+        user=SimpleNamespace(id=1),
+        active=SimpleNamespace(role="developer"),
+    )
+    assert "organization:read" in response["supported_scopes"]
+    assert "procurement:suppliers:read" in response["supported_scopes"]
+    assert response["procurement_suppliers_read_endpoint"] == (
+        "GET /api/v1/developer/v1/procurement/suppliers"
+    )
