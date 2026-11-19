@@ -2593,7 +2593,9 @@ def import_supplier_csv(payload: SupplierCsvImportIn, membership=Depends(active_
         db.rollback()
         raise HTTPException(409, "Supplier import conflicted with an existing record; preview again") from exc
     return {"created_count": len(created), "supplier_ids": [row.id for row in created], "status": "imported"}
-\n\n@router.get("/suppliers/export.csv")
+
+
+@router.get("/suppliers/export.csv")
 def export_procurement_suppliers(
     membership=Depends(active_membership),
     db: Session=Depends(get_db),
