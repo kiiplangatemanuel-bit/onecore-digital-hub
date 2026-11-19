@@ -990,7 +990,11 @@ def run_inventory_expiry_job(
         expiry = batch.expiry_date if batch.expiry_date.tzinfo else batch.expiry_date.replace(tzinfo=timezone.utc)
         if expiry.date() >= now.date():
             continue
-        warehouse = get_warehouse(db, membership.organization_id, batch.warehouse_id, membership)
+        warehouse = db.query(InventoryWarehouse).filter_by(
+            id=batch.warehouse_id, organization_id=membership.organization_id
+        ).first()
+        if not warehouse:
+            continue
         quantity = dec(batch.quantity_on_hand)
         db.add(InventoryStockMovement(
             organization_id=membership.organization_id, product_id=batch.product_id,
