@@ -332,7 +332,6 @@ def current_developer_api_key(
     return key
 
 
-@router.get("/v1/organization")
 def _require_api_scope(db: Session, key: DeveloperApiKey, scope: str, module: str | None = None):
     if scope not in (key.scopes or []):
         raise HTTPException(403, f"API key does not grant {scope}")
