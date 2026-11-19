@@ -716,6 +716,8 @@ def approve_accounting_journal(journal_id: int,membership=Depends(active_members
     ).all()
     if {account.id for account in accounts}!=account_ids:
         raise HTTPException(409,"A journal account is no longer active or available")
+    if any(not account.allow_posting or account.is_control_account for account in accounts):
+        raise HTTPException(409,"A journal contains a summary or control account that cannot receive manual postings")
     journal.status="posted";journal.posted_by=user.id;journal.posted_at=datetime.now(timezone.utc)
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=membership.organization_id,
