@@ -3613,8 +3613,12 @@ def create_accounting_budget(payload:AccountingBudgetIn,membership=Depends(activ
     accounts=_accounting_get_accounts(db,membership.organization_id,account_ids)
     if any(x.account_type not in ("expense","revenue") for x in accounts.values()):
         raise HTTPException(422,"Budgets can only target revenue or expense accounts")
+    allowed_budget_branches = branch_scope_ids(membership)
     for item in payload.lines:
-        if item.branch_id: _crm_branch_check(db,membership,item.branch_id)
+        if item.branch_id:
+            _crm_branch_check(db,membership,item.branch_id)
+        elif allowed_budget_branches is not None:
+            raise HTTPException(403, "Branch-scoped budget lines must identify an authorized branch")
     row=AccountingBudget(organization_id=membership.organization_id,fiscal_period_id=period.id,
         name=payload.name.strip(),status="draft",created_by=user.id)
     db.add(row);db.flush()
