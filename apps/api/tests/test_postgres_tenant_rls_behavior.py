@@ -642,7 +642,6 @@ def test_postgres_webhook_worker_claim_uses_skip_locked_for_concurrent_workers()
 
 def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch):
     """Exercise the real FastAPI branch endpoint through PostgreSQL RLS."""
-    from types import SimpleNamespace
     from fastapi.testclient import TestClient
     from sqlalchemy import delete, insert
     from app.core.config import settings
@@ -695,7 +694,7 @@ def test_postgres_api_enforces_two_tenant_and_multi_branch_isolation(monkeypatch
 
     monkeypatch.setattr(settings, "app_env", "production")
     monkeypatch.setenv("ONECORE_DATABASE_RUNTIME_ROLE", CI_RUNTIME_ROLE)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://localhost")
     token_a = create_access_token(user_a, auth_version=0)
     token_b = create_access_token(user_b, auth_version=0)
     try:
