@@ -113,10 +113,11 @@ def effective_ai_policy(db: Session, organization_id: int) -> dict:
     override_enabled, override_limit = _org_override(db, organization_id)
     plan_enabled, plan_limit = _plan_ai_values((plan.entitlements or {}) if plan else {})
     requests, used_tokens = _monthly_usage(db, organization_id)
-    limits = [value for value in (
-        global_cfg["default_monthly_tokens"], plan_limit, override_limit
-    ) if isinstance(value, int) and value >= 0]
-    limit = min(limits) if limits else None
+    base_limits = [value for value in (global_cfg["default_monthly_tokens"], plan_limit)
+        if isinstance(value, int) and value >= 0]
+    # An explicit Superadmin allowance replaces plan/default allowance so a
+    # reviewed grant can increase an organisation's monthly quota.
+    limit = override_limit if isinstance(override_limit, int) and override_limit >= 0 else (min(base_limits) if base_limits else None)
     reasons = []
     enabled = global_cfg["enabled"]
     if not enabled:
