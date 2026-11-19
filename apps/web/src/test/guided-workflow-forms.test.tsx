@@ -22,6 +22,34 @@ describe("guided multi-line workflow forms", () => {
     expect(screen.getAllByLabelText("Quantity")).toHaveLength(1);
   });
 
+
+
+  it("keeps UUID branch identifiers as text while treating employee manager IDs as optional numbers", () => {
+    const onChange = vi.fn();
+    render(<GuidedPayloadForm value={JSON.stringify({
+      branch_id: "branch-uuid-001",
+      manager_employee_id: null,
+    })} onChange={onChange} />);
+
+    const branch = screen.getByLabelText("Branch Id");
+    const manager = screen.getByLabelText("Manager Employee Id");
+    expect(branch).toHaveAttribute("type", "text");
+    expect(branch).toHaveValue("branch-uuid-001");
+    expect(manager).toHaveAttribute("type", "number");
+
+    fireEvent.change(manager, { target: { value: "17" } });
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0])).toEqual({
+      branch_id: "branch-uuid-001",
+      manager_employee_id: 17,
+    });
+
+    fireEvent.change(manager, { target: { value: "" } });
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0])).toEqual({
+      branch_id: "branch-uuid-001",
+      manager_employee_id: null,
+    });
+  });
+
   it("renders nested cash-count controls as guided numeric inputs", () => {
     render(<Harness initial={JSON.stringify({ cash_count: { "100": 2, "500": 1 }, closing_cash: "700" })} />);
     expect(screen.getByLabelText("100")).toHaveValue(2);
