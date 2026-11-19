@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiRequest, setActiveOrganizationId } from "@/lib/api";
@@ -24,30 +24,37 @@ describe("guided multi-line workflow forms", () => {
 
 
 
-  it("keeps UUID branch identifiers as text while treating employee manager IDs as optional numbers", () => {
+  it("loads branch and reporting-manager references instead of asking users to type IDs", async () => {
+    vi.stubEnv("VITE_ONECORE_API_URL", "https://api.onecore.test");
+    setActiveOrganizationId("42");
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const data = url.endsWith("/branches")
+        ? [{ id: "branch-uuid-001", code: "HQ", name: "Head Office" }]
+        : [{ id: 17, employee_number: "MGR-017", first_name: "Morgan", last_name: "Manager" }];
+      return Promise.resolve(new Response(JSON.stringify(data), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
     const onChange = vi.fn();
     render(<GuidedPayloadForm value={JSON.stringify({
-      branch_id: "branch-uuid-001",
+      branch_id: null,
       manager_employee_id: null,
     })} onChange={onChange} />);
 
     const branch = screen.getByLabelText("Branch Id");
     const manager = screen.getByLabelText("Manager Employee Id");
-    expect(branch).toHaveAttribute("type", "text");
-    expect(branch).toHaveValue("branch-uuid-001");
-    expect(manager).toHaveAttribute("type", "number");
+    await waitFor(() => expect(screen.getByRole("option", { name: "HQ · Head Office" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("option", { name: "MGR-017 · Morgan · Manager" })).toBeInTheDocument());
 
+    fireEvent.change(branch, { target: { value: "branch-uuid-001" } });
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0]).branch_id).toBe("branch-uuid-001");
     fireEvent.change(manager, { target: { value: "17" } });
-    expect(JSON.parse(onChange.mock.calls.at(-1)![0])).toEqual({
-      branch_id: "branch-uuid-001",
-      manager_employee_id: 17,
-    });
-
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0]).manager_employee_id).toBe(17);
     fireEvent.change(manager, { target: { value: "" } });
-    expect(JSON.parse(onChange.mock.calls.at(-1)![0])).toEqual({
-      branch_id: "branch-uuid-001",
-      manager_employee_id: null,
-    });
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0]).manager_employee_id).toBeNull();
+    setActiveOrganizationId(null);
   });
 
   it("renders nested cash-count controls as guided numeric inputs", () => {
