@@ -481,7 +481,7 @@ function RecordReferenceField({ field, value, onChange }: { field: string; value
     {!records.isPending && !records.isError && options.length === 0 && <span className="mt-1 block text-xs text-muted-foreground">No accessible records in the active organization/branch.</span>}
   </label>;
 }
-const numericKey = (key:string) => !/^(branch_id|organization_id|tenant_id|client|external|transaction)_?/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
+const numericKey = (key:string) => !/^(branch_id|organization_id|tenant_id)$|^(client|external|transaction)_/.test(key) && /(^id$|_ids?$|quantity|amount|price|cost|rate|percent|balance|cash|count|days|points|tax|discount|debit|credit|salary)/i.test(key);
 const dateKey = (key:string) => /date|scheduled_at|signed_at|expires_at|created_at|offline_created_at/i.test(key);
 export function GuidedPayloadForm({value,onChange}: {value:string;onChange:(next:string)=>void}) {
   const data = useMemo<GuidedValue>(() => { try { const parsed=JSON.parse(value); return parsed && typeof parsed==="object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } },[value]);
