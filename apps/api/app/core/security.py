@@ -225,7 +225,10 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
     user = db.get(User, user_id)
     if not user or not user.is_active or int(user.auth_version) != token_version:
         raise error
-    tenant_mfa_required = organization_requires_mfa(db, user.id)
+    tenant_mfa_required = (
+        False if platform_role_requires_mfa(user.platform_role)
+        else organization_requires_mfa(db, user.id)
+    )
 
     session_id = payload.get("sid")
     db.info["onecore_session_id"] = None
