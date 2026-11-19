@@ -187,9 +187,14 @@ def request_subscription_change(
     """Submit an upgrade/downgrade for review; never changes entitlements immediately."""
     if membership.role != "org_admin":
         raise HTTPException(403, "Organization administrator role required")
+    now = _utc()
     subscription = db.query(OrganizationSubscription).filter_by(
         id=subscription_id, organization_id=membership.organization_id
-    ).filter(OrganizationSubscription.status.in_(("active", "trialing", "past_due"))).with_for_update().first()
+    ).filter(
+        OrganizationSubscription.status.in_(("active", "trialing", "past_due")),
+        or_(OrganizationSubscription.starts_at.is_(None), OrganizationSubscription.starts_at <= now),
+        or_(OrganizationSubscription.ends_at.is_(None), OrganizationSubscription.ends_at > now),
+    ).with_for_update().first()
     if not subscription:
         raise HTTPException(404, "Active subscription not found")
     current_plan = db.get(SubscriptionPlan, subscription.plan_id)
