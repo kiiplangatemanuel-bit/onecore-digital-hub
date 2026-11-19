@@ -1916,7 +1916,39 @@ def supplier_portal_respond_to_purchase_order_amendment(order_id: int, amendment
     amendment.supplier_responded_at = datetime.now(timezone.utc)
     amendment.supplier_responded_by = access.created_by
     db.commit()
+    audit(db, access.created_by, access.organization_id, "procurement.purchase_order.amendment_supplier_response",\n          "purchase_order_amendment", amendment.id, f"supplier:{supplier.id};decision:{payload.decision}")
     return {"id": amendment.id, "purchase_order_id": order.id, "status": amendment.status}
+
+
+@router.get("/purchase-order-amendments")
+def list_purchase_order_amendments(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    require_permission(membership, "read")
+    query = db.query(ProcurementPurchaseOrderAmendment).filter_by(organization_id=membership.organization_id)
+    rows = query.order_by(ProcurementPurchaseOrderAmendment.id.desc()).limit(200).all()
+    result = []
+    for amendment in rows:
+        order = db.query(ProcurementPurchaseOrder).filter_by(
+            id=amendment.purchase_order_id, organization_id=membership.organization_id
+        ).first()
+        if order and can_access_branch(membership, order.branch_id):
+            result.append({"id": amendment.id, "purchase_order_id": order.id,
+                           "order_number": order.order_number, "amendment_number": amendment.amendment_number,
+                           "reason": amendment.reason, "changes": amendment.changes,
+                           "status": amendment.status, "supplier_response_note": amendment.supplier_response_note,
+                           "created_at": amendment.created_at.isoformat()})
+    return result
+
+
+@router.post("/purchase-order-amendments/{amendment_id}/approve")
+def approve_purchase_order_amendment_by_id(amendment_id: int, membership=Depends(active_membership),
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "manage")
+    amendment = db.query(ProcurementPurchaseOrderAmendment).filter_by(
+        id=amendment_id, organization_id=membership.organization_id
+    ).first()
+    if not amendment:
+        raise HTTPException(404, "Purchase order amendment not found")
+    return approve_purchase_order_amendment(amendment.purchase_order_id, amendment.id, membership, user, db)
 
 
 @router.post("/orders/{order_id}/amendments/{amendment_id}/approve")
