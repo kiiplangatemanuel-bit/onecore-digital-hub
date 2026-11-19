@@ -76,3 +76,30 @@ def test_non_admin_cannot_change_organization_mfa_policy():
                 raise AssertionError("Non-admin member unexpectedly changed the organization MFA policy")
     finally:
         engine.dispose()
+
+def test_organization_mfa_setting_is_scoped_to_the_active_tenant_membership():
+    engine = _engine()
+    try:
+        with Session(engine) as db:
+            user = User(email="multi-tenant-admin@example.com", full_name="Tenant Admin", password_hash=hash_password("password"))
+            db.add(user)
+            db.flush()
+            first = Organization(name="First Tenant", slug="first-tenant", owner_user_id=user.id)
+            second = Organization(name="Second Tenant", slug="second-tenant", owner_user_id=user.id)
+            db.add_all([first, second])
+            db.flush()
+            first_membership = Membership(user_id=user.id, organization_id=first.id, role="org_admin", is_active=True)
+            db.add(first_membership)
+            db.add(Membership(user_id=user.id, organization_id=second.id, role="staff", is_active=True))
+            db.commit()
+
+            update_organization_profile(
+                OrganizationProfileUpdateIn(mfa_required=True), first_membership, user, db
+            )
+
+            db.refresh(first)
+            db.refresh(second)
+            assert first.mfa_required is True
+            assert second.mfa_required is False
+    finally:
+        engine.dispose()
