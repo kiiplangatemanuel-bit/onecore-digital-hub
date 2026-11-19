@@ -149,7 +149,7 @@ def upgrade():
               GRANT SELECT, INSERT, UPDATE, DELETE ON integration_providers,
                 organization_integration_assignments, organization_integrations,
                 integration_verification_events TO onecore_api;
-              GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO onecore_api;
+              GRANT USAGE, SELECT ON SEQUENCE public.integration_providers_id_seq, public.organization_integration_assignments_id_seq, public.organization_integrations_id_seq, public.integration_verification_events_id_seq TO onecore_api;
             END IF;
           END $registry_grants$
         """)
