@@ -93,7 +93,7 @@ Required acceptance for each named terminal provider/device:
 5. Verify network loss/retry does not create duplicate charges; never retry an ambiguous payment without querying its original provider transaction.
 6. Retain provider receipts, device identifiers, test timestamps, reconciliation evidence and customer sign-off.
 
-A mocked adapter test, HTTP 2xx response or software-only simulation is not physical terminal acceptance. No live payment or device acceptance is claimed by this register.
+For Co-operative Bank of Kenya specifically, its public merchant-acquiring material confirms merchant POS terminal services and merchant onboarding, but does not publish a terminal integration protocol or developer API contract. The bank's public B2B integration offering is a collection-validation/notification service and must not be mistaken for a card-terminal authorization API. Obtain the merchant acquiring technical pack and terminal/ECR integration specification directly from the bank before implementing a named adapter: [Co-op merchant onboarding](https://www.co-opbank.co.ke/ways_to_bank/become-a-co-op-merchant/) and [Co-op B2B integration overview](https://www.co-opbank.co.ke/corporate/embassies/). A mocked adapter test, HTTP 2xx response or software-only simulation is not physical terminal acceptance. No live payment or device acceptance is claimed by this register.
 
 ## 6. Release decision
 
