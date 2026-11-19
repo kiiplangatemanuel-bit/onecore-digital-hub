@@ -91,6 +91,7 @@ describe("public API content client", () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.onecore.test/api/v1/support/public/tickets");
     expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("omit");
     const headers = new Headers(init.headers);
     expect(headers.has("Authorization")).toBe(false);
     expect(headers.has("X-Organization-ID")).toBe(false);
