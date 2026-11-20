@@ -157,37 +157,8 @@ def submit_organization_article(article_id: int, payload: ReviewIn,
 
 @router.post("/platform/articles/{article_id}/submit")
 def submit_platform_article(article_id: int, payload: ReviewIn,
-                            user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
-    article = _platform_article(db, article_id)
-    if article.status not in ("draft", "rejected"):
-        raise HTTPException(409, "Only drafts or rejected articles can be submitted")
-    article.status, article.updated_by, article.updated_at = "pending_review", user.id, _now()
-    _version(db, article, user, payload.note or "Submitted for review")
-    db.add(KnowledgeArticleApproval(article_id=article.id, organization_id=None,
-        submitted_by=user.id, decision="pending"))
-    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
-        action="knowledge_base.platform_article.submitted", resource_type="knowledge_base_article",
-        resource_id=str(article.id), detail=payload.note[:500]))
-    db.commit()
-    return {"id": article.id, "status": article.status}
-
-
-def _decide(db, article, approval, user, approve, note, organization_id):
-    if approval.submitted_by == user.id and "system-generated-docs" not in (article.tags or []):
-        raise HTTPException(403, "A different administrator must review and approve this article")
-    if approval.decision != "pending" or article.status != "pending_review":
-        raise HTTPException(409, "This article is no longer awaiting review")
-    approval.reviewed_by, approval.reviewed_at = user.id, _now()
-    approval.decision, approval.review_note = ("approved" if approve else "rejected"), note[:1000]
-    article.status = "published" if approve else "rejected"
-    article.published_at = _now() if approve else article.published_at
-    article.updated_by, article.updated_at = user.id, _now()
-    _version(db, article, user, ("Approved: " if approve else "Rejected: ") + note)
-    db.add(AuditEvent(organization_id=organization_id, actor_user_id=user.id,
-        action="knowledge_base.article.approved" if approve else "knowledge_base.article.rejected",
-        resource_type="knowledge_base_article", resource_id=str(article.id), detail=note[:500]))
-    db.commit()
-    return {"id": article.id, "status": article.status, "decision": approval.decision}
+                            user: User = Depends(require_root_superadmin)):
+    raise HTTPException(410, "Root Superadmin publishes directly. Use the publish action; no approval submission is required.")
 
 
 @router.post("/articles/{article_id}/approve")
@@ -244,42 +215,69 @@ def reject_platform_article(article_id: int, payload: ReviewIn,
     return _decide(db, article, approval, user, False, payload.note, article.organization_id)
 
 
+@router.post("/platform/articles/{article_id}/publish")
+def publish_platform_article(article_id: int, payload: ReviewIn,
+                             user: User = Depends(require_root_superadmin),
+                             db: Session = Depends(get_db)):
+    """Root Superadmin directly publishes platform knowledge; no second approver is required."""
+    article = _platform_article(db, article_id)
+    if article.status == "published":
+        return {"id": article.id, "status": "published", "decision": "already_published"}
+    if article.status not in ("draft", "pending_review", "rejected"):
+        raise HTTPException(409, "This article cannot be published from its current state")
+    now = _now()
+    pending = (db.query(KnowledgeArticleApproval)
+        .filter_by(article_id=article.id, decision="pending")
+        .with_for_update().all())
+    for approval in pending:
+        approval.reviewed_by, approval.reviewed_at = user.id, now
+        approval.decision, approval.review_note = "approved", payload.note[:1000]
+    db.add(KnowledgeArticleApproval(article_id=article.id, organization_id=article.organization_id,
+        submitted_by=user.id, reviewed_by=user.id, reviewed_at=now,
+        decision="approved", review_note=payload.note[:1000]))
+    article.status, article.published_at = "published", now
+    article.updated_by, article.updated_at = user.id, now
+    _version(db, article, user, "Published directly by Root Superadmin: " + payload.note)
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="knowledge_base.platform_article.published", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=payload.note[:500]))
+    db.commit()
+    return {"id": article.id, "status": article.status, "decision": "approved"}
+
+
 @router.post("/platform/articles/bulk-approve")
 def bulk_approve_platform_articles(payload: BulkReviewIn,
                                   user: User = Depends(require_root_superadmin),
                                   db: Session = Depends(get_db)):
-    """Atomically publish a selected batch of reviewed platform documentation."""
+    """Atomically publish selected drafts/review items directly as Root Superadmin."""
     ids = list(dict.fromkeys(payload.article_ids))
     if not ids:
         raise HTTPException(422, "Select at least one article")
     articles = (db.query(KnowledgeBaseArticle)
         .filter(KnowledgeBaseArticle.id.in_(ids),
                 KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
-                KnowledgeBaseArticle.status == "pending_review")
+                KnowledgeBaseArticle.organization_id.is_(None),
+                KnowledgeBaseArticle.status.in_(["draft", "pending_review", "rejected"]))
         .with_for_update().all())
     if len(articles) != len(ids):
-        raise HTTPException(409, "One or more selected articles are missing or not awaiting review; nothing was published")
-    approvals = {}
-    for approval in (db.query(KnowledgeArticleApproval)
-        .filter(KnowledgeArticleApproval.article_id.in_(ids),
-                KnowledgeArticleApproval.decision == "pending")
-        .order_by(KnowledgeArticleApproval.id.desc()).with_for_update().all()):
-        approvals.setdefault(approval.article_id, approval)
-    if len(approvals) != len(ids) or any(approvals[row.id].organization_id != row.organization_id for row in articles):
-        raise HTTPException(409, "One or more selected articles have no matching pending approval record; nothing was published")
-    if any(approvals[row.id].submitted_by == user.id and "system-generated-docs" not in (row.tags or []) for row in articles):
-        raise HTTPException(403, "A different administrator must review manually submitted articles; nothing was published")
+        raise HTTPException(409, "One or more selected articles are unavailable or already published; nothing was published")
     now = _now()
-    for row in articles:
-        approval = approvals[row.id]
+    pending = (db.query(KnowledgeArticleApproval)
+        .filter(KnowledgeArticleApproval.article_id.in_(ids), KnowledgeArticleApproval.decision == "pending")
+        .with_for_update().all())
+    for approval in pending:
         approval.reviewed_by, approval.reviewed_at = user.id, now
         approval.decision, approval.review_note = "approved", payload.note[:1000]
+    for row in articles:
+        db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=row.organization_id,
+            submitted_by=user.id, reviewed_by=user.id, reviewed_at=now,
+            decision="approved", review_note=payload.note[:1000]))
         row.status, row.published_at = "published", now
         row.updated_by, row.updated_at = user.id, now
-        _version(db, row, user, "Bulk approved: " + payload.note)
-        db.add(AuditEvent(organization_id=row.organization_id, actor_user_id=user.id,
-            action="knowledge_base.article.approved", resource_type="knowledge_base_article",
-            resource_id=str(row.id), detail=("Bulk publication: " + payload.note)[:500]))
+        _version(db, row, user, "Published directly by Root Superadmin: " + payload.note)
+        db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+            action="knowledge_base.platform_article.published", resource_type="knowledge_base_article",
+            resource_id=str(row.id), detail=payload.note[:500]))
     db.commit()
     return {"published_count": len(articles), "article_ids": ids, "status": "published"}
 
