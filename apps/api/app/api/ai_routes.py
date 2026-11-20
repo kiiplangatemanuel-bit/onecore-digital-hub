@@ -345,7 +345,7 @@ def transcribe_voice(file: UploadFile = File(...), language: str = "en",
     raise HTTPException(502, "Speech recognition is temporarily unavailable. No transcript was saved.") from last_error
 
 class VoiceSpeakIn(BaseModel):
-    text: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    text: str = Field(min_length=1, max_length=4000)
     language: str = Field(default="en", min_length=2, max_length=8)
 
 @router.post("/voice/speak")
