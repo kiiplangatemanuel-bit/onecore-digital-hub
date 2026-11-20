@@ -61,6 +61,16 @@ def _out(row):
             "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
             "owner_user_id": row.owner_user_id, "reviewer_user_id": payload.get("reviewer_user_id")}
 
+def _ensure_media_exists(db: Session, media_id: str | None) -> None:
+    if not media_id:
+        return
+    media = db.query(PlatformGlobalConfig).filter_by(
+        config_key="public_site_media:" + media_id, is_current=True
+    ).first()
+    if not media or not isinstance(media.value, dict) or not media.value.get("object_key"):
+        raise HTTPException(422, "Selected website media does not exist")
+
+
 def _audit(db, user, row, action, reason=""):
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action=action,
         resource_type="public_site_content", resource_id=str(row.id),
@@ -84,6 +94,7 @@ def create_content(data: ContentIn, user: User = Depends(require_platform_permis
     if any((r.payload or {}).get("section") == data.section and (r.payload or {}).get("slug") == data.slug
            and r.status != "archived" for r in duplicate):
         raise HTTPException(409, "A content item with this section and slug already exists")
+    _ensure_media_exists(db, data.media_id)
     payload = data.model_dump(mode="json")
     row = PortalWorkflowRecord(portal_key="website", record_type="content", organization_id=None,
         owner_user_id=user.id, visibility="private", status="draft", payload=payload)
@@ -108,6 +119,7 @@ def update_content(content_id: int, data: ContentPatch,
         duplicates = db.query(PortalWorkflowRecord).filter_by(portal_key="website", record_type="content", organization_id=None).all()
         if any(other.id != row.id and (other.payload or {}).get("section") == next_section and (other.payload or {}).get("slug") == next_slug and other.status != "archived" for other in duplicates):
             raise HTTPException(409, "A content item with this section and slug already exists")
+    _ensure_media_exists(db, changes.get("media_id", (row.payload or {}).get("media_id")))
     row.payload = {**(row.payload or {}), **changes}
     row.status = "draft"; row.visibility = "private"; row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, row, "public_site.content.updated")
