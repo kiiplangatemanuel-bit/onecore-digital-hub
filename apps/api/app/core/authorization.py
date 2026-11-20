@@ -4,6 +4,7 @@ Membership.branch_scope is either "*" (all branches) or a comma-separated
 list of branch identifiers. Empty scopes intentionally grant no branch access.
 """
 from fastapi import HTTPException
+from app.core.module_registry import TENANT_MODULE_KEYS
 
 ROLE_PERMISSIONS = {
     "org_admin": {"read", "create", "update", "delete", "manage"},
@@ -62,12 +63,7 @@ def can_access_branch(membership, branch_id) -> bool:
 
 
 # Role-to-module grants are a second boundary after subscription entitlements.
-ALL_TENANT_MODULES = {
-    "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "customer-admin",
-    "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
-    "hotel", "restaurant", "industry", "documents", "developer", "reports",
-    "workflows", "website",
-}
+ALL_TENANT_MODULES = set(TENANT_MODULE_KEYS)
 ROLE_MODULES = {
     "org_admin": ALL_TENANT_MODULES | {"customer-admin"},
     "branch_admin": ALL_TENANT_MODULES - {"customer-admin"},
