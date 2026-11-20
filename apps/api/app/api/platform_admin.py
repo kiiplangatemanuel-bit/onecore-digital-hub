@@ -1948,6 +1948,10 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
         .filter(
             PlatformMaintenanceWindow.status.in_(["scheduled", "active"]),
             PlatformMaintenanceWindow.ends_at > now,
+            or_(
+                PlatformMaintenanceWindow.mode == "announcement_only",
+                PlatformMaintenanceWindow.approved_by_user_id.is_not(None),
+            ),
         )
         .order_by(PlatformMaintenanceWindow.starts_at.asc())
         .limit(50)
@@ -1987,17 +1991,16 @@ def create_platform_maintenance_window(
     db: Session = Depends(get_db),
 ):
     high_impact = payload.mode != "announcement_only"
-    # Root Superadmin is the platform authority and can publish maintenance directly.
-    # Delegated maintenance administrators retain the independent approval gate.
-    direct_publish = user.platform_role == "root_superadmin"
-    status = "scheduled" if (not high_impact or direct_publish) else "pending_approval"
+    # Only announcement-only notices publish immediately. Any operationally
+    # restrictive maintenance action requires a second authorized approver.
+    status = "pending_approval" if high_impact else "scheduled"
     row = PlatformMaintenanceWindow(
         title=payload.title.strip(), description=payload.description,
         mode=payload.mode, status=status,
         scope=payload.scope, timezone=payload.timezone,
         starts_at=payload.starts_at, ends_at=payload.ends_at,
-        requires_approval=high_impact and not direct_publish, created_by_user_id=user.id,
-        approved_by_user_id=user.id if direct_publish else None,
+        requires_approval=high_impact, created_by_user_id=user.id,
+        approved_by_user_id=None,
         reason=payload.reason.strip(),
     )
     db.add(row)
@@ -2058,7 +2061,7 @@ def update_platform_maintenance_window(
     user: User = Depends(require_platform_permission("maintenance.manage")),
     db: Session = Depends(get_db),
 ):
-    """Root Superadmin can edit or extend a maintenance window without a second approver."""
+    """Root Superadmin can edit a notice; restrictive changes require independent approval."""
     if user.platform_role != "root_superadmin":
         raise HTTPException(403, "Direct maintenance updates are reserved for Root Superadmin")
     row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
@@ -2075,12 +2078,15 @@ def update_platform_maintenance_window(
     row.starts_at = payload.starts_at
     row.ends_at = payload.ends_at
     row.reason = payload.reason.strip()
-    row.requires_approval = False
-    row.approved_by_user_id = user.id
     now = datetime.now(timezone.utc)
     if payload.ends_at <= now:
         raise HTTPException(422, "Maintenance end time must be in the future")
-    row.status = "active" if payload.starts_at <= now else "scheduled"
+    high_impact = payload.mode != "announcement_only"
+    row.requires_approval = high_impact
+    row.approved_by_user_id = None
+    row.status = "pending_approval" if high_impact else (
+        "active" if payload.starts_at <= now else "scheduled"
+    )
     _audit(db, user, None, "platform.maintenance_window_updated", "maintenance_window", row.id,
            f"{before};new_status={row.status};reason={payload.reason.strip()}")
     db.commit()
