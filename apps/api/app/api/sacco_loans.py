@@ -2052,14 +2052,12 @@ def reconcile_loan_portfolio_accounting(
         allocated_by_installment = {}
         for allocation in allocations:
             principal, interest = allocated_by_installment.get(
-                allocation.installment_id,
-                (Decimal("0.00"), Decimal("0.00")),
+                allocation.installment_id, (Decimal("0.00"), Decimal("0.00")),
             )
             allocated_by_installment[allocation.installment_id] = (
                 principal + allocation.principal_amount,
                 interest + allocation.interest_amount,
             )
-
         schedule_principal = sum(
             (row.principal_due for row in installments), Decimal("0.00")
         )

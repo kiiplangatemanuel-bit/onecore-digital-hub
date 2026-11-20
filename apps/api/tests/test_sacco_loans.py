@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, MpesaPaymentIntent, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, MpesaPaymentIntent, MpesaRefundIntent, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -32,7 +32,7 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, MpesaPaymentIntent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
+        AuditEvent.__table__, MpesaPaymentIntent.__table__, MpesaRefundIntent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
         AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
         SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
@@ -419,7 +419,7 @@ def test_loan_disbursement_requires_independent_review_and_activates_schedule():
         db.flush()
         db.add(SaccoLoanAccountingMapping(
             organization_id=org.id, currency=org.currency,
-            cash_clearing_account_id=mapping.cash_clearing_account_id,
+            cash_clearing_account_id=cash_account.id,
             loan_principal_receivable_account_id=principal_account.id,
             loan_interest_income_account_id=interest_account.id,
             updated_by=requester.id,
@@ -690,7 +690,7 @@ def _active_loan_for_repayment(db: Session):
     db.flush()
     db.add(SaccoLoanAccountingMapping(
         organization_id=org.id, currency=org.currency,
-        cash_clearing_account_id=mapping.cash_clearing_account_id,
+        cash_clearing_account_id=cash_account.id,
         loan_principal_receivable_account_id=principal_account.id,
         loan_interest_income_account_id=interest_account.id,
         updated_by=requester.id,
@@ -1178,7 +1178,7 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     migration_config = Config(str(root / "alembic.ini"))
     migration_config.set_main_option("script_location", str(root / "migrations"))
     migration_script = ScriptDirectory.from_config(migration_config)
-    assert migration_script.get_heads() == ["0097_pos_refund_branch_scope"]
+    assert migration_script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
     assert migration_script.get_revision("0097_pos_refund_branch_scope").down_revision == "0096_pos_refund_provider_reference_unique"
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
@@ -1343,7 +1343,7 @@ def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account()
         )
         assert mismatch["status"] == "exception"
         assert mismatch["reconciled"] is False
-        assert "principal_receivable_gl_balance_differs_from_loan_subledger" in mismatch["issues"]
+        assert "loan_principal_receivable_gl_balance_differs_from_subledger" in mismatch["issues"]
         principal_line.debit = Decimal("10000.00")
         db.commit()
     finally:
@@ -1402,19 +1402,17 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
         assert other_branch["loans"] == []
 
         from app.api.sacco_loans import create_loan_product
-        usd_product = create_loan_product(
-            _product_payload(code="USD-LOAN", currency="USD"),
-            manager, _membership(org.id, "sacco_manager"), db,
-        )
-        _create_application(
-            db, creator, org, borrower, usd_product["id"],
-            idempotency_key="loan-application-usd-0001",
-        )
-        mixed_currency = reconcile_loan_portfolio_accounting(
+        with pytest.raises(HTTPException) as currency_mismatch:
+            create_loan_product(
+                _product_payload(code="USD-LOAN", currency="USD"),
+                manager, _membership(org.id, "sacco_manager"), db,
+            )
+        assert currency_mismatch.value.status_code == 409
+        single_currency = reconcile_loan_portfolio_accounting(
             _membership(org.id, "sacco_auditor"), db
         )
-        assert set(mixed_currency["totals"]["by_currency"]) == {"KES", "USD"}
-        assert "principal_disbursed" not in mixed_currency["totals"]
+        assert set(single_currency["totals"]["by_currency"]) == {"KES"}
+        assert "principal_disbursed" not in single_currency["totals"]
 
         other_org = Organization(
             name="Other SACCO", slug="other-sacco-portfolio-scope", currency="KES"
@@ -1426,6 +1424,26 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
         )
         assert other_tenant["totals"]["applications"] == 0
         assert other_tenant["loans"] == []
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_sacco_portfolio_accounting_reconciliation_reports_empty_tenant_scope():
+    from app.api.sacco_loans import reconcile_loan_portfolio_accounting
+
+    engine, db = _database()
+    try:
+        _, _, _, organization, _, _ = _seed(db)
+        result = reconcile_loan_portfolio_accounting(
+            _membership(organization.id, "sacco_auditor"), db,
+        )
+        assert result["status"] == "reconciled"
+        assert result["reconciled"] is True
+        assert result["totals"]["applications"] == 0
+        assert result["totals"]["by_currency"] == {}
+        assert result["loans"] == []
+        assert result["scope"] == "current_membership_tenant_and_branch_scope"
     finally:
         db.close()
         engine.dispose()
