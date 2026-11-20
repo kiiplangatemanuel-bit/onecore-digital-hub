@@ -39,6 +39,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [feedbackComment,setFeedbackComment] = useState("");
   const [feedbackEvidence,setFeedbackEvidence] = useState("");
   const [feedbackQueue,setFeedbackQueue] = useState<any[]>([]);
+  const [selectedIds,setSelectedIds] = useState<number[]>([]);
 
   const base = platform ? "/knowledge-base/platform" : "/knowledge-base/organization";
   const refresh = async () => {
@@ -112,6 +113,18 @@ export function KnowledgeBasePanel({ audience }:Props) {
     setBusy(true);
     try { await apiRequest(base+"/articles/"+id,{method:"DELETE"});toast.success("Article archived");await refresh(); }
     catch(error) { toast.error(describeApiError(error)); }
+    finally { setBusy(false); }
+  };
+  const pendingArticles = articles.filter(item=>item.status==="pending_review");
+  const publishSelected = async () => {
+    if(!selectedIds.length) return;
+    setBusy(true);
+    try {
+      const result=await apiRequest<any>("/knowledge-base/lifecycle/platform/articles/bulk-approve",{method:"POST",body:{article_ids:selectedIds,note:"Bulk approved by Root Superadmin"}});
+      toast.success(result.published_count+" documentation articles published");
+      setSelectedIds([]);
+      await refresh();
+    } catch(error) { toast.error(describeApiError(error)); }
     finally { setBusy(false); }
   };
   const visibleResults = useMemo(()=>results,[results]);
@@ -194,7 +207,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
       </div>)}{!feedbackQueue.length&&<p className="text-sm text-muted-foreground">No reader feedback has been submitted.</p>}</div>
     </section>}
     {(platform||knowledgeStatus?.can_manage)&&<section className="rounded-xl border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Article management</h3><p className="text-xs text-muted-foreground">Drafts remain private to administrators until published.</p></div><Button size="sm" variant="outline" onClick={()=>void refresh()}>Load articles</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Article management</h3><p className="text-xs text-muted-foreground">Review and publish documentation individually or in batches.</p></div><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>void refresh()}>Load articles</Button>{platform&&<><Button size="sm" variant="outline" disabled={!pendingArticles.length} onClick={()=>setSelectedIds(selectedIds.length===pendingArticles.length?[]:pendingArticles.map(x=>x.id))}>{selectedIds.length===pendingArticles.length&&pendingArticles.length?"Clear selection":"Select all pending"}</Button><Button size="sm" disabled={busy||!selectedIds.length} onClick={()=>void publishSelected()}>Publish selected ({selectedIds.length})</Button></>}</div></div>
       <form className="mt-4 space-y-2" onSubmit={save}>
         <div className="grid gap-2 sm:grid-cols-2"><input required minLength={3} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Article title" className="h-10 rounded-md border bg-background px-3"/><select value={category} onChange={e=>setCategory(e.target.value)} className="h-10 rounded-md border bg-background px-3">
           {["finance","hr","payroll","inventory","pos","school","healthcare","sacco","procurement","property","hotel","restaurant","services","billing","payments","developer","security","support","general"].map(x=><option key={x} value={x}>{x.toUpperCase()}</option>)}
@@ -207,7 +220,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
           <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>{editingId?"Update article":"Save article"}</Button>{editingId&&<Button type="button" variant="outline" onClick={()=>{setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");}}>Cancel edit</Button>}
         </div>
       </form>
-      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void openArticle(item.id)}>{item.status==="pending_review"?"Review":"Open"}</Button><Button size="sm" variant="outline" disabled={busy||item.status==="pending_review"} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
+      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div className="flex min-w-0 items-center gap-3">{platform&&item.status==="pending_review"&&<input aria-label={"Select "+item.title} type="checkbox" checked={selectedIds.includes(item.id)} onChange={e=>setSelectedIds(old=>e.target.checked?[...old,item.id]:old.filter(id=>id!==item.id))}/>}<div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void openArticle(item.id)}>{item.status==="pending_review"?"Review":"Open"}</Button><Button size="sm" variant="outline" disabled={busy||item.status==="pending_review"} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
     </section>}
   </div>;
 }
