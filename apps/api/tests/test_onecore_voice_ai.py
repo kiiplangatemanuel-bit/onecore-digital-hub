@@ -11,10 +11,11 @@ from app.api import ai_routes as routes
 class _FakeDb:
     def __init__(self):
         self.commits = 0
+        self.rows = []
+
     def add(self, row):
-        if not hasattr(self, "rows"):
-            self.rows = []
         self.rows.append(row)
+
     def commit(self):
         self.commits += 1
 
@@ -23,8 +24,10 @@ class _FakeResponse:
     def __init__(self, *, payload=None, content=b""):
         self._payload = payload or {}
         self.content = content
+
     def raise_for_status(self):
         return None
+
     def json(self):
         return self._payload
 
@@ -45,40 +48,75 @@ def _voice_context(monkeypatch):
     monkeypatch.setattr(routes.settings, "ai_voice_max_upload_bytes", 1024 * 1024)
     monkeypatch.setattr(routes, "can_access_branch", lambda *_args: True)
     audit = []
-    monkeypatch.setattr(routes, "_audit", lambda _db, _membership, _user, action, resource, detail:
-                        audit.append((action, resource, detail)))
+    monkeypatch.setattr(
+        routes, "_audit",
+        lambda _db, _membership, _user, action, resource, detail:
+            audit.append((action, resource, detail)),
+    )
     return audit
 
 
-@pytest.mark.parametrize(("language", "transcript"), [("en", "Good morning"), ("sw", "Habari za asubuhi")])
-def test_voice_transcription_uses_server_provider_and_audits_metadata_only(monkeypatch, language, transcript):
+@pytest.mark.parametrize(
+    ("language", "transcript"),
+    [("en", "Good morning"), ("sw", "Habari za asubuhi")],
+)
+def test_voice_transcription_uses_server_provider_and_audits_metadata_only(
+    monkeypatch, language, transcript
+):
     audit = _voice_context(monkeypatch)
     calls = []
-    monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs:
-                        calls.append((args, kwargs)) or _FakeResponse(payload={"text": transcript}))
-    upload = UploadFile(filename="voice-input.webm", file=BytesIO(b"audio-bytes"),
-                        headers=Headers({"content-type": "audio/webm"}))
+    monkeypatch.setattr(
+        routes.httpx, "post",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or _FakeResponse(payload={"text": transcript}),
+    )
+    upload = UploadFile(
+        filename="voice-input.webm",
+        file=BytesIO(b"audio-bytes"),
+        headers=Headers({"content-type": "audio/webm"}),
+    )
+    db = _FakeDb()
     result = routes.transcribe_voice(
-        file=upload, language=language, x_branch_id="branch-1",
-        membership=SimpleNamespace(organization_id=10), user=SimpleNamespace(id=20), db=_FakeDb(),
+        file=upload,
+        language=language,
+        x_branch_id="branch-1",
+        membership=SimpleNamespace(organization_id=10),
+        user=SimpleNamespace(id=20),
+        db=db,
     )
     assert result == {"text": transcript, "language": language, "provider": "primary"}
     assert calls[0][0][0] == "https://speech.example/v1/audio/transcriptions"
     assert calls[0][1]["data"] == {"model": "whisper-1", "language": language}
     assert calls[0][1]["headers"]["Authorization"] == "Bearer server-secret"
     assert audit[0][0] == "onecore_ai.voice.transcribed"
-    assert phrase not in audit[0][2]
+    assert transcript not in audit[0][2]
+    assert db.rows[0].data["voice_request"] == "transcription"
 
 
-@pytest.mark.parametrize(("language", "expected_voice", "phrase"), [\n    ("en", "alloy", "Good morning. Your report is ready."),\n    ("sw", "shimmer", "Habari za asubuhi. Ripoti yako iko tayari."),\n])\ndef test_voice_synthesis_returns_ephemeral_audio_and_selects_language_voice(monkeypatch, language, expected_voice, phrase):
+@pytest.mark.parametrize(
+    ("language", "expected_voice", "phrase"),
+    [
+        ("en", "alloy", "Good morning. Your report is ready."),
+        ("sw", "shimmer", "Habari za asubuhi. Ripoti yako iko tayari."),
+    ],
+)
+def test_voice_synthesis_returns_ephemeral_audio_and_selects_language_voice(
+    monkeypatch, language, expected_voice, phrase
+):
     audit = _voice_context(monkeypatch)
     calls = []
-    monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs:
-                        calls.append((args, kwargs)) or _FakeResponse(content=b"ID3-audio"))
+    monkeypatch.setattr(
+        routes.httpx, "post",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or _FakeResponse(content=b"ID3-audio"),
+    )
+    db = _FakeDb()
     response = routes.speak_voice(
         payload=routes.VoiceSpeakIn(text=phrase, language=language),
-        x_branch_id="branch-1", membership=SimpleNamespace(organization_id=10),
-        user=SimpleNamespace(id=20), db=_FakeDb(),
+        x_branch_id="branch-1",
+        membership=SimpleNamespace(organization_id=10),
+        user=SimpleNamespace(id=20),
+        db=db,
     )
     assert response.media_type == "audio/mpeg"
     assert response.body == b"ID3-audio"
@@ -86,7 +124,8 @@ def test_voice_transcription_uses_server_provider_and_audits_metadata_only(monke
     assert calls[0][1]["json"]["voice"] == expected_voice
     assert calls[0][1]["json"]["model"] == "gpt-4o-mini-tts"
     assert audit[0][0] == "onecore_ai.voice.generated"
-    assert "Habari za asubuhi" not in audit[0][2]
+    assert phrase not in audit[0][2]
+    assert db.rows[0].data["voice_request"] == "synthesis"
 
 
 def test_voice_routes_reject_branch_outside_membership_before_provider_call(monkeypatch):
@@ -94,12 +133,19 @@ def test_voice_routes_reject_branch_outside_membership_before_provider_call(monk
     monkeypatch.setattr(routes, "can_access_branch", lambda *_args: False)
     calls = []
     monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs: calls.append(args))
-    upload = UploadFile(filename="voice-input.webm", file=BytesIO(b"audio-bytes"),
-                        headers=Headers({"content-type": "audio/webm"}))
+    upload = UploadFile(
+        filename="voice-input.webm",
+        file=BytesIO(b"audio-bytes"),
+        headers=Headers({"content-type": "audio/webm"}),
+    )
     with pytest.raises(HTTPException) as error:
         routes.transcribe_voice(
-            file=upload, language="en", x_branch_id="foreign-branch",
-            membership=SimpleNamespace(organization_id=10), user=SimpleNamespace(id=20), db=_FakeDb(),
+            file=upload,
+            language="en",
+            x_branch_id="foreign-branch",
+            membership=SimpleNamespace(organization_id=10),
+            user=SimpleNamespace(id=20),
+            db=_FakeDb(),
         )
     assert error.value.status_code == 403
     assert calls == []
@@ -115,11 +161,18 @@ def test_voice_routes_are_disabled_until_provider_configuration_is_enabled(monke
 
 def test_voice_transcription_rejects_unsupported_audio_type(monkeypatch):
     _voice_context(monkeypatch)
-    upload = UploadFile(filename="voice-input.exe", file=BytesIO(b"not-audio"),
-                        headers=Headers({"content-type": "application/octet-stream"}))
+    upload = UploadFile(
+        filename="voice-input.exe",
+        file=BytesIO(b"not-audio"),
+        headers=Headers({"content-type": "application/octet-stream"}),
+    )
     with pytest.raises(HTTPException) as error:
         routes.transcribe_voice(
-            file=upload, language="en", x_branch_id=None,
-            membership=SimpleNamespace(organization_id=10), user=SimpleNamespace(id=20), db=_FakeDb(),
+            file=upload,
+            language="en",
+            x_branch_id=None,
+            membership=SimpleNamespace(organization_id=10),
+            user=SimpleNamespace(id=20),
+            db=_FakeDb(),
         )
     assert error.value.status_code == 415
