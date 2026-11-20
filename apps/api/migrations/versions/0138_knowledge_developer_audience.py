@@ -98,6 +98,21 @@ def upgrade() -> None:
                 )
             )
         """)
+        op.execute(f"""
+            CREATE POLICY {table}_developer_root_write ON {table} FOR ALL USING (
+                EXISTS (SELECT 1 FROM users u
+                    WHERE u.id::text = current_setting('app.user_id', true)
+                      AND u.platform_role = 'root_superadmin')
+                AND EXISTS (SELECT 1 FROM knowledge_base_articles a
+                    WHERE a.id = {table}.article_id AND a.audience = 'developer')
+            ) WITH CHECK (
+                EXISTS (SELECT 1 FROM users u
+                    WHERE u.id::text = current_setting('app.user_id', true)
+                      AND u.platform_role = 'root_superadmin')
+                AND EXISTS (SELECT 1 FROM knowledge_base_articles a
+                    WHERE a.id = {table}.article_id AND a.audience = 'developer')
+            )
+        """)
 
 
 def downgrade() -> None:
@@ -115,6 +130,7 @@ def downgrade() -> None:
     for table in ("knowledge_article_versions", "knowledge_article_sources",
                   "knowledge_article_attachments", "knowledge_article_feedback",
                   "knowledge_article_approvals"):
+        op.execute(f"DROP POLICY IF EXISTS {table}_developer_root_write ON {table}")
         op.execute(f"DROP POLICY IF EXISTS {table}_developer_read ON {table}")
     op.drop_constraint("ck_kb_article_audience", "knowledge_base_articles", type_="check")
     op.create_check_constraint(
