@@ -71,6 +71,10 @@ def _ensure_media_exists(db: Session, media_id: str | None) -> None:
         raise HTTPException(422, "Selected website media does not exist")
 
 
+def _requires_second_approver(row: PortalWorkflowRecord) -> bool:
+    return (row.payload or {}).get("section") in {"homepage", "maintenance"}
+
+
 def _audit(db, user, row, action, reason=""):
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action=action,
         resource_type="public_site_content", resource_id=str(row.id),
@@ -160,7 +164,10 @@ def schedule_content(content_id: int, scheduled_at: datetime,
         record_type="content", organization_id=None).with_for_update().first()
     if not row: raise HTTPException(404, "Content not found")
     if row.status != "approved": raise HTTPException(409, "Only approved content can be scheduled")
-    row.payload = {**(row.payload or {}), "scheduled_at": scheduled_at.astimezone(timezone.utc).isoformat()}
+    if _requires_second_approver(row) and row.payload.get("reviewer_user_id") == user.id:
+        raise HTTPException(403, "Homepage and maintenance changes require a second approver to schedule")
+    row.payload = {**(row.payload or {}), "scheduled_at": scheduled_at.astimezone(timezone.utc).isoformat(),
+                   "scheduled_by": user.id}
     row.status = "scheduled"; _audit(db, user, row, "public_site.content.scheduled", reason)
     db.commit(); db.refresh(row); return _out(row)
 
@@ -171,6 +178,8 @@ def publish_content(content_id: int, reason: str = Query(min_length=3, max_lengt
         record_type="content", organization_id=None).with_for_update().first()
     if not row: raise HTTPException(404, "Content not found")
     if row.status != "approved": raise HTTPException(409, "Only approved content can be published")
+    if _requires_second_approver(row) and row.payload.get("reviewer_user_id") == user.id:
+        raise HTTPException(403, "Homepage and maintenance changes require a second approver to publish")
     row.status = "published"; row.visibility = "public"
     row.payload = {**(row.payload or {}), "published_at": datetime.now(timezone.utc).isoformat(),
                    "published_by": user.id}
