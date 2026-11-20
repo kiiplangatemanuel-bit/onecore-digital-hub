@@ -59,6 +59,7 @@ def test_public_maintenance_feed_exposes_scheduled_and_active_windows_without_ap
                 "Planned maintenance", "Maintenance in progress", "Scheduled restriction without approver",
             }
             assert all(item["ends_at"] for item in notices)
+            assert all(item["updated_at"] for item in notices)
             assert any(item["services"] == ["Portal", "API"] for item in notices)
     finally:
         engine.dispose()
