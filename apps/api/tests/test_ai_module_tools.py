@@ -53,6 +53,7 @@ def test_sensitive_fields_are_never_exposed_to_ai():
     assert "gross_pay" in fields and "status" in fields
     assert "employee_email" not in fields
     assert "bank_account_number" not in fields
+    assert "employee_id" not in fields
     assert "organization_id" not in fields
 
 
