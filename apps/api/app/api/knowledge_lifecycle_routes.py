@@ -5,6 +5,7 @@ All article lookups are tenant-scoped before child records are accessed.
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from typing import Literal
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
@@ -334,3 +335,41 @@ def list_platform_attachments(article_id: int, user: User = Depends(require_root
     return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
              "byte_size": x.byte_size, "scan_status": x.scan_status,
              "managed_file_id": x.managed_file_id} for x in rows]
+
+
+
+class FeedbackReviewIn(BaseModel):
+    status: Literal["open", "triaged", "resolved", "dismissed"]
+    note: str = Field(default="", max_length=1000)
+
+
+@router.get("/platform/feedback")
+def list_platform_feedback(user: User = Depends(require_root_superadmin),
+                           db: Session = Depends(get_db)):
+    rows = (db.query(KnowledgeArticleFeedback, KnowledgeBaseArticle)
+        .join(KnowledgeBaseArticle, KnowledgeBaseArticle.id == KnowledgeArticleFeedback.article_id)
+        .order_by(KnowledgeArticleFeedback.created_at.desc())
+        .limit(500).all())
+    return [{
+        "id": feedback.id, "article_id": article.id, "article_title": article.title,
+        "organization_id": feedback.organization_id, "user_id": feedback.user_id,
+        "rating": feedback.rating, "comment": feedback.comment,
+        "evidence_reference": feedback.evidence_reference, "status": feedback.status,
+        "created_at": feedback.created_at.isoformat(),
+    } for feedback, article in rows]
+
+
+@router.patch("/platform/feedback/{feedback_id}")
+def review_platform_feedback(feedback_id: int, payload: FeedbackReviewIn,
+                             user: User = Depends(require_root_superadmin),
+                             db: Session = Depends(get_db)):
+    row = db.query(KnowledgeArticleFeedback).filter_by(id=feedback_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Knowledge feedback not found")
+    previous = row.status
+    row.status = payload.status
+    db.add(AuditEvent(organization_id=row.organization_id, actor_user_id=user.id,
+        action="knowledge_base.feedback.reviewed", resource_type="knowledge_article_feedback",
+        resource_id=str(row.id), detail=f"{previous}->{payload.status}; {payload.note}"[:500]))
+    db.commit()
+    return {"id": row.id, "status": row.status}
