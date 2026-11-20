@@ -91,6 +91,7 @@ def test_voice_transcription_uses_server_provider_and_audits_metadata_only(
     assert audit[0][0] == "onecore_ai.voice.transcribed"
     assert transcript not in audit[0][2]
     assert db.rows[0].data["voice_request"] == "transcription"
+    assert transcript not in repr(db.rows[0].data)
 
 
 @pytest.mark.parametrize(
@@ -176,3 +177,54 @@ def test_voice_transcription_rejects_unsupported_audio_type(monkeypatch):
             db=_FakeDb(),
         )
     assert error.value.status_code == 415
+
+
+
+def test_voice_transcription_requires_create_permission(monkeypatch):
+    _voice_context(monkeypatch)
+    def deny_permission(*_args):
+        raise HTTPException(403, "Create permission required")
+    monkeypatch.setattr(routes, "require_permission", deny_permission)
+    calls = []
+    monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs: calls.append(args))
+    upload = UploadFile(
+        filename="voice-input.webm",
+        file=BytesIO(b"audio-bytes"),
+        headers=Headers({"content-type": "audio/webm"}),
+    )
+    with pytest.raises(HTTPException) as error:
+        routes.transcribe_voice(
+            file=upload,
+            language="en",
+            x_branch_id=None,
+            membership=SimpleNamespace(organization_id=10),
+            user=SimpleNamespace(id=20),
+            db=_FakeDb(),
+        )
+    assert error.value.status_code == 403
+    assert calls == []
+
+
+def test_voice_transcription_requires_active_organization_ai_entitlement(monkeypatch):
+    _voice_context(monkeypatch)
+    def deny_org_ai(*_args):
+        raise HTTPException(403, "Organization AI entitlement required")
+    monkeypatch.setattr(routes, "_assert_org_ai_feature", deny_org_ai)
+    calls = []
+    monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs: calls.append(args))
+    upload = UploadFile(
+        filename="voice-input.webm",
+        file=BytesIO(b"audio-bytes"),
+        headers=Headers({"content-type": "audio/webm"}),
+    )
+    with pytest.raises(HTTPException) as error:
+        routes.transcribe_voice(
+            file=upload,
+            language="en",
+            x_branch_id=None,
+            membership=SimpleNamespace(organization_id=10),
+            user=SimpleNamespace(id=20),
+            db=_FakeDb(),
+        )
+    assert error.value.status_code == 403
+    assert calls == []
