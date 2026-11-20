@@ -80,7 +80,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
     setBusy(true);
     try {
       const body={title,summary,content,category,tags:tags.split(",").map(x=>x.trim()).filter(Boolean),status};
-      const target = platform ? base+"/articles"+(editingId?"/"+editingId:"")+(visibility==="platform_public"?"?audience=platform_public":"?audience=platform_internal") : base+"/articles"+(editingId?"/"+editingId:"");
+      const target = platform ? base+"/articles"+(editingId?"/"+editingId:"")+("?audience="+encodeURIComponent(visibility)) : base+"/articles"+(editingId?"/"+editingId:"");
       await apiRequest(target,{method:editingId?"PATCH":"POST",body});
       toast.success(editingId?"Knowledge article updated":"Knowledge article saved");
       setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");setStatus("draft");
@@ -92,7 +92,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
     setEditingId(item.id);setTitle(item.title);setSummary(item.summary||"");
     setContent(item.content||"");setCategory(item.category||"general");
     setTags((item.tags||[]).join(", "));setStatus(item.status);
-    setVisibility(item.audience==="platform_public"?"platform_public":"platform_internal");
+    setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":"platform_internal");
     setSelected(null);
     window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
   };
@@ -124,7 +124,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
       {mode&&<p className="mt-3 text-xs text-muted-foreground">Search mode: {mode}. {reason}</p>}
       <div className="mt-3 grid gap-2">
         {visibleResults.map(item=><button key={item.id} type="button" onClick={()=>void openArticle(item.id)} className="rounded-lg border p-3 text-left hover:bg-muted/40">
-          <span className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{item.title}</strong><span className="text-xs text-muted-foreground">{item.category} · {item.audience==="platform_public"?"OneCore public":item.audience==="platform_internal"?"Internal": "Organisation"}</span></span>
+          <span className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{item.title}</strong><span className="text-xs text-muted-foreground">{item.category} · {item.audience==="platform_public"?"OneCore public":item.audience==="platform_internal"?"Internal":item.audience==="developer"?"Developer":"Organisation"}</span></span>
           <span className="mt-1 block text-sm text-muted-foreground">{item.summary}</span>
           <span className="mt-1 block text-xs text-muted-foreground">{(item.tags||[]).join(" · ")}</span>
         </button>)}
@@ -173,7 +173,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
         <input value={tags} onChange={e=>setTags(e.target.value)} placeholder="Tags, comma separated" className="h-10 w-full rounded-md border bg-background px-3"/>
         <textarea required minLength={30} maxLength={50000} rows={5} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write verified guidance, procedures, FAQs or instructions…" className="w-full rounded-md border bg-background p-3"/>
         <div className="flex flex-wrap items-center gap-3"><select value={status} onChange={e=>setStatus(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="draft">Save as draft</option><option value="pending_review">Submit for approval</option></select>
-          {platform&&<select value={visibility} onChange={e=>setVisibility(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="platform_internal">Superadmin internal</option><option value="platform_public">Public to authenticated users</option></select>}
+          {platform&&<select value={visibility} onChange={e=>setVisibility(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="platform_internal">Internal — Root Superadmin</option><option value="platform_public">Public — all users</option><option value="developer">Developer — developer role only</option></select>}
           <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>{editingId?"Update article":"Save article"}</Button>{editingId&&<Button type="button" variant="outline" onClick={()=>{setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");}}>Cancel edit</Button>}
         </div>
       </form>
