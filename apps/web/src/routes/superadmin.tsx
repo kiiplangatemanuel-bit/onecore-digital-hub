@@ -12,8 +12,9 @@ import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationRegistryPanels";
 import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
+import { PublicWebsitePanel } from "@/components/superadmin/PublicWebsitePanel";
 
-type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations"|"knowledge";
+type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations"|"knowledge"|"website";
 type Row = Record<string,unknown>;
 export const ORGANIZATION_INVITATION_ROLES = [
   "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
@@ -69,10 +70,11 @@ export const SUPERADMIN_SIDEBAR_GROUPS: { label: string; items: { id: Tab; label
       { id: "notices", label: "Announcements" },
     ],
   },
+  { label: "PUBLIC WEBSITE", items: [{ id: "website", label: "Public Website & Publishing" }] },
   { label: "SETTINGS", items: [{ id: "maintenance", label: "Maintenance Notices" }] },
 ];
 const tabs: {id:Tab;label:string}[] = [
-  {id:"overview",label:"Dashboard"},{id:"access",label:"My Permissions"},{id:"security",label:"Security & MFA"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Superadmin Roles"},{id:"support",label:"Support Tickets"},
+  {id:"overview",label:"Dashboard"},{id:"website",label:"Public Website & Publishing"},{id:"access",label:"My Permissions"},{id:"security",label:"Security & MFA"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Superadmin Roles"},{id:"support",label:"Support Tickets"},
   {id:"subscriptions",label:"Subscriptions & Billing"},{id:"payments",label:"Payment Reviews"},{id:"plans",label:"Subscription Plans"},
   {id:"notices",label:"Announcements"},{id:"products",label:"Products"},{id:"modules",label:"Module Catalogue"},{id:"globalConfig",label:"Platform Settings"},{id:"entitlements",label:"Module Entitlements"},{id:"partners",label:"Partner Programme"},{id:"featureFlags",label:"Feature Flags"},{id:"maintenance",label:"Maintenance Notices"},{id:"incidents",label:"Incident Management"},{id:"audit",label:"Audit Logs"},{id:"integrations",label:"Integrations"},{id:"operations",label:"System Monitoring"},{id:"knowledge",label:"Knowledge Base"}
 ];
@@ -103,7 +105,7 @@ const TAB_PERMISSIONS: Record<Tab, string> = {
   audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
   incidents: "incidents.read", products: "products.read", modules: "modules.read",
   globalConfig: "global_config.read", entitlements: "tenant_entitlements.read",
-  support: "support.read", partners: "partners.read", integrations: "integrations.read", operations: "dashboard.read", knowledge: "dashboard.read",
+  support: "support.read", partners: "partners.read", integrations: "integrations.read", operations: "dashboard.read", knowledge: "dashboard.read", website: "notices.read",
 };
 export const Route = createFileRoute("/superadmin")({
   // This authenticated administration console depends on browser session state.
@@ -545,6 +547,7 @@ export function Superadmin() {
           <span className="hidden rounded-full border px-3 py-1 text-xs text-muted-foreground sm:inline-flex">{visibleTabs.length} authorized sections</span>
         </div>}
         {tab==="knowledge"&&isRootSuperadmin&&<KnowledgeBasePanel audience="platform" />}
+        {tab==="website"&&<><PublicWebsitePanel />{can("global_config.manage")&&<HomepageMediaPanel canManage={true}/>}</> }
         {tab==="access"&&<div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Your platform access</h2><p className="mt-2 text-sm text-muted-foreground">Role: <span className="font-mono">{role||"unknown"}</span>. Privileged access is protected by server-verified MFA.</p>{access.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading effective permissions…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<div className="mt-4 flex flex-wrap gap-2">{grants.map(permission=><span key={permission} className="rounded-md border px-2 py-1 text-xs font-mono">{permission==="*"?"All platform permissions":permission}</span>)}</div>}</div>}
         {tab==="security"&&<section className="space-y-5">
           {securityOverview.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading live platform security configuration…</p>:securityOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(securityOverview.error)}</div>:<>

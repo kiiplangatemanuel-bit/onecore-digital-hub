@@ -1,0 +1,387 @@
+"""Superadmin-managed global public website content and publishing lifecycle.
+
+Uses the existing PostgreSQL portal_workflow_records table so deployments keep the
+current database architecture. Public reads expose only approved, published records.
+"""
+from datetime import datetime, timezone
+import hashlib
+import uuid
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import AnyHttpUrl, BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import AuditEvent, PortalWorkflowRecord, User
+from app.core.platform_catalog_models import PlatformGlobalConfig
+from app.core.config import settings
+from app.api.platform_commerce import _s3, _scan
+from fastapi.responses import Response
+from app.core.security import require_platform_permission
+
+router = APIRouter(tags=["public website governance"])
+SECTIONS = {"pages", "homepage", "news", "community", "events", "careers", "docs",
+            "partners", "developers", "trust", "status", "maintenance"}
+
+class ContentIn(BaseModel):
+    section: str = Field(min_length=2, max_length=32)
+    title: str = Field(min_length=2, max_length=200)
+    slug: str = Field(min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    summary: str = Field(default="", max_length=1000)
+    body: str = Field(min_length=1, max_length=100000)
+    image_url: AnyHttpUrl | None = None
+    audience: Literal["public"] = "public"
+    seo_title: str = Field(default="", max_length=200)
+    seo_description: str = Field(default="", max_length=320)
+    expires_at: datetime | None = None
+    media_id: str | None = Field(default=None, max_length=64)
+
+class ContentPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=200)
+    summary: str | None = Field(default=None, max_length=1000)
+    body: str | None = Field(default=None, min_length=1, max_length=100000)
+    image_url: AnyHttpUrl | None = None
+    audience: Literal["public"] | None = None
+    seo_title: str | None = Field(default=None, max_length=200)
+    seo_description: str | None = Field(default=None, max_length=320)
+    expires_at: datetime | None = None
+    section: str | None = Field(default=None, min_length=2, max_length=32)
+    slug: str | None = Field(default=None, min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    media_id: str | None = Field(default=None, max_length=64)
+
+def _out(row):
+    payload = row.payload or {}
+    return {"id": row.id, "section": payload.get("section"), "title": payload.get("title"),
+            "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")), "media_id": payload.get("media_id"),
+            "audience": payload.get("audience", "public"), "seo_title": payload.get("seo_title", ""),
+            "seo_description": payload.get("seo_description", ""), "status": row.status,
+            "scheduled_at": payload.get("scheduled_at"), "expires_at": payload.get("expires_at"),
+            "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
+            "owner_user_id": row.owner_user_id, "reviewer_user_id": payload.get("reviewer_user_id")}
+
+def _audit(db, user, row, action, reason=""):
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action=action,
+        resource_type="public_site_content", resource_id=str(row.id),
+        detail=f"section={(row.payload or {}).get('section')};reason={reason[:400]}"))
+
+@router.get("/api/v1/admin/public-site/content")
+def list_content(status: str | None = Query(default=None, max_length=24),
+    user: User = Depends(require_platform_permission("notices.read")), db: Session = Depends(get_db)):
+    q = db.query(PortalWorkflowRecord).filter_by(portal_key="website", record_type="content", organization_id=None)
+    rows = q.order_by(PortalWorkflowRecord.updated_at.desc()).limit(500).all()
+    rows = [r for r in rows if (not status or r.status == status)]
+    return [_out(r) for r in rows]
+
+@router.post("/api/v1/admin/public-site/content", status_code=201)
+def create_content(data: ContentIn, user: User = Depends(require_platform_permission("notices.create")),
+    db: Session = Depends(get_db)):
+    if data.section not in SECTIONS:
+        raise HTTPException(422, "Unsupported public website section")
+    duplicate = db.query(PortalWorkflowRecord).filter_by(portal_key="website", record_type="content",
+        organization_id=None).all()
+    if any((r.payload or {}).get("section") == data.section and (r.payload or {}).get("slug") == data.slug
+           and r.status != "archived" for r in duplicate):
+        raise HTTPException(409, "A content item with this section and slug already exists")
+    payload = data.model_dump(mode="json")
+    row = PortalWorkflowRecord(portal_key="website", record_type="content", organization_id=None,
+        owner_user_id=user.id, visibility="private", status="draft", payload=payload)
+    db.add(row); db.flush(); _audit(db, user, row, "public_site.content.created")
+    db.commit(); db.refresh(row)
+    return _out(row)
+
+@router.patch("/api/v1/admin/public-site/content/{content_id}")
+def update_content(content_id: int, data: ContentPatch,
+    user: User = Depends(require_platform_permission("notices.create")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status in {"pending_review", "approved", "scheduled"}:
+        raise HTTPException(409, "Withdraw this item to draft before editing")
+    changes = data.model_dump(exclude_unset=True, mode="json")
+    next_section = changes.get("section", (row.payload or {}).get("section"))
+    next_slug = changes.get("slug", (row.payload or {}).get("slug"))
+    if next_section not in SECTIONS:
+        raise HTTPException(422, "Unsupported public website section")
+    if next_slug:
+        duplicates = db.query(PortalWorkflowRecord).filter_by(portal_key="website", record_type="content", organization_id=None).all()
+        if any(other.id != row.id and (other.payload or {}).get("section") == next_section and (other.payload or {}).get("slug") == next_slug and other.status != "archived" for other in duplicates):
+            raise HTTPException(409, "A content item with this section and slug already exists")
+    row.payload = {**(row.payload or {}), **changes}
+    row.status = "draft"; row.visibility = "private"; row.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, row, "public_site.content.updated")
+    db.commit(); db.refresh(row)
+    return _out(row)
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/submit")
+def submit_content(content_id: int, user: User = Depends(require_platform_permission("notices.create")),
+    db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status != "draft": raise HTTPException(409, "Only drafts can be submitted for review")
+    row.status = "pending_review"; _audit(db, user, row, "public_site.content.submitted")
+    db.commit(); return _out(row)
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/review")
+def review_content(content_id: int, decision: Literal["approve", "reject"],
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("notices.publish")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status != "pending_review": raise HTTPException(409, "Content is not awaiting review")
+    if row.owner_user_id == user.id: raise HTTPException(403, "Authors cannot approve their own content")
+    row.status = "approved" if decision == "approve" else "draft"
+    row.payload = {**(row.payload or {}), "reviewer_user_id": user.id,
+                   "reviewed_at": datetime.now(timezone.utc).isoformat(), "review_reason": reason}
+    _audit(db, user, row, f"public_site.content.{decision}d", reason)
+    db.commit(); db.refresh(row); return _out(row)
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/schedule")
+def schedule_content(content_id: int, scheduled_at: datetime,
+    reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("notices.publish")), db: Session = Depends(get_db)):
+    if scheduled_at.tzinfo is None: raise HTTPException(422, "scheduled_at must include a timezone")
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status != "approved": raise HTTPException(409, "Only approved content can be scheduled")
+    row.payload = {**(row.payload or {}), "scheduled_at": scheduled_at.astimezone(timezone.utc).isoformat()}
+    row.status = "scheduled"; _audit(db, user, row, "public_site.content.scheduled", reason)
+    db.commit(); db.refresh(row); return _out(row)
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/publish")
+def publish_content(content_id: int, reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("notices.publish")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status != "approved": raise HTTPException(409, "Only approved content can be published")
+    row.status = "published"; row.visibility = "public"
+    row.payload = {**(row.payload or {}), "published_at": datetime.now(timezone.utc).isoformat(),
+                   "published_by": user.id}
+    _audit(db, user, row, "public_site.content.published", reason)
+    db.commit(); db.refresh(row); return _out(row)
+
+@router.post("/api/v1/admin/public-site/content/{content_id}/withdraw")
+def withdraw_content(content_id: int, reason: str = Query(min_length=3, max_length=500),
+    user: User = Depends(require_platform_permission("notices.publish")), db: Session = Depends(get_db)):
+    row = db.query(PortalWorkflowRecord).filter_by(id=content_id, portal_key="website",
+        record_type="content", organization_id=None).with_for_update().first()
+    if not row: raise HTTPException(404, "Content not found")
+    if row.status not in {"published", "scheduled", "approved", "pending_review"}:
+        raise HTTPException(409, "Content cannot be withdrawn from its current state")
+    row.status = "draft"; row.visibility = "private"
+    row.payload = {**(row.payload or {}), "withdrawn_at": datetime.now(timezone.utc).isoformat()}
+    _audit(db, user, row, "public_site.content.withdrawn", reason)
+    db.commit(); db.refresh(row); return _out(row)
+
+MAX_SITE_IMAGE_BYTES = 12 * 1024 * 1024
+SITE_IMAGES = {
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+    "image/webp": (b"RIFF",),
+}
+
+
+@router.post("/api/v1/admin/public-site/media", status_code=201)
+async def upload_public_site_media(
+    file: UploadFile = File(...),
+    user: User = Depends(require_platform_permission("notices.create")),
+    db: Session = Depends(get_db),
+):
+    filename = (file.filename or "website-image").replace("\\", "/").split("/")[-1].strip()
+    if not filename or len(filename) > 180 or any(ord(char) < 32 for char in filename):
+        raise HTTPException(422, "Invalid media filename")
+    content_type = (file.content_type or "").lower().strip()
+    if content_type not in SITE_IMAGES:
+        raise HTTPException(415, "Upload a JPEG, PNG, GIF or WebP image")
+    data = await file.read(MAX_SITE_IMAGE_BYTES + 1)
+    if not data or len(data) > MAX_SITE_IMAGE_BYTES:
+        raise HTTPException(413, "Image must be between 1 byte and 12 MB")
+    if not any(data.startswith(signature) for signature in SITE_IMAGES[content_type]):
+        raise HTTPException(415, "Image content does not match its declared file type")
+    if content_type == "image/webp" and (len(data) < 12 or data[8:12] != b"WEBP"):
+        raise HTTPException(415, "Invalid WebP image")
+    _scan(data)
+    media_id = uuid.uuid4().hex
+    digest = hashlib.sha256(data).hexdigest()
+    object_key = "platform/public-site/media/" + media_id
+    client = _s3()
+    try:
+        client.put_object(Bucket=settings.s3_bucket, Key=object_key, Body=data, ContentType=content_type,
+            Metadata={"sha256": digest, "purpose": "public-site-media"})
+    except Exception as exc:
+        raise HTTPException(502, "Object storage rejected the website media") from exc
+    config_key = "public_site_media:" + media_id
+    row = PlatformGlobalConfig(config_key=config_key, version=1,
+        value={"object_key": object_key, "filename": filename, "content_type": content_type,
+               "sha256": digest, "media_id": media_id},
+        reason="Superadmin uploaded public website media; delivery is gated by published content",
+        is_current=True, created_by_user_id=user.id)
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, organization_id=None,
+        action="public_site.media.uploaded", resource_type="public_site_media",
+        resource_id=media_id, detail=f"filename={filename};content_type={content_type};sha256={digest}"))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            client.delete_object(Bucket=settings.s3_bucket, Key=object_key)
+        except Exception:
+            pass
+        raise
+    return {"media_id": media_id, "filename": filename, "content_type": content_type,
+            "sha256": digest, "preview_url": "/api/v1/admin/public-site/media/" + media_id + "/preview"}
+
+
+@router.get("/api/v1/admin/public-site/media/{media_id}/preview")
+def preview_public_site_media(
+    media_id: str,
+    user: User = Depends(require_platform_permission("notices.read")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + media_id, is_current=True).first()
+    if not row or not isinstance(row.value, dict):
+        raise HTTPException(404, "Website media not found")
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
+        data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
+    except Exception as exc:
+        raise HTTPException(503, "Website media is temporarily unavailable") from exc
+    if not data or len(data) > MAX_SITE_IMAGE_BYTES:
+        raise HTTPException(502, "Website media could not be read safely")
+    return Response(data, media_type=row.value["content_type"], headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/api/v1/public-site/media/{media_id}")
+def public_site_media(media_id: str, db: Session = Depends(get_db)):
+    row = db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + media_id, is_current=True).first()
+    if not row or not isinstance(row.value, dict):
+        raise HTTPException(404, "Website media not found")
+    linked = db.query(PortalWorkflowRecord).filter(
+        PortalWorkflowRecord.portal_key == "website",
+        PortalWorkflowRecord.record_type == "content",
+        PortalWorkflowRecord.organization_id.is_(None),
+        PortalWorkflowRecord.status == "published",
+        PortalWorkflowRecord.visibility == "public",
+    ).limit(500).all()
+    now = datetime.now(timezone.utc)
+    is_public = False
+    for item in linked:
+        payload = item.payload or {}
+        if payload.get("media_id") != media_id or payload.get("audience", "public") != "public":
+            continue
+        expiry = payload.get("expires_at")
+        if expiry:
+            try:
+                expires = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=timezone.utc)
+                if expires <= now:
+                    continue
+            except (ValueError, TypeError):
+                continue
+        is_public = True
+        break
+    if not is_public:
+        raise HTTPException(404, "Website media is not published")
+    try:
+        remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
+        data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
+    except Exception as exc:
+        raise HTTPException(503, "Published website media is temporarily unavailable") from exc
+    if not data or len(data) > MAX_SITE_IMAGE_BYTES:
+        raise HTTPException(502, "Published website media could not be read safely")
+    content_type = row.value.get("content_type", "")
+    if content_type not in SITE_IMAGES:
+        raise HTTPException(502, "Published website media has an unsupported type")
+    return Response(data, media_type=content_type, headers={
+        "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
+        "ETag": '"' + str(row.value.get("sha256", media_id)) + '"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+def publish_due_scheduled_content() -> int:
+    """Promote approved scheduled website items; safe to call from multiple API replicas."""
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    published = 0
+    now = datetime.now(timezone.utc)
+    try:
+        rows = db.query(PortalWorkflowRecord).filter(
+            PortalWorkflowRecord.portal_key == "website",
+            PortalWorkflowRecord.record_type == "content",
+            PortalWorkflowRecord.organization_id.is_(None),
+            PortalWorkflowRecord.status == "scheduled",
+        ).with_for_update(skip_locked=True).limit(100).all()
+        for row in rows:
+            payload = row.payload or {}
+            scheduled = payload.get("scheduled_at")
+            try:
+                due = datetime.fromisoformat(scheduled.replace("Z", "+00:00")) if scheduled else None
+                if due is not None and due.tzinfo is None:
+                    due = due.replace(tzinfo=timezone.utc)
+            except (ValueError, TypeError):
+                continue
+            if due is None or due > now:
+                continue
+            row.status = "published"
+            row.visibility = "public" if payload.get("audience", "public") == "public" else "private"
+            row.payload = {**payload, "published_at": now.isoformat(), "published_by": "scheduler"}
+            db.add(AuditEvent(organization_id=None, actor_user_id=None,
+                action="public_site.content.scheduled_published", resource_type="public_site_content",
+                resource_id=str(row.id), detail=f"section={payload.get('section')}"))
+            published += 1
+        if published:
+            db.commit()
+        else:
+            db.rollback()
+        return published
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@router.get("/api/v1/public-site/{section}")
+def public_content(section: str, slug: str | None = Query(default=None, max_length=180), db: Session = Depends(get_db)):
+    if section not in SECTIONS:
+        raise HTTPException(404, "Public section not found")
+    now = datetime.now(timezone.utc)
+    rows = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="website", record_type="content", organization_id=None,
+        visibility="public", status="published",
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(500).all()
+    output = []
+    for row in rows:
+        payload = row.payload or {}
+        if payload.get("section") != section or payload.get("audience", "public") != "public":
+            continue
+        if slug and payload.get("slug") != slug:
+            continue
+        expires = payload.get("expires_at")
+        if expires:
+            try:
+                expiry = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry <= now:
+                    continue
+            except (ValueError, TypeError):
+                continue
+        output.append({
+            "id": row.id, "section": payload.get("section"), "title": payload.get("title"),
+            "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "body": payload.get("body", ""), "image_url": payload.get("image_url"),
+            "seo_title": payload.get("seo_title", ""),
+            "seo_description": payload.get("seo_description", ""),
+            "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
+        })
+    return output
