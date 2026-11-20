@@ -251,7 +251,7 @@ function AiWorkspace() {
           <p className="mt-1 text-sm text-muted-foreground">These capability indicators are returned by the backend, not assumed by the frontend.</p>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {capabilityLabels.map(([key, label]) => <div key={key} className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
-              <span>{label}</span><span className={status.data?.capabilities?.[key] || (key === "voice" && browserVoiceAvailable) ? "font-medium text-emerald-600" : "text-muted-foreground"}>{status.data?.capabilities?.[key] ? "Available" : key === "voice" && browserVoiceAvailable ? "Browser-supported" : "Not enabled"}</span>
+              <span>{label}</span><span className={status.data?.capabilities?.[key] ? "font-medium text-emerald-600" : "text-muted-foreground"}>{status.data?.capabilities?.[key] ? "Available" : "Not enabled"}</span>
             </div>)}
           </div>
         </section>
