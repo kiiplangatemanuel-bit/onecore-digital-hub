@@ -1,0 +1,63 @@
+version: 1
+repository: kiiplangatemanuel-bit/onecore-digital-hub
+default_branch: main
+frontend_source: src/
+frontend_deployment_mirror: apps/web/
+backend: apps/api/
+api_router_registry: apps/api/app/main.py
+source_groups:
+  - id: platform_docs
+    paths: [README.md, docs/**/*.md]
+    authority: curated_documentation
+  - id: api_docs
+    paths: [apps/api/docs/**/*.md]
+    authority: backend_operational_contract
+  - id: api_routes
+    paths: [apps/api/app/api/**/*.py]
+    authority: executable_api_contract
+  - id: api_models
+    paths: [apps/api/app/core/**/*.py, apps/api/app/schemas/**/*.py]
+    authority: executable_data_contract
+  - id: migrations
+    paths: [apps/api/migrations/versions/**/*.py]
+    authority: schema_change_history
+  - id: backend_tests
+    paths: [apps/api/tests/**/*.py]
+    authority: verification_evidence
+  - id: frontend
+    paths: [src/**/*.ts, src/**/*.tsx]
+    authority: frontend_source_of_truth
+  - id: deployment
+    paths: [render*.yaml, vercel.json, Dockerfile, apps/api/Dockerfile, .github/workflows/**/*.yml]
+    authority: deployment_configuration
+  - id: shared_contracts
+    paths: [packages/**/*]
+    authority: shared_contract
+exclude:
+  - "**/.env*"
+  - "**/*secret*"
+  - "**/*credential*"
+  - "**/*.pem"
+  - "**/*.key"
+  - "**/node_modules/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/.venv/**"
+  - "**/__pycache__/**"
+  - "**/coverage/**"
+  - "**/backups/**"
+  - "**/*.dump"
+  - "**/*.sql.gz"
+required_metadata:
+  - repository
+  - commit_sha
+  - path
+  - content_hash
+  - source_type
+  - audience
+  - tenant_scope
+  - classification
+  - implementation_status
+  - indexed_at
+  - parser_version
+  - index_version

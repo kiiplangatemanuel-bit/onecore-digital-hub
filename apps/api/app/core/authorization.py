@@ -4,6 +4,7 @@ Membership.branch_scope is either "*" (all branches) or a comma-separated
 list of branch identifiers. Empty scopes intentionally grant no branch access.
 """
 from fastapi import HTTPException
+from app.core.module_registry import TENANT_MODULE_KEYS
 
 ROLE_PERMISSIONS = {
     "org_admin": {"read", "create", "update", "delete", "manage"},
@@ -62,12 +63,7 @@ def can_access_branch(membership, branch_id) -> bool:
 
 
 # Role-to-module grants are a second boundary after subscription entitlements.
-ALL_TENANT_MODULES = {
-    "crm", "billing", "finance", "hr", "inventory", "procurement", "pos", "customer-admin",
-    "school", "hospital", "pharmacy", "laboratory", "sacco", "property",
-    "hotel", "restaurant", "industry", "documents", "developer", "reports",
-    "workflows", "website",
-}
+ALL_TENANT_MODULES = set(TENANT_MODULE_KEYS)
 ROLE_MODULES = {
     "org_admin": ALL_TENANT_MODULES | {"customer-admin"},
     "branch_admin": ALL_TENANT_MODULES - {"customer-admin"},
@@ -147,6 +143,11 @@ MODULE_PATH_PREFIXES = (
 
 def module_for_request_path(path: str) -> str | None:
     """Resolve known operational API paths to their entitlement module."""
+    # The grouped module catalogue is membership-scoped metadata. It reports
+    # each module's effective access flags and remains visible to authenticated
+    # members, not only customer-admin users.
+    if path.rstrip("/") == "/api/v1/workspace/modules/catalog":
+        return None
     if path.startswith("/api/v1/records/"):
         parts = path.split("/")
         return parts[4] if len(parts) > 4 else None

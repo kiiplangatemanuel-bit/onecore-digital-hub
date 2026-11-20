@@ -29,6 +29,11 @@ Create organizations A and B with separate owners, staff and branches. Attempt c
 - Immutable snapshot and payslip totals reconcile to the run.
 - Only authorized roles can load/print/export payslips; employee A cannot retrieve employee B's restricted payslip.
 - PDF/print output has correct currency, pay period, employee identity, totals and page breaks.
+- All-eligible payroll selection includes only employees in the active organization, selected branch and applicable currency; one run creates exactly one immutable payslip per included employee.
+- Payslip email sending is blocked until independent payroll approval; each employee receives only their own individual PDF attachment.
+- Bulk send is idempotent; repeat clicks do not duplicate queued messages. Missing account/email and email opt-out are surfaced as skips.
+- HR can inspect queued, sending, failed and provider-accepted states; retry is limited to failed employee deliveries and uses a new idempotency key.
+- Verify outbox encryption, HR-only tenant-scoped RLS read/insert policies, worker least privilege, attachment confidentiality, provider failures/retries and cross-tenant negative tests.
 - Payment batch settlement requires provider/bank confirmation; duplicate references are rejected.
 - Accounting posting, statutory schedule export, reversal and reconciliation are independently verified.
 

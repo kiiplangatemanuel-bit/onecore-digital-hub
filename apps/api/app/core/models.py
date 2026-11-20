@@ -1998,3 +1998,27 @@ class WorkflowNotificationDelivery(Base):
         Index("ix_workflow_delivery_due", "status", "next_attempt_at", "id"),
         Index("ix_workflow_delivery_org_status", "organization_id", "status"),
     )
+
+
+class KnowledgeBaseArticle(Base):
+    """Platform and tenant knowledge articles with explicit publication audiences."""
+    __tablename__ = "knowledge_base_articles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    audience: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), default="")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(80), default="general", index=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("audience IN ('platform_internal','platform_public','organization')", name="ck_kb_article_audience"),
+        CheckConstraint("(audience = 'organization' AND organization_id IS NOT NULL) OR (audience <> 'organization' AND organization_id IS NULL)", name="ck_kb_article_audience_tenant"),
+        Index("ix_kb_article_org_status", "organization_id", "status"),
+    )

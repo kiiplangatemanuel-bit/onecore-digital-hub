@@ -104,3 +104,7 @@ The current Superadmin UI defines no support tab, but its role visibility branch
 
 ## Current release rule
 Do not merge a Superadmin increment or call it production-ready while required CI checks are failing, test execution is unverified, a migration is unsafe, or the Superadmin login/MFA regression suite is not green. Do not merge/deploy to production without the required review and approval.
+
+## Dedicated integration registry increment
+
+A governed provider catalogue and tenant integration-management increment is scoped in [INTEGRATION_REGISTRY_IMPLEMENTATION_INCREMENT.md](./INTEGRATION_REGISTRY_IMPLEMENTATION_INCREMENT.md). Current state remains partial: the Superadmin endpoint is environment-readiness metadata for a limited provider list, and Organization Admin uses generic platform-programme records rather than a dedicated assigned-provider registry. The increment requires normalized additive schema, explicit RLS and tenant/branch API authorization, secret-reference-only storage, provider-specific verification evidence, Superadmin assignment/certification workflows, and an Organization Admin integration workspace. No production migration or rollout is permitted until the documented disposable-PostgreSQL, RLS, migration, backup/restore, auth/MFA regression and end-to-end gates pass.

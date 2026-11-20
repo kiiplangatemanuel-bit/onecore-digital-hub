@@ -5,8 +5,9 @@ import { ArrowLeft, RefreshCw, Plus, Database, ShieldCheck, Play, Upload, Downlo
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
-import { apiRequest, apiUpload, apiDownloadCsv, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
+import { apiRequest, apiUpload, apiDownload, apiDownloadCsv, describeApiError, getAccessToken, getActiveOrganizationId, getActiveBranchId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
+import { WebsiteBrandingPanel } from "@/components/workspace/WebsiteBrandingPanel";
 import { toast } from "sonner";
 
 type Action = { label: string; method?: string; path: string; body?: string; download?: boolean; filename?: string; csvImport?: boolean };
@@ -128,9 +129,12 @@ export const modules: Record<string, ModuleConfig> = {
     resource("rule-sets","Payroll Rule Sets","/payroll/rule-sets","/payroll/rule-sets",{effective_from:"2026-01-01",effective_to:null,currency:"KES",paye_bands:[],personal_relief:"0",pension_tax_deductible_limit:"0",nssf_tiers:[],shif_rate:"0",shif_minimum:"",housing_levy_employee_rate:"0",housing_levy_employer_rate:"0",insurance_relief_rate:"",insurance_relief_monthly_limit:"",mortgage_interest_monthly_limit:"",post_retirement_medical_monthly_limit:"",source_evidence:[]},[
       {label:"Submit rule set",path:"/payroll/rule-sets/{id}/submit"},{label:"Approve rule set",path:"/payroll/rule-sets/{id}/approve"}
     ]),
-    resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[1],idempotency_key:"payroll-run-001"},[
-      {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll",path:"/payroll/runs/{id}/approve"},
+    resource("payroll-runs","Payroll Preparation & Runs","/payroll/runs","/payroll/runs",{branch_id:null,period_start:"2026-11-01",period_end:"2026-11-30",employee_ids:[],all_eligible:true,idempotency_key:"replace-with-unique-key"},[
+      {label:"Submit payroll for approval",path:"/payroll/runs/{id}/submit"},{label:"Approve payroll independently",path:"/payroll/runs/{id}/approve"},
       {label:"Load payslips",method:"GET",path:"/payroll/runs/{id}/payslips"},
+      {label:"Send individual PDF payslips to employee account emails",method:"POST",path:"/payroll/runs/{id}/payslips/send"},
+      {label:"View payslip email delivery status",method:"GET",path:"/payroll/runs/{id}/payslips/email-status"},
+      {label:"Retry a failed payslip email (enter payslip ID)",method:"POST",path:"/payroll/runs/{id}/payslips/retry-email",body:json({payslip_id:0})},
       {label:"Payment status is confirmed only after bank statement reconciliation",method:"GET",path:"/payroll/bank-statements"},
       {label:"Post to accounting",path:"/payroll/runs/{id}/post-to-accounting"}
     ]),
@@ -365,7 +369,7 @@ export const modules: Record<string, ModuleConfig> = {
     resource("deposits","Savings Deposits & Withdrawals","/sacco/members","",{},[{label:"Record savings deposit",path:"/sacco/members/{id}/transactions",body:json({account_type:"savings",transaction_type:"deposit",amount:"1000",reference:"DEP-001",idempotency_key:"sacco-txn-001"})},{label:"Record share contribution",path:"/sacco/members/{id}/transactions",body:json({account_type:"shares",transaction_type:"share_contribution",amount:"1000",reference:"SHARE-001",idempotency_key:"sacco-share-001"})}]),
     resource("loan-products","Loan Products","/sacco/loan-products","/sacco/loan-products",{code:"STANDARD",name:"Standard Loan",currency:"KES",minimum_principal:"1000",maximum_principal:"500000",annual_interest_rate_bps:1200,minimum_term_months:3,maximum_term_months:24,minimum_guarantors:1,maximum_debt_service_ratio_bps:4000,requires_collateral:false}),resource("loans","Loan Applications","/sacco/loan-applications","/sacco/loan-applications",{member_id:1,product_id:1,principal:"50000",term_months:12,purpose:"Working capital for a small retail business",monthly_net_income:"30000",monthly_existing_debt:"0",first_repayment_date:"2026-12-15",idempotency_key:"loan-application-001"},[{label:"Add guarantor",path:"/sacco/loan-applications/{id}/guarantors",body:json({member_id:2,guaranteed_amount:"25000"})},{label:"Run loan assessment",path:"/sacco/loan-applications/{id}/assessment",body:json({assessment_note:"Credit assessment completed"})},{label:"Record credit decision",path:"/sacco/loan-applications/{id}/decision",body:json({decision:"approve",note:"Credit committee approved the assessed loan application"})},{label:"Request disbursement",path:"/sacco/loan-applications/{id}/disbursements",body:json({amount:"50000",currency:"KES",channel:"bank_transfer",external_reference:"LOAN-DISB-001",value_date:"2026-11-14",request_note:"Approved loan disbursement",idempotency_key:"loan-disbursement-001"})},{label:"View repayment schedule",method:"GET",path:"/sacco/loan-applications/{id}/schedule"},{label:"View loan balance",method:"GET",path:"/sacco/loan-applications/{id}/balance"},{label:"Add collateral",path:"/sacco/loan-applications/{id}/collateral",body:json({collateral_type:"equipment",description:"Business equipment offered as loan security",declared_value:"75000",document_reference:"COLL-001"})}]),
     resource("repayments","Loan Repayments","/sacco/loan-applications","",{},[{label:"Record repayment",path:"/sacco/loan-applications/{id}/repayments",body:json({amount:"5000",currency:"KES",value_date:"2026-11-14",channel:"mpesa",external_reference:"MPESA-LOAN-REF",request_note:"Monthly loan repayment",idempotency_key:"loan-repayment-001"})}]),
-    resource("reports","SACCO Financial & Liquidity Reports","/sacco/reports")
+    resource("reports","SACCO Financial & Liquidity Reports","/sacco/reports","/sacco/reports",{},[{label:"View SACCO general-ledger mapping",method:"GET",path:"/sacco/loan-accounting-mapping"},{label:"Configure SACCO cash, principal and interest accounts",method:"PUT",path:"/sacco/loan-accounting-mapping",body:json({currency:"KES",cash_clearing_account_id:1,loan_principal_receivable_account_id:2,loan_interest_income_account_id:3})},{label:"Reconcile loan portfolio to principal control account",method:"GET",path:"/sacco/loan-portfolio/general-ledger-reconciliation"}])
   ]},
   property: { title:"Property Management", description:"Property and unit registers, leases, tenant onboarding, rent billing, collections, maintenance and inspections.", resources:[
     resource("properties","Properties & Units","/industry/property/properties","/industry/property/properties",{property_code:"PROP-001",name:"Property",property_type:"residential",address:"",units:[{unit_number:"A1",unit_type:"apartment",rent_amount:"25000",deposit_amount:"25000"}]},[{label:"Activate property",path:"/industry/property/properties/{id}/transition",body:json({status:"active",reason:"Property onboarding completed"})}]),
@@ -401,9 +405,9 @@ export const modules: Record<string, ModuleConfig> = {
     resource("service-catalog","Service Catalogue","/industry/services/service_catalog","/industry/services/service_catalog",{service_code:"SERVICE-001",name:"Equipment Maintenance",description:"Scheduled equipment maintenance",currency:"KES",base_price:"5000"}),
     resource("bookings","Service Bookings","/industry/services/bookings","/industry/services/bookings",{customer_id:1,service_id:1,scheduled_at:"2026-12-01T09:00:00+03:00",status:"draft"}),
     resource("appointments","Appointments & Scheduling","/industry/services/appointments","/industry/services/appointments",{customer_id:1,service_id:1,scheduled_at:"2026-12-01T10:00:00+03:00",assigned_to:1}),
-    resource("job-cards","Job Cards","/industry/services/job_cards","/industry/services/job_cards",{customer_id:1,service_id:1,description:"Complete scheduled maintenance",status:"draft"}),
+    resource("job-cards","Job Cards","/industry/services/job_cards","/industry/services/job_cards",{contact_id:1,booking_id:1,technician_id:1,scheduled_start:"2026-11-20T09:00:00+03:00",scheduled_end:"2026-11-20T11:00:00+03:00",service_id:1,description:"Complete scheduled maintenance",status:"draft"},[{label:"Assign job card",path:"/industry/services/job_cards/{id}/transition",body:json({status:"assigned",reason:"Technician and appointment confirmed"})},{label:"Start job",path:"/industry/services/job_cards/{id}/transition",body:json({status:"in_progress",reason:"Technician started the approved work"})},{label:"Submit completed job for review",path:"/industry/services/job_cards/{id}/transition",body:json({status:"awaiting_review",reason:"Work, labor and materials recorded for independent review"})},{label:"Approve completed job",path:"/industry/services/job_cards/{id}/transition",body:json({status:"completed",reason:"Supervisor verified completion evidence and customer sign-off"})},{label:"Create posted service invoice",path:"/api/v1/services/job-cards/{id}/invoice",body:json({invoice_number:"SRV-JC-001",contact_id:1,issue_date:"2026-11-19",due_date:"2026-12-03",control_account_id:1,lines:[{account_id:2,description:"Completed service labor",quantity:"1",unit_price:"10000.00",tax_rate:"16",tax_account_id:3}]})},{label:"Record customer payment",path:"/api/v1/services/job-cards/{id}/payment",body:json({payment_account_id:1,amount:"11600.00",payment_date:"2026-11-19",reference:"SRV-JC-PAY-001",idempotency_key:"service-job-payment-001"})},{label:"Reconcile job, invoice, payments and ledger",method:"GET",path:"/api/v1/services/job-cards/{id}/invoice-reconciliation"}]),
     resource("technicians","Technicians","/industry/services/technicians","/industry/services/technicians",{user_id:1,display_name:"Technician",skills:["maintenance"],active:true}),
-    resource("work-orders","Work Orders","/industry/services/work_orders","/industry/services/work_orders",{work_order_number:"SRV-WO-001",customer_id:1,service_id:1,priority:"normal",status:"draft"}),
+    resource("work-orders","Work Orders","/industry/services/work_orders","/industry/services/work_orders",{work_order_number:"SRV-WO-001",contact_id:1,equipment_id:1,technician_id:1,scheduled_start:"2026-11-20T09:00:00+03:00",scheduled_end:"2026-11-20T11:00:00+03:00",service_id:1,priority:"normal",status:"draft"},[{label:"Assign service work order",path:"/industry/services/work_orders/{id}/transition",body:json({status:"assigned",reason:"Technician assigned"})},{label:"Start work order",path:"/industry/services/work_orders/{id}/transition",body:json({status:"in_progress",reason:"Service work commenced"})},{label:"Submit work order for independent review",path:"/industry/services/work_orders/{id}/transition",body:json({status:"awaiting_review",reason:"Technician recorded work, labor, materials and customer sign-off"})},{label:"Approve completed work order",path:"/industry/services/work_orders/{id}/transition",body:json({status:"completed",reason:"Supervisor verified completion evidence"})},{label:"Create posted service invoice",path:"/api/v1/services/work-orders/{id}/invoice",body:json({invoice_number:"SRV-WO-001-INV",contact_id:1,issue_date:"2026-11-19",due_date:"2026-12-03",control_account_id:1,lines:[{account_id:2,description:"Completed work order",quantity:"1",unit_price:"10000.00",tax_rate:"16",tax_account_id:3}]})},{label:"Record customer payment",path:"/api/v1/services/work-orders/{id}/payment",body:json({payment_account_id:1,amount:"11600.00",payment_date:"2026-11-19",reference:"SRV-WO-PAY-001",idempotency_key:"service-work-order-payment-001"})},{label:"Reconcile work order, invoice, payments and ledger",method:"GET",path:"/api/v1/services/work-orders/{id}/invoice-reconciliation"}]),
     resource("projects","Projects","/industry/services/projects","/industry/services/projects",{name:"Customer Implementation",customer_id:1,start_date:"2026-12-01",status:"draft"}),
     resource("tasks","Project Tasks","/industry/services/tasks","/industry/services/tasks",{project_id:1,title:"Initial site assessment",assigned_to:1,status:"draft"}),
     resource("quotations","Service Quotations","/industry/services/quotations","/industry/services/quotations",{status:"draft",contact_id:1,currency:"KES",description:"Annual equipment maintenance",total_amount:"12000.00"},[{label:"Convert accepted quotation to contract",path:"/api/v1/services/quotations/{id}/convert-to-contract"}]),
@@ -499,6 +503,7 @@ const referenceSources: Record<string, { endpoint: string; label: (row: Record<s
   clearing_account_id: accountReference,
   payroll_account_id: accountReference,
   employee_id: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
+  employee_ids: { endpoint: "/hr/employees", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
   manager_employee_id: { endpoint: "/hr/employees?manager_eligible=true", label: row => [row.employee_number, row.first_name, row.last_name].filter(Boolean).join(" · ") || String(row.id) },
   department_record_id: { endpoint: "/workflows/departments", label: row => [row.code, row.name].filter(Boolean).join(" · ") || String(row.id) },
   contact_id: { endpoint: "/crm/contacts", label: row => [row.full_name, row.company, row.email].filter(Boolean).join(" · ") || String(row.id) },
@@ -878,6 +883,7 @@ function ModulePage() {
     if (!action) return;
     try {
       const path = resolveWorkflowActionPath(action.path, targetId);
+      if (path.endsWith("/payslips/send") && !window.confirm("Send a separate confidential PDF payslip to every eligible employee with a linked, active OneCore account and email notifications enabled? Employees without a valid linked email will be skipped.")) return;
       if (action.csvImport) {
         const picker = document.createElement("input");
         picker.type = "file";
@@ -923,6 +929,21 @@ function ModulePage() {
       const result = await apiRequest<unknown>(path,{method:action.method ?? "POST",...(body === undefined ? {} : {body})});
       setResultText(json(result)); toast.success("OneCore operation completed"); await refresh();
     } catch (error) { toast.error(error instanceof SyntaxError ? "The action JSON is invalid" : describeApiError(error)); }
+  }
+  async function downloadPayslipsPdf() {
+    if (!/^\d+$/.test(targetId.trim())) { toast.error("Load payslips for a valid payroll run ID first"); return; }
+    try {
+      const blob = await apiDownload(`/payroll/runs/${encodeURIComponent(targetId.trim())}/payslips.pdf`);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `onecore-payroll-${targetId.trim()}-payslips.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("Payroll payslip PDF downloaded securely");
+    } catch (error) { toast.error(describeApiError(error)); }
   }
   function printPayslips() {
     let parsed: unknown;
@@ -990,7 +1011,7 @@ function ModulePage() {
         {module==="customer-admin" && current?.id==="role-permissions" && <RolePermissionEditor org={org} role={access.data.role ?? ""}/>}
         {module==="customer-admin" && current?.id==="module-activation" && <ModuleActivationEditor org={org} role={access.data.role ?? ""}/>}
         {module==="finance" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Finance controls:</strong> FX rates are entered as foreign-currency units per one unit of your base currency. With KES base and USD 1 = KES 130, use about 0.0076923077 USD per KES. Budget creation requires an open fiscal-period ID and revenue/expense ledger accounts.</div>}
-        {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers. Statutory return schedules are not proof of filing with an authority.</div>}
+        {module==="hr" && <div className="rounded-lg border bg-muted/30 p-4 text-sm"><strong>Payroll controls:</strong> HR administrators, HR managers and payroll managers can prepare monthly payroll. A different authorized payroll approver must approve it. After approval, use Load payslips then Download official PDF or Print. The PDF is generated from the approved payroll snapshot. Activate a statutory rule set only after independent review of current official KRA, NSSF and SHA evidence. Payment batches record externally confirmed payment references; they do not initiate transfers.</div>}
         <div className="grid gap-5 lg:grid-cols-[220px_240px_minmax(0,1fr)]">
           <aside aria-label="Workspace sidebar" className="rounded-xl border bg-card p-3"><p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Workspace modules</p><nav className="space-y-1">{Object.entries(modules).filter(([key])=>access.data.modules.includes(key)).map(([key,item])=><a key={key} href={"/app/"+key} aria-current={module===key?"page":undefined} className={"block rounded-lg px-3 py-2 text-sm "+(module===key?"bg-primary text-primary-foreground font-semibold":"hover:bg-muted")}>{item.title}</a>)}{access.data.modules.includes("ai") && <a href="/app/ai" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">OneCore AI</a>}{access.data.modules.includes("workflows") && <a href="/app/workflows" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">Workflows</a>}</nav><a href="/app" className="mt-3 block rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-muted">Workspace home</a></aside>
           <nav aria-label="Module resources" className="space-y-1 rounded-xl border bg-card p-3">
@@ -1028,8 +1049,10 @@ function ModulePage() {
               <form onSubmit={uploadVersion} className="mt-5 space-y-3 border-t pt-4"><h3 className="font-semibold">Upload a new version</h3><label className="block text-sm">Existing file ID<input required value={versionTargetId} onChange={e=>setVersionTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><input required type="file" onChange={e=>setVersionFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><Button type="submit" disabled={!versionFile}><Upload className="mr-2 size-4"/> Upload new version</Button></form>
             </div>}
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code. Choose only the scopes your integration needs in the API-key request; each endpoint enforces its exact read scope, active module entitlement and key-owner permission.</p></div>}
+            {module==="customer-admin" && <DeveloperAccessRequestPanel/>}
+            {module==="website" && <WebsiteBrandingPanel/>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
-            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <Button variant="outline" size="sm" className="mt-3" onClick={printPayslips}>Print / Save payslips as PDF</Button>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
+            {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={downloadPayslipsPdf}><Download className="mr-2 size-4"/>Download official PDF</Button><Button variant="outline" size="sm" onClick={printPayslips}>Print API preview</Button></div>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4"/> Tenant access, permissions, approvals and audit logging are enforced by the OneCore backend.</p>
           </div>
         </div>
@@ -1038,4 +1061,39 @@ function ModulePage() {
       </div>
     </Section>
   </SiteLayout>;
+}
+
+
+function DeveloperAccessRequestPanel() {
+  const organizationId = getActiveOrganizationId();
+  const [reason,setReason] = useState("");
+  const [message,setMessage] = useState("");
+  const [environment,setEnvironment] = useState<"sandbox"|"production">("sandbox");
+  const [scopes,setScopes] = useState<string[]>(["organization:read"]);
+  const scopeOptions = [["organization:read","Organization profile"],["inventory:read","Inventory"],["procurement:read","Procurement"],["invoices:read","Invoices"],["payments:read","Payments"],["finance:accounts:read","Finance accounts"],["hr:employees:read","HR employees"],["pos:sales:read","POS sales"]];
+  const qc = useQueryClient();
+  const access = useQuery({
+    queryKey:["organization-developer-access-requests",organizationId],
+    queryFn:()=>apiRequest<{requests:Array<{id:number;status:string;requested_scopes:string[];review_reason:string;created_at:string}>;developer_api_enabled:boolean}>("/developer/access-requests?organization_id="+encodeURIComponent(organizationId ?? "")),
+    enabled:!!organizationId,retry:false,
+  });
+  const submit = useMutation({
+    mutationFn:()=>apiRequest("/developer/access-requests",{method:"POST",body:{
+      organization_id:Number(organizationId),
+      requested_scopes:scopes,
+      requested_environment:environment,business_justification:reason,
+    }}),
+    onSuccess:()=>{setMessage("Developer API access request submitted for Superadmin review.");setReason("");void qc.invalidateQueries({queryKey:["organization-developer-access-requests",organizationId]});},
+    onError:error=>setMessage(describeApiError(error)),
+  });
+  return <section className="rounded-xl border bg-card p-5">
+    <h3 className="font-semibold">Developer API access</h3>
+    <p className="mt-1 text-sm text-muted-foreground">Organization administrators can request access here. OneCore Superadmin must approve the request before API credentials or protected developer tools become available.</p>
+    {access.isPending?<p className="mt-3 text-sm">Loading access status…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<>
+      <p className="mt-3 text-sm"><strong>Status:</strong> {access.data?.developer_api_enabled?"Enabled":access.data?.requests[0]?.status??"Not requested"}</p>
+      {access.data?.requests.slice(0,3).map(item=><div key={item.id} className="mt-2 rounded-md border p-3 text-sm"><p>Request #{item.id}: {item.status}</p>{item.review_reason&&<p className="text-muted-foreground">Review: {item.review_reason}</p>}</div>)}
+      {!access.data?.developer_api_enabled&&<div className="mt-4 space-y-2"><label className="block text-sm font-medium">Requested environment<select value={environment} onChange={e=>setEnvironment(e.target.value as "sandbox"|"production")} className="mt-1 block h-10 rounded-md border bg-background px-3"><option value="sandbox">Sandbox</option><option value="production">Production (requires explicit approval)</option></select></label><fieldset className="space-y-2"><legend className="text-sm font-medium">Requested API scopes</legend><div className="grid gap-2 sm:grid-cols-2">{scopeOptions.map(([scope,label])=><label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={scopes.includes(scope)} onChange={e=>setScopes(current=>e.target.checked?[...current,scope]:current.filter(value=>value!==scope))}/>{label}</label>)}</div></fieldset><label htmlFor="org-developer-access-reason" className="block text-sm font-medium">Integration requirements</label><textarea id="org-developer-access-reason" value={reason} onChange={e=>setReason(e.target.value)} minLength={10} maxLength={2000} rows={3} placeholder="Describe the integration and business purpose." className="w-full rounded-md border bg-background p-2 text-sm"/><Button type="button" disabled={submit.isPending||reason.trim().length<10||scopes.length===0||access.data?.requests.some(item=>item.status==="pending")} onClick={()=>submit.mutate()}>{submit.isPending?"Submitting…":access.data?.requests.some(item=>item.status==="pending")?"Awaiting Superadmin review":"Request Developer API access"}</Button></div>}
+    </>}
+    {message&&<p role="status" className="mt-3 text-sm">{message}</p>}
+  </section>;
 }

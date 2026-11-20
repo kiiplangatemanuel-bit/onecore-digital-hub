@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlatformAdministratorRole, isRootSuperadminRole, ORGANIZATION_INVITATION_ROLES } from "@/routes/superadmin";
+import { isPlatformAdministratorRole, isRootSuperadminRole, ORGANIZATION_INVITATION_ROLES, SUPERADMIN_SIDEBAR_GROUPS } from "@/routes/superadmin";
 import { INVITABLE_MEMBER_ROLE_OPTIONS, MEMBER_ROLE_OPTIONS } from "@/routes/app.customer-admin";
 
 describe("Superadmin route role gating", () => {
@@ -47,5 +47,17 @@ describe("SACCO specialist invitation and membership roles", () => {
       "sacco_officer", "sacco_manager", "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
       "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
     ]);
+  });
+});
+
+describe("Superadmin sidebar information architecture", () => {
+  it("groups every existing administration tab exactly once without inventing routes", () => {
+    const ids = SUPERADMIN_SIDEBAR_GROUPS.flatMap(group => group.items.map(item => item.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining([
+      "organizations", "modules", "entitlements", "subscriptions", "payments", "plans", "products",
+      "users", "roles", "access", "security", "integrations", "operations", "featureFlags",
+      "globalConfig", "partners", "audit", "incidents", "support", "knowledge", "notices", "maintenance",
+    ]));
   });
 });

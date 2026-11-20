@@ -73,8 +73,9 @@ def _enqueue(
     subject: str,
     body: str,
     expires_at: datetime,
+    attachments: list[dict[str, str]] | None = None,
 ) -> IdentityEmailDelivery:
-    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration"}:
+    if purpose not in {"email_verification", "password_reset", "workflow_assignment", "workflow_escalation", "organization_registration", "payroll_payslip"}:
         raise ValueError("Unsupported identity email purpose")
     if int(user_id) <= 0 or not token_hash or len(token_hash) != 64:
         raise ValueError("A verified account ID and token digest are required")
@@ -85,6 +86,17 @@ def _enqueue(
         "subject": subject,
         "body": body,
     }
+    if attachments:
+        if len(attachments) > 1 or any(
+            set(item) != {"filename", "content"}
+            or not isinstance(item.get("filename"), str)
+            or not isinstance(item.get("content"), str)
+            or not item["filename"].lower().endswith(".pdf")
+            or len(item["content"]) > 8_000_000
+            for item in attachments
+        ):
+            raise ValueError("Payroll email supports one bounded PDF attachment")
+        payload["attachments"] = attachments
     if not payload["recipient_email"] or len(payload["recipient_email"]) > 320:
         raise ValueError("A valid recipient email address is required")
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -242,18 +254,56 @@ def queue_password_reset_email(
     )
 
 
-def decrypt_identity_email_payload(row: IdentityEmailDelivery) -> dict[str, str]:
+def decrypt_identity_email_payload(row: IdentityEmailDelivery) -> dict:
     """Decrypt a delivery only inside the trusted email worker or a controlled test."""
     try:
         raw = _fernet().decrypt(row.payload_ciphertext.encode("ascii"))
         payload = json.loads(raw.decode("utf-8"))
     except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
         raise RuntimeError("Identity email payload cannot be decrypted") from exc
-    if not isinstance(payload, dict) or set(payload) != {"recipient_email", "subject", "body"}:
+    required = {"recipient_email", "subject", "body"}
+    if not isinstance(payload, dict) or not required.issubset(payload) or set(payload) - required - {"attachments"}:
         raise RuntimeError("Identity email payload has an invalid shape")
-    if not all(isinstance(payload[key], str) for key in payload):
+    if not all(isinstance(payload[key], str) for key in required):
         raise RuntimeError("Identity email payload fields must be text")
+    attachments = payload.get("attachments", [])
+    if not isinstance(attachments, list) or len(attachments) > 1 or any(
+        not isinstance(item, dict) or set(item) != {"filename", "content"}
+        or not isinstance(item["filename"], str) or not item["filename"].lower().endswith(".pdf")
+        or not isinstance(item["content"], str) or len(item["content"]) > 8_000_000
+        for item in attachments
+    ):
+        raise RuntimeError("Identity email attachment payload is invalid")
     return payload
+
+
+def payroll_payslip_event_key(organization_id: int, run_id: int, payslip_id: int, attempt: int = 0) -> str:
+    """Return a non-PII, deterministic event key for one employee's payslip email."""
+    material = f"{int(organization_id)}:{int(run_id)}:{int(payslip_id)}:{int(attempt)}"
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return f"payroll_payslip:{int(run_id):016x}{int(payslip_id):016x}{digest[:32]}"
+
+
+def queue_payroll_payslip_email(
+    db, *, user_id: int, email: str, employee_name: str, organization_name: str,
+    period_start: str, period_end: str, organization_id: int, run_id: int,
+    payslip_id: int, pdf_base64: str, attempt: int = 0,
+) -> IdentityEmailDelivery:
+    """Queue one private PDF to the employee account using the shared encrypted outbox."""
+    event_key = payroll_payslip_event_key(organization_id, run_id, payslip_id, attempt)
+    token_hash = event_key.split(":", 1)[1]
+    body = (
+        f"Hello {employee_name or 'there'},\n\n"
+        f"Your payslip from {organization_name} for {period_start} to {period_end} is attached.\n\n"
+        "This document contains confidential payroll information. Keep it secure. "
+        "Sign in to your OneCore employee account to view your payroll history."
+    )
+    return _enqueue(
+        db, user_id=user_id, purpose="payroll_payslip", token_hash=token_hash,
+        recipient_email=email, subject=f"Payslip — {organization_name} — {period_start[:7]}",
+        body=body, expires_at=datetime.now(timezone.utc) + timedelta(days=365),
+        attachments=[{"filename": f"payslip-{period_start[:7]}-{payslip_id}.pdf", "content": pdf_base64}],
+    )
 
 
 

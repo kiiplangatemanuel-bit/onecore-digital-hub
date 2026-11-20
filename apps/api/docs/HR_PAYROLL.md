@@ -53,6 +53,15 @@ This implementation replaces the former HR/Payroll scaffold with the first datab
 - `POST /api/v1/payroll/runs/{run_id}/post-to-accounting`
 - `POST /api/v1/payroll/runs/{run_id}/reverse-accounting-journal`
 
+## Bulk payroll payslip email distribution
+
+- Payroll preparation accepts either an explicit employee ID list or `all_eligible: true`. The all-eligible mode snapshots every active/probation/leave employee (and employees whose termination falls within the period) in the selected branch/currency into one payroll run, capped at 2,000 employees. A branch-scoped administrator must select their branch.
+- One payroll run creates one immutable payslip snapshot per included employee. Payroll submission and independent approval remain mandatory before email generation or distribution.
+- `POST /api/v1/payroll/runs/{run_id}/payslips/send` queues a separate, employee-specific PDF attachment to the email address on the employee record only when it matches an active OneCore account with active membership in the same organisation. Employees who lack a linked account/email or have disabled email notifications are reported as skipped.
+- The send action is idempotent per payroll run and payslip. Repeated clicks do not enqueue duplicate emails. Failed deliveries can be requeued individually through `POST /api/v1/payroll/runs/{run_id}/payslips/retry-email` with `payslip_id`.
+- `GET /api/v1/payroll/runs/{run_id}/payslips/email-status` reports per-employee queued/sending/failed/accepted status. The existing dedicated email worker sends the encrypted attachment through the configured Resend provider with bounded retries. Provider acceptance is not proof of inbox delivery; provider delivery/bounce webhooks remain separate.
+- PDF content is rendered from the immutable approved payslip snapshot and is never shared as one combined attachment between employees. The worker receives only encrypted email payloads and does not gain direct payroll-table or production-database access beyond its existing outbox role.
+
 ## Calculation and release limitations
 This slice is not yet a production compliance certification. The calculation supports monthly salary/allowances/benefits, evidence-referenced PAYE-exempt components, configured pension, PAYE reliefs/deductions, NSSF, SHIF and Housing Levy. Approved overtime requires employee-specific contractual workdays and multiplier configuration. Statutory rule values and source evidence still require independent HR/finance verification for each effective period. Shift differentials, statutory authority filing/remittance integrations, provider-side payroll transfers, payroll payment reversals and multi-period payroll frequencies remain release dependencies. The accrual journal, pre-payment accrual reversal and externally confirmed net-pay settlement journal are implemented; direct money movement is not.
 
