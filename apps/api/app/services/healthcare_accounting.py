@@ -33,8 +33,14 @@ def post_healthcare_general_ledger(
         journal = db.query(AccountingJournal).filter_by(
             id=existing.journal_id, organization_id=membership.organization_id,
         ).first()
-        if not journal:
-            raise HTTPException(409, "Healthcare posting points to a missing journal")
+        expected_reference = (
+            f"HEALTHCARE-{posting_type.upper()}-{source.resource_type.upper()}-{source.id}"
+        )
+        if (not journal or existing.posting_type != posting_type
+                or journal.status != "posted"
+                or journal.reference != expected_reference
+                or journal.branch_id != source.branch_id):
+            raise HTTPException(409, "Existing healthcare source-to-ledger link does not match this posting request")
         return journal
 
     mapping = _mapping(db, membership.organization_id)

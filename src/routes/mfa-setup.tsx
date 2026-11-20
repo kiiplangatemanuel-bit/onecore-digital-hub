@@ -9,7 +9,7 @@ import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/mfa-setup")({
-  head: () => pageHead({ title: "Set up multi-factor authentication", description: "Secure your OneCore administrator account.", path: "/mfa-setup", noindex: true }),
+  head: () => pageHead({ title: "Set up multi-factor authentication", description: "Secure your OneCore account.", path: "/mfa-setup", noindex: true }),
   component: MfaSetup,
 });
 function MfaSetup() {
@@ -21,7 +21,7 @@ function MfaSetup() {
   const submitPassword = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); enroll.mutate(password); };
   const submitCode = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); confirm.mutate(code.trim()); };
   const error = enroll.error ?? confirm.error;
-  return <AuthShell title="Secure your account" subtitle="Multi-factor authentication is required for privileged OneCore accounts." footer={<Link to="/login" className="font-medium text-primary hover:underline">Return to sign in</Link>}>
+  return <AuthShell title="Secure your account" subtitle="Multi-factor authentication is required by your organization or platform administrator role." footer={<Link to="/login" className="font-medium text-primary hover:underline">Return to sign in</Link>}>
     {!configured && <p className="mb-4 rounded-lg border p-3 text-sm text-muted-foreground">The OneCore API is not connected.</p>}
     {error && <p role="alert" className="mb-4 flex gap-2 text-sm text-destructive"><AlertCircle className="size-4" />{describeApiError(error)}</p>}
     {confirm.isSuccess ? <div role="status" className="space-y-4 rounded-xl border bg-card p-5">

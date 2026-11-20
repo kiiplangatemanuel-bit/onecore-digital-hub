@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import CustomDomain, SystemNotice, NoticeDismissal, Organization, Membership, OrganizationInvitation, User, AuditEvent, Branch
-from app.core.security import current_user, require_platform_admin, require_platform_roles, set_verified_user_context
+from app.core.security import current_user, require_platform_admin, require_platform_roles, require_root_superadmin, set_verified_user_context
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, ROLE_PERMISSIONS
 
@@ -15,6 +15,12 @@ def _audit(db, actor, org_id, action, kind, resource_id, detail=""):
     db.add(AuditEvent(actor_user_id=actor, organization_id=org_id, action=action,
                       resource_type=kind, resource_id=str(resource_id), detail=detail))
     db.commit()
+
+def _require_custom_domain_entitlement(db, organization_id: int):
+    from app.api.platform_admin import tenant_entitlement_state
+    if not tenant_entitlement_state(db, organization_id, "custom-domain").get("enabled"):
+        raise HTTPException(403, "Custom domains are not enabled for this organisation's subscription")
+
 
 def _validated_member_branch_scope(db, organization_id: int, raw_scope: str) -> str:
     """Normalize and validate a member's branch scope against active tenant branches."""
@@ -59,6 +65,7 @@ class NoticeIn(BaseModel):
 @router.post("/domains", status_code=201)
 def request_domain(payload: DomainIn, membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_permission(membership, "manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     host = _hostname(payload.hostname)
     if db.query(CustomDomain).filter_by(hostname=host).first():
         raise HTTPException(409, "Hostname is already registered")
@@ -80,6 +87,7 @@ def list_domains(membership=Depends(active_membership), db:Session=Depends(get_d
 @router.post("/domains/{domain_id}/verify")
 def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id).first()
     if not row: raise HTTPException(404,"Domain not found")
     try:
@@ -96,10 +104,11 @@ def verify_domain(domain_id:int,membership=Depends(active_membership),user:User=
             "next_step":"Configure the verified hostname in the hosting ingress and provision TLS before activation."}
 
 @router.post("/admin/domains/{domain_id}/activate")
-def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:Session=Depends(get_db)):
+def activate_domain(domain_id:int,user:User=Depends(require_root_superadmin),db:Session=Depends(get_db)):
     row=db.get(CustomDomain,domain_id)
     if not row or row.status!="verified":
         raise HTTPException(409,"Domain must pass DNS verification before activation")
+    _require_custom_domain_entitlement(db, row.organization_id)
     try:
         context=ssl.create_default_context()
         with socket.create_connection((row.hostname,443),timeout=5) as raw:
@@ -115,6 +124,7 @@ def activate_domain(domain_id:int,user:User=Depends(require_platform_admin),db:S
 @router.post("/domains/{domain_id}/primary")
 def set_primary_domain(domain_id:int,membership=Depends(active_membership),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_permission(membership,"manage")
+    _require_custom_domain_entitlement(db, membership.organization_id)
     row=db.query(CustomDomain).filter_by(id=domain_id,organization_id=membership.organization_id,status="active",tls_status="active").first()
     if not row: raise HTTPException(409,"Only active HTTPS domains can be primary")
     db.query(CustomDomain).filter_by(organization_id=membership.organization_id).update({"is_primary":False})
@@ -575,6 +585,18 @@ def list_organization_members(membership=Depends(active_membership), db: Session
              "user_is_active": u.is_active} for m, u in rows]
 
 
+def _validate_organization_admin_member_change(actor_membership, target_membership, payload):
+    """Tenant admins may manage staff, but cannot appoint or administer peer org admins."""
+    target_is_admin = (target_membership.role or "").lower() == "org_admin"
+    actor_is_target = target_membership.id == actor_membership.id
+    if target_is_admin and not actor_is_target:
+        raise HTTPException(409, "Organization administrator memberships can only be changed by an authorized platform administrator")
+    if (payload.role or "").lower() == "org_admin" and not target_is_admin:
+        raise HTTPException(403, "Only an authorized platform administrator can appoint an organization administrator")
+    if actor_is_target and (not payload.is_active or payload.role != "org_admin"):
+        raise HTTPException(409, "You cannot remove your own organization administrator access")
+
+
 @router.patch("/members/{membership_id}")
 def update_organization_member(membership_id: int, payload: OrganizationMemberUpdateIn,
                                membership=Depends(active_membership), user: User=Depends(current_user),
@@ -595,16 +617,7 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
     ).with_for_update().first()
     if not target:
         raise HTTPException(404, "Organization member not found")
-    if target.user_id == user.id and (not payload.is_active or payload.role != "org_admin"):
-        raise HTTPException(409, "You cannot remove your own organization administrator access")
-    if target.role == "org_admin" and (not payload.is_active or payload.role != "org_admin"):
-        other_admin = db.query(Membership).filter(
-            Membership.organization_id == membership.organization_id,
-            Membership.role == "org_admin", Membership.is_active.is_(True),
-            Membership.id != target.id,
-        ).first()
-        if not other_admin:
-            raise HTTPException(409, "The organization must retain at least one active administrator")
+    _validate_organization_admin_member_change(membership, target, payload)
     scope = _validated_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope

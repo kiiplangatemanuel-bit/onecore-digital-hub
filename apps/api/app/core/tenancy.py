@@ -192,6 +192,13 @@ def active_membership(
     from app.core.security import set_verified_user_context
     set_verified_user_context(db, user.id)
     set_verified_organization_context(db, organization_id)
+    if host_org is not None:
+        # A verified host is still subject to the live subscription/feature gate.
+        # This also blocks access immediately if a plan expires or Superadmin
+        # suspends the custom-domain entitlement without changing user roles.
+        from app.api.platform_admin import tenant_entitlement_state
+        if not tenant_entitlement_state(db, organization_id, "custom-domain").get("enabled"):
+            raise HTTPException(404, "This organisation's custom domain is not enabled")
 
     # Operational API paths are checked here so direct HTTP calls cannot bypass
     # the frontend module filter. Unknown/shared routes are intentionally not

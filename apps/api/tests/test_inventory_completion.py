@@ -171,3 +171,42 @@ def test_inventory_expiry_is_after_the_expiry_calendar_day_not_at_midnight():
     assert "datetime.combine(payload.expiry_date,datetime.max.time()" in code
     assert "InventoryBatch.expiry_date>=datetime.combine(today.date(),datetime.min.time(),tzinfo=timezone.utc)" in code
     assert "exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc)" in code
+
+
+def test_inventory_valuation_distinguishes_fifo_from_weighted_average():
+    from types import SimpleNamespace
+    from app.api.inventory_completion import _value_inventory_batch_layers
+
+    # The ledger has 10 units left, while the batch table still shows both
+    # 10-unit receipt layers because the older issue was recorded by a legacy
+    # non-batch movement. FIFO retains the newer layer; weighted average does not.
+    layers = [
+        SimpleNamespace(id=1, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("10.00")),
+        SimpleNamespace(id=2, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("20.00")),
+    ]
+    remaining_batch_quantity = Decimal("10.000")
+
+    fifo_value = _value_inventory_batch_layers(layers, remaining_batch_quantity, "fifo")
+    weighted_value = _value_inventory_batch_layers(layers, remaining_batch_quantity, "weighted_average")
+
+    assert fifo_value == Decimal("200.00000")
+    assert weighted_value == Decimal("150.000000")
+
+
+def test_inventory_fifo_valuation_rejects_more_quantity_than_receipt_layers():
+    from types import SimpleNamespace
+    from app.api.inventory_completion import _value_inventory_batch_layers
+
+    layers = [
+        SimpleNamespace(id=1, quantity_on_hand=Decimal("2.000"), unit_cost=Decimal("5.00")),
+    ]
+    with pytest.raises(ValueError, match="exceeds available receipt layers"):
+        _value_inventory_batch_layers(layers, Decimal("3.000"), "fifo")
+
+
+def test_inventory_fifo_receipt_layers_have_a_stable_database_order():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    assert "order_by(InventoryBatch.created_at.asc(),InventoryBatch.id.asc())" in code

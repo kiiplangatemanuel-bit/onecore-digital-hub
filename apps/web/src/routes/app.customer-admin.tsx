@@ -9,6 +9,7 @@ import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId }
 import { pageHead } from "@/lib/site";
 import { toggleAllMemberBranches, toggleMemberBranchScope } from "@/lib/branch-scope";
 import { toast } from "sonner";
+import { OrganizationIntegrationsPanel } from "@/components/integrations/IntegrationRegistryPanels";
 
 type Branch = { id: string; code: string; name: string; address?: string; is_active?: boolean };
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
@@ -64,13 +65,13 @@ function OrganizationAdmin() {
   const [role,setRole] = useState("staff");
   const [branchScope,setBranchScope] = useState("*");
   const [memberEdits,setMemberEdits] = useState<Record<number,MemberEdit>>({});
-  const [profileForm,setProfileForm] = useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi"});
+  const [profileForm,setProfileForm] = useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",mfa_required:false});
   const [enabledModules,setEnabledModules] = useState<string[]>([]);
   const [auditBeforeId,setAuditBeforeId] = useState<number|null>(null);
   const branches = useQuery({ queryKey:["org-admin-branches",orgId], queryFn:()=>apiRequest<Branch[]>("/branches/admin"), enabled:!!token && !!orgId, retry:false });
   const invitations = useQuery({ queryKey:["org-admin-invitations",orgId], queryFn:()=>apiRequest<Invitation[]>("/invitations"), enabled:!!token && !!orgId, retry:false });
   const members = useQuery({ queryKey:["org-admin-members",orgId], queryFn:()=>apiRequest<Member[]>("/members"), enabled:!!token && !!orgId, retry:false });
-  const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
+  const organization = useQuery({queryKey:["org-admin-profile",orgId],queryFn:()=>apiRequest<{name:string;industry:string;country:string;currency:string;timezone:string;mfa_required:boolean}>("/workspace/organization"),enabled:!!token&&!!orgId,retry:false});
   const moduleAccess = useQuery({queryKey:["org-admin-modules",orgId],queryFn:()=>apiRequest<{entitled_modules:string[];enabled_modules:string[];available_to_activate:string[];not_entitled:string[];subscription_status:string;plan_code:string|null}>("/workspace/modules"),enabled:!!token&&!!orgId,retry:false});
   const auditHistory = useQuery({queryKey:["org-admin-audit-history",orgId,auditBeforeId],queryFn:()=>apiRequest<AuditHistoryPage>(`/audit-history?limit=50${auditBeforeId?`&before_id=${auditBeforeId}`:""}`),enabled:!!token&&!!orgId,retry:false});
   const notifications = useQuery({queryKey:["org-admin-notifications",orgId],queryFn:()=>apiRequest<WorkflowNotification[]>("/workflows/notifications"),enabled:!!token&&!!orgId,retry:false});
@@ -78,9 +79,9 @@ function OrganizationAdmin() {
   const refresh=()=>{void client.invalidateQueries({queryKey:["org-admin-branches",orgId]});void client.invalidateQueries({queryKey:["org-admin-invitations",orgId]});void client.invalidateQueries({queryKey:["org-admin-members",orgId]});void client.invalidateQueries({queryKey:["organizations"]});};
   const markNotificationRead=useMutation({mutationFn:(id:number)=>apiRequest(`/workflows/notifications/${id}/read`,{method:"POST"}),onSuccess:()=>void client.invalidateQueries({queryKey:["org-admin-notifications",orgId]}),onError:e=>toast.error(describeApiError(e))});
   useEffect(()=>{setAuditBeforeId(null);},[orgId]);
-  useEffect(()=>{if(organization.data)setProfileForm({name:organization.data.name,industry:organization.data.industry,country:organization.data.country,currency:organization.data.currency,timezone:organization.data.timezone});},[organization.data]);
+  useEffect(()=>{if(organization.data)setProfileForm({name:organization.data.name,industry:organization.data.industry,country:organization.data.country,currency:organization.data.currency,timezone:organization.data.timezone,mfa_required:organization.data.mfa_required});},[organization.data]);
   useEffect(()=>{if(moduleAccess.data)setEnabledModules(moduleAccess.data.enabled_modules);},[moduleAccess.data]);
-  const saveProfile=useMutation({mutationFn:()=>apiRequest("/workspace/organization",{method:"PUT",body:profileForm}),onSuccess:()=>{toast.success("Organization profile updated");void client.invalidateQueries({queryKey:["org-admin-profile",orgId]});},onError:e=>toast.error(describeApiError(e))});
+  const saveProfile=useMutation({mutationFn:()=>apiRequest("/workspace/organization",{method:"PUT",body:profileForm}),onSuccess:()=>{toast.success("Organization settings updated");void client.invalidateQueries({queryKey:["org-admin-profile",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const saveModules=useMutation({mutationFn:()=>apiRequest("/workspace/modules",{method:"PUT",body:buildModuleActivationPayload(enabledModules,moduleAccess.data?.entitled_modules??[])}),onSuccess:()=>{toast.success("Assigned module access updated");void client.invalidateQueries({queryKey:["org-admin-modules",orgId]});void client.invalidateQueries({queryKey:["workspace-access",orgId]});},onError:e=>toast.error(describeApiError(e))});
   const addBranch=useMutation({mutationFn:()=>apiRequest<Branch>("/branches",{method:"POST",body:{code:branchCode.trim().toUpperCase(),name:branchName.trim(),address:branchAddress.trim()}}),onSuccess:()=>{toast.success("Branch created");setBranchCode("");setBranchName("");setBranchAddress("");refresh();},onError:e=>toast.error(describeApiError(e))});
   const setBranchStatus=useMutation({mutationFn:(input:{id:string;is_active:boolean})=>apiRequest(`/branches/${input.id}/status`,{method:"PATCH",body:{is_active:input.is_active,reason:"Organization administrator branch lifecycle update"}}),onSuccess:()=>{toast.success("Branch status updated");refresh();},onError:e=>toast.error(describeApiError(e))});
@@ -101,12 +102,13 @@ function OrganizationAdmin() {
     <div className="mb-6 flex flex-wrap gap-3"><Link to="/app" className="text-sm font-semibold text-primary underline">← Workspace</Link><span className="text-sm text-muted-foreground">Organization ID: {orgId}</span></div>
     <div className="grid gap-6 lg:grid-cols-2 mb-8">
       <section id="settings" className="scroll-mt-24 rounded-xl border bg-card p-5"><h2 className="text-lg font-semibold">Organization profile and settings</h2><p className="mt-1 text-sm text-muted-foreground">Update organization details within the selected tenant. The API records profile changes in the organization audit history.</p>
-        {organization.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(organization.error)}</p>:<form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();saveProfile.mutate();}}>
+        {organization.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(organization.error)}</p>:<form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();if(profileForm.mfa_required&&!organization.data?.mfa_required&&!window.confirm("Enable organization MFA now? Existing non-MFA sessions will be blocked on their next request, and every member must enroll before continuing."))return;saveProfile.mutate();}}>
           <label className="text-sm">Organization name<input required minLength={2} value={profileForm.name} onChange={event=>setProfileForm({...profileForm,name:event.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm">Industry<input required minLength={2} value={profileForm.industry} onChange={event=>setProfileForm({...profileForm,industry:event.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm">Country (ISO-2)<input required pattern="[A-Z]{2}" value={profileForm.country} onChange={event=>setProfileForm({...profileForm,country:event.target.value.toUpperCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm">Currency (ISO-4217)<input required pattern="[A-Z]{3}" value={profileForm.currency} onChange={event=>setProfileForm({...profileForm,currency:event.target.value.toUpperCase()})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
           <label className="text-sm sm:col-span-2">IANA timezone<input required value={profileForm.timezone} onChange={event=>setProfileForm({...profileForm,timezone:event.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+          <label className="sm:col-span-2 flex items-start gap-3 rounded-lg border p-3 text-sm"><input type="checkbox" checked={profileForm.mfa_required} onChange={event=>setProfileForm({...profileForm,mfa_required:event.target.checked})} className="mt-1"/><span><strong>Require multi-factor authentication for organization members</strong><span className="mt-1 block text-muted-foreground">When enabled, members without an enrolled authenticator must enroll before accessing the organization. Existing non-MFA sessions are denied on their next request. If a user belongs to multiple organizations, a requirement from any active organization applies to that account. Personal MFA remains enabled, and this setting does not change Superadmin authentication.</span></span></label>
           <Button type="submit" disabled={saveProfile.isPending}>{saveProfile.isPending?"Saving…":"Save organization settings"}</Button>
         </form>}
       </section>
@@ -115,6 +117,7 @@ function OrganizationAdmin() {
         {moduleAccess.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(moduleAccess.error)}</p>:moduleAccess.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading module entitlements…</p>:<><div className="mt-4 max-h-72 space-y-2 overflow-y-auto">{moduleAccess.data?.entitled_modules.map(module=><label key={module} className="flex items-center justify-between gap-3 rounded-lg border p-2 text-sm"><span>{module.replaceAll("-"," ").replaceAll("_"," ")}</span><input type="checkbox" checked={enabledModules.includes(module)} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,module])]:current.filter(item=>item!==module))}/></label>)}</div><p className="mt-2 text-xs text-muted-foreground">{moduleAccess.data?.not_entitled.length??0} modules are not included in the active subscription and cannot be activated here.</p><Button className="mt-3" disabled={saveModules.isPending} onClick={()=>saveModules.mutate()}>{saveModules.isPending?"Saving…":"Save module access"}</Button></>}
       </section>
     </div>
+    <div className="mb-8"><OrganizationIntegrationsPanel/></div>
     <div className="grid gap-4 sm:grid-cols-3 mb-8">
       <div className="rounded-xl border bg-card p-5"><GitBranch className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{branches.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Branches configured</p></div>
       <div className="rounded-xl border bg-card p-5"><Users className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{members.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Organisation members</p></div>
@@ -166,14 +169,15 @@ function OrganizationAdmin() {
 type OrganizationIntegration = {id:number;key:string;name:string;status:string;config:Record<string,unknown>;created_at:string;version:number};
 function OrganizationIntegrationAdmin() {
   const client=useQueryClient();
-  const integrations=useQuery({queryKey:["org-admin-integrations"],queryFn:()=>apiRequest<OrganizationIntegration[]>("/platform/programme/subscriptions/integration"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const integrations=useQuery({queryKey:["org-admin-integrations",orgId],queryFn:()=>apiRequest<OrganizationIntegration[]>("/platform/programme/subscriptions/integration"),enabled:!!orgId,retry:false});
   const [key,setKey]=useState("");
   const [name,setName]=useState("");
   const [provider,setProvider]=useState("mpesa");
   const [secretRef,setSecretRef]=useState("");
   const [environment,setEnvironment]=useState("sandbox");
   const [certificationReference,setCertificationReference]=useState("");
-  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-integrations"]});
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-integrations",orgId]});
   const create=useMutation({mutationFn:()=>apiRequest("/platform/programme/subscriptions/integration",{method:"POST",body:{key:key.trim(),name:name.trim(),config:{provider,environment,secret_manager_ref:secretRef.trim(),certification_reference:certificationReference.trim()},metadata:{scope:"organization"}}}),onSuccess:()=>{toast.success("Integration configuration record created; provider connectivity has not been tested");setKey("");setName("");setSecretRef("");setCertificationReference("");void refresh();},onError:error=>toast.error(describeApiError(error))});
   const transition=useMutation({mutationFn:(item:OrganizationIntegration)=>apiRequest("/platform/programme/subscriptions/integration/"+item.id+"/transition",{method:"POST",body:{status:item.status==="draft"||item.status==="disabled"?"sandbox":"disabled",reason:"Organization administrator integration lifecycle update"}}),onSuccess:()=>{toast.success("Integration lifecycle state updated");void refresh();},onError:error=>toast.error(describeApiError(error))});
   return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
@@ -193,28 +197,29 @@ function OrganizationIntegrationAdmin() {
 
 function OrganizationBillingAdmin() {
   const client=useQueryClient();
-  const plans=useQuery({queryKey:["org-billing-plans"],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),retry:false});
-  const subscriptions=useQuery({queryKey:["org-billing-subscriptions"],queryFn:()=>apiRequest<OrganizationSubscription[]>("/subscriptions/current"),retry:false});
-  const payments=useQuery({queryKey:["org-billing-payments"],queryFn:()=>apiRequest<OrganizationSubscriptionPayment[]>("/subscriptions/payments"),retry:false});
-  const changeRequests=useQuery({queryKey:["org-billing-change-requests"],queryFn:()=>apiRequest<Array<Record<string,unknown>>>("/subscriptions/change-requests"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const plans=useQuery({queryKey:["org-billing-plans",orgId],queryFn:()=>apiRequest<OrganizationPlan[]>("/subscription-plans"),enabled:!!orgId,retry:false});
+  const subscriptions=useQuery({queryKey:["org-billing-subscriptions",orgId],queryFn:()=>apiRequest<OrganizationSubscription[]>("/subscriptions/current"),enabled:!!orgId,retry:false});
+  const payments=useQuery({queryKey:["org-billing-payments",orgId],queryFn:()=>apiRequest<OrganizationSubscriptionPayment[]>("/subscriptions/payments"),enabled:!!orgId,retry:false});
+  const changeRequests=useQuery({queryKey:["org-billing-change-requests",orgId],queryFn:()=>apiRequest<Array<Record<string,unknown>>>("/subscriptions/change-requests"),enabled:!!orgId,retry:false});
   const [selectedPlan,setSelectedPlan]=useState("");
   const [changePlan,setChangePlan]=useState("");
   const [changeReason,setChangeReason]=useState("Organisation plan change request");
   const [method,setMethod]=useState("mpesa");
   const [reference,setReference]=useState("");
-  const refresh=()=>Promise.all([client.invalidateQueries({queryKey:["org-billing-plans"]}),client.invalidateQueries({queryKey:["org-billing-subscriptions"]}),client.invalidateQueries({queryKey:["org-billing-payments"]}),client.invalidateQueries({queryKey:["org-billing-change-requests"]})]);
+  const refresh=()=>Promise.all([client.invalidateQueries({queryKey:["org-billing-plans",orgId]}),client.invalidateQueries({queryKey:["org-billing-subscriptions",orgId]}),client.invalidateQueries({queryKey:["org-billing-payments",orgId]}),client.invalidateQueries({queryKey:["org-billing-change-requests",orgId]})]);
   const start=useMutation({mutationFn:()=>apiRequest("/subscriptions",{method:"POST",body:{plan_id:Number(selectedPlan),auto_renew:false}}),onSuccess:async()=>{toast.success("Subscription request created; payment is not yet confirmed");setSelectedPlan("");await refresh();},onError:error=>toast.error(describeApiError(error))});
-  const current=subscriptions.data?.find(item=>["pending_payment","active","trialing","past_due"].includes(item.status));
+  const current=subscriptions.data?.find(item=>["pending_payment","active","trialing","past_due","expired"].includes(item.status));
   const cancelSubscription=useMutation({mutationFn:()=>apiRequest("/subscriptions/"+current?.id+"/cancel",{method:"POST",body:{}}),onSuccess:async()=>{toast.success("Subscription cancellation recorded");await refresh();},onError:error=>toast.error(describeApiError(error))});
   const requestChange=useMutation({mutationFn:()=>apiRequest("/subscriptions/"+current?.id+"/change-requests",{method:"POST",body:{requested_plan_id:Number(changePlan),reason:changeReason.trim()}}),onSuccess:async()=>{toast.success("Plan change request submitted for Superadmin review; current access is unchanged");setChangePlan("");await refresh();},onError:error=>toast.error(describeApiError(error))});
-  const submitPayment=useMutation({mutationFn:()=>apiRequest("/subscriptions/"+current?.id+"/payments",{method:"POST",body:{method,external_reference:reference.trim(),idempotency_key:crypto.randomUUID()}}),onSuccess:async()=>{toast.success("Payment evidence submitted for verification; access will not activate until verified");setReference("");await refresh();},onError:error=>toast.error(describeApiError(error))});
+  const submitPayment=useMutation({mutationFn:()=>apiRequest("/subscriptions/"+current?.id+"/payments",{method:"POST",body:{method,external_reference:reference.trim(),idempotency_key:crypto.randomUUID()}}),onSuccess:async()=>{toast.success("Payment evidence submitted for verification; subscription access changes only after verification");setReference("");await refresh();},onError:error=>toast.error(describeApiError(error))});
   return <section className="mt-6 rounded-xl border bg-card p-5 space-y-4">
     <div><h2 className="text-lg font-semibold">Subscription and billing</h2><p className="mt-1 text-sm text-muted-foreground">View the organisation's actual subscription and payment records. Payment evidence remains pending until independently reviewed; this screen never marks a payment as successful.</p></div>
     {subscriptions.isPending?<p className="text-sm text-muted-foreground">Loading subscription…</p>:subscriptions.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(subscriptions.error)}</p>:current?<div className="rounded-lg border p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{current.plan?.name||"Subscription"} · {current.currency} {Number(current.amount).toLocaleString()}</h3><span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{current.status.replaceAll("_"," ")}</span></div><p className="mt-1 text-sm text-muted-foreground">Billing interval: {current.billing_interval} · Starts: {current.starts_at?new Date(current.starts_at).toLocaleDateString():"Pending"} · Ends: {current.ends_at?new Date(current.ends_at).toLocaleDateString():"Not yet active"}</p>{current.status!=="canceled"&&<Button className="mt-3" size="sm" variant="outline" disabled={cancelSubscription.isPending} onClick={()=>{if(window.confirm("Cancel this organisation subscription? Existing access follows the current subscription policy."))cancelSubscription.mutate();}}>{cancelSubscription.isPending?"Cancelling…":"Request cancellation"}</Button>}</div>:<p className="rounded-lg border p-3 text-sm text-muted-foreground">No active or pending subscription was found for this organisation.</p>}
     {current&&["active","trialing","past_due"].includes(current.status)&&<div className="rounded-lg border p-4"><h3 className="font-semibold">Request an upgrade or downgrade</h3><p className="mt-1 text-sm text-muted-foreground">Choose a different plan and explain the business reason. The existing subscription and entitlements remain unchanged until Superadmin reviews and approves the request.</p>{plans.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading available plans…</p>:plans.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(plans.error)}</p>:<form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();requestChange.mutate();}}><label className="text-sm">Requested plan<select required value={changePlan} onChange={event=>setChangePlan(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="">Select a plan</option>{plans.data?.filter(plan=>plan.id!==current.plan_id).map(plan=><option key={plan.id} value={plan.id}>{plan.name} · {plan.currency} {Number(plan.amount).toLocaleString()} / {plan.interval}</option>)}</select></label><label className="text-sm">Reason<textarea required minLength={3} maxLength={500} value={changeReason} onChange={event=>setChangeReason(event.target.value)} className="mt-1 min-h-10 w-full rounded-md border bg-background p-2"/></label><Button type="submit" disabled={!changePlan||changeReason.trim().length<3||requestChange.isPending}>{requestChange.isPending?"Submitting…":"Submit plan change request"}</Button></form>}</div>}
     <div className="rounded-lg border p-4"><h3 className="font-semibold">Plan change request history</h3>{changeRequests.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading requests…</p>:changeRequests.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(changeRequests.error)}</p>:!changeRequests.data?.length?<p className="mt-2 text-sm text-muted-foreground">No plan change requests submitted.</p>:<div className="mt-3 space-y-2">{changeRequests.data.map(item=><article key={String(item.id)} className="rounded-md border p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong>{String(item.current_plan_name??"Current plan")} → {String(item.requested_plan_name??"Requested plan")}</strong><span className="capitalize">{String(item.status).replaceAll("_"," ")}</span></div><p className="mt-1 text-muted-foreground">{String(item.change_type)} · {String(item.request_reason??"")}</p>{Boolean(item.decision_note)&&<p className="mt-1">Review: {String(item.decision_note)}</p>}</article>)}</div>}</div>
     {!current&&<div className="rounded-lg border p-4"><h3 className="font-semibold">Available subscription plans</h3>{plans.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading plans…</p>:plans.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(plans.error)}</p>:<><div className="mt-3 grid gap-3 sm:grid-cols-2">{plans.data?.map(plan=><label key={plan.id} className={"cursor-pointer rounded-lg border p-3 "+(selectedPlan===String(plan.id)?"border-primary":"")}><span className="flex items-center gap-2"><input type="radio" name="org-subscription-plan" checked={selectedPlan===String(plan.id)} onChange={()=>setSelectedPlan(String(plan.id))}/><strong>{plan.name}</strong></span><p className="mt-2 text-lg font-semibold">{plan.currency} {Number(plan.amount).toLocaleString()} <span className="text-xs font-normal text-muted-foreground">/ {plan.interval}</span></p><p className="text-sm text-muted-foreground">{plan.description}</p></label>)}</div><Button className="mt-3" disabled={!selectedPlan||start.isPending} onClick={()=>start.mutate()}>{start.isPending?"Submitting…":"Request subscription"}</Button></>}</div>}
-    {current?.status==="pending_payment"&&<div className="rounded-lg border p-4"><h3 className="font-semibold">Submit payment evidence</h3><p className="mt-1 text-sm text-muted-foreground">Enter the provider reference from your completed payment. The payment remains pending until a permitted reviewer verifies it against authoritative records.</p><form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();submitPayment.mutate();}}><label className="text-sm">Payment method<select value={method} onChange={event=>setMethod(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="mpesa">M-Pesa</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option><option value="cash">Cash</option></select></label><label className="text-sm">External payment reference<input required minLength={4} maxLength={120} value={reference} onChange={event=>setReference(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><Button type="submit" disabled={submitPayment.isPending||reference.trim().length<4}>{submitPayment.isPending?"Submitting…":"Submit for verification"}</Button></form></div>}
+    {current&&["pending_payment","expired"].includes(current.status)&&<div className="rounded-lg border p-4"><h3 className="font-semibold">{current.status==="expired"?"Renew expired subscription":"Submit payment evidence"}</h3><p className="mt-1 text-sm text-muted-foreground">Enter the provider reference from your completed payment. The payment remains pending until a permitted reviewer verifies it against authoritative records.</p><form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={event=>{event.preventDefault();submitPayment.mutate();}}><label className="text-sm">Payment method<select value={method} onChange={event=>setMethod(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="mpesa">M-Pesa</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option><option value="cash">Cash</option></select></label><label className="text-sm">External payment reference<input required minLength={4} maxLength={120} value={reference} onChange={event=>setReference(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><Button type="submit" disabled={submitPayment.isPending||reference.trim().length<4}>{submitPayment.isPending?"Submitting…":"Submit for verification"}</Button></form></div>}
     <div className="border-t pt-4"><h3 className="font-semibold">Payment history</h3>{payments.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading payment history…</p>:payments.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(payments.error)}</p>:!payments.data?.length?<p className="mt-2 text-sm text-muted-foreground">No subscription payments recorded.</p>:<div className="mt-3 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Date</th><th className="p-2">Method</th><th className="p-2">Reference</th><th className="p-2">Amount</th><th className="p-2">Status</th></tr></thead><tbody>{payments.data.map(payment=><tr key={payment.id} className="border-b"><td className="p-2 whitespace-nowrap">{new Date(payment.created_at).toLocaleString()}</td><td className="p-2">{payment.method}</td><td className="p-2">{payment.external_reference}</td><td className="p-2">{payment.currency} {Number(payment.amount).toLocaleString()}</td><td className="p-2 capitalize">{payment.status.replaceAll("_"," ")}</td></tr>)}</tbody></table></div>}</div>
   </section>;
 }
@@ -222,14 +227,15 @@ function OrganizationBillingAdmin() {
 type OrganizationDepartment = {id:number;name:string;code:string;description?:string;branch_id:string|null;manager_user_ids:number[];is_active:boolean;created_at:string};
 function OrganizationDepartmentAdmin({branches,members}:{branches:Branch[];members:Member[]}) {
   const client=useQueryClient();
-  const departments=useQuery({queryKey:["org-admin-departments"],queryFn:()=>apiRequest<OrganizationDepartment[]>("/workflows/departments?include_inactive=true"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const departments=useQuery({queryKey:["org-admin-departments",orgId],queryFn:()=>apiRequest<OrganizationDepartment[]>("/workflows/departments?include_inactive=true"),enabled:!!orgId,retry:false});
   const [name,setName]=useState("");
   const [code,setCode]=useState("");
   const [description,setDescription]=useState("");
   const [branchId,setBranchId]=useState("");
   const [managerIds,setManagerIds]=useState<number[]>([]);
   const eligibleManagers=members.filter(member=>member.is_active&&member.user_is_active&&["org_admin","branch_admin","manager","hr_admin","hr_manager"].includes(member.role));
-  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-departments"]});
+  const refresh=()=>client.invalidateQueries({queryKey:["org-admin-departments",orgId]});
   const create=useMutation({
     mutationFn:()=>apiRequest<OrganizationDepartment>("/workflows/departments",{method:"POST",body:{name:name.trim(),code:code.trim().toUpperCase(),description:description.trim(),branch_id:branchId||null,manager_user_ids:managerIds}}),
     onSuccess:()=>{toast.success("Department created");setName("");setCode("");setDescription("");setBranchId("");setManagerIds([]);void refresh();},
@@ -259,14 +265,15 @@ function OrganizationDepartmentAdmin({branches,members}:{branches:Branch[];membe
 type OrganizationNoticeHistoryItem = {id:number;title:string;message:string;severity:string;created_at:string;is_read:boolean;organization_id:number|null};
 function OrganizationNotifications({members}:{members:Member[]}) {
   const client=useQueryClient();
-  const history=useQuery({queryKey:["org-admin-notice-history"],queryFn:()=>apiRequest<{items:OrganizationNoticeHistoryItem[]}>("/notices/history?status=all&limit=100"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const history=useQuery({queryKey:["org-admin-notice-history",orgId],queryFn:()=>apiRequest<{items:OrganizationNoticeHistoryItem[]}>("/notices/history?status=all&limit=100"),enabled:!!orgId,retry:false});
   const [title,setTitle]=useState("");
   const [message,setMessage]=useState("");
   const [severity,setSeverity]=useState("info");
   const [recipientIds,setRecipientIds]=useState<string[]>([]);
   const publish=useMutation({
     mutationFn:()=>apiRequest("/workspace/notices",{method:"POST",body:{title:title.trim(),message:message.trim(),severity,user_ids:recipientIds.map(Number)}}),
-    onSuccess:async()=>{toast.success("Organization notification published");setTitle("");setMessage("");setSeverity("info");setRecipientIds([]);await Promise.all([client.invalidateQueries({queryKey:["org-admin-notice-history"]}),client.invalidateQueries({queryKey:["site-notices"]})]);},
+    onSuccess:async()=>{toast.success("Organization notification published");setTitle("");setMessage("");setSeverity("info");setRecipientIds([]);await Promise.all([client.invalidateQueries({queryKey:["org-admin-notice-history",orgId]}),client.invalidateQueries({queryKey:["site-notices"]})]);},
     onError:error=>toast.error(describeApiError(error)),
   });
   const toggleRecipient=(id:number,checked:boolean)=>setRecipientIds(current=>checked?[...new Set([...current,String(id)])]:current.filter(value=>value!==String(id)));
@@ -285,8 +292,9 @@ function OrganizationNotifications({members}:{members:Member[]}) {
 
 function OrganizationPermissionControls({members}:{members:Member[]}) {
   const client=useQueryClient();
-  const roles=useQuery({queryKey:["org-admin-role-permissions"],queryFn:()=>apiRequest<Array<{role:string;permissions:Record<string,boolean>}>>("/workspace/permissions/roles"),retry:false});
-  const overrides=useQuery({queryKey:["org-admin-member-overrides"],queryFn:()=>apiRequest<Array<{membership_id:number;user_id:number;role:string;permission_key:string;allowed:boolean;reason:string}>>("/workspace/permissions/overrides"),retry:false});
+  const orgId=getActiveOrganizationId()??"";
+  const roles=useQuery({queryKey:["org-admin-role-permissions",orgId],queryFn:()=>apiRequest<Array<{role:string;permissions:Record<string,boolean>}>>("/workspace/permissions/roles"),enabled:!!orgId,retry:false});
+  const overrides=useQuery({queryKey:["org-admin-member-overrides",orgId],queryFn:()=>apiRequest<Array<{membership_id:number;user_id:number;role:string;permission_key:string;allowed:boolean;reason:string}>>("/workspace/permissions/overrides"),enabled:!!orgId,retry:false});
   const [selectedRole,setSelectedRole]=useState("staff");
   const [selectedModule,setSelectedModule]=useState("finance");
   const [roleEdits,setRoleEdits]=useState<Record<string,boolean>>({});
@@ -300,17 +308,17 @@ function OrganizationPermissionControls({members}:{members:Member[]}) {
   const memberChoices=members.filter(member=>member.is_active&&member.user_is_active&&member.role!=="org_admin");
   const saveRole=useMutation({
     mutationFn:()=>apiRequest(`/workspace/permissions/roles/${selectedRole}`,{method:"PUT",body:{permissions:permissionKeys.map(permission_key=>({permission_key,allowed:roleEdits[permission_key]??false}))}}),
-    onSuccess:async()=>{toast.success("Role permission matrix saved");await client.invalidateQueries({queryKey:["org-admin-role-permissions"]});},
+    onSuccess:async()=>{toast.success("Role permission matrix saved");await client.invalidateQueries({queryKey:["org-admin-role-permissions",orgId]});},
     onError:error=>toast.error(describeApiError(error)),
   });
   const saveOverride=useMutation({
     mutationFn:()=>apiRequest(`/workspace/permissions/memberships/${memberId}/overrides/${encodeURIComponent(permissionKey)}`,{method:"PUT",body:{allowed:overrideAllowed,reason:overrideReason}}),
-    onSuccess:async()=>{toast.success("Individual permission override saved");await client.invalidateQueries({queryKey:["org-admin-member-overrides"]});},
+    onSuccess:async()=>{toast.success("Individual permission override saved");await client.invalidateQueries({queryKey:["org-admin-member-overrides",orgId]});},
     onError:error=>toast.error(describeApiError(error)),
   });
   async function removeOverride(row:{membership_id:number;permission_key:string}) {
     if(!window.confirm(`Remove the ${row.permission_key} override for this member?`))return;
-    try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides"]});}
+    try{await apiRequest(`/workspace/permissions/memberships/${row.membership_id}/overrides/${encodeURIComponent(row.permission_key)}`,{method:"DELETE"});toast.success("Permission override removed");await client.invalidateQueries({queryKey:["org-admin-member-overrides",orgId]});}
     catch(error){toast.error(describeApiError(error));}
   }
   useEffect(()=>{if(roleRow){setRoleEdits({...roleRow.permissions});const first=Object.keys(roleRow.permissions)[0];if(first)setSelectedModule(first.split(".")[0]);}},[roleRow?.role,roleRow?.permissions]);

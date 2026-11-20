@@ -16,6 +16,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
@@ -34,6 +35,36 @@ from app.core.authorization import require_permission, can_access_branch
 
 router = APIRouter(prefix="/api/v1/integrations/mpesa", tags=["M-Pesa"])
 CENT = Decimal("0.01")
+
+
+def _lock_mpesa_receipt(db: Session, receipt: str) -> None:
+    """Serialize allocation of a provider receipt across collections and refunds."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:receipt_key, 0))"),
+            {"receipt_key": "onecore-mpesa-receipt:" + receipt.strip().upper()},
+        )
+
+
+def _mpesa_receipt_already_used(
+    db: Session, receipt: str, *,
+    exclude_payment_intent_id: int | None = None,
+    exclude_refund_intent_id: int | None = None,
+) -> bool:
+    """Receipts are globally unique across both STK collection and B2C refund flows."""
+    payment_query = db.query(MpesaPaymentIntent).filter(
+        MpesaPaymentIntent.mpesa_receipt_number == receipt,
+    )
+    if exclude_payment_intent_id is not None:
+        payment_query = payment_query.filter(MpesaPaymentIntent.id != exclude_payment_intent_id)
+    if payment_query.first():
+        return True
+    refund_query = db.query(MpesaRefundIntent).filter(
+        MpesaRefundIntent.mpesa_receipt_number == receipt,
+    )
+    if exclude_refund_intent_id is not None:
+        refund_query = refund_query.filter(MpesaRefundIntent.id != exclude_refund_intent_id)
+    return refund_query.first() is not None
 
 
 def normalize_phone(value: str) -> str:
@@ -617,11 +648,10 @@ def _stk_callback(db: Session, token: str, body: dict):
             intent.result_description = "Successful callback did not include a valid M-Pesa receipt number"
             db.commit()
             return True
-        duplicate_receipt = db.query(MpesaPaymentIntent).filter(
-            MpesaPaymentIntent.mpesa_receipt_number == receipt,
-            MpesaPaymentIntent.id != intent.id,
-        ).first()
-        if duplicate_receipt:
+        _lock_mpesa_receipt(db, receipt)
+        if _mpesa_receipt_already_used(
+            db, receipt, exclude_payment_intent_id=intent.id,
+        ):
             intent.status = "exception"
             intent.result_description = "M-Pesa receipt number has already been applied to another payment"
             db.commit()
@@ -1061,11 +1091,10 @@ def _b2c_callback(db: Session, token: str, body: dict, timeout=False):
             intent.result_description = "Successful B2C callback is missing its refund record or transaction receipt"
             db.commit()
             return True
-        duplicate_receipt = db.query(MpesaRefundIntent).filter(
-            MpesaRefundIntent.mpesa_receipt_number == receipt,
-            MpesaRefundIntent.id != intent.id,
-        ).first()
-        if duplicate_receipt:
+        _lock_mpesa_receipt(db, receipt)
+        if _mpesa_receipt_already_used(
+            db, receipt, exclude_refund_intent_id=intent.id,
+        ):
             intent.status = "exception"
             intent.result_description = "M-Pesa receipt number has already been applied to another refund"
             db.commit()

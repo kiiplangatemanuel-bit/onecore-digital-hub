@@ -849,11 +849,17 @@ def get_price_list_prices(price_list_id:int,membership=Depends(active_membership
         for price,p in rows]
 
 
-def _value_inventory_batch_layers(layers, valued_batch_qty: Decimal, method: str, landed_cost_by_batch: dict[int, Decimal] | None = None) -> Decimal:
-    """Value the remaining batch-managed quantity using FIFO or weighted average."""
+def _value_inventory_batch_layers(
+    layers,
+    valued_batch_qty: Decimal,
+    method: str,
+    landed_cost_by_batch: dict[int, Decimal] | None = None,
+) -> Decimal:
+    """Value remaining receipt layers using FIFO or weighted average, including landed cost."""
     if valued_batch_qty <= 0 or not layers:
         return Decimal("0")
     landed_cost_by_batch = landed_cost_by_batch or {}
+
     if method == "fifo":
         remaining = valued_batch_qty
         value = Decimal("0")
@@ -869,14 +875,20 @@ def _value_inventory_batch_layers(layers, valued_batch_qty: Decimal, method: str
         if remaining > 0:
             raise ValueError("Batch valuation quantity exceeds available receipt layers")
         return value
+
     total_quantity = sum((dec(batch.quantity_on_hand) for batch in layers), Decimal("0"))
     if total_quantity <= 0:
         return Decimal("0")
-    total_cost = sum((
-        dec(batch.quantity_on_hand) * dec(batch.unit_cost) + dec(landed_cost_by_batch.get(batch.id, Decimal("0")))
-        for batch in layers
-    ), Decimal("0"))
-    return (total_cost / total_quantity) * valued_batch_qty
+    total_cost = sum(
+        (
+            dec(batch.quantity_on_hand) * dec(batch.unit_cost)
+            + dec(landed_cost_by_batch.get(batch.id, Decimal("0")))
+            for batch in layers
+        ),
+        Decimal("0"),
+    )
+    weighted_unit_cost = total_cost / total_quantity
+    return weighted_unit_cost * valued_batch_qty
 
 
 @router.get("/valuation")
@@ -921,7 +933,12 @@ def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(
             landed_cost_by_batch = {int(batch_id): dec(value or 0) for batch_id, value in landed_rows}
         # Legacy/non-batch stock remains valued at the configured product cost.
         valued_batch_qty=min(batch_qty,on_hand)
-        batch_value=_value_inventory_batch_layers(layers,valued_batch_qty,method,landed_cost_by_batch)
+        # Batch-aware FEFO/FIFO issues update their source layers directly.
+        # For legacy untracked issues, FIFO assumes oldest layers were consumed
+        # first; weighted average uses weighted receipt cost, including capitalized landed costs.
+        batch_value=_value_inventory_batch_layers(
+            layers, valued_batch_qty, method, landed_cost_by_batch
+        )
         unbatched_qty=max(Decimal("0"),on_hand-valued_batch_qty)
         unbatched_value=unbatched_qty*dec(product.cost_price)
         value=(batch_value+unbatched_value).quantize(MONEY,rounding=ROUND_HALF_UP)

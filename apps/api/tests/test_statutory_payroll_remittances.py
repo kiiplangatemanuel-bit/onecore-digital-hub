@@ -15,6 +15,8 @@ from app.main import app
 
 
 def test_statutory_batch_approval_remittance_and_ledger_settlement():
+    from contextlib import asynccontextmanager
+
     engine=create_engine("sqlite://",connect_args={"check_same_thread":False},poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session=sessionmaker(bind=engine,autoflush=False,autocommit=False,expire_on_commit=False)
@@ -52,6 +54,13 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
     app.dependency_overrides[get_db]=override_db
     app.dependency_overrides[current_user]=override_user
     app.dependency_overrides[active_membership]=override_membership
+    original_lifespan=app.router.lifespan_context
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    app.router.lifespan_context=test_lifespan
     try:
         with TestClient(app) as client:
             created=client.post("/api/v1/payroll/statutory-batches",json={"payroll_run_ids":[run_id],"idempotency_key":"statutory-batch-001"})
@@ -114,6 +123,7 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
             finally:
                 check.close()
     finally:
+        app.router.lifespan_context=original_lifespan
         app.dependency_overrides.pop(get_db,None)
         app.dependency_overrides.pop(current_user,None)
         app.dependency_overrides.pop(active_membership,None)

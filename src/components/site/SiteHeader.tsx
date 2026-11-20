@@ -78,6 +78,11 @@ export function SiteHeader() {
   const authenticated = !!token && user.isSuccess;
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
+  const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready&&!!token&&user.isSuccess&&isPlatformAdmin,retry:false,staleTime:15_000});
+  const grantedPlatformPermissions=platformPermissions.data?.permissions??[];
+  const platformTabs=[{id:"overview",label:"Overview",permission:"dashboard.read"},{id:"access",label:"My permissions",permission:"dashboard.read"},{id:"security",label:"Security",permission:"security.read"},{id:"organizations",label:"Organizations",permission:"organizations.read"},{id:"users",label:"Users",permission:"identity.users.read"},{id:"roles",label:"Platform roles",permission:"identity.roles.read"},{id:"support",label:"Support tickets",permission:"support.read"},{id:"subscriptions",label:"Subscriptions",permission:"subscriptions.read"},{id:"payments",label:"Payments",permission:"payments.read"},{id:"plans",label:"Plans",permission:"subscriptions.manage"},{id:"notices",label:"Notices",permission:"notices.read"},{id:"products",label:"Products",permission:"products.read"},{id:"modules",label:"Modules",permission:"modules.read"},{id:"globalConfig",label:"Global configuration",permission:"global_config.read"},{id:"entitlements",label:"Tenant entitlements",permission:"tenant_entitlements.read"},{id:"partners",label:"Partner programme",permission:"partners.read"},{id:"featureFlags",label:"Feature flags",permission:"feature_flags.read"},{id:"maintenance",label:"Maintenance",permission:"maintenance.read"},{id:"incidents",label:"Incidents",permission:"incidents.read"},{id:"audit",label:"Audit log",permission:"audit.read"},{id:"integrations",label:"Integrations",permission:"integrations.read"},{id:"operations",label:"Platform operations",permission:"dashboard.read",permissions:["maintenance.read","incidents.read","integrations.read","security.read"]}];
+  const authorizedPlatformTabs=platformTabs.filter(item=>grantedPlatformPermissions.includes("*")||grantedPlatformPermissions.includes(item.permission)||("permissions" in item&&item.permissions.some(permission=>grantedPlatformPermissions.includes(permission))));
+  const adminBase=role==="root_superadmin"?"/superadmin":"/admin";
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const modules = useMemo(() => (access.data?.modules ?? []).filter(key => !!moduleLabels[key]),[access.data?.modules]);
 
@@ -108,8 +113,12 @@ export function SiteHeader() {
 
   const adminLinks = (
     <>
-      <a href="/admin" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Administration</a>
-      <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><Settings className="size-4"/> Account security & devices</a>
+      <a href={adminBase} onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Administration overview</a>
+      <p className="px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{role==="root_superadmin"?"Superadmin modules":"Administration modules"}</p>
+      {authorizedPlatformTabs.map(item=><a key={item.id} href={adminBase+"#"+item.id} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{item.label}</a>)}
+      {platformPermissions.isPending&&<p className="px-3 py-2 text-xs text-muted-foreground">Loading authorized modules…</p>}
+      {platformPermissions.isError&&<p role="alert" className="px-3 py-2 text-xs text-destructive">Could not load administration permissions.</p>}
+      <a href="/account/security" onClick={()=>setOpen(false)} className="mt-3 flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><Settings className="size-4"/> Account security & devices</a>
       <button type="button" onClick={signOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-medium text-destructive hover:bg-muted"><LogOut className="size-4"/> Log out</button>
     </>
   );

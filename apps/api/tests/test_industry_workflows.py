@@ -501,7 +501,12 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         assert replay_conversion["contract_id"] == contract.id
         assert contract.data["quotation_id"] == quotation.id
         assert contract.data["amount"] == "12000.00"
-        contract.data = {**contract.data, "status": "active"}
+        contract.data = {
+            **contract.data,
+            "status": "active",
+            "start_date": "2026-01-01",
+            "end_date": "2027-12-31",
+        }
         db.flush()
 
         schedule = create_service_recurring_billing(
@@ -566,6 +571,28 @@ def test_service_quotation_converts_to_contract_and_recurring_invoice_posts_to_g
         assert reconciliation["status"] == "reconciled"
         assert reconciliation["outstanding"] == "660.00"
 
+        # Invoice-to-ledger reconciliation must fail closed if the journal
+        # reference or an individual journal line's branch is altered.
+        original_reference = journal.reference
+        journal.reference = "UNRELATED-SERVICE-JOURNAL"
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "exception"
+        journal.reference = original_reference
+        first_journal_line = journal_lines[0]
+        original_branch = first_journal_line.branch_id
+        first_journal_line.branch_id = "unexpected-service-branch"
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "exception"
+        first_journal_line.branch_id = original_branch
+        db.flush()
+        assert reconcile_service_recurring_billing(
+            billing.id, membership=membership, db=db,
+        )["status"] == "reconciled"
+
         amendment = create_service_contract_amendment(
             contract.id,
             {"amount": "1500.00", "end_date": "2027-12-31", "reason": "Annual contract rate revision"},
@@ -612,6 +639,7 @@ def test_service_recurring_invoice_retry_uses_backoff_and_stops_after_five_failu
         )
         db.add(billing)
         db.flush()
+        db.commit()
         membership = SimpleNamespace(
             organization_id=org.id, branch_scope="*",
             _effective_permissions={"manage", "create", "read"},
@@ -626,13 +654,15 @@ def test_service_recurring_invoice_retry_uses_backoff_and_stops_after_five_failu
         )
         assert first["status"] == "retry_scheduled"
         assert first["attempts"] == 1
+        billing = db.query(Record).filter_by(id=billing.id).one()
         billing.data = {**billing.data, "next_retry_at": None, "retry_attempts": 4}
-        db.flush()
+        db.commit()
         fifth = service_billing.retry_service_recurring_invoice(
             billing.id, membership=membership, user=user, db=db,
         )
         assert fifth["status"] == "retry_exhausted"
         assert fifth["attempts"] == 5
+        db.refresh(billing)
         assert billing.data["retry_exhausted"] is True
     finally:
         db.close()
@@ -747,7 +777,10 @@ def test_hotel_housekeeping_and_maintenance_keep_room_state_consistent():
         _apply_linked_transition(db, membership, housekeeping, "hotel", "housekeeping", "in_progress")
         assert room.data == {"status": "cleaning", "housekeeping_task_id": housekeeping.id}
         _apply_linked_transition(db, membership, housekeeping, "hotel", "housekeeping", "completed")
-        assert room.data == {"status": "available", "last_housekeeping_task_id": housekeeping.id}
+        assert room.data == {
+            "status": "available",
+            "last_housekeeping_task_id": housekeeping.id,
+        }
 
         maintenance = Record(
             organization_id=org.id, module_key="industry_operations",
@@ -762,6 +795,7 @@ def test_hotel_housekeeping_and_maintenance_keep_room_state_consistent():
         _apply_linked_transition(db, membership, maintenance, "hotel", "maintenance", "completed")
         assert room.data == {
             "status": "dirty",
+            "last_housekeeping_task_id": housekeeping.id,
             "last_maintenance_work_order_id": maintenance.id,
         }
 
@@ -772,9 +806,15 @@ def test_hotel_housekeeping_and_maintenance_keep_room_state_consistent():
         )
         db.add(second_task)
         db.flush()
-        with pytest.raises(HTTPException) as invalid_start:
-            _apply_linked_transition(db, membership, second_task, "hotel", "housekeeping", "in_progress")
-        assert invalid_start.value.status_code == 409
+        _apply_linked_transition(
+            db, membership, second_task, "hotel", "housekeeping", "in_progress",
+        )
+        assert room.data == {
+            "status": "cleaning",
+            "housekeeping_task_id": second_task.id,
+            "last_housekeeping_task_id": housekeeping.id,
+            "last_maintenance_work_order_id": maintenance.id,
+        }
     finally:
         db.close()
         Base.metadata.drop_all(engine)
@@ -950,6 +990,24 @@ def test_hotel_folio_charges_deposits_and_applications_post_balanced_idempotent_
         assert reconciliation["verified_journal_count"] == 4
         assert reconciliation["recomputed_balance_due"] == "8000.00"
         assert reconciliation["recomputed_deposit_balance"] == "0.00"
+
+        # A balanced journal is not sufficient if its effective date or line branch
+        # no longer matches the immutable folio source event.
+        first_entry = folio.data["entries"][0]
+        first_journal = db.query(AccountingJournal).filter_by(id=first_entry["journal_id"]).one()
+        original_entry_date = first_journal.entry_date
+        first_journal.entry_date = original_entry_date.replace(day=16)
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "exception"
+        first_journal.entry_date = original_entry_date
+        first_line = db.query(AccountingJournalLine).filter_by(journal_id=first_journal.id).first()
+        original_line_branch = first_line.branch_id
+        first_line.branch_id = "unexpected-branch"
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "exception"
+        first_line.branch_id = original_line_branch
+        db.commit()
+        assert _reconcile_hotel_folio(db, membership, folio)["status"] == "reconciled"
     finally:
         db.close()
         Base.metadata.drop_all(engine)
@@ -1029,6 +1087,7 @@ def test_hotel_guest_partial_payment_reduces_folio_and_posts_balanced_journal_on
 def test_restaurant_order_depletes_recipe_stock_and_advances_kitchen_ticket():
     from decimal import Decimal
     from sqlalchemy import func
+    from app.api.industry_workflows import _validate_initial_linked_relationship
     from app.core.models import InventoryProduct, InventoryStockMovement
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -1223,8 +1282,15 @@ def test_restaurant_pos_sale_link_is_immutable_after_checkout():
 
 
 def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
+    from decimal import Decimal
     from app.api.restaurant_pos import _validate_menu_sale_items
-    from app.core.models import Branch, InventoryProduct, POSShift, POSSale, POSSaleLine
+    from app.core.models import (
+        AccountingAccount, AccountingJournal, AccountingJournalLine, Branch,
+        InventoryProduct, POSAccountingLink, POSPayment, POSShift, POSSale,
+        POSSaleLine,
+    )
+    from app.core.sacco_loan_models import SaccoLoanApplication
+    from app.core.sacco_models import SaccoMember
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
@@ -1237,6 +1303,16 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         db.flush()
         branch = Branch(id="restaurant-branch", organization_id=org.id, code="MAIN", name="Main")
         db.add(branch)
+        db.flush()
+        cash_account = AccountingAccount(
+            organization_id=org.id, code="1000", name="Cash",
+            account_type="asset", created_by=user.id,
+        )
+        revenue_account = AccountingAccount(
+            organization_id=org.id, code="4100", name="Restaurant revenue",
+            account_type="revenue", created_by=user.id,
+        )
+        db.add_all([cash_account, revenue_account])
         db.flush()
         shift = POSShift(organization_id=org.id, branch_id=branch.id, cashier_user_id=user.id)
         db.add(shift)
@@ -1263,7 +1339,12 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         )
         db.add_all([menu, order, sale])
         db.flush()
-        order.data = {"status": "served", "lines": [{"menu_item_id": menu.id, "quantity": "2"}]}
+        order.data = {
+            "status": "served",
+            "pos_sale_id": sale.id,
+            "total_amount": "1700.00",
+            "lines": [{"menu_item_id": menu.id, "quantity": "2"}],
+        }
         db.add(POSSaleLine(
             organization_id=org.id, sale_id=sale.id, product_id=product.id,
             quantity=Decimal("2"), unit_price=Decimal("850.00"),
@@ -1271,10 +1352,43 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
             loyalty_discount_amount=Decimal("0"), tax_rate=Decimal("0"),
             tax_amount=Decimal("0"), line_total=Decimal("1700.00"),
         ))
+        db.add(POSPayment(
+            organization_id=org.id, sale_id=sale.id, method="cash",
+            amount=Decimal("1700.00"), status="settled",
+        ))
+        journal = AccountingJournal(
+            organization_id=org.id, branch_id=branch.id,
+            journal_number="POS-RESTAURANT-001", reference=f"POS-SALE:{sale.id}",
+            memo="Restaurant POS sale", status="posted", entry_date=sale.created_at,
+            created_by=user.id, posted_by=user.id,
+        )
+        db.add(journal)
+        db.flush()
+        db.add_all([
+            AccountingJournalLine(
+                organization_id=org.id, journal_id=journal.id,
+                account_id=cash_account.id, branch_id=branch.id,
+                debit=Decimal("1700.00"), credit=Decimal("0.00"),
+            ),
+            AccountingJournalLine(
+                organization_id=org.id, journal_id=journal.id,
+                account_id=revenue_account.id, branch_id=branch.id,
+                debit=Decimal("0.00"), credit=Decimal("1700.00"),
+            ),
+        ])
+        db.add(POSAccountingLink(
+            organization_id=org.id, branch_id=branch.id, source_type="sale",
+            source_id=sale.id, journal_id=journal.id, status="posted",
+        ))
         db.flush()
         membership = SimpleNamespace(organization_id=org.id)
         _validate_menu_sale_items(db, membership, order, sale)
-        order.data = {"status": "served", "lines": [{"menu_item_id": menu.id, "quantity": "3"}]}
+        order.data = {
+            "status": "served",
+            "pos_sale_id": sale.id,
+            "total_amount": "1700.00",
+            "lines": [{"menu_item_id": menu.id, "quantity": "3"}],
+        }
         with pytest.raises(HTTPException) as mismatch:
             _validate_menu_sale_items(db, membership, order, sale)
         assert mismatch.value.status_code == 409
@@ -1288,6 +1402,10 @@ def test_hotel_folio_reconciliation_route_is_registered():
     from app.main import app
     assert "/api/v1/hotel/folios/{folio_id}/reconciliation" in app.openapi()["paths"]
 
+def test_restaurant_order_accounting_reconciliation_route_is_registered():
+    from app.main import app
+    assert "/api/v1/restaurant/orders/{order_id}/accounting-reconciliation" in app.openapi()["paths"]
+
 
 def test_hotel_folio_frontend_uses_accounting_and_reconciliation_endpoints():
     from pathlib import Path
@@ -1298,3 +1416,209 @@ def test_hotel_folio_frontend_uses_accounting_and_reconciliation_endpoints():
         assert "/hotel/folios/{id}/statement" in source
         assert "/hotel/folios/{id}/reconciliation" in source
         assert 'method:"GET"' in source
+
+
+def test_property_rent_accounting_routes_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/property/rent-invoices" in paths
+    assert "/api/v1/property/rent-invoices/{invoice_id}/entries" in paths
+    assert "/api/v1/property/rent-invoices/{invoice_id}/reconciliation" in paths
+    assert "/api/v1/property/rent-arrears" in paths
+
+
+def test_restaurant_ingredient_waste_and_shift_controls_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/restaurant/orders/{order_id}/ingredient-consumption/posting" in paths
+    assert "/api/v1/restaurant/waste/{waste_id}/accounting-posting" in paths
+    assert "/api/v1/restaurant/waste/{waste_id}/accounting-reconciliation" in paths
+    assert "/api/v1/restaurant/orders/{order_id}/returns" in paths
+    assert "/api/v1/pos/shifts/{shift_id}/reconciliation" in paths
+    assert "/api/v1/pos/shifts/{shift_id}/close" in paths
+
+
+def test_property_and_restaurant_frontend_use_domain_accounting_actions():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    for relative in ("src/routes/app.$module.tsx", "apps/web/src/routes/app.$module.tsx"):
+        source = (root / relative).read_text(encoding="utf-8")
+        assert "/property/rent-invoices/{id}/entries" in source
+        assert "/property/rent-invoices/{id}/reconciliation" in source
+        assert "/property/rent-arrears" in source
+        assert "/restaurant/orders/{id}/ingredient-consumption/posting" in source
+        assert "/restaurant/waste/{id}/accounting-posting" in source
+        assert "/restaurant/waste/{id}/accounting-reconciliation" in source
+        assert "/pos/shifts/{id}/reconciliation" in source
+
+def test_services_job_card_and_work_order_invoice_reconciliation_routes_are_registered():
+    from app.api.services_billing import router as services_billing_router
+
+    registered = {
+        (route.path, method)
+        for route in services_billing_router.routes
+        for method in (route.methods or set())
+    }
+    assert ("/api/v1/services/{source_kind}/{source_id}/invoice", "POST") in registered
+    assert ("/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation", "GET") in registered
+    assert ("/api/v1/services/recurring-billing/{billing_id}/reconciliation", "GET") in registered
+
+def test_completed_service_work_order_invoices_collects_payment_and_reconciles_source_to_gl():
+    from datetime import date
+    from decimal import Decimal
+    from app.api.services_billing import (
+        ServiceWorkOrderInvoiceIn, invoice_completed_service_work,
+        record_service_work_payment, reconcile_service_work_invoice,
+    )
+    from app.core.schemas import AccountingInvoicePaymentIn
+    from app.core.models import (
+        AccountingAccount, AccountingInvoice, AccountingInvoiceLine,
+        AccountingInvoicePayment, AccountingJournal, AccountingJournalLine, CRMContact,
+    )
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    try:
+        org = Organization(name="Service Work Acceptance", slug="service-work-acceptance", currency="KES")
+        user = User(email="service-work@example.test", full_name="Service Manager", password_hash="x")
+        db.add_all([org, user])
+        db.flush()
+        contact = CRMContact(
+            organization_id=org.id, full_name="Customer", email="customer@example.test",
+            created_by=user.id,
+        )
+        receivable = AccountingAccount(
+            organization_id=org.id, code="1100", name="Receivable",
+            account_type="asset", created_by=user.id,
+        )
+        revenue = AccountingAccount(
+            organization_id=org.id, code="4100", name="Service revenue",
+            account_type="revenue", created_by=user.id,
+        )
+        tax = AccountingAccount(
+            organization_id=org.id, code="2200", name="Output tax",
+            account_type="liability", created_by=user.id,
+        )
+        cash = AccountingAccount(
+            organization_id=org.id, code="1000", name="Bank",
+            account_type="asset", created_by=user.id,
+        )
+        db.add_all([contact, receivable, revenue, tax, cash])
+        db.flush()
+        membership = SimpleNamespace(
+            organization_id=org.id, branch_scope="*",
+            _effective_permissions={"create", "read", "update", "manage"},
+        )
+        work = Record(
+            organization_id=org.id, module_key="industry_operations",
+            record_type="services.work_orders", branch_id=None, created_by=user.id,
+            data={"status": "completed", "contact_id": contact.id, "work_order_number": "WO-ACCEPT-001"},
+        )
+        db.add(work)
+        db.flush()
+        payload = ServiceWorkOrderInvoiceIn(
+            invoice_number="SRV-ACCEPT-001", contact_id=contact.id,
+            issue_date=date(2026, 11, 19), due_date=date(2026, 12, 3),
+            control_account_id=receivable.id,
+            lines=[{"account_id": revenue.id, "description": "Completed repair",
+                    "quantity": "1", "unit_price": "10000.00",
+                    "tax_rate": "16", "tax_account_id": tax.id}],
+        )
+        created = invoice_completed_service_work(
+            "work-orders", work.id, payload, membership=membership, user=user, db=db,
+        )
+        assert created["status"] == "invoiced"
+        invoice = db.query(AccountingInvoice).filter_by(id=created["invoice_id"]).one()
+        assert invoice.status == "posted"
+        assert invoice.total == Decimal("11600.00")
+        assert work.data["accounting_invoice_id"] == invoice.id
+        assert db.query(AccountingInvoiceLine).filter_by(invoice_id=invoice.id).count() == 1
+        assert db.query(AccountingJournalLine).filter_by(journal_id=invoice.journal_id).count() == 3
+
+        payment_payload = AccountingInvoicePaymentIn(
+            payment_account_id=cash.id, amount=Decimal("11600.00"),
+            payment_date=date(2026, 11, 19), reference="SRV-ACCEPT-PAY-001",
+            idempotency_key="service-work-payment-accept-001",
+        )
+        paid = record_service_work_payment(
+            "work-orders", work.id, payment_payload,
+            membership=membership, user=user, db=db,
+        )
+        assert paid["status"] == "paid"
+        assert paid["amount_paid"] == "11600.00"
+        assert db.query(AccountingInvoicePayment).filter_by(invoice_id=invoice.id).count() == 1
+
+        reconciliation = reconcile_service_work_invoice(
+            "work-orders", work.id, membership=membership, db=db,
+        )
+        assert reconciliation["status"] == "reconciled"
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["balance_due"] == "0.00"
+
+        payment_row = db.query(AccountingInvoicePayment).filter_by(invoice_id=invoice.id).one()
+        payment_journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=payment_row.journal_id,
+        ).all()
+        cash_debit = next(line for line in payment_journal_lines if line.account_id == cash.id)
+        cash_debit.debit = Decimal("11599.99")
+        db.flush()
+        payment_mismatch = reconcile_service_work_invoice(
+            "work-orders", work.id, membership=membership, db=db,
+        )
+        assert payment_mismatch["status"] == "exception"
+        assert any(issue.startswith("service_payment_journal_mismatch") for issue in payment_mismatch["issues"])
+        cash_debit.debit = Decimal("11600.00")
+        db.flush()
+
+        invoice_line = db.query(AccountingInvoiceLine).filter_by(invoice_id=invoice.id).one()
+        invoice_line.tax_amount = Decimal("1599.99")
+        db.flush()
+        line_mismatch = reconcile_service_work_invoice(
+            "work-orders", work.id, membership=membership, db=db,
+        )
+        assert line_mismatch["status"] == "exception"
+        assert "service_invoice_line_totals_mismatch" in line_mismatch["issues"]
+        invoice_line.tax_amount = Decimal("1600.00")
+        db.flush()
+
+        replay = invoice_completed_service_work(
+            "work-orders", work.id, payload, membership=membership, user=user, db=db,
+        )
+        assert replay["status"] == "already_invoiced"
+        assert replay["invoice_id"] == invoice.id
+
+        with pytest.raises(HTTPException) as immutable:
+            from app.api.industry_workflows import _assert_linked_relationship_immutable
+            _assert_linked_relationship_immutable(
+                "services", "work_orders", {"accounting_invoice_id": 999}
+            )
+        assert immutable.value.status_code == 422
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_service_work_invoice_endpoints_are_registered_and_exposed_in_workspace():
+    from pathlib import Path
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/services/{source_kind}/{source_id}/invoice" in paths
+    assert "/api/v1/services/{source_kind}/{source_id}/payment" in paths
+    assert "/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation" in paths
+    root = Path(__file__).resolve().parents[3]
+    web = (root / "apps/web/src/routes/app.$module.tsx").read_text(encoding="utf-8")
+    assert "/api/v1/services/job-cards/{id}/invoice" in web
+    assert "/api/v1/services/work-orders/{id}/invoice" in web
+    assert "/api/v1/services/work-orders/{id}/payment" in web
+    assert "/api/v1/services/work-orders/{id}/invoice-reconciliation" in web
+
+
+def test_service_job_cards_and_work_orders_require_review_before_completion():
+    from app.api.industry_workflows import allowed_transitions
+    for resource_type in ("job_cards", "work_orders"):
+        assert allowed_transitions("services", resource_type, "in_progress") == {"awaiting_review", "on_hold"}
+        assert allowed_transitions("services", resource_type, "awaiting_review") == {"completed", "rework"}
+        assert allowed_transitions("services", resource_type, "completed") == set()

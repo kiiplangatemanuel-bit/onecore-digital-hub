@@ -114,3 +114,9 @@ The extended inventory API adds:
 - `GET /api/v1/inventory/valuation?method=fifo|weighted_average` now uses the selected costing method and includes only approved/capitalized landed-cost allocations. Landed cost is prorated against the remaining quantity of its source batch as stock is issued.
 
 Before enabling the Render cron schedule, set the organization-specific service-account credentials and confirm the account has only the required inventory permissions. Validate scheduler execution, missed-run recovery, batch expiry, reservations, branch isolation and ledger balances in staging.
+## Costing method behavior correction
+
+The valuation endpoint method parameter is applied to batch-managed stock:
+- FIFO values the remaining newest receipt layers when legacy, non-batch issues have reduced ledger quantity (the oldest layers are treated as consumed first).
+- Weighted average calculates a quantity-weighted unit cost across available receipt layers and applies it to the remaining batch-managed quantity.
+- Unbatched/legacy quantity continues to use the product configured cost price. Capitalized landed costs are included for batch-managed stock and prorated as remaining units are issued. Valuation does not post to the general ledger.

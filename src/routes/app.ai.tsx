@@ -6,8 +6,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { apiRequest, describeApiError, getAccessToken } from "@/lib/api";
-import { aiUpload } from "@/lib/ai-api";
+import { describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
+import { aiApiRequest, aiUpload } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
 import { OneCoreAiPlatformPanel } from "@/components/workspace/OneCoreAiPlatformPanel";
 
@@ -35,19 +35,20 @@ export const Route = createFileRoute("/app/ai")({
 
 function AiWorkspace() {
   const token = getAccessToken();
+  const organizationId = getActiveOrganizationId();
   const client = useQueryClient();
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [prompt, setPrompt] = useState("");
   const [language, setLanguage] = useState("en");
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
   const [file, setFile] = useState<File | null>(null);
-  const status = useQuery({ queryKey: ["ai-status"], queryFn: () => apiRequest<AiStatus>("/ai/status"), enabled: !!token, retry: false });
-  const sessions = useQuery({ queryKey: ["ai-sessions"], queryFn: () => apiRequest<AiSession[]>("/ai/sessions"), enabled: !!token, retry: false });
-  const usage = useQuery({ queryKey: ["ai-usage"], queryFn: () => apiRequest<AiUsage>("/ai/usage"), enabled: !!token, retry: false });
+  const status = useQuery({ queryKey: ["ai-status", organizationId], queryFn: () => aiApiRequest<AiStatus>("/ai/status"), enabled: !!token && !!organizationId, retry: false });
+  const sessions = useQuery({ queryKey: ["ai-sessions", organizationId], queryFn: () => aiApiRequest<AiSession[]>("/ai/sessions"), enabled: !!token && !!organizationId, retry: false });
+  const usage = useQuery({ queryKey: ["ai-usage", organizationId], queryFn: () => aiApiRequest<AiUsage>("/ai/usage"), enabled: !!token && !!organizationId, retry: false });
   const conversation = useQuery({
-    queryKey: ["ai-session", sessionId],
-    queryFn: () => apiRequest<{ messages: AiMessage[] }>("/ai/sessions/" + sessionId),
-    enabled: !!token && sessionId !== null,
+    queryKey: ["ai-session", organizationId, sessionId],
+    queryFn: () => aiApiRequest<{ messages: AiMessage[] }>("/ai/sessions/" + sessionId),
+    enabled: !!token && !!organizationId && sessionId !== null,
     retry: false,
   });
   const messages = useMemo(() => conversation.data?.messages ?? [], [conversation.data]);
@@ -56,16 +57,16 @@ function AiWorkspace() {
       client.invalidateQueries({ queryKey: ["ai-status"] }),
       client.invalidateQueries({ queryKey: ["ai-sessions"] }),
       client.invalidateQueries({ queryKey: ["ai-usage"] }),
-      sessionId !== null ? client.invalidateQueries({ queryKey: ["ai-session", sessionId] }) : Promise.resolve(),
+      sessionId !== null ? client.invalidateQueries({ queryKey: ["ai-session", organizationId, sessionId] }) : Promise.resolve(),
     ]);
   };
   const sendMessage = useMutation({
-    mutationFn: () => apiRequest<AiResult>("/ai/chat", { method: "POST", body: { prompt: prompt.trim(), session_id: sessionId, language, task } }),
+    mutationFn: () => aiApiRequest<AiResult>("/ai/chat", { method: "POST", body: { prompt: prompt.trim(), session_id: sessionId, language, task } }),
     onSuccess: async (result) => {
       setPrompt("");
       setSessionId(result.session_id);
       await refreshAll();
-      await client.invalidateQueries({ queryKey: ["ai-session", result.session_id] });
+      await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
       toast.success("OneCore AI response received");
     },
     onError: (error) => toast.error(describeApiError(error)),
@@ -83,13 +84,13 @@ function AiWorkspace() {
       setFile(null);
       setSessionId(result.session_id);
       await refreshAll();
-      await client.invalidateQueries({ queryKey: ["ai-session", result.session_id] });
+      await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
       toast.success("Document analysis completed");
     },
     onError: (error) => toast.error(describeApiError(error)),
   });
   const removeSession = useMutation({
-    mutationFn: (id: number) => apiRequest<{ deleted: boolean }>("/ai/sessions/" + id, { method: "DELETE" }),
+    mutationFn: (id: number) => aiApiRequest<{ deleted: boolean }>("/ai/sessions/" + id, { method: "DELETE" }),
     onSuccess: async (_, id) => {
       if (sessionId === id) setSessionId(null);
       await refreshAll();
@@ -99,6 +100,7 @@ function AiWorkspace() {
   });
 
   if (!token) return <SiteLayout><Section><EmptyNotice title="Sign in required" body="OneCore AI is available to authenticated organization members." action={<Link to="/login" className="text-primary underline">Sign in</Link>} /></Section></SiteLayout>;
+  if (!organizationId) return <SiteLayout><Section><EmptyNotice title="Select an organization" body="To use OneCore AI for Nexus Digital, open the workspace organization switcher and select Nexus Digital. OneCore AI will then send the selected organization ID, and the API will verify your active membership before accessing tenant data." action={<Link to="/app" className="text-primary underline">Return to workspace and select Nexus Digital</Link>} /></Section></SiteLayout>;
 
   const configured = status.data?.configured === true;
   const busy = sendMessage.isPending || analyzeFile.isPending;

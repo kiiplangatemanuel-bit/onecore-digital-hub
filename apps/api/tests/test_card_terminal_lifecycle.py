@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services import card_terminals
-from app.api.card_terminal_routes import _apply_provider_result, _provider_result_matches
+from app.api.card_terminal_routes import _apply_provider_result, _provider_result_matches, _refund_result_matches
 from app.main import app
 
 
@@ -135,3 +135,41 @@ def test_non_approved_terminal_outcomes_never_settle_or_post_ledger(monkeypatch,
     assert payment.status == "unsettled"
     assert payment.provider_reference == ""
     assert posted == []
+
+
+def test_card_terminal_refund_result_must_match_reference_terminal_amount_and_currency():
+    txn = {
+        "merchant_reference": "ONECORE-ORG-7-REFUND-19-refund-key-001",
+        "terminal_id": "TERM-001",
+        "amount": "125.00",
+        "currency": "KES",
+        "status": "pending",
+    }
+    result = {
+        "transaction_id": "acq-refund-001",
+        "merchant_reference": txn["merchant_reference"],
+        "terminal_id": "TERM-001",
+        "amount": "125.00",
+        "currency": "KES",
+        "status": "approved",
+        "message": "Refund approved",
+    }
+    assert _refund_result_matches(result, txn)["status"] == "approved"
+    for mismatch in (
+        {"merchant_reference": "OTHER-REF"},
+        {"terminal_id": "OTHER-TERM"},
+        {"amount": "124.99"},
+        {"currency": "USD"},
+    ):
+        with pytest.raises(HTTPException) as denied:
+            _refund_result_matches({**result, **mismatch}, txn)
+        assert denied.value.status_code == 409
+
+
+def test_signed_card_terminal_webhook_supports_refund_transaction_references():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "api" / "card_terminal_routes.py").read_text(encoding="utf-8")
+    assert 'ONECORE-ORG-(\\d+)-REFUND-(\\d+)' in source
+    assert 'record_type="card_terminal_refund_transaction"' in source
+    assert "_apply_provider_refund_result(" in source

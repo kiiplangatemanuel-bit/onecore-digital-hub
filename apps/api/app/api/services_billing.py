@@ -1,21 +1,23 @@
 """Service quotation conversion and recurring AR invoice generation."""
 import calendar
 from datetime import date, datetime, timezone, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.schemas import AccountingInvoicePaymentIn
 from app.core.models import (
-    AccountingAccount, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
-    AccountingJournal, AuditEvent, CRMContact, Organization, Record, User,
+    AccountingAccount, AccountingBankStatementLine, AccountingInvoice, AccountingInvoiceLine, AccountingInvoicePayment,
+    AccountingJournal, AccountingJournalLine, AuditEvent, CRMContact, Organization, Record, User,
 )
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
 from app.api.industry_workflows import _assert_industry_branch, _validate_initial_linked_relationship
-from app.api.routes import _accounting_get_accounts, _accounting_make_journal
+from app.api.routes import _accounting_get_accounts, _accounting_make_journal, record_accounting_invoice_payment
 
 router = APIRouter(prefix="/api/v1/services", tags=["services billing"])
 CENT = Decimal("0.01")
@@ -227,7 +229,15 @@ def generate_service_recurring_invoice(
     db: Session=Depends(get_db),
 ):
     require_permission(membership, "create")
-    billing = _record(db, membership, billing_id, "recurring_billing")
+    # Serialize invoice generation for this schedule. The schedule is a JSON
+    # Record, so a row lock is the database-level guard against two workers or
+    # two administrators generating the same due invoice concurrently.
+    billing = db.query(Record).filter_by(
+        id=billing_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.recurring_billing",
+    ).with_for_update().first()
+    if not billing:
+        raise HTTPException(404, "Recurring billing schedule not found")
     data = dict(billing.data or {})
     if data.get("status") != "active":
         raise HTTPException(409, "Recurring billing schedule must be active")
@@ -367,7 +377,12 @@ def retry_service_recurring_invoice(
     db: Session=Depends(get_db),
 ):
     require_permission(membership, "manage")
-    billing = _record(db, membership, billing_id, "recurring_billing")
+    billing = db.query(Record).filter_by(
+        id=billing_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.recurring_billing",
+    ).with_for_update().first()
+    if not billing:
+        raise HTTPException(404, "Recurring billing schedule not found")
     data = dict(billing.data or {})
     if data.get("status") != "active" or data.get("retry_exhausted"):
         raise HTTPException(409, "Recurring billing schedule is not eligible for automatic retry")
@@ -389,35 +404,49 @@ def retry_service_recurring_invoice(
         if result.get("status") == "not_due":
             return result
         return result
+    except HTTPException as exc:
+        # Validation and state conflicts are deterministic. Retrying them would
+        # hide a broken schedule behind a successful retry-scheduled response.
+        db.rollback()
+        if exc.status_code < 500:
+            raise
+        error_message = str(exc.detail)[:300]
     except Exception as exc:
         db.rollback()
-        billing = _record(db, membership, billing_id, "recurring_billing")
-        data = dict(billing.data or {})
-        attempts = int(data.get("retry_attempts", 0)) + 1
-        delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
-        retry_at = now + timedelta(seconds=delay_seconds)
-        exhausted = attempts >= 5
-        data.update(
-            retry_attempts=attempts,
-            next_retry_at=None if exhausted else retry_at.isoformat(),
-            last_error=(str(getattr(exc, "detail", "Recurring invoice generation failed"))[:300]),
-            retry_exhausted=exhausted,
-        )
-        billing.data = data
-        billing.updated_at = datetime.now(timezone.utc)
-        db.add(AuditEvent(
-            organization_id=membership.organization_id, actor_user_id=user.id,
-            action="services.recurring_billing.retry_failed",
-            resource_type="services.recurring_billing", resource_id=str(billing.id),
-            detail=f"attempt={attempts};retry_at={retry_at.isoformat() if not exhausted else 'exhausted'}",
-        ))
-        db.commit()
-        return {
-            "status": "retry_exhausted" if exhausted else "retry_scheduled",
-            "attempts": attempts,
-            "next_retry_at": None if exhausted else retry_at.isoformat(),
-            "error": data["last_error"],
-        }
+        error_message = str(getattr(exc, "detail", "Recurring invoice generation failed"))[:300]
+
+    billing = db.query(Record).filter_by(
+        id=billing_id, organization_id=membership.organization_id,
+        module_key="industry_operations", record_type="services.recurring_billing",
+    ).with_for_update().first()
+    if not billing:
+        raise HTTPException(404, "Recurring billing schedule not found")
+    data = dict(billing.data or {})
+    attempts = int(data.get("retry_attempts", 0)) + 1
+    delay_seconds = min(60 * (2 ** (attempts - 1)), 3600)
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
+    exhausted = attempts >= 5
+    data.update(
+        retry_attempts=attempts,
+        next_retry_at=None if exhausted else retry_at.isoformat(),
+        last_error=error_message,
+        retry_exhausted=exhausted,
+    )
+    billing.data = data
+    billing.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action="services.recurring_billing.retry_failed",
+        resource_type="services.recurring_billing", resource_id=str(billing.id),
+        detail=f"attempt={attempts};retry_at={retry_at.isoformat() if not exhausted else 'exhausted'}",
+    ))
+    db.commit()
+    return {
+        "status": "retry_exhausted" if exhausted else "retry_scheduled",
+        "attempts": attempts,
+        "next_retry_at": None if exhausted else retry_at.isoformat(),
+        "error": data["last_error"],
+    }
 
 
 @router.get("/recurring-billing/{billing_id}/reconciliation")
@@ -456,6 +485,34 @@ def reconcile_service_recurring_billing(
             id=invoice.journal_id, organization_id=membership.organization_id,
             branch_id=billing.branch_id, status="posted",
         ).first() if invoice.journal_id else None
+        invoice_lines = db.query(AccountingInvoiceLine).filter_by(
+            organization_id=membership.organization_id, invoice_id=invoice.id,
+        ).all()
+        journal_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=invoice.journal_id,
+        ).all() if invoice.journal_id else []
+        expected_accounts = {invoice.control_account_id: (Decimal(str(invoice.total)), Decimal("0.00"))}
+        for invoice_line in invoice_lines:
+            account_id = invoice_line.account_id
+            debit, credit = expected_accounts.get(account_id, (Decimal("0.00"), Decimal("0.00")))
+            expected_accounts[account_id] = (debit, credit + Decimal(str(invoice_line.subtotal)))
+            if invoice_line.tax_account_id and Decimal(str(invoice_line.tax_amount)) > 0:
+                debit, credit = expected_accounts.get(invoice_line.tax_account_id, (Decimal("0.00"), Decimal("0.00")))
+                expected_accounts[invoice_line.tax_account_id] = (debit, credit + Decimal(str(invoice_line.tax_amount)))
+        actual_accounts = {}
+        for journal_line in journal_lines:
+            debit, credit = actual_accounts.get(journal_line.account_id, (Decimal("0.00"), Decimal("0.00")))
+            actual_accounts[journal_line.account_id] = (
+                debit + Decimal(str(journal_line.debit)), credit + Decimal(str(journal_line.credit)),
+            )
+        invoice_journal_reconciled = bool(journal) and (
+            journal.reference == invoice.invoice_number
+            and journal.entry_date.date() == invoice.issue_date.date()
+            and journal.branch_id == billing.branch_id
+            and actual_accounts == expected_accounts
+            and all(line.branch_id == billing.branch_id for line in journal_lines)
+            and bool(journal_lines)
+        )
         payment_journal_ids = [payment.journal_id for payment in payments]
         posted_payment_journals = db.query(AccountingJournal.id).filter(
             AccountingJournal.organization_id == membership.organization_id,
@@ -470,7 +527,7 @@ def reconcile_service_recurring_billing(
         matches = (
             paid_from_allocations == paid_from_invoice
             and Decimal("0") <= paid_from_invoice <= Decimal(str(invoice.total))
-            and invoice.status == expected_status and bool(journal)
+            and invoice.status == expected_status and invoice_journal_reconciled
             and payment_journals_reconciled
         )
         reconciled = reconciled and matches
@@ -611,3 +668,312 @@ def decide_service_contract_amendment(
     ))
     db.commit()
     return {"amendment_id": amendment.id, "contract_id": contract.id, "status": decision}
+
+
+class ServiceWorkOrderInvoiceIn(BaseModel):
+    invoice_number: str = Field(min_length=3, max_length=60)
+    contact_id: int = Field(gt=0)
+    issue_date: date
+    due_date: date
+    control_account_id: int = Field(gt=0)
+    lines: list[dict] = Field(min_length=1, max_length=100)
+
+
+@router.post("/{source_kind}/{source_id}/invoice", status_code=201)
+def invoice_completed_service_work(
+    source_kind: str, source_id: int, payload: ServiceWorkOrderInvoiceIn,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    """Convert an independently completed job card/work order into a posted AR invoice."""
+    require_permission(membership, "create")
+    if source_kind not in {"job-cards", "work-orders"}:
+        raise HTTPException(404, "Service invoice source must be a job card or work order")
+    kind = "job_cards" if source_kind == "job-cards" else "work_orders"
+    source = _record(db, membership, source_id, kind)
+    source_data = dict(source.data or {})
+    if source_data.get("status") != "completed":
+        raise HTTPException(409, "Only completed and reviewed service work can be invoiced")
+    linked_job_id = source_data.get("job_card_id") if kind == "work_orders" else None
+    if linked_job_id:
+        job = _record(db, membership, int(linked_job_id), "job_cards")
+        if (job.data or {}).get("status") != "completed":
+            raise HTTPException(409, "Linked job card must be independently reviewed and completed")
+    if kind == "job_cards":
+        linked_work_id = source_data.get("work_order_id")
+        if linked_work_id:
+            work = _record(db, membership, int(linked_work_id), "work_orders")
+            if (work.data or {}).get("status") != "completed":
+                raise HTTPException(409, "Linked work order must be completed before invoicing its job card")
+    if source_data.get("accounting_invoice_id"):
+        invoice = db.query(AccountingInvoice).filter_by(
+            id=source_data["accounting_invoice_id"], organization_id=membership.organization_id,
+            branch_id=source.branch_id,
+        ).first()
+        if not invoice or invoice.invoice_number != source_data.get("accounting_invoice_number"):
+            raise HTTPException(409, "Existing service invoice link is invalid; reconcile before retrying")
+        return {"status": "already_invoiced", "source_id": source.id,
+                "invoice_id": invoice.id, "invoice_number": invoice.invoice_number}
+    if payload.due_date < payload.issue_date:
+        raise HTTPException(422, "Service invoice due date cannot precede its issue date")
+    organization = db.query(Organization).filter_by(
+        id=membership.organization_id, is_active=True,
+    ).first()
+    contact = db.query(CRMContact).filter_by(
+        id=payload.contact_id, organization_id=membership.organization_id,
+    ).first()
+    if not organization or not contact or contact.branch_id not in (None, source.branch_id):
+        raise HTTPException(422, "Service invoice customer must belong to this organization and branch")
+    if source_data.get("contact_id") and str(source_data["contact_id"]) != str(contact.id):
+        raise HTTPException(409, "Invoice customer must match the customer recorded on the service work")
+    try:
+        control = payload.control_account_id
+        account_ids = {control}
+        prepared = []
+        subtotal_total = Decimal("0.00")
+        tax_total = Decimal("0.00")
+        for item in payload.lines:
+            account_id = int(item.get("account_id"))
+            quantity = Decimal(str(item.get("quantity")))
+            unit_price = Decimal(str(item.get("unit_price")))
+            tax_rate = Decimal(str(item.get("tax_rate", "0")))
+            tax_account_id = int(item["tax_account_id"]) if item.get("tax_account_id") else None
+            description = str(item.get("description") or "Completed service work").strip()
+            if not description or len(description) > 240 or quantity <= 0 or unit_price < 0 or not 0 <= tax_rate <= 100:
+                raise ValueError()
+            line_subtotal = _money(quantity * unit_price)
+            line_tax = _money(line_subtotal * tax_rate / Decimal("100"))
+            if (line_tax > 0) != bool(tax_account_id):
+                raise ValueError()
+            account_ids.add(account_id)
+            if tax_account_id:
+                account_ids.add(tax_account_id)
+            prepared.append((account_id, tax_account_id, description, quantity, unit_price,
+                             line_subtotal, tax_rate, line_tax, line_subtotal + line_tax))
+            subtotal_total += line_subtotal
+            tax_total += line_tax
+    except (TypeError, ValueError, ArithmeticError, InvalidOperation):
+        raise HTTPException(422, "Service invoice lines require valid quantities, prices, revenue and tax accounts")
+    revenue_ids = {row[0] for row in prepared}
+    tax_ids = {row[1] for row in prepared if row[1]}
+    if control in revenue_ids or control in tax_ids or revenue_ids.intersection(tax_ids):
+        raise HTTPException(422, "Service invoice control, revenue and tax accounts must be distinct")
+    accounts = _accounting_get_accounts(db, membership.organization_id, account_ids)
+    if accounts[control].account_type != "asset":
+        raise HTTPException(422, "Service invoice control account must be an asset receivable")
+    for account_id, tax_id, *_ in prepared:
+        if accounts[account_id].account_type != "revenue":
+            raise HTTPException(422, "Service invoice line accounts must be revenue accounts")
+        if tax_id and accounts[tax_id].account_type != "liability":
+            raise HTTPException(422, "Service invoice tax accounts must be liabilities")
+    total = subtotal_total + tax_total
+    if total <= 0:
+        raise HTTPException(422, "Service invoice total must be positive")
+    if db.query(AccountingInvoice.id).filter_by(
+        organization_id=membership.organization_id, invoice_number=payload.invoice_number,
+    ).first():
+        raise HTTPException(409, "Service invoice number already exists in this organization")
+    invoice = AccountingInvoice(
+        organization_id=membership.organization_id, branch_id=source.branch_id,
+        invoice_type="receivable", contact_id=contact.id, supplier_id=None,
+        crm_sales_order_id=None, invoice_number=payload.invoice_number,
+        issue_date=datetime.combine(payload.issue_date, datetime.min.time(), tzinfo=timezone.utc),
+        due_date=datetime.combine(payload.due_date, datetime.min.time(), tzinfo=timezone.utc),
+        currency=organization.currency, control_account_id=control,
+        subtotal=subtotal_total, tax_total=tax_total, total=total,
+        amount_paid=Decimal("0.00"), status="draft", created_by=user.id,
+    )
+    db.add(invoice)
+    db.flush()
+    for account_id, tax_id, description, quantity, unit_price, line_subtotal, tax_rate, line_tax, line_total in prepared:
+        db.add(AccountingInvoiceLine(
+            organization_id=membership.organization_id, invoice_id=invoice.id,
+            account_id=account_id, tax_account_id=tax_id, description=description,
+            quantity=quantity, unit_price=unit_price, subtotal=line_subtotal,
+            tax_rate=tax_rate, tax_amount=line_tax, total=line_total,
+        ))
+    journal_lines = [
+        {"account_id": control, "description": f"Service receivable {payload.invoice_number}",
+         "debit": total, "credit": Decimal("0.00")}
+    ]
+    for account_id, tax_id, description, quantity, unit_price, line_subtotal, tax_rate, line_tax, line_total in prepared:
+        journal_lines.append({"account_id": account_id, "description": description,
+                              "debit": Decimal("0.00"), "credit": line_subtotal})
+        if line_tax:
+            journal_lines.append({"account_id": tax_id, "description": f"Output tax: {description}",
+                                  "debit": Decimal("0.00"), "credit": line_tax})
+    journal = _accounting_make_journal(
+        db, membership, user, payload.issue_date, payload.invoice_number,
+        f"Completed service work {source_kind} {source.id}", journal_lines, source.branch_id,
+    )
+    invoice.status = "posted"
+    invoice.journal_id = journal.id
+    invoice.posted_by = user.id
+    invoice.posted_at = datetime.now(timezone.utc)
+    source_data.update(
+        accounting_invoice_id=invoice.id, accounting_invoice_number=invoice.invoice_number,
+        accounting_journal_id=journal.id, accounting_invoice_total=str(total),
+        accounting_invoice_currency=organization.currency,
+    )
+    source.data = source_data
+    source.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id, actor_user_id=user.id,
+        action="services.work_completed.invoiced", resource_type=f"services.{kind}",
+        resource_id=str(source.id),
+        detail=f"invoice_id={invoice.id};journal_id={journal.id};total={total}",
+    ))
+    db.commit()
+    return {"status": "invoiced", "source_kind": kind, "source_id": source.id,
+            "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+            "journal_id": journal.id, "total": str(total), "currency": organization.currency}
+
+
+@router.get("/{source_kind}/{source_id}/invoice-reconciliation")
+def reconcile_service_work_invoice(
+    source_kind: str, source_id: int,
+    membership=Depends(active_membership), db: Session=Depends(get_db),
+):
+    require_permission(membership, "read")
+    if source_kind not in {"job-cards", "work-orders"}:
+        raise HTTPException(404, "Service reconciliation source must be a job card or work order")
+    kind = "job_cards" if source_kind == "job-cards" else "work_orders"
+    source = _record(db, membership, source_id, kind)
+    data = source.data or {}
+    invoice_id = data.get("accounting_invoice_id")
+    if not invoice_id:
+        return {"source_id": source.id, "status": "not_invoiced", "reconciled": False}
+    invoice = db.query(AccountingInvoice).filter_by(
+        id=invoice_id, organization_id=membership.organization_id,
+        branch_id=source.branch_id, invoice_type="receivable",
+    ).first()
+    if not invoice or invoice.invoice_number != data.get("accounting_invoice_number"):
+        return {"source_id": source.id, "status": "exception", "reconciled": False,
+                "issues": ["service_invoice_source_link_invalid"]}
+    lines = db.query(AccountingInvoiceLine).filter_by(
+        organization_id=membership.organization_id, invoice_id=invoice.id,
+    ).all()
+    journal = db.query(AccountingJournal).filter_by(
+        id=invoice.journal_id, organization_id=membership.organization_id,
+        branch_id=source.branch_id, status="posted",
+    ).first() if invoice.journal_id else None
+    journal_lines = db.query(AccountingJournalLine).filter_by(
+        organization_id=membership.organization_id, journal_id=journal.id,
+    ).all() if journal else []
+    expected = {invoice.control_account_id: (Decimal(str(invoice.total)), Decimal("0.00"))}
+    for line in lines:
+        debit, credit = expected.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
+        expected[line.account_id] = (debit, credit + Decimal(str(line.subtotal)))
+        if line.tax_account_id and Decimal(str(line.tax_amount)) > 0:
+            debit, credit = expected.get(line.tax_account_id, (Decimal("0.00"), Decimal("0.00")))
+            expected[line.tax_account_id] = (debit, credit + Decimal(str(line.tax_amount)))
+    actual = {}
+    for line in journal_lines:
+        debit, credit = actual.get(line.account_id, (Decimal("0.00"), Decimal("0.00")))
+        actual[line.account_id] = (debit + Decimal(str(line.debit)), credit + Decimal(str(line.credit)))
+    issues = []
+    source_subtotal = sum((Decimal(str(line.subtotal)) for line in lines), Decimal("0.00"))
+    source_tax = sum((Decimal(str(line.tax_amount)) for line in lines), Decimal("0.00"))
+    source_total = sum((Decimal(str(line.total)) for line in lines), Decimal("0.00"))
+    if (source_subtotal != Decimal(str(invoice.subtotal))
+            or source_tax != Decimal(str(invoice.tax_total))
+            or source_total != Decimal(str(invoice.total))
+            or source_subtotal + source_tax != source_total):
+        issues.append("service_invoice_line_totals_mismatch")
+    if (not journal or journal.reference != invoice.invoice_number
+            or journal.entry_date.date() != invoice.issue_date.date()
+            or actual != expected or any(line.branch_id != source.branch_id for line in journal_lines)
+            or sum((Decimal(str(line.debit)) for line in journal_lines), Decimal("0.00")) != Decimal(str(invoice.total))
+            or sum((Decimal(str(line.credit)) for line in journal_lines), Decimal("0.00")) != Decimal(str(invoice.total))):
+        issues.append("service_invoice_journal_mismatch")
+    payments = db.query(AccountingInvoicePayment).filter_by(
+        organization_id=membership.organization_id, invoice_id=invoice.id,
+    ).all()
+    paid_total = sum((Decimal(str(payment.amount)) for payment in payments), Decimal("0.00"))
+    if paid_total != Decimal(str(invoice.amount_paid)) or not Decimal("0.00") <= paid_total <= Decimal(str(invoice.total)):
+        issues.append("service_invoice_payment_subledger_mismatch")
+    payment_results = []
+    for payment in payments:
+        payment_journal = db.query(AccountingJournal).filter_by(
+            id=payment.journal_id, organization_id=membership.organization_id,
+            status="posted", branch_id=source.branch_id, reference=payment.reference,
+        ).first()
+        payment_lines = db.query(AccountingJournalLine).filter_by(
+            organization_id=membership.organization_id, journal_id=payment.journal_id,
+        ).all()
+        debits = sum((Decimal(str(line.debit)) for line in payment_lines), Decimal("0.00"))
+        credits = sum((Decimal(str(line.credit)) for line in payment_lines), Decimal("0.00"))
+        payment_accounts = {}
+        for payment_line in payment_lines:
+            debit, credit = payment_accounts.get(payment_line.account_id, (Decimal("0.00"), Decimal("0.00")))
+            payment_accounts[payment_line.account_id] = (
+                debit + Decimal(str(payment_line.debit)), credit + Decimal(str(payment_line.credit)),
+            )
+        bank_evidence_ok = True
+        if payment.bank_statement_line_id:
+            bank_line = db.query(AccountingBankStatementLine).filter_by(
+                id=payment.bank_statement_line_id, organization_id=membership.organization_id,
+            ).first()
+            matched_line = db.query(AccountingJournalLine).filter_by(
+                id=bank_line.matched_journal_line_id, organization_id=membership.organization_id,
+                journal_id=payment.journal_id, account_id=payment.payment_account_id,
+            ).first() if bank_line and bank_line.matched_journal_line_id else None
+            bank_evidence_ok = bool(
+                bank_line and matched_line and bank_line.matched_by and bank_line.matched_at
+                and bank_line.reference.strip().upper() == payment.reference.strip().upper()
+                and bank_line.transaction_date.date() == payment.payment_date.date()
+                and Decimal(str(bank_line.amount)) == Decimal(str(payment.amount))
+            )
+        payment_ok = bool(
+            bank_evidence_ok and payment_journal and debits == Decimal(str(payment.amount))
+            and credits == Decimal(str(payment.amount))
+            and len(payment_lines) == 2
+            and all(line.branch_id == source.branch_id for line in payment_lines)
+            and payment_journal.entry_date.date() == payment.payment_date.date()
+            and payment_accounts == {
+                payment.payment_account_id: (Decimal(str(payment.amount)), Decimal("0.00")),
+                invoice.control_account_id: (Decimal("0.00"), Decimal(str(payment.amount))),
+            }
+        )
+        if not payment_ok:
+            issues.append(f"service_payment_journal_mismatch:{payment.id}")
+        payment_results.append({"payment_id": payment.id, "journal_id": payment.journal_id,
+                                "amount": str(payment.amount), "reconciled": payment_ok})
+    expected_status = "paid" if paid_total == Decimal(str(invoice.total)) else (
+        "partially_paid" if paid_total > 0 else "posted")
+    if invoice.status != expected_status:
+        issues.append("service_invoice_status_mismatch")
+    return {
+        "source_id": source.id, "source_kind": kind, "source_status": data.get("status"),
+        "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+        "invoice_total": str(invoice.total), "amount_paid": str(paid_total),
+        "balance_due": str(Decimal(str(invoice.total)) - paid_total),
+        "invoice_journal_id": invoice.journal_id, "payments": payment_results,
+        "status": "reconciled" if not issues else "exception",
+        "reconciled": not issues, "issues": issues,
+    }
+
+
+@router.post("/{source_kind}/{source_id}/payment")
+def record_service_work_payment(
+    source_kind: str, source_id: int, payload: AccountingInvoicePaymentIn,
+    membership=Depends(active_membership), user: User=Depends(current_user),
+    db: Session=Depends(get_db),
+):
+    require_permission(membership, "create")
+    if source_kind not in {"job-cards", "work-orders"}:
+        raise HTTPException(404, "Service payment source must be a job card or work order")
+    kind = "job_cards" if source_kind == "job-cards" else "work_orders"
+    source = _record(db, membership, source_id, kind)
+    invoice_id = (source.data or {}).get("accounting_invoice_id")
+    if not invoice_id:
+        raise HTTPException(409, "Complete service work must be invoiced before payment")
+    if payload.reference.strip():
+        duplicate_reference = db.query(AccountingInvoicePayment).filter_by(
+            organization_id=membership.organization_id, reference=payload.reference.strip(),
+        ).first()
+        if duplicate_reference and duplicate_reference.invoice_id != int(invoice_id):
+            raise HTTPException(409, "Payment reference has already been allocated to another invoice")
+    return record_accounting_invoice_payment(
+        int(invoice_id), payload, membership=membership, user=user, db=db,
+    )

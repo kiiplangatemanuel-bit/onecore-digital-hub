@@ -198,9 +198,10 @@ def test_card_terminal_authorize_auto_selects_single_terminal_and_generates_idem
 def test_pos_card_and_bank_refunds_wait_for_external_settlement():
     from pathlib import Path
     source = (Path(__file__).parents[1] / "app" / "api" / "routes.py").read_text(encoding="utf-8")
-    assert 'status="recorded" if item.method == "cash" else "pending"' in source
+    assert 'status="pending"' in source
+    assert '"refunds_executed": False' in source
     pos_source = (Path(__file__).parents[1] / "app" / "api" / "pos_completion.py").read_text(encoding="utf-8")
-    assert 'refund.method not in {"card", "bank"}' in pos_source
+    assert 'if refund.method != "bank":' in pos_source
     assert 'post_pos_source(' in pos_source
 
 def test_refund_settlement_reference_has_partial_unique_database_index():
@@ -222,7 +223,7 @@ def test_pos_refund_rls_policy_enforces_parent_return_branch_scope():
     migration = Path(__file__).parents[1] / "migrations" / "versions" / "0097_pos_refund_branch_scope.py"
     source = migration.read_text(encoding="utf-8")
     assert "CREATE POLICY onecore_pos_refund_branch_scope" in source
-    assert "ON pos_refunds AS RESTRICTIVE" in source
+    assert "ON public.pos_refunds AS RESTRICTIVE" in source
     assert "r.branch_id::text = ANY" in source
     assert "SELECT rolname FROM pg_roles" in source
     assert 'if "onecore_api" not in roles' in source
@@ -358,6 +359,7 @@ def test_card_terminal_refund_adapter_uses_provider_configured_signed_contract(m
     assert captured["idempotency_key"] == "refund-idempotency-001"
 
 def test_bank_payment_and_refund_settlement_require_imported_statement_lines():
+    from pydantic import ValidationError
     from app.api.pos_completion import SettlementIn, POSRefundSettlementIn
 
     with pytest.raises(ValidationError):
@@ -391,16 +393,16 @@ def test_pos_device_and_conflict_monitor_reads_require_read_permission():
     from app.api import pos_completion
 
     unauthorized = SimpleNamespace(role="guest", branch_scope="*", _active_branch_id=None)
-    for endpoint in (
-        pos_completion.list_devices,
-        pos_completion.list_conflicts,
-        pos_completion.sync_monitor,
-        pos_completion.search_customers,
-        pos_completion.customer_history,
-        pos_completion.operations_report,
+    for endpoint, parameters in (
+        (pos_completion.list_devices, {}),
+        (pos_completion.list_conflicts, {}),
+        (pos_completion.sync_monitor, {}),
+        (pos_completion.search_customers, {}),
+        (pos_completion.customer_history, {"customer_id": 1}),
+        (pos_completion.operations_report, {}),
     ):
         with pytest.raises(HTTPException) as error:
-            endpoint(membership=unauthorized, db=object())
+            endpoint(**parameters, membership=unauthorized, db=object())
         assert error.value.status_code == 403
 
 
@@ -441,9 +443,23 @@ def test_pos_return_ledger_posting_requires_recorded_refund_evidence_and_origina
 
 def test_pos_refund_is_not_marked_recorded_before_cash_or_provider_confirmation():
     from pathlib import Path
-    source = Path(__file__).resolve().parents[1] / "app" / "api" / "pos_completion.py"
-    code = source.read_text(encoding="utf-8")
+    api_dir = Path(__file__).resolve().parents[1] / "app" / "api"
+    code = (api_dir / "pos_completion.py").read_text(encoding="utf-8")
     assert 'def verify_pos_cash_refund_disbursement' in code
-    assert 'def execute_pos_terminal_refund' in code or 'terminal/execute' in code
+    terminal_code = (api_dir / "card_terminal_routes.py").read_text(encoding="utf-8")
+    assert 'def execute_card_terminal_refund' in terminal_code
+    assert '"/refunds/{refund_id}/terminal/execute"' in terminal_code
     assert 'status = "recorded"' in code
     assert 'cash_movement_id' in code
+
+
+def test_generic_refund_confirmation_cannot_bypass_method_specific_evidence():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "pos_completion.py").read_text(encoding="utf-8")
+    section = source.split("def confirm_refund_execution(", 1)[1].split('@router.post("/devices/{device_id}/bind-shift")', 1)[0]
+    assert "Generic refund confirmation is disabled" in section
+    assert "cash movement" in section
+    assert "imported bank statement" in section
+    assert "card-terminal provider" in section
+    assert "Daraja callback" in section
+    assert "refund.status=\"recorded\"" not in section

@@ -56,8 +56,8 @@ function OrganizationSupport() {
   const [attachmentBusy,setAttachmentBusy] = useState(false);
 
   const branches = useQuery({queryKey:["support-branches",organizationId],queryFn:()=>apiRequest<Array<{id:string;code:string;name:string}>>("/branches"),enabled:!!token&&!!organizationId,retry:false});
-  const notifications = useQuery({queryKey:["my-support-notifications"],queryFn:api.mySupportNotifications,enabled:!!token,retry:false});
-  const markRead = async(id:number)=>{try{await api.markMySupportNotificationRead(id);await client.invalidateQueries({queryKey:["my-support-notifications"]});}catch(error){toast.error(describeApiError(error));}};
+  const notifications = useQuery({queryKey:["my-support-notifications",organizationId],queryFn:api.mySupportNotifications,enabled:!!token&&!!organizationId,retry:false});
+  const markRead = async(id:number)=>{try{await api.markMySupportNotificationRead(id);await client.invalidateQueries({queryKey:["my-support-notifications",organizationId]});}catch(error){toast.error(describeApiError(error));}};
   const tickets = useQuery({
     queryKey: ["organization-support-tickets", organizationId],
     queryFn: () => apiRequest<Ticket[]>("/support/tickets"),
@@ -139,9 +139,9 @@ function OrganizationSupport() {
       <Link to="/app" className="inline-flex items-center gap-2 text-sm font-semibold text-primary-foreground underline"><ArrowLeft className="size-4"/> Back to workspace</Link>
     </PageHero>
     <Section>
-      {!organizations.isSuccess ? <div className="rounded-xl border p-4 text-sm text-muted-foreground">{organizations.isError ? describeApiError(organizations.error) : "Loading your organization access…"}</div> :
-      !organizationId ? <EmptyNotice title="No organization access" body="Your signed-in account does not currently have an active organization membership. Join or register an organization before creating an organization support ticket." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/> :
+      {!organizationId ? (organizations.isPending ? <div className="rounded-xl border p-4 text-sm text-muted-foreground">Loading your organization access…</div> : organizations.isError ? <div role="alert" className="rounded-xl border p-4 text-sm text-destructive">{describeApiError(organizations.error)}</div> : <EmptyNotice title="No organization access" body="Your signed-in account does not currently have an active organization membership. Join or register an organization before creating an organization support ticket." action={<Link to="/app" className="text-primary underline">Open workspace</Link>}/>) :
       <div className="grid gap-6">
+        {organizations.isError && <p role="alert" className="rounded-md border p-3 text-sm text-destructive">Your saved organization selection is being used, but the organization list could not be refreshed: {describeApiError(organizations.error)}</p>}
         {!!notifications.data?.unread_count&&<div className="rounded-xl border p-4"><h3 className="font-semibold">Support notifications · {notifications.data.unread_count} unread</h3>{notifications.data.items.filter((item:any)=>!item.is_read).slice(0,5).map((item:any)=><div key={item.id} className="mt-2 flex items-center justify-between gap-2 text-sm"><span>{item.title}: {item.message}</span><button className="text-primary underline" onClick={()=>markRead(Number(item.id))}>Mark read</button></div>)}</div>}
         <div className="grid gap-6 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.2fr)]">
           <div className="space-y-5">

@@ -7,7 +7,7 @@ from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.models import User, UserMFAFactor
+from app.core.models import User, UserMFAFactor, Organization, Membership
 from app.core.identity_models import UserSession, PlatformPermissionOverride
 
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
@@ -33,6 +33,18 @@ MFA_REQUIRED_PLATFORM_ROLES = frozenset({
 
 def platform_role_requires_mfa(platform_role: str) -> bool:
     return str(platform_role or "").strip().lower() in MFA_REQUIRED_PLATFORM_ROLES
+
+
+def organization_requires_mfa(db: Session, user_id: int) -> bool:
+    """Return whether any active organization membership requires MFA."""
+    return db.query(Organization.id).join(
+        Membership, Membership.organization_id == Organization.id
+    ).filter(
+        Membership.user_id == user_id,
+        Membership.is_active.is_(True),
+        Organization.is_active.is_(True),
+        Organization.mfa_required.is_(True),
+    ).first() is not None
 
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
@@ -213,6 +225,10 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
     user = db.get(User, user_id)
     if not user or not user.is_active or int(user.auth_version) != token_version:
         raise error
+    tenant_mfa_required = (
+        False if platform_role_requires_mfa(user.platform_role)
+        else organization_requires_mfa(db, user.id)
+    )
 
     session_id = payload.get("sid")
     db.info["onecore_session_id"] = None
@@ -248,8 +264,8 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
     if setup_only:
         # A setup token is deliberately accepted only by the three MFA setup
         # endpoints that depend on current_user_for_mfa_setup. It cannot be used
-        # as a normal OneCore API bearer token or by a non-privileged account.
-        if not platform_role_requires_mfa(user.platform_role):
+        # as a normal OneCore API bearer token or by an account without an active MFA requirement.
+        if not (platform_role_requires_mfa(user.platform_role) or tenant_mfa_required):
             raise error
         factor = db.query(UserMFAFactor).filter(
             UserMFAFactor.user_id == user.id,
@@ -263,6 +279,11 @@ def _resolve_current_user(token: str, db: Session, *, allow_mfa_setup_only: bool
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Multi-factor authentication with a verified second factor is required for privileged platform access.",
+        )
+    if tenant_mfa_required and payload.get("mfa_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This organization requires multi-factor authentication. Sign in again to complete MFA enrollment or verification.",
         )
     return user
 
@@ -316,7 +337,7 @@ PLATFORM_ROLE_PERMISSIONS = {
         "identity.roles.read", "organizations.read", "organizations.manage",
         "subscriptions.read", "subscriptions.manage", "payments.read", "payments.review",
         "notices.read", "notices.create", "notices.publish", "audit.read",
-        "integrations.read", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
+        "integrations.read", "integrations.manage", "operations.read", "analytics.read", "feature_flags.read", "feature_flags.manage", "maintenance.read", "maintenance.manage", "incidents.read", "incidents.manage", "products.read", "products.create", "products.edit", "products.publish", "modules.read", "modules.create", "modules.edit", "modules.publish", "global_config.read", "global_config.manage", "tenant_entitlements.read", "tenant_entitlements.manage",
     },
     "security_admin": {
         "dashboard.read", "identity.users.read", "identity.roles.read",

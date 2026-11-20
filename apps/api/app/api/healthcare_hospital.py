@@ -676,10 +676,32 @@ def reconcile_healthcare_accounting(resource_id: int, m=Depends(active_membershi
                 cost_total += (Decimal(str(batch_data["unit_cost"])) *
                     Decimal(str(allocation["quantity"]))).quantize(Decimal("0.01"))
             expected_total = expected_total + cost_total if cost_valid else Decimal("-1")
-    matched = bool(lines) and account_ids == {line.account_id for line in lines}
-    matched = matched and debit == credit == expected_total and expected_total >= 0
+    mapping = db.query(HealthcareAccountingMapping).filter_by(
+        organization_id=m.organization_id
+    ).first()
+    expected_accounts = set()
+    if mapping:
+        if expected_posting_type == "payment":
+            expected_accounts = {mapping.cash_clearing_account_id, mapping.receivables_account_id}
+        elif source.resource_type == "pharmacy_invoice":
+            expected_accounts = {mapping.receivables_account_id, mapping.pharmacy_revenue_account_id}
+            if expected_total > Decimal(source.amount or 0):
+                expected_accounts.update({
+                    mapping.pharmacy_cogs_account_id, mapping.pharmacy_inventory_account_id,
+                })
+        else:
+            expected_accounts = {mapping.receivables_account_id, mapping.clinical_revenue_account_id}
+    expected_reference = (
+        f"HEALTHCARE-{expected_posting_type.upper()}-{source.resource_type.upper()}-{source.id}"
+    )
+    matched = bool(lines) and bool(expected_accounts)
+    matched = matched and account_ids == {line.account_id for line in lines} == expected_accounts
+    matched = matched and debit == credit == expected_total and expected_total > 0
+    matched = matched and posting.organization_id == m.organization_id
+    matched = matched and posting.source_resource_id == source.id
     matched = matched and posting.posting_type == expected_posting_type
     matched = matched and journal.status == "posted" and journal.branch_id == source.branch_id
+    matched = matched and journal.reference == expected_reference
     return {"source_resource_id": source.id, "journal_id": journal.id,
         "journal_number": journal.journal_number, "posting_type": posting.posting_type,
         "expected_total": format(expected_total, ".2f"),

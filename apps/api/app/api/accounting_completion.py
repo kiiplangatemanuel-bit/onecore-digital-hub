@@ -682,7 +682,9 @@ def accounting_industry_reconciliation(
         )
     if allowed is not None:
         journal_query = journal_query.filter(AccountingJournal.branch_id.in_(allowed)) if allowed else journal_query.filter(False)
-    journals = journal_query.order_by(AccountingJournal.id).limit(10000).all()
+    journal_rows = journal_query.order_by(AccountingJournal.id).limit(10001).all()
+    journals_truncated = len(journal_rows) > 10000
+    journals = journal_rows[:10000]
 
     journal_ids = [row.id for row in journals]
     journal_totals = {}
@@ -722,7 +724,9 @@ def accounting_industry_reconciliation(
         )
     if allowed is not None:
         invoice_query = invoice_query.filter(AccountingInvoice.branch_id.in_(allowed)) if allowed else invoice_query.filter(False)
-    invoices = invoice_query.order_by(AccountingInvoice.id).limit(10000).all()
+    invoice_rows = invoice_query.order_by(AccountingInvoice.id).limit(10001).all()
+    invoices_truncated = len(invoice_rows) > 10000
+    invoices = invoice_rows[:10000]
     invoice_ids = [row.id for row in invoices]
     payment_totals = {}
     if invoice_ids:
@@ -737,6 +741,7 @@ def accounting_industry_reconciliation(
             ).filter(
                 AccountingInvoicePayment.organization_id == membership.organization_id,
                 AccountingInvoicePayment.invoice_id.in_(invoice_ids),
+                AccountingJournal.organization_id == membership.organization_id,
                 AccountingJournal.status == "posted",
             ).group_by(AccountingInvoicePayment.invoice_id).all()
         }
@@ -768,7 +773,17 @@ def accounting_industry_reconciliation(
             ProcurementPurchaseOrder,
             ProcurementPurchaseOrder.id == ProcurementSupplierInvoice.purchase_order_id,
         ).filter(ProcurementPurchaseOrder.branch_id.in_(allowed)) if allowed else source_invoice_query.filter(False)
-    source_invoices = source_invoice_query.order_by(ProcurementSupplierInvoice.id).limit(10000).all()
+    source_invoice_rows = source_invoice_query.order_by(ProcurementSupplierInvoice.id).limit(10001).all()
+    source_invoices_truncated = len(source_invoice_rows) > 10000
+    source_invoices = source_invoice_rows[:10000]
+    source_po_ids = {row.purchase_order_id for row in source_invoices}
+    source_po_branches = {
+        row.id: row.branch_id
+        for row in db.query(ProcurementPurchaseOrder).filter(
+            ProcurementPurchaseOrder.organization_id == membership.organization_id,
+            ProcurementPurchaseOrder.id.in_(source_po_ids),
+        ).all()
+    } if source_po_ids else {}
     procurement_links = {
         row.procurement_invoice_id: row
         for row in db.query(AccountingProcurementLink).filter_by(
@@ -782,7 +797,9 @@ def accounting_industry_reconciliation(
             id=link.accounting_invoice_id, organization_id=membership.organization_id
         ).first() if link else None
         expected = Decimal(source.subtotal) + Decimal(source.tax_total)
-        if not ap or ap.invoice_type != "payable" or ap.supplier_id != source.supplier_id or Decimal(ap.total) != expected:
+        expected_branch_id = source_po_branches.get(source.purchase_order_id)
+        if (not ap or ap.invoice_type != "payable" or ap.supplier_id != source.supplier_id
+                or ap.branch_id != expected_branch_id or Decimal(ap.total) != expected):
             procurement_ap_mismatches.append({
                 "supplier_invoice_id": source.id, "invoice_number": source.invoice_number,
                 "expected_ap_total": str(expected), "accounting_invoice_id": ap.id if ap else None,
@@ -809,6 +826,20 @@ def accounting_industry_reconciliation(
     unmatched_bank_lines = bank_query.count()
 
     blockers = []
+    truncated_scans = [
+        name for name, truncated in (
+            ("posted_journals", journals_truncated),
+            ("posted_invoices", invoices_truncated),
+            ("procurement_supplier_invoices", source_invoices_truncated),
+        ) if truncated
+    ]
+    if truncated_scans:
+        blockers.append({
+            "check": "reconciliation_scan_limit",
+            "status": "incomplete",
+            "scans": truncated_scans,
+            "limit": 10000,
+        })
     if unbalanced_journals:
         blockers.append({"check": "posted_journal_balance", "count": len(unbalanced_journals)})
     if invoice_payment_mismatches:

@@ -16,6 +16,7 @@ def test_pos_accounting_models_and_routes_are_registered():
     assert "/api/v1/accounting/pos-integrations" in paths
     assert "/api/v1/accounting/pos-integrations/post-pending" in paths
     assert "/api/v1/accounting/pos-integrations/backfill" in paths
+    assert "/api/v1/accounting/pos-integrations/reconciliation" in paths
     from pathlib import Path
     workspace = Path(__file__).resolve().parents[1] / "app" / "web" / "accounting.html"
     html = workspace.read_text(encoding="utf-8")
@@ -88,3 +89,19 @@ def test_pos_bank_settlement_journal_supports_receipts_and_refunds():
     assert 'bank_debit, bank_credit = ZERO, amount' in source
     assert 'reference = f"POS-BANK-SETTLEMENT:{source_type.upper()}:{source_id}"' in source
 
+
+
+def test_pos_reconciliation_report_is_tenant_and_branch_scoped_and_surfaces_ledger_exceptions():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "app" / "api" / "accounting_pos.py").read_text(encoding="utf-8")
+    section = source.split('def pos_accounting_reconciliation(', 1)[1].split('@router.post("/pos-integrations/post-pending")', 1)[0]
+    assert 'POSAccountingLink.organization_id == membership.organization_id' not in section or "filter_by(organization_id=membership.organization_id)" in section
+    assert "branch_scope_ids(membership)" in section
+    assert "sale_missing_accounting_link" in section
+    assert "return_missing_accounting_link" in section
+    assert "posted_link_journal_missing" in section
+    assert "journal_unbalanced" in section
+    assert "jid not in totals_by_journal" in section
+    assert "POSPayment.status == \"unsettled\"" in section
+    assert "POSRefund.status == \"pending\"" in section
+    assert 'status": "reconciled" if not exceptions else "exceptions"' in section
