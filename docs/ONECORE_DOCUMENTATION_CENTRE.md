@@ -88,7 +88,7 @@ The global organization manual migration adds read policies for active members o
 ## Release checks
 
 Before production release:
-- Apply and verify migration 0140 in staging; inspect the complete migration chain and RLS policies.
+- Apply and verify migration 0145 in staging; inspect the complete migration chain and RLS policies.
 - Run API knowledge-base and lifecycle tests.
 - Run frontend lint, tests, type checks and production build.
 - Verify public users see only published `platform_public` articles and their clean media.
