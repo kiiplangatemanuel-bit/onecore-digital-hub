@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
-import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Smartphone, Landmark, Server, Sparkles, Zap, Headset, GraduationCap, HeartPulse, Users, Pill, FlaskConical, House, BedDouble, Utensils, Settings } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Landmark, Zap, Headset, GraduationCap, HeartPulse, Users, Pill, FlaskConical, House, BedDouble, Utensils, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { CtaBand, Section } from "@/components/site/blocks";
