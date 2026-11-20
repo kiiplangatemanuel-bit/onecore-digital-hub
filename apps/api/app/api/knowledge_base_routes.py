@@ -14,7 +14,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import KnowledgeBaseArticle, User, AuditEvent
+from app.core.models import KnowledgeBaseArticle, User, AuditEvent, KnowledgeArticleApproval
 from app.core.security import current_user, require_root_superadmin
 from app.core.tenancy import active_membership
 from app.api.ai_routes import _configured_providers, _provider_chat
@@ -28,7 +28,7 @@ class ArticleIn(BaseModel):
     content: str = Field(min_length=30, max_length=50000)
     category: str = Field(default="general", min_length=2, max_length=80)
     tags: list[str] = Field(default_factory=list, max_length=30)
-    status: Literal["draft", "published"] = "draft"
+    status: Literal["draft", "pending_review"] = "draft"
 
 
 class CorrectionCandidateIn(ArticleIn):
