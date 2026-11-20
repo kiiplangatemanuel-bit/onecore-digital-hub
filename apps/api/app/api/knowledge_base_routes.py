@@ -16,7 +16,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.models import KnowledgeBaseArticle, User, AuditEvent, KnowledgeArticleApproval
+from app.core.models import KnowledgeBaseArticle, User, AuditEvent, KnowledgeArticleApproval, KnowledgeArticleVersion
 from app.core.security import current_user, require_root_superadmin
 from app.core.tenancy import active_membership
 from app.api.ai_routes import _configured_providers, _provider_chat, _repository_audience
@@ -211,9 +211,11 @@ def create_organization_article(payload: ArticleIn, membership=Depends(active_me
         content=payload.content.strip(), category=payload.category.strip().lower(),
         tags=[str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30],
         status=payload.status, created_by=user.id, updated_by=user.id,
-        published_at=_now() if payload.status == "published" else None,
+        published_at=None,
     )
     db.add(row); db.flush()
+    if payload.status == "pending_review":
+        db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=membership.organization_id, submitted_by=user.id, decision="pending"))
     _audit(db, user, membership.organization_id, "knowledge_base.article.created", row.id, row.title)
     db.commit()
     return _article_dict(row, include_content=True)
@@ -230,11 +232,18 @@ def update_organization_article(article_id: int, payload: ArticleIn,
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Knowledge article not found")
+    if row.status == "pending_review":
+        raise HTTPException(409, "This article is awaiting review and cannot be edited")
+    db.add(KnowledgeArticleVersion(article_id=row.id,
+        version_number=db.query(KnowledgeArticleVersion).filter_by(article_id=row.id).count()+1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Before edit",created_by=user.id))
     row.title, row.summary, row.content = payload.title.strip(), payload.summary.strip(), payload.content.strip()
     row.category = payload.category.strip().lower()
     row.tags = [str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30]
     row.status, row.updated_by, row.updated_at = payload.status, user.id, _now()
-    row.published_at = _now() if payload.status == "published" and row.published_at is None else row.published_at
+    if payload.status == "pending_review":
+        db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=membership.organization_id, submitted_by=user.id, decision="pending"))
     _audit(db, user, membership.organization_id, "knowledge_base.article.updated", row.id, row.title)
     db.commit()
     return _article_dict(row, include_content=True)
@@ -331,9 +340,11 @@ def create_platform_article(payload: ArticleIn,
         category=payload.category.strip().lower(),
         tags=[str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30],
         status=payload.status, created_by=user.id, updated_by=user.id,
-        published_at=_now() if payload.status == "published" else None,
+        published_at=None,
     )
     db.add(row); db.flush()
+    if payload.status == "pending_review":
+        db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=None, submitted_by=user.id, decision="pending"))
     _audit(db, user, None, "knowledge_base.platform_article.created", row.id, row.title)
     db.commit()
     return _article_dict(row, include_content=True)
@@ -351,11 +362,18 @@ def update_platform_article(article_id: int, payload: ArticleIn,
     ).with_for_update().first()
     if not row:
         raise HTTPException(404, "Platform knowledge article not found")
+    if row.status == "pending_review":
+        raise HTTPException(409, "This article is awaiting review and cannot be edited")
+    db.add(KnowledgeArticleVersion(article_id=row.id,
+        version_number=db.query(KnowledgeArticleVersion).filter_by(article_id=row.id).count()+1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Before edit",created_by=user.id))
     row.audience, row.title, row.summary, row.content = audience, payload.title.strip(), payload.summary.strip(), payload.content.strip()
     row.category = payload.category.strip().lower()
     row.tags = [str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30]
     row.status, row.updated_by, row.updated_at = payload.status, user.id, _now()
-    row.published_at = _now() if payload.status == "published" and row.published_at is None else row.published_at
+    if payload.status == "pending_review":
+        db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=None, submitted_by=user.id, decision="pending"))
     _audit(db, user, None, "knowledge_base.platform_article.updated", row.id, row.title)
     db.commit()
     return _article_dict(row, include_content=True)
