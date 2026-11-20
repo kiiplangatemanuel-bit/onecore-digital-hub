@@ -129,10 +129,15 @@ def list_my_developer_access_requests(
     entitlement = db.query(TenantEntitlement).filter_by(
         organization_id=organization_id, entitlement_key="developer"
     ).first()
+    now = datetime.now(timezone.utc)
+    approved = db.query(DeveloperAccessRequest).filter_by(
+        organization_id=organization_id, status="approved"
+    ).all()
+    approval_active = any(_in_window(row.created_at, row.expires_at, now) for row in approved)
     return {
         "requests": [_out(row) for row in rows],
-        "developer_api_enabled": bool(entitlement and entitlement.enabled and
-            _in_window(entitlement.starts_at, entitlement.expires_at, datetime.now(timezone.utc))),
+        "developer_api_enabled": bool(approval_active and entitlement and entitlement.enabled and
+            _in_window(entitlement.starts_at, entitlement.expires_at, now)),
     }
 
 
@@ -178,12 +183,13 @@ def review_developer_access_request(
     ).with_for_update().first()
     if payload.decision == "approve":
         if entitlement:
-            entitlement.enabled = True
-            entitlement.source = "manual"
-            entitlement.reason = payload.reason
-            entitlement.starts_at = now
-            entitlement.expires_at = now + timedelta(days=payload.expires_in_days)
-            entitlement.created_by_user_id = user.id
+            if entitlement.source != "contract":
+                entitlement.enabled = True
+                entitlement.source = "manual"
+                entitlement.reason = payload.reason
+                entitlement.starts_at = now
+                entitlement.expires_at = now + timedelta(days=payload.expires_in_days)
+                entitlement.created_by_user_id = user.id
         else:
             entitlement = TenantEntitlement(
                 organization_id=row.organization_id, entitlement_key="developer",
@@ -195,7 +201,7 @@ def review_developer_access_request(
         row.status = "approved"
         row.expires_at = now + timedelta(days=payload.expires_in_days)
     else:
-        if payload.decision in {"suspend", "revoke"} and entitlement:
+        if payload.decision in {"suspend", "revoke"} and entitlement and entitlement.source == "manual" and entitlement.created_by_user_id == row.reviewed_by_user_id:
             entitlement.enabled = False
             entitlement.reason = payload.reason
             entitlement.source = "manual"
