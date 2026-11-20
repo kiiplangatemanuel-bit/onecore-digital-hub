@@ -85,7 +85,8 @@ def upgrade() -> None:
     )
     op.create_index("ix_knowledge_article_approvals_article_id", "knowledge_article_approvals", ["article_id"])
 
-    if op.get_bind().dialect.name == "postgresql":
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
         tables = (
             "knowledge_article_versions", "knowledge_article_sources",
             "knowledge_article_attachments", "knowledge_article_feedback",
