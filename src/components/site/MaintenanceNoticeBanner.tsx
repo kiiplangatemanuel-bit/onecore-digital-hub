@@ -35,9 +35,13 @@ export function MaintenanceNoticeBanner() {
   const notices = useQuery({
     queryKey: ["public-maintenance-notices"],
     queryFn: ({ signal }) => api.listPublicMaintenanceNotices(signal),
-    staleTime: 15_000,
-    refetchInterval: 30_000,
-    retry: 2,
+    // Refresh on every page mount and continue polling while backgrounded,
+    // so Superadmin publications reach users without a manual reload.
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: true,
+    retry: 5,
+    refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
 
