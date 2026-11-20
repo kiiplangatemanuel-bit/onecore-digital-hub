@@ -217,6 +217,10 @@ def create_organization_article(payload: ArticleIn, membership=Depends(active_me
     db.add(KnowledgeArticleVersion(article_id=row.id, version_number=1,
         snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
         change_note="Initial version", created_by=user.id))
+    db.add(KnowledgeArticleVersion(article_id=row.id,
+        version_number=db.query(KnowledgeArticleVersion).filter_by(article_id=row.id).count()+1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Article updated",created_by=user.id))
     if payload.status == "pending_review":
         db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=membership.organization_id, submitted_by=user.id, decision="pending"))
     _audit(db, user, membership.organization_id, "knowledge_base.article.created", row.id, row.title)
@@ -237,10 +241,6 @@ def update_organization_article(article_id: int, payload: ArticleIn,
         raise HTTPException(404, "Knowledge article not found")
     if row.status == "pending_review":
         raise HTTPException(409, "This article is awaiting review and cannot be edited")
-    db.add(KnowledgeArticleVersion(article_id=row.id,
-        version_number=db.query(KnowledgeArticleVersion).filter_by(article_id=row.id).count()+1,
-        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
-        change_note="Before edit",created_by=user.id))
     row.title, row.summary, row.content = payload.title.strip(), payload.summary.strip(), payload.content.strip()
     row.category = payload.category.strip().lower()
     row.tags = [str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30]
@@ -353,6 +353,10 @@ def create_platform_article(payload: ArticleIn,
     db.add(KnowledgeArticleVersion(article_id=row.id, version_number=1,
         snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
         change_note="Initial version", created_by=user.id))
+    db.add(KnowledgeArticleVersion(article_id=row.id,
+        version_number=db.query(KnowledgeArticleVersion).filter_by(article_id=row.id).count()+1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Article updated",created_by=user.id))
     if payload.status == "pending_review":
         db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=None, submitted_by=user.id, decision="pending"))
     _audit(db, user, None, "knowledge_base.platform_article.created", row.id, row.title)
