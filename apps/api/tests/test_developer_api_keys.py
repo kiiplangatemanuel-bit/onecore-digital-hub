@@ -186,7 +186,9 @@ def test_developer_api_key_supports_least_privilege_read_scopes():
 
     expected = {
         "organization:read", "inventory:read", "procurement:read",
-        "invoices:read", "payments:read",
+        "invoices:read", "payments:read", "procurement:suppliers:read",
+        "finance:accounts:read", "inventory:products:read",
+        "hr:employees:read", "pos:sales:read",
     }
     assert ALLOWED_SCOPES == expected
     payload = DeveloperApiKeyCreate(
