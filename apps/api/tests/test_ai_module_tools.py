@@ -91,3 +91,43 @@ def test_read_only_query_adds_tenant_predicate_and_never_commits(monkeypatch):
     assert "organization_id" in sql
     assert "branch_id" in sql
     assert "inventory_items.organization_id = :organization_id_1" in sql
+
+
+def test_module_query_checks_entitlement_and_read_permission_before_retrieval(monkeypatch):
+    from app.api import ai_module_tools as tools
+    from fastapi import HTTPException
+
+    membership = SimpleNamespace(organization_id=7, _active_branch_id=None)
+    user = SimpleNamespace(id=11)
+    called = []
+    monkeypatch.setattr(tools, "enforce_ai_access", lambda db, org_id: None)
+    monkeypatch.setattr(tools, "_has_active_module_entitlement", lambda db, org_id, module: True)
+    monkeypatch.setattr(tools, "has_effective_permission", lambda db, member, module, action: False)
+    monkeypatch.setattr(tools, "query_module_records", lambda *args: called.append(args))
+    with pytest.raises(HTTPException) as denied:
+        tools.query_onecore_module(
+            tools.ModuleQueryIn(question="Show low inventory", module="inventory"),
+            membership=membership, user=user, db=object(),
+        )
+    assert denied.value.status_code == 403
+    assert called == []
+
+
+def test_module_query_does_not_retrieve_when_module_entitlement_is_disabled(monkeypatch):
+    from app.api import ai_module_tools as tools
+    from fastapi import HTTPException
+
+    membership = SimpleNamespace(organization_id=7, _active_branch_id=None)
+    user = SimpleNamespace(id=11)
+    called = []
+    monkeypatch.setattr(tools, "enforce_ai_access", lambda db, org_id: None)
+    monkeypatch.setattr(tools, "_has_active_module_entitlement", lambda db, org_id, module: False)
+    monkeypatch.setattr(tools, "has_effective_permission", lambda db, member, module, action: True)
+    monkeypatch.setattr(tools, "query_module_records", lambda *args: called.append(args))
+    with pytest.raises(HTTPException) as denied:
+        tools.query_onecore_module(
+            tools.ModuleQueryIn(question="Show low inventory", module="inventory"),
+            membership=membership, user=user, db=object(),
+        )
+    assert denied.value.status_code == 403
+    assert called == []
