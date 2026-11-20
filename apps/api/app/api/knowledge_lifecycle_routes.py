@@ -373,3 +373,18 @@ def review_platform_feedback(feedback_id: int, payload: FeedbackReviewIn,
         resource_id=str(row.id), detail=f"{previous}->{payload.status}; {payload.note}"[:500]))
     db.commit()
     return {"id": row.id, "status": row.status}
+
+
+
+@router.get("/managed-files")
+def list_attachable_organization_files(membership=Depends(active_membership),
+                                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        SELECT id, name, content_type, size_bytes, sha256
+        FROM managed_files
+        WHERE organization_id = :organization_id
+          AND deleted_at IS NULL AND is_folder = false AND scan_status = 'clean'
+        ORDER BY created_at DESC LIMIT 200
+    """), {"organization_id": membership.organization_id}).mappings().all()
+    return [{"id": row["id"], "name": row["name"], "content_type": row["content_type"],
+             "size_bytes": row["size_bytes"], "sha256": row["sha256"]} for row in rows]
