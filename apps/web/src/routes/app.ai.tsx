@@ -80,16 +80,33 @@ function AiWorkspace() {
   };
   const stopVoiceInput = () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); };
   const speakText = async (text: string) => {
-    try {
-      if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
-      const blob = await aiVoiceSpeak(text, language);
+    const chunks: string[] = [];
+    let remaining = text.trim();
+    while (remaining.length > 3500) {
+      let splitAt = remaining.lastIndexOf(" ", 3500);
+      if (splitAt < 1500) splitAt = 3500;
+      chunks.push(remaining.slice(0, splitAt));
+      remaining = remaining.slice(splitAt).trimStart();
+    }
+    if (remaining) chunks.push(remaining);
+    if (!chunks.length) return;
+    if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+    const playChunk = async (index: number): Promise<void> => {
+      const blob = await aiVoiceSpeak(chunks[index], language);
       const url = URL.createObjectURL(blob);
       playbackUrlRef.current = url;
       const audio = new Audio(url);
       playbackRef.current = audio;
-      audio.onended = () => { URL.revokeObjectURL(url); if (playbackUrlRef.current === url) playbackUrlRef.current = null; };
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (playbackUrlRef.current === url) playbackUrlRef.current = null;
+        if (index + 1 < chunks.length) void playChunk(index + 1).catch((error) => toast.error(describeApiError(error)));
+        else playbackRef.current = null;
+      };
       await audio.play();
-    } catch (error) { toast.error(describeApiError(error)); }
+    };
+    try { await playChunk(0); }
+    catch (error) { toast.error(describeApiError(error)); }
   };
   const stopVoicePlayback = () => { playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; };
   useEffect(() => () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); playbackRef.current?.pause(); if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); }, []);
