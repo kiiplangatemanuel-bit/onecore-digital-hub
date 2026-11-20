@@ -406,10 +406,26 @@ async def upload_platform_attachment(article_id: int, file: UploadFile = File(..
         ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
         ".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
         ".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+        ".png": {"image/png"},
+        ".jpg": {"image/jpeg"},
+        ".jpeg": {"image/jpeg"},
+        ".webp": {"image/webp"},
+        ".mp4": {"video/mp4"},
+        ".webm": {"video/webm"},
     }
     suffix = Path(filename).suffix.lower()
     if suffix not in allowed or content_type not in allowed[suffix]:
-        raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX")
+        raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX, PPTX, PNG, JPEG, WebP, MP4 and WebM")
+    signatures = {
+        ".png": data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+        ".jpg": data.startswith(b"\\xff\\xd8\\xff"),
+        ".jpeg": data.startswith(b"\\xff\\xd8\\xff"),
+        ".webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+        ".mp4": len(data) >= 12 and b"ftyp" in data[4:12],
+        ".webm": data.startswith(b"\\x1a\\x45\\xdf\\xa3"),
+    }
+    if suffix in signatures and not signatures[suffix]:
+        raise HTTPException(415, "The uploaded file signature does not match its media type")
     _scan(data)
     digest = hashlib.sha256(data).hexdigest()
     key = f"platform/knowledge/{article.id}/{uuid.uuid4().hex}"
@@ -462,7 +478,7 @@ def download_platform_attachment(article_id: int, attachment_id: int,
         }, ExpiresIn=300)
     except Exception as exc:
         raise HTTPException(502, "Private object storage could not issue a download link") from exc
-    return {"url": url, "filename": row.filename, "expires_in_seconds": 300}
+    return {"url": url, "filename": row.filename, "content_type": row.content_type, "expires_in_seconds": 300}
 
 
 class FeedbackReviewIn(BaseModel):
