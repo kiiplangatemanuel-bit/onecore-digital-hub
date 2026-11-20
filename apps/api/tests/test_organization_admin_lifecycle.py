@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.platform_routes import (
-    OrganizationMemberUpdateIn,
+    InvitationIn, OrganizationMemberUpdateIn,
     _validate_organization_admin_member_change,
 )
 from app.core.authorization import has_effective_permission
