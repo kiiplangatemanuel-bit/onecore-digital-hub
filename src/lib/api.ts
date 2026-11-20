@@ -51,7 +51,20 @@ async function parseResponse<T>(res: Response): Promise<T> {
   if (raw) { try { data = JSON.parse(raw); } catch { data = raw; } }
   if (!res.ok) {
     const value = data && typeof data === "object" ? ((data as { detail?: unknown; message?: unknown }).detail ?? (data as { message?: unknown }).message) : undefined;
-    throw new ApiError(typeof value === "string" ? value : `Request failed (${res.status})`, res.status, data);
+    const validationMessage = Array.isArray(value)
+      ? value.map((item) => {
+          if (!item || typeof item !== "object") return String(item);
+          const issue = item as { loc?: unknown[]; msg?: unknown; message?: unknown };
+          const field = Array.isArray(issue.loc) ? issue.loc.filter((part) => part !== "body").join(".") : "";
+          return [field, issue.msg ?? issue.message ?? "Invalid value"].filter(Boolean).join(": ");
+        }).join("; ")
+      : value && typeof value === "object" && typeof (value as { message?: unknown }).message === "string"
+        ? String((value as { message: string }).message)
+        : undefined;
+    const message = typeof value === "string" ? value : validationMessage
+      ? `Validation failed: ${validationMessage}`
+      : `Request failed (${res.status})`;
+    throw new ApiError(message, res.status, data);
   }
   return data as T;
 }
