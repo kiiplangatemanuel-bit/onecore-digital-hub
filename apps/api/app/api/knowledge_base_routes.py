@@ -686,7 +686,7 @@ def _related_articles(db: Session, row: KnowledgeBaseArticle, membership=None, p
         query = db.query(KnowledgeBaseArticle).filter(
             KnowledgeBaseArticle.status == "published",
             KnowledgeBaseArticle.organization_id.is_(None),
-            KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+            KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
         )
     else:
         query = _visible_query(db, membership=membership)
