@@ -13,6 +13,13 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.alter_column(
+        "platform_maintenance_windows",
+        "requires_approval",
+        existing_type=sa.Boolean(),
+        existing_nullable=False,
+        server_default=sa.false(),
+    )
     bind = op.get_bind()
     bind.execute(sa.text("""
         UPDATE platform_maintenance_windows
