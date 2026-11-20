@@ -424,7 +424,7 @@ def list_organization_articles(membership=Depends(active_membership),
 def list_platform_articles(user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     rows = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public"]),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer"]),
     ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(500).all()
     return [_article_dict(row, include_content=True) for row in rows]
 
