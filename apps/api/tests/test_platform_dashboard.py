@@ -30,11 +30,25 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             product = PlatformProduct(product_key="core", name="Core", status="active")
             db.add(product)
             db.flush()
-            db.add(PlatformModule(product_id=product.id, module_key="finance",
-                                  name="Finance", status="active"))
+            db.add_all([
+                PlatformModule(product_id=product.id, module_key="finance",
+                               name="Finance", status="active"),
+                PlatformModule(product_id=product.id, module_key="inventory",
+                               name="Inventory", status="active"),
+            ])
             db.add(TenantEntitlement(
                 organization_id=organization.id, entitlement_key="finance", enabled=True,
                 source="manual", reason="Dashboard adoption fixture", created_by_user_id=root.id,
+            ))
+            plan = SubscriptionPlan(
+                code="dashboard-test", name="Dashboard Test", amount=0, currency="KES",
+                interval="monthly", entitlements={"modules": ["inventory"]}, is_active=True,
+            )
+            db.add(plan)
+            db.flush()
+            db.add(OrganizationSubscription(
+                organization_id=organization.id, plan_id=plan.id, status="active",
+                amount=0, currency="KES", created_by=root.id, created_at=now,
             ))
             db.add(AuditEvent(actor_user_id=root.id, organization_id=None,
                 action="platform.dashboard.test", resource_type="test",
@@ -52,10 +66,12 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             assert result["memberships"] == 1
             assert result["enabled_modules"] == 1
             assert result["total_products"] == 1
-            assert result["module_adoption"] == [{
-                "module_key": "finance", "name": "Finance",
-                "enabled_organizations": 1, "eligible_organizations": 1, "percentage": 100,
-            }]
+            assert result["module_adoption"] == [
+                {"module_key": "finance", "name": "Finance",
+                 "enabled_organizations": 1, "eligible_organizations": 1, "percentage": 100},
+                {"module_key": "inventory", "name": "Inventory",
+                 "enabled_organizations": 1, "eligible_organizations": 1, "percentage": 100},
+            ]
             assert result["organizations_by_industry"] == [{"industry": "healthcare", "count": 1}]
             assert result["recent_activity"][0]["action"] == "platform.dashboard.test"
             assert result["recent_activity"][0]["actor"] == "Dashboard Root"
