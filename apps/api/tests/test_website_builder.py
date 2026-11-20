@@ -72,3 +72,23 @@ def test_public_custom_domain_resolver_never_returns_tenant_identifier():
     resolver = source.split('def resolve_website_host', 1)[1].split('@router.get("/host-context")', 1)[0]
     assert '"organization_id"' not in resolver
     assert '"footer_attribution": "Powered by OneCore Technologies Ltd"' in resolver
+
+
+
+def test_public_homepage_image_and_superadmin_management_routes_are_registered():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    assert "/api/v1/public/homepage-image" in paths
+    assert "/api/v1/public/homepage-image/metadata" in paths
+    assert "/api/v1/admin/platform/public-homepage-image" in paths
+    assert "/api/v1/admin/platform/public-homepage-image/history" in paths
+    assert "/api/v1/admin/platform/public-homepage-image/rollback/{version}" in paths
+
+
+def test_homepage_image_upload_validates_real_image_signatures():
+    from app.api.public_homepage_media import ALLOWED_IMAGES
+
+    assert b"\xff\xd8\xff" in ALLOWED_IMAGES["image/jpeg"]
+    assert b"\x89PNG\r\n\x1a\n" in ALLOWED_IMAGES["image/png"]
+    assert b"GIF89a" in ALLOWED_IMAGES["image/gif"]
+    assert b"RIFF" in ALLOWED_IMAGES["image/webp"]
