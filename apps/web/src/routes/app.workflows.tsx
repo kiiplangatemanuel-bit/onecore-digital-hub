@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bell, BookOpen, Building2, CheckCircle2, Clock3, GitBranch, Headset, Home, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Workflow, XCircle } from "lucide-react";
+import { Bell, BookOpen, Building2, CheckCircle2, Clock3, GitBranch, Headset, Home, RefreshCw, Search, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
