@@ -25,7 +25,7 @@ class ContentIn(BaseModel):
     summary: str = Field(default="", max_length=1000)
     body: str = Field(min_length=1, max_length=100000)
     image_url: AnyHttpUrl | None = None
-    audience: Literal["public", "organization", "superadmin"] = "public"
+    audience: Literal["public"] = "public"
     seo_title: str = Field(default="", max_length=200)
     seo_description: str = Field(default="", max_length=320)
     expires_at: datetime | None = None
@@ -35,7 +35,7 @@ class ContentPatch(BaseModel):
     summary: str | None = Field(default=None, max_length=1000)
     body: str | None = Field(default=None, min_length=1, max_length=100000)
     image_url: AnyHttpUrl | None = None
-    audience: Literal["public", "organization", "superadmin"] | None = None
+    audience: Literal["public"] | None = None
     seo_title: str | None = Field(default=None, max_length=200)
     seo_description: str | None = Field(default=None, max_length=320)
     expires_at: datetime | None = None
