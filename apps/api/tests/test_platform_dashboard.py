@@ -5,12 +5,12 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
     from app.api import platform_admin
     from app.core.database import Base
     from app.core.models import AuditEvent, Membership, Organization, User
-    from app.core.platform_catalog_models import PlatformModule, PlatformProduct
+    from app.core.platform_catalog_models import PlatformModule, PlatformProduct, TenantEntitlement
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
-        AuditEvent.__table__, PlatformProduct.__table__, PlatformModule.__table__,
+        AuditEvent.__table__, PlatformProduct.__table__, PlatformModule.__table__, TenantEntitlement.__table__,
     ])
     now = datetime.now(timezone.utc)
     try:
@@ -30,13 +30,17 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             db.flush()
             db.add(PlatformModule(product_id=product.id, module_key="finance",
                                   name="Finance", status="active"))
+            db.add(TenantEntitlement(
+                organization_id=organization.id, entitlement_key="finance", enabled=True,
+                source="manual", reason="Dashboard adoption fixture", created_by_user_id=root.id,
+            ))
             db.add(AuditEvent(actor_user_id=root.id, organization_id=None,
                 action="platform.dashboard.test", resource_type="test",
                 resource_id="1", detail="Persisted test event", created_at=now))
             db.commit()
 
             monkeypatch.setattr(platform_admin, "platform_permissions_for_user",
-                                lambda user, session: {"dashboard.read", "audit.read"})
+                                lambda user, session: {"dashboard.read", "audit.read", "modules.read"})
             result = platform_admin.platform_overview(user=root, db=db)
 
             assert result["users"] == 2
@@ -46,6 +50,10 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             assert result["memberships"] == 1
             assert result["enabled_modules"] == 1
             assert result["total_products"] == 1
+            assert result["module_adoption"] == [{
+                "module_key": "finance", "name": "Finance",
+                "enabled_organizations": 1, "eligible_organizations": 1, "percentage": 100,
+            }]
             assert result["organizations_by_industry"] == [{"industry": "healthcare", "count": 1}]
             assert result["recent_activity"][0]["action"] == "platform.dashboard.test"
             assert result["recent_activity"][0]["actor"] == "Dashboard Root"
