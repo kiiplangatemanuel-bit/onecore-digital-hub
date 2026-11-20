@@ -426,3 +426,31 @@ def create_correction_from_feedback(feedback_id: int, payload: ReviewIn,
         resource_id=str(candidate.id), detail=f"feedback_id={feedback.id}; source_article_id={source_article.id}"))
     db.commit()
     return {"id": candidate.id, "status": candidate.status, "approval_endpoint": f"/api/v1/knowledge-base/platform/corrections/{candidate.id}/approve"}
+
+
+
+@router.get("/public/articles/{article_id}/sources")
+def list_public_article_sources(article_id: int, db: Session = Depends(get_db)):
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="platform_public", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Public knowledge article not found")
+    rows = db.query(KnowledgeArticleSource).filter_by(article_id=article.id).all()
+    return [{"id": x.id, "label": x.label, "source_type": x.source_type,
+             "source_reference": x.source_reference, "excerpt": x.excerpt} for x in rows]
+
+
+@router.get("/developer/articles/{article_id}/sources")
+def list_developer_article_sources(article_id: int, membership=Depends(active_membership),
+                                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "developer":
+        raise HTTPException(403, "Developer knowledge access is required")
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="developer", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Developer knowledge article not found")
+    rows = db.query(KnowledgeArticleSource).filter_by(article_id=article.id).all()
+    return [{"id": x.id, "label": x.label, "source_type": x.source_type,
+             "source_reference": x.source_reference, "excerpt": x.excerpt} for x in rows]
