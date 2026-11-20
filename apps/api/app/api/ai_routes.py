@@ -12,6 +12,7 @@ import hmac
 import uuid
 import httpx
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -277,10 +278,110 @@ def ai_status(membership=Depends(active_membership), db: Session=Depends(get_db)
         "capabilities":{"chat":bool(providers),"summarization":bool(providers),"text_analysis":bool(providers),
             "csv_analysis":bool(providers),"multilingual_prompts":bool(providers),"conversation_history":True,
             "usage_metering":True,"human_approved_actions":False,"document_upload":bool(providers),"pdf_analysis":bool(providers),
-            "spreadsheet_upload":bool(providers),"voice":False,"image_generation":False,"image_understanding":False,
+            "spreadsheet_upload":bool(providers),"voice":bool(providers and settings.integration_ai_voice_enabled and settings.ai_stt_model and settings.ai_tts_model),"image_generation":False,"image_understanding":False,
             "agents_and_tool_execution":False,"private_deployment":False},
         "languages":sorted(SUPPORTED_LANGUAGES),
         "notice":None if providers else "AI provider is not configured. Ask your administrator to configure an approved provider."}
+
+
+VOICE_AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp4", "audio/aac", "audio/flac"}
+VOICE_AUDIO_EXTENSIONS = {".webm", ".ogg", ".wav", ".mp3", ".mp4", ".m4a", ".aac", ".flac"}
+
+def _voice_provider_config():
+    if not settings.integration_ai_voice_enabled:
+        raise HTTPException(503, "Server-side OneCore Voice AI is not enabled. Ask your administrator to configure voice services.")
+    providers = _configured_providers()
+    if not providers or not settings.ai_stt_model or not settings.ai_tts_model:
+        raise HTTPException(503, "Voice provider configuration is incomplete. Configure AI_STT_MODEL and AI_TTS_MODEL.")
+    return providers
+
+def _assert_voice_branch(membership, branch_id: str | None):
+    if branch_id and not can_access_branch(membership, branch_id):
+        raise HTTPException(403, "You do not have access to the selected branch")
+
+@router.post("/voice/transcribe")
+def transcribe_voice(file: UploadFile = File(...), language: str = "en",
+    x_branch_id: str | None = Header(default=None, alias="X-Branch-ID"),
+    membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
+    _assert_voice_branch(membership, x_branch_id)
+    _enforce_org_ai_budget(db, membership)
+    providers = _voice_provider_config()
+    language = language if language in SUPPORTED_LANGUAGES else "en"
+    filename = os.path.basename(file.filename or "voice-input.webm")
+    extension = os.path.splitext(filename.lower())[1]
+    content_type = (file.content_type or "").split(";", 1)[0].lower()
+    if extension not in VOICE_AUDIO_EXTENSIONS or content_type not in VOICE_AUDIO_TYPES:
+        raise HTTPException(415, "Unsupported audio format. Use WebM, OGG, WAV, MP3, MP4, AAC or FLAC.")
+    raw = file.file.read(settings.ai_voice_max_upload_bytes + 1)
+    if not raw or len(raw) > settings.ai_voice_max_upload_bytes:
+        raise HTTPException(413, "Voice recording is empty or exceeds the configured audio upload limit.")
+    last_error = None
+    for provider in providers:
+        try:
+            response = httpx.post(provider["base_url"] + "/audio/transcriptions",
+                headers={"Authorization": f"Bearer {provider['api_key']}"},
+                data={"model": settings.ai_stt_model, "language": language},
+                files={"file": (filename, raw, content_type)},
+                timeout=httpx.Timeout(90.0, connect=10.0))
+            response.raise_for_status()
+            payload = response.json()
+            transcript = payload.get("text") if isinstance(payload, dict) else None
+            if not isinstance(transcript, str) or not transcript.strip():
+                raise ValueError("Speech provider returned no transcript")
+            transcript = transcript.strip()[:MAX_PROMPT_CHARS]
+            _audit(db, membership, user, "onecore_ai.voice.transcribed", "audio",
+                f"language={language}; bytes={len(raw)}; provider={provider['name']}; chars={len(transcript)}")
+            db.add(Record(organization_id=membership.organization_id, module_key=MODULE, record_type="ai_usage", created_by=user.id,
+                data={"user_id": user.id, "provider": provider["name"], "model": settings.ai_stt_model,
+                      "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                      "voice_request": "transcription", "audio_bytes": len(raw), "created_at": datetime.now(timezone.utc).isoformat()}))
+            db.commit()
+            return {"text": transcript, "language": language, "provider": provider["name"]}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            last_error = exc
+            log.warning("Voice transcription provider %s failed (%s)", provider["name"], type(exc).__name__)
+    raise HTTPException(502, "Speech recognition is temporarily unavailable. No transcript was saved.") from last_error
+
+class VoiceSpeakIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    language: str = Field(default="en", min_length=2, max_length=8)
+
+@router.post("/voice/speak")
+def speak_voice(payload: VoiceSpeakIn,
+    x_branch_id: str | None = Header(default=None, alias="X-Branch-ID"),
+    membership=Depends(active_membership), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_permission(membership, "create")
+    _assert_org_ai_feature(db, membership, "ai_assistant")
+    _assert_voice_branch(membership, x_branch_id)
+    _enforce_org_ai_budget(db, membership)
+    providers = _voice_provider_config()
+    language = payload.language if payload.language in SUPPORTED_LANGUAGES else "en"
+    voice = (settings.ai_tts_voice_sw.strip() if language == "sw" and settings.ai_tts_voice_sw.strip() else settings.ai_tts_voice.strip()) or "alloy"
+    last_error = None
+    for provider in providers:
+        try:
+            response = httpx.post(provider["base_url"] + "/audio/speech",
+                headers={"Authorization": f"Bearer {provider['api_key']}", "Content-Type": "application/json"},
+                json={"model": settings.ai_tts_model, "voice": voice, "input": payload.text, "response_format": "mp3"},
+                timeout=httpx.Timeout(90.0, connect=10.0))
+            response.raise_for_status()
+            if not response.content or len(response.content) > 15 * 1024 * 1024:
+                raise ValueError("Speech provider returned empty or oversized audio")
+            _audit(db, membership, user, "onecore_ai.voice.generated", "speech",
+                f"language={language}; chars={len(payload.text)}; bytes={len(response.content)}; provider={provider['name']}")
+            db.add(Record(organization_id=membership.organization_id, module_key=MODULE, record_type="ai_usage", created_by=user.id,
+                data={"user_id": user.id, "provider": provider["name"], "model": settings.ai_tts_model,
+                      "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                      "voice_request": "synthesis", "audio_bytes": len(response.content), "created_at": datetime.now(timezone.utc).isoformat()}))
+            db.commit()
+            return Response(content=response.content, media_type="audio/mpeg",
+                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            last_error = exc
+            log.warning("Voice synthesis provider %s failed (%s)", provider["name"], type(exc).__name__)
+    raise HTTPException(502, "Speech generation is temporarily unavailable.") from last_error
 
 @router.get("/sessions")
 def list_sessions(membership=Depends(active_membership), user: User=Depends(current_user), db: Session=Depends(get_db)):

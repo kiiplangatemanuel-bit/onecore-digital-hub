@@ -60,3 +60,30 @@ export async function aiUpload<T>(path: string, body: FormData): Promise<T> {
   });
   return parseAiResponse<T>(response);
 }
+
+
+/** Server-side speech recognition; keeps tenant and branch headers on the authenticated request. */
+export async function aiVoiceTranscribe(file: Blob, language: string): Promise<{ text: string; language: string; provider: string }> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers = buildAiTenantHeaders(getAccessToken(), getActiveOrganizationId());
+  const form = new FormData();
+  const extension = file.type.includes("ogg") ? "ogg" : file.type.includes("mp4") ? "m4a" : "webm";
+  form.append("file", file, `voice-input.${extension}`);
+  const query = new URLSearchParams({ language });
+  const response = await fetch(`${base}/api/v1/ai/voice/transcribe?${query}`, { method: "POST", headers, body: form, cache: "no-store" });
+  return parseAiResponse<{ text: string; language: string; provider: string }>(response);
+}
+
+/** Server-side speech synthesis returns an ephemeral audio Blob. */
+export async function aiVoiceSpeak(text: string, language: string): Promise<Blob> {
+  const base = getApiBaseUrl();
+  if (!base) throw new ApiNotConfiguredError();
+  const headers = buildAiTenantHeaders(getAccessToken(), getActiveOrganizationId());
+  headers["Content-Type"] = "application/json";
+  const response = await fetch(`${base}/api/v1/ai/voice/speak`, {
+    method: "POST", headers, body: JSON.stringify({ text, language }), cache: "no-store",
+  });
+  if (!response.ok) await parseAiResponse<never>(response);
+  return response.blob();
+}

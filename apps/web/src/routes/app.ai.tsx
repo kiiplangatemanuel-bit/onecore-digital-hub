@@ -1,13 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileText, Plus, RefreshCw, Send, Sparkles, Trash2, Upload, Zap } from "lucide-react";
+import { ArrowLeft, FileText, Mic, MicOff, Plus, RefreshCw, Send, Sparkles, Trash2, Upload, Volume2, VolumeX, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
-import { aiApiRequest, aiUpload } from "@/lib/ai-api";
+import { aiApiRequest, aiUpload, aiVoiceSpeak, aiVoiceTranscribe } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
 
 type CapabilityMap = Record<string, boolean>;
@@ -41,6 +41,80 @@ function AiWorkspace() {
   const [language, setLanguage] = useState("en");
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
   const [file, setFile] = useState<File | null>(null);
+  const [listening, setListening] = useState(false);
+  const [voiceOutput, setVoiceOutput] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const playbackRef = useRef<HTMLAudioElement | null>(null);
+  const playbackUrlRef = useRef<string | null>(null);
+  const speechRecognitionAvailable = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
+  const startVoiceInput = async () => {
+    if (!speechRecognitionAvailable) { toast.error("This device or browser does not support microphone recording."); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      streamRef.current = stream;
+      audioChunksRef.current = [];
+      const preferred = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"];
+      const mimeType = preferred.find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => { if (event.data.size) audioChunksRef.current.push(event.data); };
+      recorder.onerror = () => { toast.error("Microphone recording failed."); setListening(false); };
+      recorder.onstop = async () => {
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+        setListening(false);
+        if (!blob.size) { toast.error("No audio was captured. Please try again."); return; }
+        try {
+          const result = await aiVoiceTranscribe(blob, language);
+          setPrompt((current) => [current.trim(), result.text.trim()].filter(Boolean).join(" "));
+          toast.success("Voice transcription completed");
+        } catch (error) { toast.error(describeApiError(error)); }
+      };
+      recorder.start(250);
+      setListening(true);
+    } catch (error) {
+      const denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError");
+      toast.error(denied ? "Microphone permission was denied. Enable it in your browser settings." : "Could not access the microphone on this device.");
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  };
+  const stopVoiceInput = () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); };
+  const speakText = async (text: string) => {
+    const chunks: string[] = [];
+    let remaining = text.trim();
+    while (remaining.length > 3500) {
+      let splitAt = remaining.lastIndexOf(" ", 3500);
+      if (splitAt < 1500) splitAt = 3500;
+      chunks.push(remaining.slice(0, splitAt));
+      remaining = remaining.slice(splitAt).trimStart();
+    }
+    if (remaining) chunks.push(remaining);
+    if (!chunks.length) return;
+    if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+    const playChunk = async (index: number): Promise<void> => {
+      const blob = await aiVoiceSpeak(chunks[index], language);
+      const url = URL.createObjectURL(blob);
+      playbackUrlRef.current = url;
+      const audio = new Audio(url);
+      playbackRef.current = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (playbackUrlRef.current === url) playbackUrlRef.current = null;
+        if (index + 1 < chunks.length) void playChunk(index + 1).catch((error) => toast.error(describeApiError(error)));
+        else playbackRef.current = null;
+      };
+      await audio.play();
+    };
+    try { await playChunk(0); }
+    catch (error) { toast.error(describeApiError(error)); }
+  };
+  const stopVoicePlayback = () => { playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; };
+  useEffect(() => () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); playbackRef.current?.pause(); if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); }, []);
   const status = useQuery({ queryKey: ["ai-status", organizationId], queryFn: () => aiApiRequest<AiStatus>("/ai/status"), enabled: !!token && !!organizationId, retry: false });
   const sessions = useQuery({ queryKey: ["ai-sessions", organizationId], queryFn: () => aiApiRequest<AiSession[]>("/ai/sessions"), enabled: !!token && !!organizationId, retry: false });
   const usage = useQuery({ queryKey: ["ai-usage", organizationId], queryFn: () => aiApiRequest<AiUsage>("/ai/usage"), enabled: !!token && !!organizationId, retry: false });
@@ -104,6 +178,7 @@ function AiWorkspace() {
   const configured = status.data?.configured === true;
   const busy = sendMessage.isPending || analyzeFile.isPending;
   const supportedLanguages = status.data?.languages?.length ? status.data.languages : languages.map(([code]) => code);
+  const voiceConfigured = status.data?.capabilities?.voice === true;
 
   return <SiteLayout>
     <PageHero eyebrow="OneCore Intelligence" title="OneCore AI" intro="Your organization-aware assistant for analysis, writing, explanations, coding support and document analysis.">
@@ -169,6 +244,14 @@ function AiWorkspace() {
               <div className="flex flex-wrap gap-3">
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Task<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={task} onChange={(event) => setTask(event.target.value as typeof task)}>{tasks.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Language<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={language} onChange={(event) => setLanguage(event.target.value)}>{languages.filter(([code]) => supportedLanguages.includes(code)).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !voiceConfigured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>
+                {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}
+                <Button type="button" variant="outline" disabled={!voiceConfigured} onClick={() => setVoiceOutput((value) => !value)}><VolumeX className="mr-2 size-4" /> {voiceOutput ? "Voice replies on" : "Voice replies off"}</Button>
+                {playbackRef.current && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop playback</Button>}
+                {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">This browser does not support microphone recording.</span>}
+                {!voiceConfigured && <span className="text-xs text-muted-foreground">Server voice services are not enabled by the administrator.</span>}
               </div>
               <label className="sr-only" htmlFor="ai-prompt">Message OneCore AI</label>
               <textarea id="ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={20000} rows={4} placeholder="Message OneCore AI… Avoid sharing passwords, credentials or sensitive personal data." className="w-full resize-y rounded-lg border bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />

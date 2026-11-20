@@ -112,6 +112,12 @@ class Settings(BaseSettings):
     # Accept the provider conventional secret name without exposing it to clients.
     ai_api_key: str = Field(default="", validation_alias=AliasChoices("AI_API_KEY", "OPENAI_API_KEY"))
     ai_model: str = ""
+    integration_ai_voice_enabled: bool = False
+    ai_stt_model: str = ""
+    ai_tts_model: str = ""
+    ai_tts_voice: str = "alloy"
+    ai_tts_voice_sw: str = ""
+    ai_voice_max_upload_bytes: int = Field(default=10485760, ge=1048576, le=26214400)
     integration_ai_fallback_enabled: bool = False
     ai_fallback_base_url: str = ""
     ai_fallback_api_key: str = ""
