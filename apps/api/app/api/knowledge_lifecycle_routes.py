@@ -444,12 +444,12 @@ async def upload_platform_attachment(article_id: int, file: UploadFile = File(..
     if suffix not in allowed or content_type not in allowed[suffix]:
         raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX, PPTX, PNG, JPEG, WebP, MP4 and WebM")
     signatures = {
-        ".png": data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
-        ".jpg": data.startswith(b"\\xff\\xd8\\xff"),
-        ".jpeg": data.startswith(b"\\xff\\xd8\\xff"),
+        ".png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        ".jpg": data.startswith(b"\xff\xd8\xff"),
+        ".jpeg": data.startswith(b"\xff\xd8\xff"),
         ".webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
         ".mp4": len(data) >= 12 and b"ftyp" in data[4:12],
-        ".webm": data.startswith(b"\\x1a\\x45\\xdf\\xa3"),
+        ".webm": data.startswith(b"\x1a\x45\xdf\xa3"),
     }
     if suffix in signatures and not signatures[suffix]:
         raise HTTPException(415, "The uploaded file signature does not match its media type")
