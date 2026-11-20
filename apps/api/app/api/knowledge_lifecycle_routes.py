@@ -44,6 +44,13 @@ def _version(db, article, user, note=""):
     return row
 
 
+def _validate_source(payload):
+    if payload.source_type == "url" and not payload.source_reference.lower().startswith(("https://", "http://")):
+        raise HTTPException(422, "URL citations must use HTTP or HTTPS")
+    if payload.source_type not in {"url", "api", "document", "workflow", "repository", "policy"}:
+        raise HTTPException(422, "Unsupported citation source type")
+
+
 def _org_article(db, article_id, membership, include_draft=False):
     query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
@@ -62,7 +69,7 @@ def _platform_article(db, article_id):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
         KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public"]),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer"]),
     ).first()
     if not row:
         raise HTTPException(404, "Platform knowledge article not found")
@@ -93,6 +100,8 @@ class FeedbackIn(BaseModel):
 @router.get("/articles/{article_id}/versions")
 def organization_versions(article_id: int, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organisation administrator permission required to view revision history")
     article = _org_article(db, article_id, membership, include_draft=True)
     rows = db.query(KnowledgeArticleVersion).filter_by(article_id=article.id).order_by(
         KnowledgeArticleVersion.version_number.desc()).all()
@@ -228,6 +237,7 @@ def add_organization_source(article_id: int, payload: SourceIn,
     if membership.role != "org_admin":
         raise HTTPException(403, "Organisation administrator permission required")
     article = _org_article(db, article_id, membership, include_draft=True)
+    _validate_source(payload)
     row = KnowledgeArticleSource(article_id=article.id, label=payload.label,
         source_type=payload.source_type, source_reference=payload.source_reference,
         excerpt=payload.excerpt, created_by=user.id)
@@ -301,6 +311,7 @@ def list_platform_sources(article_id: int, user: User = Depends(require_root_sup
 def add_platform_source(article_id: int, payload: SourceIn,
                         user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
+    _validate_source(payload)
     row = KnowledgeArticleSource(article_id=article.id, label=payload.label,
         source_type=payload.source_type, source_reference=payload.source_reference,
         excerpt=payload.excerpt, created_by=user.id)
