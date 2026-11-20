@@ -116,6 +116,7 @@ class Settings(BaseSettings):
     ai_stt_model: str = ""
     ai_tts_model: str = ""
     ai_tts_voice: str = "alloy"
+    ai_tts_voice_sw: str = ""
     ai_voice_max_upload_bytes: int = Field(default=10485760, ge=1048576, le=26214400)
     integration_ai_fallback_enabled: bool = False
     ai_fallback_base_url: str = ""
