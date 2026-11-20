@@ -49,6 +49,12 @@ def _out(row: DeveloperAccessRequest):
     }
 
 
+def _in_window(starts_at, expires_at, now):
+    starts = starts_at.replace(tzinfo=timezone.utc) if starts_at is not None and starts_at.tzinfo is None else starts_at
+    expires = expires_at.replace(tzinfo=timezone.utc) if expires_at is not None and expires_at.tzinfo is None else expires_at
+    return (starts is None or starts <= now) and (expires is None or expires > now)
+
+
 def _active_org_membership(db: Session, user: User, organization_id: int):
     membership = db.query(Membership).filter_by(
         user_id=user.id, organization_id=organization_id, is_active=True
@@ -81,6 +87,12 @@ def submit_developer_access_request(
     ).first()
     if pending:
         raise HTTPException(409, "A developer access request is already awaiting review")
+    now = datetime.now(timezone.utc)
+    approved = db.query(DeveloperAccessRequest).filter_by(
+        organization_id=org.id, status="approved"
+    ).all()
+    if any(_in_window(item.created_at, item.expires_at, now) for item in approved):
+        raise HTTPException(409, "Developer API access is already approved for this organization")
     row = DeveloperAccessRequest(
         organization_id=org.id, requested_by_user_id=user.id,
         requested_scopes=sorted(set(payload.requested_scopes)),
@@ -120,8 +132,7 @@ def list_my_developer_access_requests(
     return {
         "requests": [_out(row) for row in rows],
         "developer_api_enabled": bool(entitlement and entitlement.enabled and
-            (not entitlement.starts_at or entitlement.starts_at <= datetime.now(timezone.utc)) and
-            (not entitlement.expires_at or entitlement.expires_at > datetime.now(timezone.utc))),
+            _in_window(entitlement.starts_at, entitlement.expires_at, datetime.now(timezone.utc))),
     }
 
 
