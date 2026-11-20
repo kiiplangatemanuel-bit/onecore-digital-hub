@@ -466,7 +466,7 @@ def ai_search_platform_knowledge(payload: SearchIn,
     query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.status == "published",
         KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
     )
     if payload.category:
         query = query.filter(KnowledgeBaseArticle.category == payload.category)
