@@ -68,3 +68,15 @@ def grouped_module_catalog(entitled, enabled, readable, platform_status=None):
             })
         groups.append({**group, "modules": modules})
     return groups
+
+
+def missing_module_dependencies(enabled_modules):
+    """Return required shared modules omitted from a proposed activation set."""
+    requested = set(enabled_modules)
+    return sorted({
+        dependency
+        for module in requested
+        if module in MODULE_BY_KEY
+        for dependency in MODULE_BY_KEY[module]["dependencies"]
+        if dependency not in requested
+    })
