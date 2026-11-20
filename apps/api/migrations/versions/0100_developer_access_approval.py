@@ -1,0 +1,84 @@
+"""Create tenant-scoped developer API access approval requests."""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0100_developer_access_approval"
+down_revision = "0099_merge_current_feature_heads"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table(
+        "developer_access_requests",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("organization_id", sa.Integer(), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("requested_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("status", sa.String(20), nullable=False, server_default="pending"),
+        sa.Column("requested_scopes", sa.JSON(), nullable=False, server_default="[]"),
+        sa.Column("requested_environment", sa.String(20), nullable=False, server_default="sandbox"),
+        sa.Column("business_justification", sa.Text(), nullable=False, server_default=""),
+        sa.Column("review_reason", sa.String(500), nullable=False, server_default=""),
+        sa.Column("reviewed_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=True),
+        sa.Column("reviewed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.CheckConstraint("status IN ('pending','approved','rejected','suspended','revoked')", name="ck_developer_access_status"),
+        sa.CheckConstraint("requested_environment IN ('sandbox','production')", name="ck_developer_access_environment"),
+        sa.UniqueConstraint("organization_id", "status", name="uq_developer_access_one_status"),
+    )
+    op.create_index("ix_developer_access_requests_organization_id", "developer_access_requests", ["organization_id"])
+    op.create_index("ix_developer_access_requests_requested_by_user_id", "developer_access_requests", ["requested_by_user_id"])
+    op.create_index("ix_developer_access_requests_status", "developer_access_requests", ["status"])
+    op.create_index("ix_developer_access_org_created", "developer_access_requests", ["organization_id", "created_at"])
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("ALTER TABLE public.developer_access_requests ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.developer_access_requests FORCE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY developer_access_tenant_select ON public.developer_access_requests
+            FOR SELECT USING (
+                organization_id = NULLIF(current_setting('app.organization_id', true), '')::integer
+                AND EXISTS (
+                    SELECT 1 FROM public.memberships m
+                    WHERE m.organization_id = developer_access_requests.organization_id
+                      AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND m.is_active = true
+                )
+            )
+        """)
+        op.execute("""
+            CREATE POLICY developer_access_tenant_insert ON public.developer_access_requests
+            FOR INSERT WITH CHECK (
+                organization_id = NULLIF(current_setting('app.organization_id', true), '')::integer
+                AND requested_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+            )
+        """)
+        op.execute("""
+            CREATE POLICY developer_access_platform_admin ON public.developer_access_requests
+            FOR ALL USING (
+                EXISTS (
+                    SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true
+                      AND u.platform_role IN ('root_superadmin','developer_api_admin')
+                )
+            ) WITH CHECK (
+                EXISTS (
+                    SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true
+                      AND u.platform_role IN ('root_superadmin','developer_api_admin')
+                )
+            )
+        """)
+
+
+def downgrade():
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS developer_access_platform_admin ON public.developer_access_requests")
+        op.execute("DROP POLICY IF EXISTS developer_access_tenant_insert ON public.developer_access_requests")
+        op.execute("DROP POLICY IF EXISTS developer_access_tenant_select ON public.developer_access_requests")
+    op.drop_table("developer_access_requests")
