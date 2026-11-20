@@ -391,7 +391,7 @@ def public_content(section: str, slug: str | None = Query(default=None, max_leng
         output.append({
             "id": row.id, "section": payload.get("section"), "title": payload.get("title"),
             "slug": payload.get("slug"), "summary": payload.get("summary", ""),
-            "body": payload.get("body", ""), "image_url": payload.get("image_url"),
+            "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")),
             "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""),
             "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
