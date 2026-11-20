@@ -38,7 +38,7 @@ MODULE_ALIASES = {
     "inventory": ("inventory", "stock", "low stock", "reorder", "item"),
     "school": ("school", "student", "learner", "school fee", "fee arrears", "tuition"),
     "sacco": ("sacco", "member savings", "loan", "contribution", "shares"),
-    "procurement": ("procurement", "supplier", "purchase order", "requisition", "goods received"),
+    "procurement": ("procurement", "purchase order", "requisition", "goods received"),
 }
 BLOCKED_COLUMNS = (
     "password", "secret", "token", "credential", "email", "phone", "mobile",
@@ -71,21 +71,24 @@ def is_sensitive_execution_request(question: str) -> bool:
     return any(re.search(pattern, value) for pattern in SENSITIVE_EXECUTION_PATTERNS)
 
 
+def matching_modules(question: str) -> list[str]:
+    value = (question or "").lower()
+    return [
+        module
+        for module, terms in MODULE_ALIASES.items()
+        if any(term in value for term in terms)
+    ]
+
+
 def route_module(question: str, explicit: str | None = None) -> str:
     if explicit:
         return explicit
-    value = (question or "").lower()
-    matches = []
-    for module, terms in MODULE_ALIASES.items():
-        score = sum(1 for term in terms if term in value)
-        if score:
-            matches.append((score, module))
+    matches = matching_modules(question)
     if not matches:
         raise HTTPException(422, "I could not identify a supported OneCore module. Specify finance, hr, inventory, school, sacco or procurement.")
-    matches.sort(reverse=True)
-    if len(matches) > 1 and matches[0][0] == matches[1][0]:
+    if len(matches) > 1:
         raise HTTPException(422, "Your question spans multiple modules. Ask about one module at a time or specify the module.")
-    return matches[0][1]
+    return matches[0]
 
 
 def _safe_columns(table: Table) -> list[str]:

@@ -34,3 +34,7 @@ Use versioned APIs and event contracts for workspace identity, entitlement check
 
 ## Current-state boundary
 The current AI platform API explicitly identifies itself as not yet a standalone product. This document is a target architecture, not a claim that product separation has been completed.
+
+
+## Code-level adapter seams
+`apps/api/app/services/onecore_ai_contracts.py` defines typed ports for principal resolution/authorization, entitlement checks, knowledge search, integrations and usage billing. The current OneCore API remains the host adapter; these protocols are boundaries for later standalone identity and billing implementations, not a completed product extraction.

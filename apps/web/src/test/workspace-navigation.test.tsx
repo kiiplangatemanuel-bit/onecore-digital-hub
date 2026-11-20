@@ -143,7 +143,7 @@ describe("workspace navigation", () => {
     expect(screen.getByRole("link", { name: "Organisation settings" })).toHaveAttribute("href", "/app/customer-admin#settings");
     expect(screen.getByRole("link", { name: "Support centre" })).toHaveAttribute("href", "/app/support");
     expect(screen.getByRole("link", { name: "Account security & devices" })).toHaveAttribute("href", "/account/security");
-    expect(screen.getByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
+    expect(await screen.findByRole("link", { name: "Finance & Accounting" })).toHaveAttribute("href", "/app/finance");
     expect(screen.queryByRole("link", { name: "Permissions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Support" })).not.toBeInTheDocument();
   });
@@ -165,7 +165,7 @@ describe("workspace navigation", () => {
     });
 
     renderHeader();
-    fireEvent.click(await screen.findByRole("button", { name: /Workspace/i }));
+    fireEvent.keyDown(await screen.findByRole("button", { name: /Workspace/i }), { key: "Enter" });
 
     expect(await screen.findByRole("link", { name: "Tasks & approvals" })).toHaveAttribute("href", "/app/workflows");
     expect(screen.getByRole("link", { name: "Users, roles & permissions" })).toHaveAttribute("href", "/app/customer-admin");

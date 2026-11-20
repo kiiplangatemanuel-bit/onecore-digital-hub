@@ -10,9 +10,9 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0134_merge_support_runtime_grant_heads"]
-    merge_revision = script.get_revision("0134_merge_support_runtime_grant_heads")
+    assert script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
+    merge_revision = script.get_revision("0140_merge_platform_api_and_knowledge_heads")
     assert set(merge_revision.down_revision) == {
-        "0133_mpesa_refund_receipt_unique",
-        "0131_support_verification_runtime_grants",
+        "0138_platform_developer_api_admin_rls",
+        "0139_platform_knowledge_attachment_objects",
     }
