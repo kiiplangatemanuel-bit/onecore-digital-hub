@@ -5,6 +5,8 @@ publish content, or mutate business records.
 """
 import json
 import re
+import os
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -17,7 +19,8 @@ from app.core.database import get_db
 from app.core.models import KnowledgeBaseArticle, User, AuditEvent, KnowledgeArticleApproval
 from app.core.security import current_user, require_root_superadmin
 from app.core.tenancy import active_membership
-from app.api.ai_routes import _configured_providers, _provider_chat
+from app.api.ai_routes import _configured_providers, _provider_chat, _repository_audience
+from app.services.onecore_knowledge import retrieve_repository_knowledge, load_index
 
 router = APIRouter(prefix="/api/v1/knowledge-base", tags=["onecore-knowledge-base"])
 
@@ -433,3 +436,73 @@ def get_platform_article(article_id: int, user: User = Depends(require_root_supe
     if not row:
         raise HTTPException(404, "Platform knowledge article not found")
     return _article_dict(row, include_content=True)
+
+
+@router.get("/search/all")
+def search_all_knowledge(q: str = Query(min_length=1, max_length=500),
+                         limit: int = Query(default=20, ge=1, le=30),
+                         membership=Depends(active_membership),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Search authorized articles plus repository modules and workflow dossiers."""
+    query = _visible_query(db, membership=membership)
+    rows = query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
+    articles = [{**_article_dict(row), "result_type": "article", "relevance": score}
+                for score, row in _rank(rows, q)[:limit]]
+    audience = _repository_audience(db, membership, user)
+    modules = retrieve_repository_knowledge(q, limit=limit, audience=audience)
+    return {"query": q, "results": articles + [
+        {**item, "result_type": "module_or_workflow"} for item in modules
+    ], "index_available": bool(load_index().get("chunks"))}
+
+
+@router.get("/platform/search/all")
+def platform_search_all(q: str = Query(min_length=1, max_length=500),
+                        limit: int = Query(default=20, ge=1, le=30),
+                        user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    rows = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.status == "published"
+    ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
+    articles = [{**_article_dict(row), "result_type": "article", "relevance": score}
+                for score, row in _rank(rows, q)[:limit]]
+    modules = retrieve_repository_knowledge(q, limit=limit, audience="platform_internal")
+    return {"query": q, "results": articles + [
+        {**item, "result_type": "module_or_workflow"} for item in modules
+    ], "index_available": bool(load_index().get("chunks"))}
+
+
+def _knowledge_status(db, article_query):
+    from datetime import timedelta
+    index_path = Path(os.getenv("ONECORE_AI_KNOWLEDGE_INDEX_PATH", "").strip() or
+        (Path(__file__).resolve().parents[1] / "data" / "onecore_knowledge_index.json.gz"))
+    try:
+        modified = datetime.fromtimestamp(index_path.stat().st_mtime, timezone.utc)
+        index_available = bool(load_index().get("chunks"))
+        index_stale = (_now() - modified) > timedelta(hours=24)
+    except OSError:
+        modified, index_available, index_stale = None, False, True
+    stale_articles = article_query.filter(
+        KnowledgeBaseArticle.status == "published",
+        KnowledgeBaseArticle.updated_at < _now() - timedelta(days=90),
+    ).count()
+    return {"repository_index": {
+        "available": index_available, "stale": index_stale,
+        "last_indexed_at": modified.isoformat() if modified else None,
+    }, "published_articles": article_query.filter(
+        KnowledgeBaseArticle.status == "published").count(),
+        "stale_articles_over_90_days": stale_articles}
+
+
+@router.get("/status")
+def organization_knowledge_status(membership=Depends(active_membership),
+                                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.organization_id == membership.organization_id,
+        KnowledgeBaseArticle.audience == "organization")
+    return _knowledge_status(db, query)
+
+
+@router.get("/platform/status")
+def platform_knowledge_status(user: User = Depends(require_root_superadmin),
+                              db: Session = Depends(get_db)):
+    query = db.query(KnowledgeBaseArticle).filter(KnowledgeBaseArticle.organization_id.is_(None))
+    return _knowledge_status(db, query)
