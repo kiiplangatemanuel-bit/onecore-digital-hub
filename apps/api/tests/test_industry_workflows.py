@@ -1292,7 +1292,6 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         InventoryProduct, POSAccountingLink, POSPayment, POSShift, POSSale,
         POSSaleLine,
     )
-
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -1452,6 +1451,17 @@ def test_property_and_restaurant_frontend_use_domain_accounting_actions():
         assert "/restaurant/waste/{id}/accounting-reconciliation" in source
         assert "/pos/shifts/{id}/reconciliation" in source
 
+def test_services_job_card_and_work_order_invoice_reconciliation_routes_are_registered():
+    from app.api.services_billing import router as services_billing_router
+
+    registered = {
+        (route.path, method)
+        for route in services_billing_router.routes
+        for method in (route.methods or set())
+    }
+    assert ("/api/v1/services/{source_kind}/{source_id}/invoice", "POST") in registered
+    assert ("/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation", "GET") in registered
+    assert ("/api/v1/services/recurring-billing/{billing_id}/reconciliation", "GET") in registered
 
 def test_all_industry_families_expose_source_to_ledger_reconciliation_controls():
     from app.main import app

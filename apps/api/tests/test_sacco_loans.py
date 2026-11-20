@@ -1441,8 +1441,8 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
         assert other_branch["totals"]["applications"] == 0
         assert other_branch["loans"] == []
 
+        from app.api.sacco_loans import create_loan_product
         with pytest.raises(HTTPException) as currency_denied:
-            from app.api.sacco_loans import create_loan_product
             create_loan_product(
                 _product_payload(code="USD-LOAN", currency="USD"),
                 manager, _membership(org.id, "sacco_manager"), db,
@@ -1464,6 +1464,26 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
         )
         assert other_tenant["totals"]["applications"] == 0
         assert other_tenant["loans"] == []
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_sacco_portfolio_accounting_reconciliation_reports_empty_tenant_scope():
+    from app.api.sacco_loans import reconcile_loan_portfolio_accounting
+
+    engine, db = _database()
+    try:
+        _, _, _, organization, _, _ = _seed(db)
+        result = reconcile_loan_portfolio_accounting(
+            _membership(organization.id, "sacco_auditor"), db,
+        )
+        assert result["status"] == "reconciled"
+        assert result["reconciled"] is True
+        assert result["totals"]["applications"] == 0
+        assert result["totals"]["by_currency"] == {}
+        assert result["loans"] == []
+        assert result["scope"] == "current_membership_tenant_and_branch_scope"
     finally:
         db.close()
         engine.dispose()
