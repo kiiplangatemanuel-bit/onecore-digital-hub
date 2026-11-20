@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AuditEvent, PortalWorkflowRecord, User
+from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
     publish_content, withdraw_content, public_content,
@@ -15,7 +15,7 @@ from app.api.public_site_admin import (
 
 def _db():
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__])
     return engine
 
 
