@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
 import { describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
-import { aiApiRequest, aiUpload } from "@/lib/ai-api";
+import { aiApiRequest, aiUpload, aiVoiceSpeak, aiVoiceTranscribe } from "@/lib/ai-api";
 import { pageHead } from "@/lib/site";
 
 type CapabilityMap = Record<string, boolean>;
@@ -40,7 +40,59 @@ function AiWorkspace() {
   const [prompt, setPrompt] = useState("");
   const [language, setLanguage] = useState("en");
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
-  const [file, setFile] = useState<File | null>(null);\n  const [listening, setListening] = useState(false);\n  const [voiceOutput, setVoiceOutput] = useState(false);\n  const recognitionRef = useRef<any>(null);\n  const speechRecognitionAvailable = typeof window !== "undefined" && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);\n  const browserVoiceAvailable = speechRecognitionAvailable && "speechSynthesis" in window;\n  const startVoiceInput = () => {\n    const SpeechRecognitionCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;\n    if (!SpeechRecognitionCtor) { toast.error("Voice input is not supported in this browser. Try a current version of Chrome or Edge."); return; }\n    try {\n      const recognition = new SpeechRecognitionCtor();\n      recognitionRef.current = recognition;\n      recognition.lang = language === "sw" ? "sw-KE" : language === "en" ? "en-KE" : language;\n      recognition.interimResults = false;\n      recognition.maxAlternatives = 1;\n      recognition.onresult = (event: any) => { const transcript = event.results?.[0]?.[0]?.transcript; if (transcript) setPrompt((current) => [current.trim(), transcript.trim()].filter(Boolean).join(" ")); };\n      recognition.onerror = (event: any) => toast.error(event.error === "not-allowed" ? "Microphone permission was denied." : "Voice recognition failed. Please try again.");\n      recognition.onend = () => { setListening(false); recognitionRef.current = null; };\n      recognition.start();\n      setListening(true);\n    } catch { setListening(false); toast.error("Could not start microphone input."); }\n  };\n  const stopVoiceInput = () => { recognitionRef.current?.stop?.(); setListening(false); };\n  const speakText = (text: string) => {\n    if (!(typeof window !== "undefined" && "speechSynthesis" in window)) { toast.error("Speech playback is not supported in this browser."); return; }\n    window.speechSynthesis.cancel();\n    const utterance = new SpeechSynthesisUtterance(text);\n    utterance.lang = language === "sw" ? "sw-KE" : language === "en" ? "en-KE" : language;\n    window.speechSynthesis.speak(utterance);\n  };\n  useEffect(() => () => { recognitionRef.current?.abort?.(); if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel(); }, []);
+  const [file, setFile] = useState<File | null>(null);\n  const [listening, setListening] = useState(false);\n  const [voiceOutput, setVoiceOutput] = useState(false);\n  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const playbackRef = useRef<HTMLAudioElement | null>(null);
+  const playbackUrlRef = useRef<string | null>(null);\n  const speechRecognitionAvailable = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";\n  const browserVoiceAvailable = speechRecognitionAvailable && "speechSynthesis" in window;\n  const startVoiceInput = async () => {
+    if (!speechRecognitionAvailable) { toast.error("This device or browser does not support microphone recording."); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      streamRef.current = stream;
+      audioChunksRef.current = [];
+      const preferred = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"];
+      const mimeType = preferred.find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => { if (event.data.size) audioChunksRef.current.push(event.data); };
+      recorder.onerror = () => { toast.error("Microphone recording failed."); setListening(false); };
+      recorder.onstop = async () => {
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+        setListening(false);
+        if (!blob.size) { toast.error("No audio was captured. Please try again."); return; }
+        try {
+          const result = await aiVoiceTranscribe(blob, language);
+          setPrompt((current) => [current.trim(), result.text.trim()].filter(Boolean).join(" "));
+          toast.success("Voice transcription completed");
+        } catch (error) { toast.error(describeApiError(error)); }
+      };
+      recorder.start(250);
+      setListening(true);
+    } catch (error) {
+      const denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError");
+      toast.error(denied ? "Microphone permission was denied. Enable it in your browser settings." : "Could not access the microphone on this device.");
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  };
+  const stopVoiceInput = () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); };
+  const speakText = async (text: string) => {
+    try {
+      if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
+      const blob = await aiVoiceSpeak(text, language);
+      const url = URL.createObjectURL(blob);
+      playbackUrlRef.current = url;
+      const audio = new Audio(url);
+      playbackRef.current = audio;
+      audio.onended = () => { URL.revokeObjectURL(url); if (playbackUrlRef.current === url) playbackUrlRef.current = null; };
+      await audio.play();
+    } catch (error) { toast.error(describeApiError(error)); }
+  };
+  const stopVoicePlayback = () => { playbackRef.current?.pause(); playbackRef.current = null; if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); playbackUrlRef.current = null; };
+  useEffect(() => () => { if (recorderRef.current?.state === "recording") recorderRef.current.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); playbackRef.current?.pause(); if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current); }, []);
   const status = useQuery({ queryKey: ["ai-status", organizationId], queryFn: () => aiApiRequest<AiStatus>("/ai/status"), enabled: !!token && !!organizationId, retry: false });
   const sessions = useQuery({ queryKey: ["ai-sessions", organizationId], queryFn: () => aiApiRequest<AiSession[]>("/ai/sessions"), enabled: !!token && !!organizationId, retry: false });
   const usage = useQuery({ queryKey: ["ai-usage", organizationId], queryFn: () => aiApiRequest<AiUsage>("/ai/usage"), enabled: !!token && !!organizationId, retry: false });
@@ -170,7 +222,8 @@ function AiWorkspace() {
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Task<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={task} onChange={(event) => setTask(event.target.value as typeof task)}>{tasks.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Language<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={language} onChange={(event) => setLanguage(event.target.value)}>{languages.filter(([code]) => supportedLanguages.includes(code)).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
               </div>
-              <div className="flex flex-wrap items-center gap-2">\n                <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !configured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>\n                {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}\n                <Button type="button" variant="outline" onClick={() => setVoiceOutput((value) => !value)}><VolumeX className="mr-2 size-4" /> {voiceOutput ? "Voice replies on" : "Voice replies off"}</Button>\n                {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">Voice input requires browser speech recognition support.</span>}\n              </div>\n              <label className="sr-only" htmlFor="ai-prompt">Message OneCore AI</label>
+              <div className="flex flex-wrap items-center gap-2">\n                <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !configured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>\n                {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}\n                <Button type="button" variant="outline" onClick={() => setVoiceOutput((value) => !value)}><VolumeX className="mr-2 size-4" /> {voiceOutput ? "Voice replies on" : "Voice replies off"}</Button>
+                {playbackRef.current && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop playback</Button>}\n                {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">Voice input requires browser speech recognition support.</span>}\n              </div>\n              <label className="sr-only" htmlFor="ai-prompt">Message OneCore AI</label>
               <textarea id="ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={20000} rows={4} placeholder="Message OneCore AI… Avoid sharing passwords, credentials or sensitive personal data." className="w-full resize-y rounded-lg border bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">{prompt.length.toLocaleString()} / 20,000 characters · Stored in your organization database</span>
