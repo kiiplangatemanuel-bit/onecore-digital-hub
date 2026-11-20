@@ -80,7 +80,11 @@ def _safe_columns(table: Table) -> list[str]:
             continue
         if name in {"id", "organization_id", "branch_id", "created_by", "updated_by"}:
             continue
-        if column.type.python_type in (str, int, float, bool):
+        try:
+            python_type = column.type.python_type
+        except (AttributeError, NotImplementedError):
+            continue
+        if python_type in (str, int, float, bool):
             result.append(column.name)
     return result[:20]
 
@@ -114,7 +118,7 @@ def query_module_records(db: Session, organization_id: int, module: str,
         statement = select(table).where(and_(*predicates)).limit(min(100, limit * 2))
         rows = db.execute(statement).mappings().all()
         for row in rows:
-            safe = {key: row[key] for key in columns if row[key] is not None}
+            safe = {key: (row[key].isoformat() if hasattr(row[key], "isoformat") else str(row[key]) if not isinstance(row[key], (str, int, float, bool)) else row[key]) for key in columns if row[key] is not None}
             searchable = " ".join(str(value).lower() for value in safe.values())
             if terms and not any(term in searchable for term in terms):
                 continue
