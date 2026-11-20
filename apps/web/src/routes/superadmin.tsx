@@ -8,6 +8,7 @@ import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
+import { HomepageMediaPanel } from "@/components/superadmin/HomepageMediaPanel";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
 import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationRegistryPanels";
 import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
@@ -725,7 +726,8 @@ export function Superadmin() {
           {can("security.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent security events</h3>{operationsSecurity.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsSecurity.error)}</p>:operationsSecurity.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading security events…</p>:!(operationsSecurity.data?.items?.length??0)?<p className="mt-2 text-sm text-muted-foreground">No security events returned.</p>:<div className="mt-3 space-y-2">{operationsSecurity.data.items.slice(0,8).map(item=><div key={String(item.id)} className="rounded-md border p-3 text-sm"><p className="font-medium">{String(item.action??item.event_type??"Security event")}</p><p className="mt-1 text-xs text-muted-foreground">{String(item.created_at??"")} · {String(item.resource_type??"")}</p></div>)}</div>}</section>}
         </section>}
         {tab==="support"&&can("support.read")&&<SupportInbox/>}
-        {(tab==="products"||tab==="modules"||tab==="globalConfig"||tab==="entitlements")&&<CatalogControls tab={tab} can={can} isRoot={role==="root_superadmin"}/>} 
+        {(tab==="products"||tab==="modules"||tab==="globalConfig"||tab==="entitlements")&&<CatalogControls tab={tab} can={can} isRoot={role==="root_superadmin"}/>}
+        {tab==="globalConfig"&&can("global_config.read")&&<HomepageMediaPanel canManage={can("global_config.manage")}/>} 
         {tab==="featureFlags"&&<div className="space-y-5">
           <DataPanel title="Global and scoped feature flags" query={featureFlags} columns={["id","flag_key","scope_type","scope_id","is_enabled","rollout_percentage","starts_at","expires_at","updated_by_user_id"]} action={can("feature_flags.manage")?(row)=><Button size="sm" variant={row.is_enabled?"destructive":"outline"} onClick={()=>toggleFeatureFlag(row)}>{row.is_enabled?"Disable":"Enable"}</Button>:undefined}/>
           {can("feature_flags.manage")&&<form onSubmit={createFeatureFlag} className="space-y-3 rounded-xl border bg-card p-5">

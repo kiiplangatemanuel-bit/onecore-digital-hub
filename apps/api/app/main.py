@@ -74,6 +74,7 @@ from app.api.integration_registry import router as integration_registry_router
 from app.api.qa_tenants import router as qa_tenants_router
 from app.api.public_catalog import router as public_catalog_router
 from app.api.website import router as website_router
+from app.api.public_homepage_media import router as public_homepage_media_router
 from app.api.industry_workflows import router as industry_workflows_router
 from app.api.restaurant_pos import router as restaurant_pos_router
 from app.api.hotel_accounting import router as hotel_accounting_router
@@ -357,6 +358,7 @@ app.include_router(integration_registry_router)
 app.include_router(qa_tenants_router)
 app.include_router(public_catalog_router)
 app.include_router(website_router)
+app.include_router(public_homepage_media_router)
 app.include_router(industry_workflows_router)
 app.include_router(restaurant_pos_router)
 app.include_router(hotel_accounting_router)
