@@ -73,7 +73,7 @@ def submit_developer_access_request(
     invalid = sorted(set(payload.requested_scopes) - ALLOWED_REQUEST_SCOPES)
     if invalid:
         raise HTTPException(422, {"message": "Unsupported requested scopes", "scopes": invalid})
-    org = db.query(Organization).filter_by(id=payload.organization_id, is_active=True).first()
+    org = db.query(Organization).filter_by(id=payload.organization_id, is_active=True).with_for_update().first()
     if not org:
         raise HTTPException(404, "Organization not found")
     pending = db.query(DeveloperAccessRequest).filter_by(
@@ -184,7 +184,7 @@ def review_developer_access_request(
         row.status = "approved"
         row.expires_at = now + timedelta(days=payload.expires_in_days)
     else:
-        if entitlement:
+        if payload.decision in {"suspend", "revoke"} and entitlement:
             entitlement.enabled = False
             entitlement.reason = payload.reason
             entitlement.source = "manual"
