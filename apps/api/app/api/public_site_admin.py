@@ -199,6 +199,25 @@ SITE_IMAGES = {
 }
 
 
+@router.get("/api/v1/admin/public-site/media")
+def list_public_site_media(
+    user: User = Depends(require_platform_permission("notices.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformGlobalConfig).filter(
+        PlatformGlobalConfig.config_key.like("public_site_media:%"),
+        PlatformGlobalConfig.is_current.is_(True),
+    ).order_by(PlatformGlobalConfig.created_at.desc()).limit(200).all()
+    return [{
+        "media_id": (row.value or {}).get("media_id"),
+        "filename": (row.value or {}).get("filename"),
+        "content_type": (row.value or {}).get("content_type"),
+        "sha256": (row.value or {}).get("sha256"),
+        "created_at": row.created_at.isoformat(),
+        "preview_url": "/api/v1/admin/public-site/media/" + str((row.value or {}).get("media_id")) + "/preview",
+    } for row in rows if isinstance(row.value, dict) and row.value.get("media_id")]
+
+
 @router.post("/api/v1/admin/public-site/media", status_code=201)
 async def upload_public_site_media(
     file: UploadFile = File(...),
