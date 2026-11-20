@@ -242,7 +242,11 @@ def add_organization_source(article_id: int, payload: SourceIn,
     row = KnowledgeArticleSource(article_id=article.id, label=payload.label,
         source_type=payload.source_type, source_reference=payload.source_reference,
         excerpt=payload.excerpt, created_by=user.id)
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row)
+    db.add(AuditEvent(organization_id=membership.organization_id, actor_user_id=user.id,
+        action="knowledge_base.source.added", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=payload.label))
+    db.commit(); db.refresh(row)
     return {"id": row.id, "label": row.label, "source_type": row.source_type,
             "source_reference": row.source_reference, "excerpt": row.excerpt}
 
@@ -272,7 +276,11 @@ def link_organization_attachment(article_id: int, payload: AttachmentIn,
     row = KnowledgeArticleAttachment(article_id=article.id, managed_file_id=payload.managed_file_id,
         filename=file["name"], content_type=file["content_type"], byte_size=file["size_bytes"],
         checksum_sha256=file["sha256"], scan_status=file["scan_status"], created_by=user.id)
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row)
+    db.add(AuditEvent(organization_id=membership.organization_id, actor_user_id=user.id,
+        action="knowledge_base.attachment.linked", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=f"managed_file_id={payload.managed_file_id}"))
+    db.commit(); db.refresh(row)
     return {"id": row.id, "filename": row.filename, "scan_status": row.scan_status,
             "managed_file_id": row.managed_file_id}
 
@@ -295,7 +303,11 @@ def feedback_organization_article(article_id: int, payload: FeedbackIn,
     row = KnowledgeArticleFeedback(article_id=article.id, organization_id=membership.organization_id,
         user_id=user.id, rating=payload.rating, comment=payload.comment,
         evidence_reference=payload.evidence_reference)
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row)
+    db.add(AuditEvent(organization_id=membership.organization_id, actor_user_id=user.id,
+        action="knowledge_base.feedback.submitted", resource_type="knowledge_article_feedback",
+        resource_id="pending", detail=f"article_id={article.id}; rating={payload.rating}"))
+    db.commit(); db.refresh(row)
     return {"id": row.id, "status": row.status}
 
 
@@ -316,7 +328,11 @@ def add_platform_source(article_id: int, payload: SourceIn,
     row = KnowledgeArticleSource(article_id=article.id, label=payload.label,
         source_type=payload.source_type, source_reference=payload.source_reference,
         excerpt=payload.excerpt, created_by=user.id)
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row)
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="knowledge_base.platform_source.added", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=payload.label))
+    db.commit(); db.refresh(row)
     return {"id": row.id, "label": row.label, "source_reference": row.source_reference}
 
 
