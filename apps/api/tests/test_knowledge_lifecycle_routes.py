@@ -126,3 +126,51 @@ def test_platform_attachment_object_key_migration_is_additive():
     assert 'revision = "0139_platform_knowledge_attachment_objects"' in migration
     assert 'down_revision = "0138_knowledge_developer_audience"' in migration
     assert 'sa.Column("object_key", sa.String(512), nullable=True)' in migration
+
+def test_approved_knowledge_assistant_and_related_routes_exist():
+    paths = {route.path: route for route in kb.router.routes}
+    for path in (
+        "/api/v1/knowledge-base/public/assistant",
+        "/api/v1/knowledge-base/assistant",
+        "/api/v1/knowledge-base/platform/assistant",
+        "/api/v1/knowledge-base/public/articles/{article_id}/related",
+        "/api/v1/knowledge-base/articles/{article_id}/related",
+        "/api/v1/knowledge-base/platform/articles/{article_id}/related",
+    ):
+        assert path in paths
+    assert kb.KnowledgeAssistantIn.model_fields["language"].default == "en"
+    public_names = {getattr(dep.call, "__name__", "") for dep in paths["/api/v1/knowledge-base/public/assistant"].dependant.dependencies}
+    tenant_names = {getattr(dep.call, "__name__", "") for dep in paths["/api/v1/knowledge-base/assistant"].dependant.dependencies}
+    platform_names = {getattr(dep.call, "__name__", "") for dep in paths["/api/v1/knowledge-base/platform/assistant"].dependant.dependencies}
+    assert "active_membership" not in public_names
+    assert "active_membership" in tenant_names
+    assert "require_root_superadmin" in platform_names
+
+
+def test_knowledge_assistant_rejects_uncited_answers():
+    import inspect
+    source = inspect.getsource(kb._answer_from_approved_articles)
+    assert "approved and published" in source
+    assert "Do not use general model knowledge" in source
+    assert "if not citations" in source
+    assert '"abstained": True' in source
+
+
+def test_global_organization_knowledge_rls_migration_is_additive():
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0145_global_organization_knowledge.py"
+    source = migration.read_text()
+    assert 'revision = "0145_global_organization_knowledge"' in source
+    assert 'down_revision = "0144_knowledge_root_superadmin_audience_rls"' in source
+    assert "kb_article_global_org_select" in source
+    assert "knowledge_article_attachments_global_org_select" in source
+    assert "current_setting('app.organization_id', true)" in source
+    assert "m.is_active = true" in source
+
+
+def test_global_organization_attachment_download_is_registered():
+    paths = {route.path: route for route in lifecycle.router.routes}
+    path = "/api/v1/knowledge-base/lifecycle/organization/articles/{article_id}/attachments/{attachment_id}/download"
+    assert path in paths
+    names = {getattr(dep.call, "__name__", "") for dep in paths[path].dependant.dependencies}
+    assert "active_membership" in names
+    assert "current_user" in names

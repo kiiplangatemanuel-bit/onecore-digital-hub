@@ -19,8 +19,11 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [content,setContent] = useState("");
   const [category,setCategory] = useState("general");
   const [tags,setTags] = useState("");
+  const [articleLanguage,setArticleLanguage] = useState<"en"|"sw">("en");
+  const [translationOf,setTranslationOf] = useState("");
   const [status,setStatus] = useState("draft");
   const [visibility,setVisibility] = useState("platform_internal");
+  const tutorialTemplate = "## Goal and expected outcome\nDescribe what the user will complete.\n\n## Audience and permissions\nState the role and required permission.\n\n## Prerequisites\nList setup, access and required records.\n\n## Step-by-step instructions\n1. First action\n2. Next action\n3. Verify the result\n\n## Screenshots and video lesson\nAdd approved screenshot callouts or an attached lesson. Include captions/transcript and chapter timestamps for video.\n\n## Troubleshooting and safe recovery\nList common errors, recovery steps and escalation route.\n\n## Related articles\nLink approved related guidance.";
   const [busy,setBusy] = useState(false);
   const [editingId,setEditingId] = useState<number|null>(null);
   const [mode,setMode] = useState("");
@@ -99,11 +102,13 @@ export function KnowledgeBasePanel({ audience }:Props) {
     event.preventDefault();
     setBusy(true);
     try {
-      const body={title,summary,content,category,tags:tags.split(",").map(x=>x.trim()).filter(Boolean),status};
+      const baseTags=tags.split(",").map(x=>x.trim()).filter(Boolean).filter(x=>!x.startsWith("lang:")&&!x.startsWith("translation-of:"));
+      const articleTags=[...baseTags,"lang:"+articleLanguage,...(translationOf.trim()?["translation-of:"+translationOf.trim()]:[])];
+      const body={title,summary,content,category,tags:articleTags,status};
       const target = platform ? base+"/articles"+(editingId?"/"+editingId:"")+("?audience="+encodeURIComponent(visibility)) : base+"/articles"+(editingId?"/"+editingId:"");
       await apiRequest(target,{method:editingId?"PATCH":"POST",body});
       toast.success(editingId?"Knowledge article updated":"Knowledge article saved");
-      setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");setStatus("draft");
+      setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");setStatus("draft");setArticleLanguage("en");setTranslationOf("");
       await refresh();
     } catch(error) { toast.error(describeApiError(error)); }
     finally { setBusy(false); }
@@ -111,8 +116,8 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const editArticle = (item:Article) => {
     setEditingId(item.id);setTitle(item.title);setSummary(item.summary||"");
     setContent(item.content||"");setCategory(item.category||"general");
-    setTags((item.tags||[]).join(", "));setStatus(item.status==="pending_review"?"pending_review":"draft");
-    setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":"platform_internal");
+    setTags((item.tags||[]).filter(tag=>!tag.startsWith("lang:")&&!tag.startsWith("translation-of:")).join(", "));setArticleLanguage((item.tags||[]).includes("lang:sw")?"sw":"en");setTranslationOf(((item.tags||[]).find(tag=>tag.startsWith("translation-of:"))||"").replace("translation-of:",""));setStatus(item.status==="pending_review"?"pending_review":"draft");
+    setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":item.audience==="organization"?"organization":"platform_internal");
     setSelected(null);
     window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
   };
@@ -210,13 +215,13 @@ export function KnowledgeBasePanel({ audience }:Props) {
           </section>
           <section className="space-y-2"><h4 className="text-sm font-semibold">Document attachments</h4>
             {attachments.map(x=><div key={x.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-xs"><span>{x.filename} · {x.scan_status} · {x.byte_size} bytes</span>{platform&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/knowledge-base/lifecycle/platform/articles/"+selected.id+"/attachments/"+x.id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>Download</Button>}{!platform&&x.managed_file_id&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/files/"+x.managed_file_id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>Download</Button>}
-            {!platform&&selected.audience==="developer"&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/knowledge-base/lifecycle/developer/articles/"+selected.id+"/attachments/"+x.id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>Download</Button>}</div>)}
+            {!platform&&selected.audience==="organization"&&selected.organization_id===null&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/knowledge-base/lifecycle/organization/articles/"+selected.id+"/attachments/"+x.id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>View / download</Button>}{!platform&&selected.audience==="developer"&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/knowledge-base/lifecycle/developer/articles/"+selected.id+"/attachments/"+x.id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>Download</Button>}</div>)}
             {!platform&&<><select value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm"><option value="">Select a clean managed document…</option>{availableFiles.map(file=><option key={file.id} value={String(file.id)}>{file.name} · {file.size_bytes} bytes</option>)}</select>
             <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId)}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing clean file</Button>
             <p className="text-xs text-muted-foreground">Only clean, malware-scanned managed documents belonging to this organisation are selectable. Files remain in the secure document service.</p></>}
-            {platform&&<><input type="file" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx" onChange={e=>setPlatformAttachmentFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
+            {platform&&<><input type="file" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.mp4,.webm" onChange={e=>setPlatformAttachmentFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
             <Button size="sm" variant="outline" disabled={!platformAttachmentFile||busy} onClick={async()=>{if(!platformAttachmentFile)return;setBusy(true);try{await apiUpload("/knowledge-base/lifecycle/platform/articles/"+selected.id+"/attachments",platformAttachmentFile);setPlatformAttachmentFile(null);toast.success("Scanned platform document attached");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}finally{setBusy(false);}}}>Upload scanned document</Button>
-            <p className="text-xs text-muted-foreground">PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX up to 20 MB. Upload requires configured private object storage and malware scanning.</p></>}
+            <p className="text-xs text-muted-foreground">PDF, TXT, Markdown, CSV, DOCX, XLSX, PPTX, PNG, JPEG, WebP, MP4 and WebM up to 20 MB. Upload requires configured private object storage and malware scanning.</p></>}
           </section>
         </div>
         {!platform&&selected.audience==="organization"&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
@@ -247,13 +252,15 @@ export function KnowledgeBasePanel({ audience }:Props) {
         </select></div>
         <input value={summary} onChange={e=>setSummary(e.target.value)} placeholder="Short summary" className="h-10 w-full rounded-md border bg-background px-3"/>
         <input value={tags} onChange={e=>setTags(e.target.value)} placeholder="Tags, comma separated" className="h-10 w-full rounded-md border bg-background px-3"/>
+        <div className="flex flex-wrap items-center justify-between gap-2"><label className="text-sm font-medium">Article content</label><Button type="button" size="sm" variant="outline" onClick={()=>setContent(current=>current.trim()?current+"\n\n"+tutorialTemplate:tutorialTemplate)}>Insert step-by-step tutorial structure</Button></div>
         <textarea required minLength={30} maxLength={50000} rows={5} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write verified guidance, procedures, FAQs or instructions…" className="w-full rounded-md border bg-background p-3"/>
+        <div className="grid gap-2 sm:grid-cols-2"><select value={articleLanguage} onChange={e=>setArticleLanguage(e.target.value as "en"|"sw")} className="h-10 rounded-md border bg-background px-3"><option value="en">English article</option><option value="sw">Kiswahili article</option></select><input value={translationOf} onChange={e=>setTranslationOf(e.target.value)} placeholder="Translation of article ID (optional)" className="h-10 rounded-md border bg-background px-3"/></div>
         <div className="flex flex-wrap items-center gap-3"><select value={status} onChange={e=>setStatus(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="draft">Save as draft</option><option value="pending_review">Submit for approval</option></select>
-          {platform&&<select value={visibility} onChange={e=>setVisibility(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="platform_internal">Internal — Root Superadmin</option><option value="platform_public">Public — all users</option><option value="developer">Developer — developer role only</option></select>}
+          {platform&&<select value={visibility} onChange={e=>setVisibility(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="platform_internal">Internal — Root Superadmin</option><option value="platform_public">Public — all users</option><option value="organization">Organization — shared manual</option><option value="developer">Developer — developer role only</option></select>}
           <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>{editingId?"Update article":"Save article"}</Button>{editingId&&<Button type="button" variant="outline" onClick={()=>{setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");}}>Cancel edit</Button>}
         </div>
       </form>
-      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div className="flex min-w-0 items-center gap-3">{platform&&item.status==="pending_review"&&<input aria-label={"Select "+item.title} type="checkbox" checked={selectedIds.includes(item.id)} onChange={e=>setSelectedIds(old=>e.target.checked?[...old,item.id]:old.filter(id=>id!==item.id))}/>}<div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void openArticle(item.id)}>{item.status==="pending_review"?"Review":"Open"}</Button><Button size="sm" variant="outline" disabled={busy||item.status==="pending_review"||item.audience==="organization"} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
+      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div className="flex min-w-0 items-center gap-3">{platform&&item.status==="pending_review"&&<input aria-label={"Select "+item.title} type="checkbox" checked={selectedIds.includes(item.id)} onChange={e=>setSelectedIds(old=>e.target.checked?[...old,item.id]:old.filter(id=>id!==item.id))}/>}<div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void openArticle(item.id)}>{item.status==="pending_review"?"Review":"Open"}</Button><Button size="sm" variant="outline" disabled={busy||item.status==="pending_review"||(!platform&&item.organization_id===null)||(platform&&item.audience==="organization"&&item.organization_id!==null)} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
     </section>}
   </div>;
 }

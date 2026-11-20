@@ -2020,7 +2020,7 @@ class KnowledgeBaseArticle(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (
         CheckConstraint("audience IN ('platform_internal','platform_public','organization','developer')", name="ck_kb_article_audience"),
-        CheckConstraint("(audience = 'organization' AND organization_id IS NOT NULL) OR (audience <> 'organization' AND organization_id IS NULL)", name="ck_kb_article_audience_tenant"),
+        CheckConstraint("(audience = 'organization') OR (organization_id IS NULL)", name="ck_kb_article_audience_tenant"),
         Index("ix_kb_article_org_status", "organization_id", "status"),
     )
 

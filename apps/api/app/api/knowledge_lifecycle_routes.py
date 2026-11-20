@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 from typing import Literal
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import text, or_ as sa_or
 from app.api.platform_commerce import _s3, _scan, MAX_FILE_BYTES
 
 from app.core.config import settings
@@ -61,7 +61,11 @@ def _org_article(db, article_id, membership, include_draft=False):
     query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
         KnowledgeBaseArticle.audience == "organization",
-        KnowledgeBaseArticle.organization_id == membership.organization_id,
+        sa_or(
+            KnowledgeBaseArticle.organization_id == membership.organization_id,
+            (KnowledgeBaseArticle.organization_id.is_(None)) &
+            (KnowledgeBaseArticle.status == "published"),
+        ),
     )
     if membership.role != "org_admin" or not include_draft:
         query = query.filter(KnowledgeBaseArticle.status == "published")
@@ -316,6 +320,8 @@ def link_organization_attachment(article_id: int, payload: AttachmentIn,
     if membership.role != "org_admin":
         raise HTTPException(403, "Organisation administrator permission required")
     article = _org_article(db, article_id, membership, include_draft=True)
+    if article.organization_id is None:
+        raise HTTPException(403, "Only Root Superadmin can attach media to a shared organization manual")
     file = db.execute(text("SELECT name, content_type, size_bytes, sha256, scan_status, is_folder, deleted_at FROM managed_files WHERE id=:file_id AND organization_id=:organization_id"),
         {"file_id": payload.managed_file_id, "organization_id": membership.organization_id}).mappings().first()
     if not file or file["deleted_at"] is not None or file["is_folder"]:
@@ -342,6 +348,27 @@ def list_organization_attachments(article_id: int, membership=Depends(active_mem
     return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
              "byte_size": x.byte_size, "scan_status": x.scan_status,
              "managed_file_id": x.managed_file_id} for x in rows]
+
+
+@router.get("/organization/articles/{article_id}/attachments/{attachment_id}/download")
+def download_global_organization_attachment(article_id: int, attachment_id: int,
+                                           membership=Depends(active_membership),
+                                           user: User = Depends(current_user),
+                                           db: Session = Depends(get_db)):
+    article = _org_article(db, article_id, membership, include_draft=False)
+    row = db.query(KnowledgeArticleAttachment).filter_by(
+        id=attachment_id, article_id=article.id, scan_status="clean"
+    ).first()
+    if not row or not row.object_key:
+        raise HTTPException(404, "Organization knowledge attachment not found")
+    try:
+        url = _s3().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": row.object_key,
+        }, ExpiresIn=300)
+    except Exception as exc:
+        raise HTTPException(502, "Private object storage could not issue a download link") from exc
+    return {"url": url, "filename": row.filename, "content_type": row.content_type,
+            "expires_in_seconds": 300}
 
 
 @router.post("/articles/{article_id}/feedback", status_code=201)
@@ -406,10 +433,26 @@ async def upload_platform_attachment(article_id: int, file: UploadFile = File(..
         ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
         ".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
         ".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+        ".png": {"image/png"},
+        ".jpg": {"image/jpeg"},
+        ".jpeg": {"image/jpeg"},
+        ".webp": {"image/webp"},
+        ".mp4": {"video/mp4"},
+        ".webm": {"video/webm"},
     }
     suffix = Path(filename).suffix.lower()
     if suffix not in allowed or content_type not in allowed[suffix]:
-        raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX")
+        raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX, PPTX, PNG, JPEG, WebP, MP4 and WebM")
+    signatures = {
+        ".png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        ".jpg": data.startswith(b"\xff\xd8\xff"),
+        ".jpeg": data.startswith(b"\xff\xd8\xff"),
+        ".webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+        ".mp4": len(data) >= 12 and b"ftyp" in data[4:12],
+        ".webm": data.startswith(b"\x1a\x45\xdf\xa3"),
+    }
+    if suffix in signatures and not signatures[suffix]:
+        raise HTTPException(415, "The uploaded file signature does not match its media type")
     _scan(data)
     digest = hashlib.sha256(data).hexdigest()
     key = f"platform/knowledge/{article.id}/{uuid.uuid4().hex}"

@@ -523,7 +523,7 @@ def platform_search_all(q: str = Query(min_length=1, max_length=500),
     rows = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.status == "published",
         KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
     ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
     articles = [{**_article_dict(row), "result_type": "article", "relevance": score}
                 for score, row in _rank(rows, q)[:limit]]
@@ -659,7 +659,11 @@ def _answer_from_approved_articles(question: str, language: str, rows: list, lim
     for provider in providers:
         try:
             answer, usage = _provider_chat(provider, messages)
-            used_ids = [item["id"] for item in candidates if f"[Article ID: {item['id']}]" in answer]
+            cited_ids = [int(value) for value in re.findall(r"\[Article ID: (\d+)\]", answer)]
+            allowed_ids = {item["id"] for item in candidates}
+            if not cited_ids or any(value not in allowed_ids for value in cited_ids):
+                cited_ids = []
+            used_ids = list(dict.fromkeys(cited_ids))
             citations = [{
                 "article_id": item["id"], "title": item["title"],
                 "category": item["category"], "audience": item["audience"],
@@ -686,7 +690,7 @@ def _related_articles(db: Session, row: KnowledgeBaseArticle, membership=None, p
         query = db.query(KnowledgeBaseArticle).filter(
             KnowledgeBaseArticle.status == "published",
             KnowledgeBaseArticle.organization_id.is_(None),
-            KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+            KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
         )
     else:
         query = _visible_query(db, membership=membership)
