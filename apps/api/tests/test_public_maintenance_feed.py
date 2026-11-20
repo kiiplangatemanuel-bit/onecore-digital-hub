@@ -9,7 +9,7 @@ from app.core.models import User
 from app.core.platform_operations_models import PlatformMaintenanceWindow
 
 
-def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
+def test_public_maintenance_feed_exposes_scheduled_and_active_windows_without_approval():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[User.__table__, PlatformMaintenanceWindow.__table__])
     try:
@@ -29,8 +29,8 @@ def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
                 title="Maintenance in progress", description="Database maintenance is underway.",
                 mode="database_maintenance", status="active", scope={"services": ["Database"]},
                 timezone="Africa/Nairobi", starts_at=now - timedelta(minutes=10),
-                ends_at=now + timedelta(minutes=30), requires_approval=True,
-                approved_by_user_id=actor.id, created_by_user_id=actor.id, reason="Approved incident response",
+                ends_at=now + timedelta(minutes=30), requires_approval=False,
+                approved_by_user_id=None, created_by_user_id=actor.id, reason="Direct Superadmin maintenance",
             )
             pending = PlatformMaintenanceWindow(
                 title="Pending approval", description="Not yet published.", mode="full_restriction",
@@ -39,11 +39,11 @@ def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
                 requires_approval=True, created_by_user_id=actor.id, reason="Awaiting second approver",
             )
             legacy_unapproved = PlatformMaintenanceWindow(
-                title="Legacy unapproved restriction", description="Must not be public.",
+                title="Scheduled restriction without approver", description="Scheduled directly by Superadmin.",
                 mode="partial_restriction", status="scheduled", scope={"services": ["Portal"]},
                 timezone="Africa/Nairobi", starts_at=now + timedelta(hours=2),
-                ends_at=now + timedelta(hours=3), requires_approval=True,
-                created_by_user_id=actor.id, reason="Legacy record without approval",
+                ends_at=now + timedelta(hours=3), requires_approval=False,
+                created_by_user_id=actor.id, reason="Direct Superadmin action",
             )
             expired = PlatformMaintenanceWindow(
                 title="Expired window", description="Already finished.", mode="announcement_only",
@@ -56,7 +56,7 @@ def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
 
             notices = list_public_maintenance_notices(db=db)
             assert {item["title"] for item in notices} == {
-                "Planned maintenance", "Maintenance in progress",
+                "Planned maintenance", "Maintenance in progress", "Scheduled restriction without approver",
             }
             assert all(item["ends_at"] for item in notices)
             assert any(item["services"] == ["Portal", "API"] for item in notices)
