@@ -17,7 +17,7 @@ def upgrade() -> None:
     op.execute("""
         CREATE POLICY platform_public_homepage_image_read
         ON public.platform_global_configs FOR SELECT
-        USING (config_key = 'public_homepage_hero_image')
+        USING (config_key = 'public_homepage_hero_image' AND is_current = true)
     """)
 
 
