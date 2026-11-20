@@ -2220,27 +2220,8 @@ def create_platform_maintenance_window(
     return _maintenance(row)
 
 
-@router.post("/maintenance-windows/{window_id}/approve")
-def approve_platform_maintenance_window(
-    window_id: int,
-    reason: str = Query(min_length=3, max_length=500),
-    user: User = Depends(require_platform_permission("maintenance.manage")),
-    db: Session = Depends(get_db),
-):
-    row = db.query(PlatformMaintenanceWindow).filter_by(id=window_id).with_for_update().first()
-    if not row:
-        raise HTTPException(404, "Maintenance window not found")
-    if row.status != "pending_approval":
-        raise HTTPException(409, "Maintenance window is not awaiting approval")
-    if row.created_by_user_id == user.id:
-        raise HTTPException(403, "A different authorized administrator must approve this maintenance action")
-    row.status = "scheduled"
-    row.approved_by_user_id = user.id
-    _audit(db, user, None, "platform.maintenance_window_approved", "maintenance_window", row.id,
-           f"creator={row.created_by_user_id};mode={row.mode};reason={reason.strip()}")
-    db.commit()
-    db.refresh(row)
-    return _maintenance(row)
+# No approval endpoint is exposed: authorized Superadmins execute
+# maintenance actions directly, with all changes retained in the audit log.
 
 
 @router.post("/maintenance-windows/{window_id}/cancel")
