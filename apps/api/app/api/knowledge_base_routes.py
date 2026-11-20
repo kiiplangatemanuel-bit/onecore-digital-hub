@@ -388,7 +388,7 @@ def archive_platform_article(article_id: int, user: User = Depends(require_root_
                              db: Session = Depends(get_db)):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
-        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public"]),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer"]),
         KnowledgeBaseArticle.organization_id.is_(None),
     ).with_for_update().first()
     if not row:
@@ -534,3 +534,32 @@ def platform_knowledge_status(user: User = Depends(require_root_superadmin),
                               db: Session = Depends(get_db)):
     query = db.query(KnowledgeBaseArticle).filter(KnowledgeBaseArticle.organization_id.is_(None))
     return _knowledge_status(db, query)
+
+
+@router.get("/public/search")
+def public_knowledge_search(q: str = Query(min_length=1, max_length=500),
+                            category: str | None = Query(default=None, max_length=80),
+                            limit: int = Query(default=10, ge=1, le=30),
+                            db: Session = Depends(get_db)):
+    query = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience == "platform_public",
+        KnowledgeBaseArticle.status == "published",
+    )
+    if category:
+        query = query.filter(KnowledgeBaseArticle.category == category)
+    ranked = _rank(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), q)
+    return {"query": q, "results": [_article_dict(row) for _, row in ranked[:limit]]}
+
+
+@router.get("/public/articles/{article_id}")
+def public_knowledge_article(article_id: int, db: Session = Depends(get_db)):
+    row = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience == "platform_public",
+        KnowledgeBaseArticle.status == "published",
+    ).first()
+    if not row:
+        raise HTTPException(404, "Public knowledge article not found")
+    return _article_dict(row, include_content=True)
