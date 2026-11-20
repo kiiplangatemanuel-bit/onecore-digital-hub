@@ -26,4 +26,5 @@ class DeveloperAccessRequest(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     __table_args__ = (
         Index("ix_developer_access_org_created", "organization_id", "created_at"),
+        Index("uq_developer_access_pending_org", "organization_id", unique=True, postgresql_where=(status == "pending"), sqlite_where=(status == "pending")),
     )
