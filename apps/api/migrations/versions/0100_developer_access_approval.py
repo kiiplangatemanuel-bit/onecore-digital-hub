@@ -37,6 +37,31 @@ def upgrade():
     if bind.dialect.name == "postgresql":
         op.execute("ALTER TABLE public.developer_access_requests ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.developer_access_requests FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.tenant_entitlements ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE public.tenant_entitlements FORCE ROW LEVEL SECURITY")
+        op.execute("""
+            CREATE POLICY developer_api_entitlement_admin_access
+            ON public.tenant_entitlements FOR ALL
+            USING (
+                entitlement_key = 'developer'
+                AND EXISTS (
+                    SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true
+                      AND u.platform_role IN ('root_superadmin','developer_api_admin')
+                )
+            )
+            WITH CHECK (
+                entitlement_key = 'developer'
+                AND EXISTS (
+                    SELECT 1 FROM public.users u
+                    WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND u.is_active = true
+                      AND u.platform_role IN ('root_superadmin','developer_api_admin')
+                )
+            )
+        """)
+
         op.execute("""
             CREATE POLICY developer_access_tenant_select ON public.developer_access_requests
             FOR SELECT USING (
@@ -79,6 +104,7 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS developer_api_entitlement_admin_access ON public.tenant_entitlements")
         op.execute("DROP POLICY IF EXISTS developer_access_platform_admin ON public.developer_access_requests")
         op.execute("DROP POLICY IF EXISTS developer_access_tenant_insert ON public.developer_access_requests")
         op.execute("DROP POLICY IF EXISTS developer_access_tenant_select ON public.developer_access_requests")
