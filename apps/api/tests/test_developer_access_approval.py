@@ -26,6 +26,7 @@ def _seed(db):
     requestor = User(email="developer@example.com", full_name="Developer", password_hash="unused")
     db.add_all([org, admin, requestor])
     db.flush()
+    db.add(Membership(user_id=requestor.id, organization_id=org.id, role="developer", is_active=True))
     row = DeveloperAccessRequest(
         organization_id=org.id, requested_by_user_id=requestor.id,
         status="pending", requested_scopes=["organization:read", "inventory:read"],
@@ -118,6 +119,8 @@ def test_api_key_scope_cannot_exceed_approved_request():
         row.status = "approved"
         row.requested_environment = "sandbox"
         row.requested_scopes = ["organization:read"]
+        db.add(TenantEntitlement(organization_id=org.id, entitlement_key="developer", enabled=True,
+            source="manual", reason="Test approval", created_by_user_id=admin.id))
         db.commit()
         requestor = db.get(User, row.requested_by_user_id)
         with pytest.raises(HTTPException) as error:
@@ -139,6 +142,8 @@ def test_production_key_requires_explicit_production_approval():
         row.status = "approved"
         row.requested_environment = "sandbox"
         row.requested_scopes = ["organization:read"]
+        db.add(TenantEntitlement(organization_id=org.id, entitlement_key="developer", enabled=True,
+            source="manual", reason="Test approval", created_by_user_id=admin.id))
         db.commit()
         requestor = db.get(User, row.requested_by_user_id)
         with pytest.raises(HTTPException) as error:
@@ -151,3 +156,45 @@ def test_production_key_requires_explicit_production_approval():
             )
         assert error.value.status_code == 403
     engine.dispose()
+
+
+def test_suspension_by_a_different_superadmin_disables_manual_entitlement():
+    engine = _db()
+    with Session(engine) as db:
+        org, approver, row = _seed(db)
+        second_admin = User(email="second-root@example.com", full_name="Second Root",
+            password_hash="unused", platform_role="root_superadmin")
+        db.add(second_admin)
+        db.commit()
+        review_developer_access_request(
+            row.id, DeveloperAccessReviewIn(decision="approve", reason="Approved"), approver, db,
+        )
+        entitlement = db.query(TenantEntitlement).filter_by(
+            organization_id=org.id, entitlement_key="developer",
+        ).one()
+        review_developer_access_request(
+            row.id, DeveloperAccessReviewIn(decision="suspend", reason="Security review"),
+            second_admin, db,
+        )
+        db.refresh(entitlement)
+        assert entitlement.enabled is False
+        assert row.status == "suspended"
+        assert db.query(AuditEvent).filter_by(action="developer.access_suspended").count() == 1
+    engine.dispose()
+
+
+def test_developer_access_migration_merges_production_heads_and_keeps_rls_forced():
+    from pathlib import Path
+
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0137_developer_access_approval.py"
+    source = migration.read_text()
+    for head in (
+        "0086_integration_registry", "0131_payroll_payslip_email",
+        "0135_onecore_knowledge_base", "0135_public_support_scoped_writers",
+    ):
+        assert head in source
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "CREATE POLICY developer_access_tenant_select" in source
+    assert "CREATE POLICY developer_access_tenant_insert" in source
+    assert "DISABLE ROW LEVEL SECURITY" not in source

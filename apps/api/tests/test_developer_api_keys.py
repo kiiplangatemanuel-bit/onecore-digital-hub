@@ -11,6 +11,7 @@ from app.core.models import (
     OrganizationRolePermission, MembershipPermissionOverride,
 )
 from app.core.developer_access_models import DeveloperAccessRequest
+from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
 from app.api.developer_api_keys import (
     DeveloperApiKeyCreate, create_developer_api_key, list_developer_api_keys,
@@ -25,7 +26,7 @@ def _db():
         AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
-        DeveloperAccessRequest.__table__,
+        DeveloperAccessRequest.__table__, TenantEntitlement.__table__,
     ])
     return engine
 
@@ -61,6 +62,10 @@ def _user(db, organization, email, role="developer"):
         ],
         requested_environment="production",
         business_justification="Approved test access", review_reason="Test approval",
+    ))
+    db.add(TenantEntitlement(
+        organization_id=organization.id, entitlement_key="developer", enabled=True,
+        source="manual", reason="Approved test access", created_by_user_id=user.id,
     ))
     db.flush()
     return user

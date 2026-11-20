@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.developer_access_models import DeveloperAccessRequest
+from app.core.platform_catalog_models import TenantEntitlement
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent, DeveloperApiKey,
     DeveloperApiKeyUsage, DeveloperWebhookDelivery, DeveloperWebhookEndpoint, POSSale,
@@ -71,16 +72,25 @@ def _can_manage_key(db: Session, key: DeveloperApiKey, user: User) -> bool:
     return membership.role == "org_admin" or key.created_by_user_id == user.id
 
 
+def _approval_window_active(starts_at, expires_at, now):
+    starts = starts_at.replace(tzinfo=timezone.utc) if starts_at is not None and starts_at.tzinfo is None else starts_at
+    expires = expires_at.replace(tzinfo=timezone.utc) if expires_at is not None and expires_at.tzinfo is None else expires_at
+    return (starts is None or starts <= now) and (expires is None or expires > now)
+
+
 def _approved_access(db: Session, organization_id: int, scopes: list[str] | None = None, environment: str | None = None):
-    """Require a live platform approval and enforce the approved scope ceiling."""
+    """Require both a live platform approval and a live tenant entitlement."""
     rows = db.query(DeveloperAccessRequest).filter_by(
         organization_id=organization_id, status="approved"
     ).order_by(DeveloperAccessRequest.reviewed_at.desc()).all()
     now = _now()
-    approval = next((row for row in rows if row.expires_at is None or
-        (row.expires_at.replace(tzinfo=timezone.utc) if row.expires_at.tzinfo is None else row.expires_at) > now), None)
-    if not approval:
-        raise HTTPException(403, "Developer API access has not been approved or is no longer active")
+    approval = next((row for row in rows if _approval_window_active(row.created_at, row.expires_at, now)), None)
+    entitlement = db.query(TenantEntitlement).filter_by(
+        organization_id=organization_id, entitlement_key="developer"
+    ).first()
+    if (not approval or not entitlement or not entitlement.enabled or
+            not _approval_window_active(entitlement.starts_at, entitlement.expires_at, now)):
+        raise HTTPException(403, "Developer API access has not been approved or its entitlement is inactive")
     approved_scopes = set(approval.requested_scopes or [])
     requested = set(scopes or [])
     denied = sorted(requested - approved_scopes)
