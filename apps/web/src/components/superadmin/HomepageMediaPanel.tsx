@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, RefreshCw, RotateCcw, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, apiUpload, describeApiError } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError, getApiBaseUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 type HomepageImage = { version?: number; filename?: string; content_type?: string; sha256?: string; published_at?: string; url?: string | null; is_current?: boolean; reason?: string; published?: boolean };
@@ -45,7 +45,7 @@ export function HomepageMediaPanel({ canManage }: { canManage: boolean }) {
     },
     onError: error => toast.error(describeApiError(error)),
   });
-  const publicUrl = current.data?.url ? current.data.url : null;
+  const publicUrl = current.data?.url && getApiBaseUrl() ? getApiBaseUrl() + current.data.url : null;
   return <section className="space-y-4 rounded-xl border bg-card p-5">
     <div className="flex items-start gap-3">
       <div className="rounded-lg bg-primary/10 p-2 text-primary"><ImagePlus className="size-5"/></div>
