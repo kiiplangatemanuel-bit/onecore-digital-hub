@@ -2070,6 +2070,7 @@ class KnowledgeArticleFeedback(Base):
     __tablename__ = "knowledge_article_feedback"
     id: Mapped[int] = mapped_column(primary_key=True)
     article_id: Mapped[int] = mapped_column(ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    article_title: Mapped[str] = mapped_column(String(180), nullable=False, default="")
     organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     rating: Mapped[int] = mapped_column(Integer, nullable=False)
