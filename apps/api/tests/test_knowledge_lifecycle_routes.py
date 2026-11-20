@@ -20,6 +20,10 @@ def test_knowledge_lifecycle_routes_are_registered():
     assert "/api/v1/knowledge-base/lifecycle/public/articles/{article_id}/sources" in paths
     assert "/api/v1/knowledge-base/lifecycle/developer/articles/{article_id}/sources" in paths
     assert "/api/v1/knowledge-base/lifecycle/developer/articles/{article_id}/versions" in paths
+    assert "/api/v1/knowledge-base/lifecycle/public/articles/{article_id}/attachments" in paths
+    assert "/api/v1/knowledge-base/lifecycle/public/articles/{article_id}/attachments/{attachment_id}/download" in paths
+    assert "/api/v1/knowledge-base/lifecycle/developer/articles/{article_id}/attachments" in paths
+    assert "/api/v1/knowledge-base/lifecycle/developer/articles/{article_id}/attachments/{attachment_id}/download" in paths
 
 
 def test_lifecycle_tenant_routes_require_active_membership():
