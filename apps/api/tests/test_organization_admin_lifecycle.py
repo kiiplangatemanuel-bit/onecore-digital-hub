@@ -1,0 +1,105 @@
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.platform_routes import (
+    OrganizationMemberUpdateIn,
+    _validate_organization_admin_member_change,
+)
+from app.core.authorization import has_effective_permission
+from app.core.models import MembershipPermissionOverride, OrganizationRolePermission
+
+
+def member(membership_id, role="staff", organization_id=42):
+    return SimpleNamespace(id=membership_id, role=role, organization_id=organization_id)
+
+
+def test_org_admin_cannot_promote_employee_to_org_admin():
+    with pytest.raises(HTTPException) as exc:
+        _validate_organization_admin_member_change(
+            member(1, "org_admin"),
+            member(2, "staff"),
+            OrganizationMemberUpdateIn(role="org_admin", branch_scope="*", is_active=True),
+        )
+    assert exc.value.status_code == 403
+
+
+def test_org_admin_cannot_change_another_org_admin_membership():
+    with pytest.raises(HTTPException) as exc:
+        _validate_organization_admin_member_change(
+            member(1, "org_admin"),
+            member(2, "org_admin"),
+            OrganizationMemberUpdateIn(role="manager", branch_scope="*", is_active=True),
+        )
+    assert exc.value.status_code == 409
+
+
+def test_org_admin_cannot_remove_own_admin_access():
+    with pytest.raises(HTTPException) as exc:
+        _validate_organization_admin_member_change(
+            member(1, "org_admin"),
+            member(1, "org_admin"),
+            OrganizationMemberUpdateIn(role="manager", branch_scope="*", is_active=True),
+        )
+    assert exc.value.status_code == 409
+
+
+def test_org_admin_can_update_non_admin_employee_role():
+    _validate_organization_admin_member_change(
+        member(1, "org_admin"),
+        member(2, "staff"),
+        OrganizationMemberUpdateIn(role="manager", branch_scope="branch-a", is_active=True),
+    )
+
+
+class FakeQuery:
+    def __init__(self, rows):
+        self.rows = rows
+        self.filters = {}
+
+    def filter_by(self, **kwargs):
+        self.filters = kwargs
+        return self
+
+    def first(self):
+        return self.rows.get(tuple(sorted(self.filters.items())))
+
+
+class FakeDB:
+    def __init__(self, overrides=None, role_permissions=None):
+        self.overrides = overrides or {}
+        self.role_permissions = role_permissions or {}
+
+    def query(self, model):
+        rows = self.overrides if model is MembershipPermissionOverride else self.role_permissions
+        return FakeQuery(rows)
+
+
+def key(**values):
+    return tuple(sorted(values.items()))
+
+
+def test_member_explicit_deny_overrides_organization_role_grant():
+    target = member(7)
+    db = FakeDB(
+        overrides={key(organization_id=42, membership_id=7, permission_key="finance.read"):
+                   SimpleNamespace(allowed=False)},
+        role_permissions={key(organization_id=42, role_code="staff", permission_key="finance.read"):
+                          SimpleNamespace(allowed=True)},
+    )
+    assert has_effective_permission(db, target, "finance", "read") is False
+
+
+def test_organization_role_matrix_overrides_safe_role_default():
+    target = member(7, "staff")
+    db = FakeDB(role_permissions={
+        key(organization_id=42, role_code="staff", permission_key="finance.read"):
+        SimpleNamespace(allowed=True)
+    })
+    assert has_effective_permission(db, target, "finance", "read") is True
+
+
+def test_unknown_role_fails_closed_without_configured_grant():
+    target = member(7, "unrecognized")
+    assert has_effective_permission(FakeDB(), target, "finance", "read") is False
