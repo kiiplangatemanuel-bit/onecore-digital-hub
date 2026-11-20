@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, describeApiError } from "@/lib/api";
+import { apiRequest, apiUpload, describeApiError } from "@/lib/api";
 import { toast } from "sonner";
 
 type Article = { id:number; audience:string; organization_id:number|null; title:string; summary:string; content:string; category:string; tags:string[]; status:string; relevance?:number };
@@ -34,6 +34,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [sourceReference,setSourceReference] = useState("");
   const [managedFileId,setManagedFileId] = useState("");
   const [availableFiles,setAvailableFiles] = useState<any[]>([]);
+  const [platformAttachmentFile,setPlatformAttachmentFile] = useState<File|null>(null);
   const [feedbackRating,setFeedbackRating] = useState("5");
   const [feedbackComment,setFeedbackComment] = useState("");
   const [feedbackEvidence,setFeedbackEvidence] = useState("");
@@ -161,11 +162,13 @@ export function KnowledgeBasePanel({ audience }:Props) {
             <Button size="sm" variant="outline" disabled={!sourceLabel.trim()||!sourceReference.trim()} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/sources",{method:"POST",body:{label:sourceLabel,source_reference:sourceReference,source_type:"url",excerpt:""}});setSourceLabel("");setSourceReference("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Add citation</Button>
           </section>
           <section className="space-y-2"><h4 className="text-sm font-semibold">Document attachments</h4>
-            {attachments.map(x=><div key={x.id} className="rounded-md border p-2 text-xs">{x.filename} · {x.scan_status} · {x.byte_size} bytes</div>)}
+            {attachments.map(x=><div key={x.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-xs"><span>{x.filename} · {x.scan_status} · {x.byte_size} bytes</span>{platform&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/knowledge-base/lifecycle/platform/articles/"+selected.id+"/attachments/"+x.id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>Download</Button>}{!platform&&x.managed_file_id&&<Button size="sm" variant="outline" onClick={async()=>{const tab=window.open("about:blank","_blank");try{const result=await apiRequest<any>("/files/"+x.managed_file_id+"/download");if(tab)tab.location.href=result.url;else window.location.href=result.url;}catch(e){tab?.close();toast.error(describeApiError(e));}}}>Download</Button>}</div>)}
             {!platform&&<><select value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm"><option value="">Select a clean managed document…</option>{availableFiles.map(file=><option key={file.id} value={String(file.id)}>{file.name} · {file.size_bytes} bytes</option>)}</select>
             <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId)}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing clean file</Button>
             <p className="text-xs text-muted-foreground">Only clean, malware-scanned managed documents belonging to this organisation are selectable. Files remain in the secure document service.</p></>}
-            {platform&&<p className="text-xs text-muted-foreground">Global platform file upload is not enabled yet; tenant files cannot be attached to global articles.</p>}
+            {platform&&<><input type="file" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx" onChange={e=>setPlatformAttachmentFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
+            <Button size="sm" variant="outline" disabled={!platformAttachmentFile||busy} onClick={async()=>{if(!platformAttachmentFile)return;setBusy(true);try{await apiUpload("/knowledge-base/lifecycle/platform/articles/"+selected.id+"/attachments",platformAttachmentFile);setPlatformAttachmentFile(null);toast.success("Scanned platform document attached");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}finally{setBusy(false);}}}>Upload scanned document</Button>
+            <p className="text-xs text-muted-foreground">PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX up to 20 MB. Upload requires configured private object storage and malware scanning.</p></>}
           </section>
         </div>
         {!platform&&selected.audience==="organization"&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
