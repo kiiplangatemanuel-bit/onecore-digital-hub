@@ -14,7 +14,7 @@ export function PublicWebsitePanel(){
  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-public-site-content"]});}
  async function create(e:React.FormEvent){e.preventDefault();try{await apiRequest("/admin/public-site/content",{method:"POST",body:form});setForm({...form,title:"",slug:"",summary:"",body:""});toast.success("Draft saved");await refresh();}catch(err){toast.error(describeApiError(err));}}
  async function action(id:number,kind:string,reason="Reviewed and approved for publication"){
-  setBusy(id);try{const suffix=kind==="review"?"/review?decision=approve&reason="+encodeURIComponent(reason):kind==="publish"?"/publish?reason="+encodeURIComponent(reason):kind==="withdraw"?"/withdraw?reason="+encodeURIComponent(reason):"/submit";
+  setBusy(id);try{const suffix=kind==="review"?"/review?decision=approve&reason="+encodeURIComponent(reason):kind==="reject"?"/review?decision=reject&reason="+encodeURIComponent(reason):kind==="publish"?"/publish?reason="+encodeURIComponent(reason):kind==="withdraw"?"/withdraw?reason="+encodeURIComponent(reason):"/submit";
    await apiRequest("/admin/public-site/content/"+id+suffix,{method:"POST"});toast.success("Content workflow updated");await refresh();
   }catch(err){toast.error(describeApiError(err));}finally{setBusy(null);}
  }
@@ -41,7 +41,7 @@ export function PublicWebsitePanel(){
    <p className="whitespace-pre-wrap text-sm">{item.body}</p>
    <div className="flex flex-wrap gap-2">
     {item.status==="draft"&&<Button size="sm" variant="outline" disabled={busy===item.id} onClick={()=>action(item.id,"submit")}>Submit for review</Button>}
-    {item.status==="pending_review"&&<Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"review")}>Approve</Button>}
+    {item.status==="pending_review"&&<><Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"review")}>Approve</Button><Button size="sm" variant="destructive" disabled={busy===item.id} onClick={()=>action(item.id,"reject","Content does not meet publishing requirements")}>Reject</Button></>}
     {item.status==="approved"&&<><Button size="sm" disabled={busy===item.id} onClick={()=>action(item.id,"publish")}>Publish now</Button><input aria-label="Schedule publication" type="datetime-local" value={schedule[item.id]??""} onChange={e=>setSchedule({...schedule,[item.id]:e.target.value})} className="h-9 rounded-md border bg-background px-2 text-xs"/><Button size="sm" variant="outline" disabled={!schedule[item.id]} onClick={()=>scheduleItem(item.id)}>Schedule</Button></>}
     {["published","scheduled","approved","pending_review"].includes(item.status)&&<Button size="sm" variant="destructive" disabled={busy===item.id} onClick={()=>action(item.id,"withdraw")}>Withdraw</Button>}
    </div>
