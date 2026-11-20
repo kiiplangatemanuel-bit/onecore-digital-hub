@@ -164,12 +164,35 @@ def withdraw_content(content_id: int, reason: str = Query(min_length=3, max_leng
 def public_content(section: str, db: Session = Depends(get_db)):
     if section not in SECTIONS: raise HTTPException(404, "Public section not found")
     now = datetime.now(timezone.utc)
-    rows = db.query(PortalWorkflowRecord).filter_by(portal_key="website", record_type="content",
-        organization_id=None, visibility="public", status="published").order_by(
-        PortalWorkflowRecord.updated_at.desc()).limit(200).all()
+    rows = db.query(PortalWorkflowRecord).filter(
+        PortalWorkflowRecord.portal_key == "website",
+        PortalWorkflowRecord.record_type == "content",
+        PortalWorkflowRecord.organization_id.is_(None),
+        PortalWorkflowRecord.status.in_({"published", "scheduled"}),
+    ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(500).all()
     output = []
     for row in rows:
         p = row.payload or {}
+        if row.status == "scheduled":
+            scheduled = p.get("scheduled_at")
+            try:
+                due = datetime.fromisoformat(scheduled.replace("Z", "+00:00")) if scheduled else None
+                if due is not None and due.tzinfo is None: due = due.replace(tzinfo=timezone.utc)
+                if due is None or due > now: continue
+                # Promote only after the approved scheduled instant; public visibility
+                # is granted atomically with the state transition.
+                row.status = "published"
+                row.visibility = "public"
+                row.payload = {**p, "published_at": now.isoformat(), "published_by": "scheduler"}
+                db.add(AuditEvent(organization_id=None, actor_user_id=row.owner_user_id,
+                    action="public_site.content.scheduled_published", resource_type="public_site_content",
+                    resource_id=str(row.id), detail=f"section={p.get('section')}"))
+                db.commit()
+                db.refresh(row)
+                p = row.payload or {}
+            except (ValueError, TypeError):
+                continue
+        if row.status != "published" or row.visibility != "public": continue
         if p.get("section") != section or p.get("audience", "public") != "public": continue
         expires = p.get("expires_at")
         if expires:
