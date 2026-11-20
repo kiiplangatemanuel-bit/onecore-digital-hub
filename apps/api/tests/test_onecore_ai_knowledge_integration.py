@@ -32,3 +32,11 @@ def test_ai_chat_uses_repository_and_approved_platform_knowledge():
     assert "retrieve_repository_knowledge" in source
     assert "_retrieve_approved_platform_knowledge" in source
     assert '"sources"' in source
+
+
+
+def test_ai_platform_knowledge_retrieval_includes_developer_docs_only_for_authorized_members():
+    import inspect
+    source = inspect.getsource(ai_routes._retrieve_approved_platform_knowledge)
+    assert 'audiences.append("developer")' in source
+    assert 'has_effective_permission(db, membership, "developer", "read")' in source
