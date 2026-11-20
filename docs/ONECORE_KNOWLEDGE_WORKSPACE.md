@@ -29,7 +29,8 @@ The workspace provides Finance, HR, Payroll, Inventory, POS, School, Healthcare,
 - Source references are stored separately from article text and exposed with the article workspace.
 - Organisation attachments link to an existing managed file belonging to the same organisation. The API checks the file is not deleted, is not a folder and has a clean malware-scan status before linking it.
 - The attachment record stores filename, media type, byte size, SHA-256 and scan status. Actual bytes and download authorization remain owned by the managed-file service.
-- Global platform-file upload is intentionally not enabled by this increment. Tenant files cannot be attached to global platform articles.
+- Root Superadmin can upload platform documents (PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX, up to 20 MB) into a separate private object-storage prefix. Uploads fail closed unless the malware scanner and private object storage are configured; clean status, checksum and object reference are recorded.
+- Platform attachment downloads require Root Superadmin authorization and use short-lived presigned URLs. Tenant files are never exposed as global platform attachments.
 - Organisation readers can submit a 1–5 rating, comments and an evidence reference. Evidence should be specific enough for an administrator to reproduce the correction.
 
 ## Freshness and indexing
@@ -37,4 +38,4 @@ The workspace provides Finance, HR, Payroll, Inventory, POS, School, Healthcare,
 - Repository indexing remains a separate source-generation workflow. A missing index is shown as unavailable; the API does not claim that the knowledge corpus is current when no index artifact exists.
 
 ## Database and security
-Migration `0137_knowledge_article_lifecycle` adds version, source, attachment metadata, feedback and approval tables. Migration `0138_knowledge_developer_audience` adds the developer audience and matching PostgreSQL RLS policies. Child tables enable and force RLS. Tenant attachment links are validated against `managed_files` using the current organisation ID. No production migration is run by this PR.
+Migration `0137_knowledge_article_lifecycle` adds version, source, attachment metadata, feedback and approval tables. Migration `0138_knowledge_developer_audience` adds the developer audience and matching PostgreSQL RLS policies. Migration `0139_platform_knowledge_attachment_objects` adds private object-storage references for platform attachments. Child tables enable and force RLS. Tenant attachment links are validated against `managed_files` using the current organisation ID. No production migration is run by this PR.
