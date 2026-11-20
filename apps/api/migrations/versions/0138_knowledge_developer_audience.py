@@ -14,6 +14,14 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        with op.batch_alter_table("knowledge_base_articles") as batch:
+            batch.drop_constraint("ck_kb_article_audience", type_="check")
+            batch.create_check_constraint(
+                "ck_kb_article_audience",
+                "audience IN ('platform_internal','platform_public','organization','developer')",
+            )
+        return
     if bind.dialect.name != "postgresql":
         return
     op.drop_constraint("ck_kb_article_audience", "knowledge_base_articles", type_="check")
@@ -93,7 +101,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_bind().dialect.name != "postgresql":
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        with op.batch_alter_table("knowledge_base_articles") as batch:
+            batch.drop_constraint("ck_kb_article_audience", type_="check")
+            batch.create_check_constraint(
+                "ck_kb_article_audience",
+                "audience IN ('platform_internal','platform_public','organization')",
+            )
+        return
+    if bind.dialect.name != "postgresql":
         return
     for table in ("knowledge_article_versions", "knowledge_article_sources",
                   "knowledge_article_attachments", "knowledge_article_feedback",
