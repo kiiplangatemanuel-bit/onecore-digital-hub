@@ -75,6 +75,11 @@ export function MaintenanceNoticeBanner() {
   }
   if (visibleNotices.length === 0) return null;
   const notice = visibleNotices[0];
+  const now = Date.now();
+  const startsAt = new Date(notice.starts_at).getTime();
+  const endsAt = new Date(notice.ends_at).getTime();
+  const isInProgress = Number.isFinite(startsAt) && Number.isFinite(endsAt) && startsAt <= now && now < endsAt;
+  const isAnnouncementOnly = notice.mode === "announcement_only";
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
@@ -94,7 +99,7 @@ export function MaintenanceNoticeBanner() {
             <h2 id={`maintenance-title-${notice.id}`} className="mt-1 text-lg font-semibold">{notice.title}</h2>
           </div>
           <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">
-            {notice.status === "active" ? "In progress" : "Scheduled"}
+            {isInProgress ? "In progress" : "Scheduled"}
           </span>
         </div>
         <p id={`maintenance-description-${notice.id}`} className="mt-4 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
@@ -106,8 +111,10 @@ export function MaintenanceNoticeBanner() {
           <p className="mt-1">Ends: {formatWindow(notice.ends_at, notice.timezone)}</p>
           {notice.services?.length > 0 && <p className="mt-2">Affected services: {notice.services.join(", ")}</p>}
         </div>
-        <p className="mt-4 text-sm font-medium text-emerald-700 dark:text-emerald-400">
-          This is an announcement only. You can continue using OneCore services normally.
+        <p className="mt-4 text-sm font-medium text-foreground">
+          {isAnnouncementOnly
+            ? "This is an announcement only. You can continue using OneCore services normally."
+            : "Maintenance has been scheduled for the affected services listed above. Check service availability before starting time-sensitive work."}
         </p>
         <button
           type="button"
