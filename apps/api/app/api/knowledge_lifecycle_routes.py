@@ -300,8 +300,9 @@ def feedback_organization_article(article_id: int, payload: FeedbackIn,
                                   membership=Depends(active_membership),
                                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     article = _org_article(db, article_id, membership, include_draft=False)
-    row = KnowledgeArticleFeedback(article_id=article.id, organization_id=membership.organization_id,
-        user_id=user.id, rating=payload.rating, comment=payload.comment,
+    row = KnowledgeArticleFeedback(article_id=article.id, article_title=article.title,
+        organization_id=membership.organization_id, user_id=user.id,
+        rating=payload.rating, comment=payload.comment,
         evidence_reference=payload.evidence_reference)
     db.add(row)
     db.add(AuditEvent(organization_id=membership.organization_id, actor_user_id=user.id,
@@ -362,17 +363,16 @@ class FeedbackReviewIn(BaseModel):
 @router.get("/platform/feedback")
 def list_platform_feedback(user: User = Depends(require_root_superadmin),
                            db: Session = Depends(get_db)):
-    rows = (db.query(KnowledgeArticleFeedback, KnowledgeBaseArticle)
-        .join(KnowledgeBaseArticle, KnowledgeBaseArticle.id == KnowledgeArticleFeedback.article_id)
+    rows = (db.query(KnowledgeArticleFeedback)
         .order_by(KnowledgeArticleFeedback.created_at.desc())
         .limit(500).all())
     return [{
-        "id": feedback.id, "article_id": article.id, "article_title": article.title,
+        "id": feedback.id, "article_id": feedback.article_id, "article_title": feedback.article_title,
         "organization_id": feedback.organization_id, "user_id": feedback.user_id,
         "rating": feedback.rating, "comment": feedback.comment,
         "evidence_reference": feedback.evidence_reference, "status": feedback.status,
         "created_at": feedback.created_at.isoformat(),
-    } for feedback, article in rows]
+    } for feedback in rows]
 
 
 @router.patch("/platform/feedback/{feedback_id}")
@@ -422,16 +422,13 @@ def create_correction_from_feedback(feedback_id: int, payload: ReviewIn,
     feedback_tag = "feedback:" + str(feedback.id)
     if any(feedback_tag in (candidate.tags or []) for candidate in existing_candidates):
         raise HTTPException(409, "A correction candidate already exists for this feedback")
-    source_article = db.query(KnowledgeBaseArticle).filter_by(id=feedback.article_id).first()
-    if not source_article:
-        raise HTTPException(404, "Source article not found")
     candidate = KnowledgeBaseArticle(
-        organization_id=None, audience="platform_internal", title=("Correction: " + source_article.title)[:180],
+        organization_id=None, audience="platform_internal", title=("Correction: " + feedback.article_title)[:180],
         summary=("Evidence-backed correction from organisation feedback. " + feedback.comment)[:500],
         content=("Proposed correction requires source review.\n\nReader feedback:\n" + feedback.comment +
                  "\n\nEvidence reference:\n" + feedback.evidence_reference +
                  "\n\nReviewer note:\n" + payload.note)[:50000],
-        category="ai-correction", tags=["feedback:" + str(feedback.id), "source-article:" + str(source_article.id)],
+        category="ai-correction", tags=["feedback:" + str(feedback.id), "source-article:" + str(feedback.article_id)],
         status="draft", created_by=user.id, updated_by=user.id,
     )
     db.add(candidate); db.flush()
@@ -445,7 +442,7 @@ def create_correction_from_feedback(feedback_id: int, payload: ReviewIn,
     feedback.status = "triaged"
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
         action="knowledge_base.correction.created_from_feedback", resource_type="knowledge_base_article",
-        resource_id=str(candidate.id), detail=f"feedback_id={feedback.id}; source_article_id={source_article.id}"))
+        resource_id=str(candidate.id), detail=f"feedback_id={feedback.id}; source_article_id={feedback.article_id}"))
     db.commit()
     return {"id": candidate.id, "status": candidate.status, "approval_endpoint": f"/api/v1/knowledge-base/platform/corrections/{candidate.id}/approve"}
 
