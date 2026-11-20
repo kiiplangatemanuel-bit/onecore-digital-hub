@@ -1,0 +1,145 @@
+"""Read-only, tenant-scoped OneCore AI module query tools.
+
+The adapters inspect only registered SQLAlchemy tables with an organization_id
+column, use a strict per-module table-prefix allow-list, apply tenant and branch
+filters in SQL, redact sensitive columns, and never write business records.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import MetaData, Table, and_, select
+from sqlalchemy.orm import Session
+
+from app.core.database import Base, get_db
+from app.core.models import User
+from app.core.security import current_user
+from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
+from app.core.authorization import has_effective_permission
+from app.services.ai_usage_policy import enforce_ai_access
+
+router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-module-tools"])
+
+# Prefixes are intentionally narrow. A table must also have organization_id.
+MODULE_TABLE_PREFIXES = {
+    "finance": ("accounting_", "finance_", "journal_", "budget_", "bank_", "fx_", "invoice_", "payment_"),
+    "hr": ("hr_", "payroll_"),
+    "inventory": ("inventory_", "stock_"),
+    "school": ("school_", "learner_", "student_", "fee_"),
+    "sacco": ("sacco_", "member_", "loan_"),
+    "procurement": ("procurement_", "supplier_"),
+}
+MODULE_ALIASES = {
+    "finance": ("finance", "accounting", "journal", "supplier invoice", "unpaid invoice", "reconcile", "payment"),
+    "hr": ("payroll", "salary", "payslip", "employee", "staff"),
+    "inventory": ("inventory", "stock", "low stock", "reorder", "item"),
+    "school": ("school", "student", "learner", "school fee", "fee arrears", "tuition"),
+    "sacco": ("sacco", "member savings", "loan", "contribution", "shares"),
+    "procurement": ("procurement", "supplier", "purchase order", "requisition", "goods received"),
+}
+BLOCKED_COLUMNS = (
+    "password", "secret", "token", "credential", "email", "phone", "mobile",
+    "national_id", "identity", "dob", "birth", "patient", "medical", "diagnosis",
+    "account_number", "card", "bank_account", "tax_pin", "kra_pin",
+)
+SEARCHABLE_TYPES = {"str", "int", "float", "bool"}
+
+
+class ModuleQueryIn(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+    module: str | None = Field(default=None, pattern=r"^(finance|hr|inventory|school|sacco|procurement)$")
+    branch_id: str | None = Field(default=None, max_length=100)
+    limit: int = Field(default=25, ge=1, le=50)
+
+
+def route_module(question: str, explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    value = (question or "").lower()
+    matches = []
+    for module, terms in MODULE_ALIASES.items():
+        score = sum(1 for term in terms if term in value)
+        if score:
+            matches.append((score, module))
+    if not matches:
+        raise HTTPException(422, "I could not identify a supported OneCore module. Specify finance, hr, inventory, school, sacco or procurement.")
+    matches.sort(reverse=True)
+    if len(matches) > 1 and matches[0][0] == matches[1][0]:
+        raise HTTPException(422, "Your question spans multiple modules. Ask about one module at a time or specify the module.")
+    return matches[0][1]
+
+
+def _safe_columns(table: Table) -> list[str]:
+    result = []
+    for column in table.columns:
+        name = column.name.lower()
+        if any(term in name for term in BLOCKED_COLUMNS):
+            continue
+        if name in {"id", "organization_id", "branch_id", "created_by", "updated_by"}:
+            continue
+        if column.type.python_type in (str, int, float, bool):
+            result.append(column.name)
+    return result[:20]
+
+
+def _module_tables(metadata: MetaData, module: str) -> list[Table]:
+    prefixes = MODULE_TABLE_PREFIXES[module]
+    return sorted(
+        [table for table in metadata.tables.values()
+         if table.name.startswith(prefixes) and "organization_id" in table.c],
+        key=lambda table: table.name,
+    )
+
+
+def query_module_records(db: Session, organization_id: int, module: str,
+                         question: str, branch_id: str | None = None,
+                         limit: int = 25) -> dict[str, Any]:
+    """Return bounded, redacted read-only rows from tenant-keyed module tables."""
+    metadata = Base.metadata
+    tables = _module_tables(metadata, module)
+    results = []
+    terms = {term for term in re.findall(r"[a-z0-9]{3,}", question.lower())}
+    for table in tables:
+        if len(results) >= limit:
+            break
+        predicates = [table.c.organization_id == organization_id]
+        if branch_id and "branch_id" in table.c:
+            predicates.append(table.c.branch_id == branch_id)
+        columns = _safe_columns(table)
+        if not columns:
+            continue
+        statement = select(table).where(and_(*predicates)).limit(min(100, limit * 2))
+        rows = db.execute(statement).mappings().all()
+        for row in rows:
+            safe = {key: row[key] for key in columns if row[key] is not None}
+            searchable = " ".join(str(value).lower() for value in safe.values())
+            if terms and not any(term in searchable for term in terms):
+                continue
+            results.append({"table": table.name, "record": safe})
+            if len(results) >= limit:
+                break
+    return {"module": module, "organization_id": organization_id,
+            "branch_id": branch_id, "count": len(results), "records": results,
+            "read_only": True}
+
+
+@router.post("/module-tools/query")
+def query_onecore_module(payload: ModuleQueryIn,
+                         membership=Depends(active_membership),
+                         user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    enforce_ai_access(db, membership.organization_id)
+    module = route_module(payload.question, payload.module)
+    if not _has_active_module_entitlement(db, membership.organization_id, module):
+        raise HTTPException(403, f"The {module} module is not enabled for this organization")
+    if not has_effective_permission(db, membership, module, "read"):
+        raise HTTPException(403, f"You do not have read permission for the {module} module")
+    branch_id = payload.branch_id or getattr(membership, "_active_branch_id", None)
+    if branch_id and not can_access_branch(membership, branch_id):
+        raise HTTPException(403, "Your membership is not authorized for this branch")
+    result = query_module_records(db, membership.organization_id, module,
+                                  payload.question, branch_id, payload.limit)
+    return result
