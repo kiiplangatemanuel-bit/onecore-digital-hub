@@ -341,8 +341,7 @@ def platform_search(q: str = Query(min_length=1, max_length=500),
                     db: Session = Depends(get_db)):
     query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.status == "published",
-        KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
     )
     if category:
         query = query.filter(KnowledgeBaseArticle.category == category)
