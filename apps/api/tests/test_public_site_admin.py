@@ -7,15 +7,17 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
+from app.core.platform_catalog_models import PlatformGlobalConfig
+from app.api import public_site_admin as cms
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
-    publish_content, withdraw_content, public_content, publish_due_scheduled_content,
+    publish_content, withdraw_content, public_content, publish_due_scheduled_content, update_content,
 )
 
 
 def _db():
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__])
     return engine
 
 
@@ -120,4 +122,83 @@ def test_scheduled_content_is_promoted_by_api_worker(monkeypatch):
         assert db.query(AuditEvent).filter_by(
             action="public_site.content.scheduled_published", resource_id=str(item["id"]),
         ).count() == 1
+    engine.dispose()
+
+
+
+def test_rejected_draft_can_be_edited_and_resubmitted():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        item = create_content(ContentIn(section="news", title="First title", slug="first-title", body="Draft body"), author, db)
+        submit_content(item["id"], author, db)
+        rejected = review_content(item["id"], "reject", "Please revise", reviewer, db)
+        assert rejected["status"] == "draft"
+        revised = update_content(item["id"], cms.ContentPatch(title="Revised title", slug="revised-title", body="Updated body"), author, db)
+        assert revised["title"] == "Revised title"
+        assert revised["slug"] == "revised-title"
+        assert revised["status"] == "draft"
+        submit_content(item["id"], author, db)
+        assert db.get(PortalWorkflowRecord, item["id"]).status == "pending_review"
+    engine.dispose()
+
+
+def test_platform_role_permissions_for_cms_and_denied_roles():
+    from app.core.security import platform_permissions_for_role
+    cms_role = platform_permissions_for_role("cms_admin")
+    root_role = platform_permissions_for_role("root_superadmin")
+    recruitment_role = platform_permissions_for_role("recruitment_admin")
+    unknown_role = platform_permissions_for_role("unknown_role")
+    assert {"notices.read", "notices.create", "notices.publish"}.issubset(cms_role)
+    assert "*" in root_role
+    assert "notices.create" not in recruitment_role
+    assert "notices.publish" not in recruitment_role
+    assert unknown_role == set()
+
+
+def test_public_careers_feed_never_returns_private_applications():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        db.add(PortalWorkflowRecord(
+            portal_key="careers", record_type="application", organization_id=None,
+            owner_user_id=author.id, visibility="private", status="submitted",
+            payload={"applicant_email": "private@example.test", "cv_object_key": "private/cv.pdf"},
+        ))
+        db.commit()
+        assert public_content("careers", db) == []
+    engine.dispose()
+
+
+def test_media_is_private_until_linked_to_published_public_content(monkeypatch):
+    class Body:
+        def read(self, limit=-1):
+            return b"\x89PNG\r\n\x1a\n" + b"image-data"
+    class Storage:
+        def get_object(self, **kwargs):
+            return {"Body": Body()}
+    monkeypatch.setattr(cms, "_s3", lambda: Storage())
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        media_id = "ab" * 16
+        db.add(PlatformGlobalConfig(
+            config_key="public_site_media:" + media_id, version=1,
+            value={"object_key":"platform/public-site/media/" + media_id,"content_type":"image/png","sha256":"abc"},
+            reason="test", is_current=True, created_by_user_id=author.id,
+        ))
+        db.commit()
+        with pytest.raises(HTTPException) as hidden:
+            cms.public_site_media(media_id, db)
+        assert hidden.value.status_code == 404
+        item = create_content(ContentIn(
+            section="homepage", title="Hero", slug="hero", body="Hero body", media_id=media_id,
+        ), author, db)
+        submit_content(item["id"], author, db)
+        review_content(item["id"], "approve", "approved", reviewer, db)
+        publish_content(item["id"], "published", reviewer, db)
+        response = cms.public_site_media(media_id, db)
+        assert response.media_type == "image/png"
+        assert response.body.startswith(b"\x89PNG")
+        assert public_content("homepage", db)[0]["image_url"] == "/api/v1/public-site/media/" + media_id
     engine.dispose()
