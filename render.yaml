@@ -132,6 +132,18 @@ services:
         sync: false
       - key: AI_MODEL
         sync: false
+      - key: INTEGRATION_AI_VOICE_ENABLED
+        value: "false"
+      - key: AI_STT_MODEL
+        sync: false
+      - key: AI_TTS_MODEL
+        sync: false
+      - key: AI_TTS_VOICE
+        value: alloy
+      - key: AI_TTS_VOICE_SW
+        sync: false
+      - key: AI_VOICE_MAX_UPLOAD_BYTES
+        value: "10485760"
       - key: INTEGRATION_AI_FALLBACK_ENABLED
         value: "false"
       - key: AI_FALLBACK_BASE_URL
