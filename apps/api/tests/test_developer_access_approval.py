@@ -1,0 +1,97 @@
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from fastapi import HTTPException
+import pytest
+
+from app.core.database import Base
+from app.core.models import AuditEvent, Membership, Organization, User
+from app.core.platform_catalog_models import TenantEntitlement
+from app.core.developer_access_models import DeveloperAccessRequest
+from app.api.developer_access import DeveloperAccessReviewIn, review_developer_access_request
+
+
+def _db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__,
+        AuditEvent.__table__, TenantEntitlement.__table__, DeveloperAccessRequest.__table__,
+    ])
+    return engine
+
+
+def _seed(db):
+    org = Organization(name="Developer tenant", slug="developer-tenant")
+    admin = User(email="root@example.com", full_name="Root", password_hash="unused", platform_role="root_superadmin")
+    requestor = User(email="developer@example.com", full_name="Developer", password_hash="unused")
+    db.add_all([org, admin, requestor])
+    db.flush()
+    row = DeveloperAccessRequest(
+        organization_id=org.id, requested_by_user_id=requestor.id,
+        status="pending", requested_scopes=["organization:read", "inventory:read"],
+        requested_environment="sandbox", business_justification="Connect our inventory system.",
+    )
+    db.add(row)
+    db.commit()
+    return org, admin, row
+
+
+def test_developer_access_approval_grants_only_explicit_tenant_entitlement():
+    engine = _db()
+    with Session(engine) as db:
+        org, admin, row = _seed(db)
+        result = review_developer_access_request(
+            row.id, DeveloperAccessReviewIn(decision="approve", reason="Verified integration request", expires_in_days=90),
+            admin, db,
+        )
+        entitlement = db.query(TenantEntitlement).filter_by(
+            organization_id=org.id, entitlement_key="developer",
+        ).one()
+        assert result["status"] == "approved"
+        assert entitlement.enabled is True
+        assert entitlement.source == "manual"
+        assert entitlement.expires_at is not None
+        assert db.query(AuditEvent).filter_by(action="developer.access_approved").count() == 1
+    engine.dispose()
+
+
+def test_rejected_request_does_not_disable_a_separate_existing_entitlement():
+    engine = _db()
+    with Session(engine) as db:
+        org, admin, row = _seed(db)
+        entitlement = TenantEntitlement(
+            organization_id=org.id, entitlement_key="developer", enabled=True,
+            source="contract", reason="Existing contract", created_by_user_id=admin.id,
+        )
+        db.add(entitlement)
+        db.commit()
+        review_developer_access_request(
+            row.id, DeveloperAccessReviewIn(decision="reject", reason="Insufficient evidence"),
+            admin, db,
+        )
+        db.refresh(entitlement)
+        assert entitlement.enabled is True
+        assert entitlement.source == "contract"
+    engine.dispose()
+
+
+def test_only_pending_requests_can_be_approved():
+    engine = _db()
+    with Session(engine) as db:
+        org, admin, row = _seed(db)
+        row.status = "rejected"
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            review_developer_access_request(
+                row.id, DeveloperAccessReviewIn(decision="approve", reason="Retry"),
+                admin, db,
+            )
+        assert error.value.status_code == 409
+    engine.dispose()
+
+
+def test_developer_access_approval_routes_are_registered():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/developer/access-requests" in paths
+    assert "/api/v1/admin/platform/developer-access-requests" in paths
+    assert "/api/v1/admin/platform/developer-access-requests/{request_id}/review" in paths
