@@ -15,7 +15,7 @@ from sqlalchemy import MetaData, Table, and_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import Base, get_db
-from app.core.models import User
+from app.core.models import AuditEvent, User
 from app.core.security import current_user
 from app.core.tenancy import active_membership, _has_active_module_entitlement, can_access_branch
 from app.core.authorization import has_effective_permission
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/v1/ai-platform", tags=["onecore-ai-module-tools"
 
 # Prefixes are intentionally narrow. A table must also have organization_id.
 MODULE_TABLE_PREFIXES = {
-    "finance": ("accounting_", "finance_", "journal_", "budget_", "bank_", "fx_", "invoice_", "payment_"),
+    "finance": ("accounting_", "finance_", "journal_", "budget_", "bank_", "fx_", "invoice_", "payment_", "supplier_"),
     "hr": ("hr_", "payroll_"),
     "inventory": ("inventory_", "stock_"),
     "school": ("school_", "learner_", "student_", "fee_"),
@@ -106,8 +106,15 @@ def query_module_records(db: Session, organization_id: int, module: str,
     metadata = Base.metadata
     tables = _module_tables(metadata, module)
     results = []
-    terms = {term for term in re.findall(r"[a-z0-9]{3,}", question.lower())}
-    for table in tables:
+    stop_words = {"show", "me", "the", "which", "what", "are", "is", "for", "this",
+                  "that", "please", "all", "list", "get", "find", "my", "our",
+                  "items", "item", "inventory", "stock", "payroll", "salary",
+                  "employee", "school", "student", "learner", "sacco", "member",
+                  "finance", "accounting", "procurement", "supplier", "invoice",
+                  "invoices", "purchase", "orders", "order", "reconcile", "report"}
+    terms = {term for term in re.findall(r"[a-z0-9]{3,}", question.lower())
+             if term not in stop_words}
+    for table in tables[:30]:
         if len(results) >= limit:
             break
         predicates = [table.c.organization_id == organization_id]
@@ -150,4 +157,13 @@ def query_onecore_module(payload: ModuleQueryIn,
         raise HTTPException(403, "Your membership is not authorized for this branch")
     result = query_module_records(db, membership.organization_id, module,
                                   payload.question, branch_id, payload.limit)
+    db.add(AuditEvent(
+        organization_id=membership.organization_id,
+        actor_user_id=user.id,
+        action="onecore_ai.module_read",
+        resource_type="onecore_ai_module",
+        resource_id=module,
+        detail=f"read_only_query; branch={branch_id or 'membership_scope'}; rows={result['count']}",
+    ))
+    db.commit()
     return result
