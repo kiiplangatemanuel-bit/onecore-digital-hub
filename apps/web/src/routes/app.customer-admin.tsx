@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bell, BookOpen, Boxes, Building2, ChartNoAxesCombined, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, GitBranch, GraduationCap, HeartPulse, Headset, LayoutDashboard, Mail, Package, Plug, Settings, ShieldCheck, ShoppingCart, Users, Workflow } from "lucide-react";
+import { Activity, Bell, BookOpen, Boxes, Building2, ChartNoAxesCombined, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, GitBranch, GraduationCap, HeartPulse, Headset, LayoutDashboard, Mail, Package, Plug, Search, Settings, ShieldCheck, ShoppingCart, Users, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Section, EmptyNotice } from "@/components/site/blocks";
@@ -68,6 +68,7 @@ function OrganizationAdmin() {
   const [profileForm,setProfileForm] = useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",mfa_required:false});
   const [enabledModules,setEnabledModules] = useState<string[]>([]);
   const [navSearch,setNavSearch] = useState("");
+  const [sidebarOpen,setSidebarOpen] = useState(false);
   const [auditBeforeId,setAuditBeforeId] = useState<number|null>(null);
   const branches = useQuery({ queryKey:["org-admin-branches",orgId], queryFn:()=>apiRequest<Branch[]>("/branches/admin"), enabled:!!token && !!orgId, retry:false });
   const invitations = useQuery({ queryKey:["org-admin-invitations",orgId], queryFn:()=>apiRequest<Invitation[]>("/invitations"), enabled:!!token && !!orgId, retry:false });
@@ -108,22 +109,35 @@ function OrganizationAdmin() {
   const unreadNotifications=(notifications.data??[]).filter(item=>!item.is_read).length;
   const dashboardErrors=[{label:"Employees",error:members.isError?members.error:null},{label:"Branches",error:branches.isError?branches.error:null},{label:"Invitations",error:invitations.isError?invitations.error:null},{label:"Organization profile",error:organization.isError?organization.error:null},{label:"Modules",error:moduleAccess.isError?moduleAccess.error:null},{label:"Audit history",error:auditHistory.isError?auditHistory.error:null},{label:"Notifications",error:notifications.isError?notifications.error:null}].filter((item):item is {label:string;error:unknown}=>item.error!==null);
   const navItemVisible=(label:string)=>!navSearch.trim()||label.toLowerCase().includes(navSearch.trim().toLowerCase());
-  return <SiteLayout><div className="overflow-hidden rounded-2xl border bg-background shadow-sm">
-    <div className="grid min-h-[calc(100vh-7rem)] grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)]">
-      <aside className="flex min-h-0 flex-col bg-[#102344] text-white">
-        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5"><span className="grid size-11 place-items-center rounded-xl bg-blue-600 text-xl font-black">◆</span><span><strong className="block text-lg leading-tight">OneCore</strong><small className="text-blue-100/75">Digital Hub</small></span></div>
-        <nav aria-label="Organization administration" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-4">
-          <a href="#org-dashboard" className="flex items-center gap-3 rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white"><LayoutDashboard className="size-4"/> Dashboard</a>
-          {navGroups.map(group=>{const items=group.items.filter(item=>navItemVisible(item.label));return items.length?<section key={group.title}><h2 className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.11em] text-blue-200/70">{group.title}</h2><div className="space-y-1">{items.map(item=><a key={item.label} href={item.href} className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-50/90 transition hover:bg-white/10"><item.icon className="size-4 shrink-0"/><span>{item.label}</span></a>)}</div></section>:null;})}
+  return <div className="min-h-screen bg-[#f2f6fd] text-slate-900">
+    <div className="flex min-h-screen">
+      <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col bg-[#071d4b] text-white shadow-xl transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${sidebarOpen?"translate-x-0":"-translate-x-full"}`}>
+        <div className="flex h-[76px] items-center gap-3 border-b border-white/10 px-5">
+          <div className="grid size-10 place-items-center rounded-xl bg-blue-500 shadow-lg"><Boxes className="size-6 text-white"/></div>
+          <div><p className="text-lg font-bold leading-tight">OneCore</p><p className="text-[11px] text-blue-200">Digital Hub</p></div>
+          <button type="button" aria-label="Close navigation" onClick={()=>setSidebarOpen(false)} className="ml-auto rounded-md p-2 text-blue-100 hover:bg-white/10 lg:hidden">×</button>
+        </div>
+        <div className="border-b border-white/10 p-3"><div className="flex items-center gap-2 rounded-lg bg-blue-950/70 px-3 py-2 text-xs text-blue-100"><ShieldCheck className="size-4 text-emerald-300"/> Organization workspace</div></div>
+        <nav aria-label="Organization administration" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
+          <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-blue-300">Main</p>
+            <a href="#org-dashboard" onClick={()=>setSidebarOpen(false)} className="flex items-center gap-3 rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white shadow"><LayoutDashboard className="size-4"/>Dashboard</a>
+          </div>
+          {navGroups.map(group=>{const items=group.items.filter(item=>navItemVisible(item.label));return items.length?<div key={group.title}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.title}</p><div className="space-y-1">{items.map(item=><a key={item.label} href={item.href} onClick={()=>setSidebarOpen(false)} className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 transition hover:bg-white/10"><span className="grid size-5 shrink-0 place-items-center"><item.icon className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></a>)}</div></div>:null;})}
         </nav>
-        <div className="border-t border-white/10 px-4 py-3 text-[11px] text-blue-100/70">Secure · Scalable · Reliable</div>
+        <div className="border-t border-white/10 px-4 py-3"><p className="text-[10px] text-blue-200">Secure · Scalable · Reliable</p></div>
       </aside>
-      <div className="min-w-0 bg-slate-50/70">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-white px-5 py-3">
-          <label className="flex w-full max-w-md items-center gap-2 rounded-full bg-slate-100 px-4 py-2 text-sm text-slate-500"><span aria-hidden="true">⌕</span><input aria-label="Search organization navigation" value={navSearch} onChange={event=>setNavSearch(event.target.value)} placeholder="Search anything…" className="w-full bg-transparent outline-none"/></label>
-          <div className="flex items-center gap-3"><span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">● Online</span><a href="#org-notifications" aria-label={"Notifications, "+unreadNotifications+" unread"} className="relative rounded-full border px-3 py-2 text-sm"><Bell className="size-4"/>{unreadNotifications>0&&<span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white">{unreadNotifications}</span>}</a><span className="text-right"><strong className="block text-sm text-slate-800">{organization.data?.name??"Organization Admin"}</strong><small className="text-xs text-slate-500">Organization Admin</small></span></div>
+      {sidebarOpen&&<button type="button" aria-label="Close navigation overlay" onClick={()=>setSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"/>}
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex min-h-[76px] flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur sm:px-6">
+          <button type="button" aria-label="Open navigation" onClick={()=>setSidebarOpen(true)} className="rounded-lg border p-2 text-slate-600 hover:bg-slate-50 lg:hidden"><LayoutDashboard className="size-4"/></button>
+          <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-blue-600">OneCore Digital Hub</p><h1 className="truncate text-xl font-bold tracking-tight text-[#0a2458] sm:text-2xl">Organization Admin</h1><p className="hidden text-xs text-slate-500 sm:block">Manage your organization, people, modules and operations.</p></div>
+          <div className="relative hidden w-56 md:block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400"/><input aria-label="Search dashboard navigation" placeholder="Search sections…" value={navSearch} onChange={event=>setNavSearch(event.target.value)} className="h-10 w-full rounded-full border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-blue-400"/></div>
+          <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><span className="size-2 rounded-full bg-emerald-500"/>{workspaceAccess.isSuccess?"Workspace connected":"Checking access"}</span>
+          <a href="#org-notifications" aria-label={"Notifications, "+unreadNotifications+" unread"} className="relative grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-blue-50"><Bell className="size-4"/>{unreadNotifications>0&&<span className="absolute right-1 top-1 size-2 rounded-full bg-blue-600"/>}</a>
+          <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-blue-100 font-bold text-blue-800">{String(organization.data?.name??"O").slice(0,1).toUpperCase()}</span><span className="max-w-32 truncate">{organization.data?.name??"Organization Admin"}</span></div>
         </header>
-        <main className="min-w-0 space-y-5 p-4 xl:p-5">
+        <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">
+
           <div id="org-dashboard" className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Welcome back!</h1><p className="mt-1 text-sm text-slate-600">Manage your organization, modules and operations efficiently.</p></div><span className="rounded-lg border bg-white px-3 py-2 text-xs text-slate-600">Organization ID: {orgId}</span></div>
           {dashboardErrors.length>0&&<div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><p className="font-semibold">Some organization data could not be loaded.</p><ul className="mt-1 list-inside list-disc">{dashboardErrors.map(item=><li key={item.label}>{item.label}: {describeApiError(item.error)}</li>)}</ul></div>}
           <section className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
@@ -209,10 +223,10 @@ function OrganizationAdmin() {
     <div id="org-permissions"><OrganizationPermissionControls members={members.data??[]}/></div>
     <p className="mt-5 text-xs text-muted-foreground">Invitation delivery uses the encrypted OneCore email outbox and the configured Resend worker. Invitees must sign in with the exact invited email address before accepting.</p>
           </Section>
-        </main>
+                </main>
       </div>
     </div>
-  </div></SiteLayout>;
+  </div>;
 }
 
 
