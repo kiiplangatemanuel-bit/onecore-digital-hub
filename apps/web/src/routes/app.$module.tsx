@@ -1068,6 +1068,9 @@ function DeveloperAccessRequestPanel() {
   const organizationId = getActiveOrganizationId();
   const [reason,setReason] = useState("");
   const [message,setMessage] = useState("");
+  const [environment,setEnvironment] = useState<"sandbox"|"production">("sandbox");
+  const [scopes,setScopes] = useState<string[]>(["organization:read"]);
+  const scopeOptions = [["organization:read","Organization profile"],["inventory:read","Inventory"],["procurement:read","Procurement"],["invoices:read","Invoices"],["payments:read","Payments"],["finance:accounts:read","Finance accounts"],["hr:employees:read","HR employees"],["pos:sales:read","POS sales"]];
   const qc = useQueryClient();
   const access = useQuery({
     queryKey:["organization-developer-access-requests",organizationId],
@@ -1077,8 +1080,8 @@ function DeveloperAccessRequestPanel() {
   const submit = useMutation({
     mutationFn:()=>apiRequest("/developer/access-requests",{method:"POST",body:{
       organization_id:Number(organizationId),
-      requested_scopes:["organization:read","inventory:read","procurement:read","invoices:read","payments:read"],
-      requested_environment:"sandbox",business_justification:reason,
+      requested_scopes:scopes,
+      requested_environment:environment,business_justification:reason,
     }}),
     onSuccess:()=>{setMessage("Developer API access request submitted for Superadmin review.");setReason("");void qc.invalidateQueries({queryKey:["organization-developer-access-requests",organizationId]});},
     onError:error=>setMessage(describeApiError(error)),
@@ -1089,7 +1092,7 @@ function DeveloperAccessRequestPanel() {
     {access.isPending?<p className="mt-3 text-sm">Loading access status…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<>
       <p className="mt-3 text-sm"><strong>Status:</strong> {access.data?.developer_api_enabled?"Enabled":access.data?.requests[0]?.status??"Not requested"}</p>
       {access.data?.requests.slice(0,3).map(item=><div key={item.id} className="mt-2 rounded-md border p-3 text-sm"><p>Request #{item.id}: {item.status}</p>{item.review_reason&&<p className="text-muted-foreground">Review: {item.review_reason}</p>}</div>)}
-      {!access.data?.developer_api_enabled&&<div className="mt-4 space-y-2"><label htmlFor="org-developer-access-reason" className="block text-sm font-medium">Integration requirements</label><textarea id="org-developer-access-reason" value={reason} onChange={e=>setReason(e.target.value)} minLength={10} maxLength={2000} rows={3} placeholder="Describe the integration and business purpose." className="w-full rounded-md border bg-background p-2 text-sm"/><Button type="button" disabled={submit.isPending||reason.trim().length<10||access.data?.requests.some(item=>item.status==="pending")} onClick={()=>submit.mutate()}>{submit.isPending?"Submitting…":access.data?.requests.some(item=>item.status==="pending")?"Awaiting Superadmin review":"Request Developer API access"}</Button></div>}
+      {!access.data?.developer_api_enabled&&<div className="mt-4 space-y-2"><label className="block text-sm font-medium">Requested environment<select value={environment} onChange={e=>setEnvironment(e.target.value as "sandbox"|"production")} className="mt-1 block h-10 rounded-md border bg-background px-3"><option value="sandbox">Sandbox</option><option value="production">Production (requires explicit approval)</option></select></label><fieldset className="space-y-2"><legend className="text-sm font-medium">Requested API scopes</legend><div className="grid gap-2 sm:grid-cols-2">{scopeOptions.map(([scope,label])=><label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={scopes.includes(scope)} onChange={e=>setScopes(current=>e.target.checked?[...current,scope]:current.filter(value=>value!==scope))}/>{label}</label>)}</div></fieldset><label htmlFor="org-developer-access-reason" className="block text-sm font-medium">Integration requirements</label><textarea id="org-developer-access-reason" value={reason} onChange={e=>setReason(e.target.value)} minLength={10} maxLength={2000} rows={3} placeholder="Describe the integration and business purpose." className="w-full rounded-md border bg-background p-2 text-sm"/><Button type="button" disabled={submit.isPending||reason.trim().length<10||scopes.length===0||access.data?.requests.some(item=>item.status==="pending")} onClick={()=>submit.mutate()}>{submit.isPending?"Submitting…":access.data?.requests.some(item=>item.status==="pending")?"Awaiting Superadmin review":"Request Developer API access"}</Button></div>}
     </>}
     {message&&<p role="status" className="mt-3 text-sm">{message}</p>}
   </section>;
