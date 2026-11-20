@@ -49,7 +49,6 @@ function AiWorkspace() {
   const playbackRef = useRef<HTMLAudioElement | null>(null);
   const playbackUrlRef = useRef<string | null>(null);
   const speechRecognitionAvailable = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
-  const browserVoiceAvailable = speechRecognitionAvailable && "speechSynthesis" in window;
   const startVoiceInput = async () => {
     if (!speechRecognitionAvailable) { toast.error("This device or browser does not support microphone recording."); return; }
     try {
