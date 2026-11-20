@@ -9,6 +9,7 @@ import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, set
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
+import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 
 const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
 type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null; created_at?:string; is_read?:boolean; read_at?:string|null };
@@ -170,6 +171,7 @@ export function SiteHeader() {
   );
 
   return (
+    <>
     <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-md">
       <div className="container-page flex h-16 items-center gap-4">
         {tenantBrand.data?.custom_domain&&tenantBrand.data.brand ? (tenantBrand.data.brand.logo_url&&/^https?:\/\//i.test(tenantBrand.data.brand.logo_url)?<img src={tenantBrand.data.brand.logo_url} alt={tenantBrand.data.brand.name} className="max-h-10 max-w-40 object-contain"/>:<span className="max-w-40 truncate text-lg font-semibold" style={{color:tenantBrand.data.brand.primary_color}}>{tenantBrand.data.brand.name}</span>) : <Logo/>}{authenticated && <div className="min-w-0 max-w-[38vw] sm:max-w-56"><p className="truncate text-xs font-semibold leading-4 text-foreground">{user.data.full_name || user.data.email}</p><p className="truncate text-[10px] leading-4 text-muted-foreground">{user.data.email} · {user.data.platform_role}</p></div>}{notificationMenu}
@@ -209,5 +211,7 @@ export function SiteHeader() {
         </div>
       </div>
     </header>
+    <MaintenanceNoticeBanner />
+    </>
   );
 }
