@@ -14,7 +14,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 from app.core.platform_catalog_models import PlatformModule
-from app.core.module_registry import MODULE_BY_KEY, grouped_module_catalog
+from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import ALL_TENANT_MODULES, ROLE_PERMISSIONS, branch_scope_ids, has_effective_permission
@@ -269,12 +269,7 @@ def replace_organization_modules(payload: ModuleActivationIn, membership=Depends
     unsupported = requested - entitled
     if unsupported:
         raise HTTPException(403, f"Modules are not included in the active subscription: {', '.join(sorted(unsupported))}")
-    missing_dependencies = {
-        dependency
-        for module in requested
-        for dependency in MODULE_BY_KEY[module]["dependencies"]
-        if dependency not in requested
-    }
+    missing_dependencies = missing_module_dependencies(requested)
     if missing_dependencies:
         raise HTTPException(422, f"Enable required shared modules first: {', '.join(sorted(missing_dependencies))}")
     # Serialize first-write and update operations per organization.
