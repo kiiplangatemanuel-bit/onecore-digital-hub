@@ -320,7 +320,11 @@ def platform_search(q: str = Query(min_length=1, max_length=500),
                     category: str | None = Query(default=None, max_length=80),
                     user: User = Depends(require_root_superadmin),
                     db: Session = Depends(get_db)):
-    query = db.query(KnowledgeBaseArticle).filter(KnowledgeBaseArticle.status == "published")
+    query = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.status == "published",
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+    )
     if category:
         query = query.filter(KnowledgeBaseArticle.category == category)
     ranked = _rank(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), q)
@@ -423,7 +427,11 @@ def list_platform_articles(user: User = Depends(require_root_superadmin), db: Se
 def ai_search_platform_knowledge(payload: SearchIn,
                                  user: User = Depends(require_root_superadmin),
                                  db: Session = Depends(get_db)):
-    query = db.query(KnowledgeBaseArticle).filter(KnowledgeBaseArticle.status == "published")
+    query = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.status == "published",
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+    )
     if payload.category:
         query = query.filter(KnowledgeBaseArticle.category == payload.category)
     ranked = _rank(query.order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all(), payload.query)
@@ -478,7 +486,9 @@ def platform_search_all(q: str = Query(min_length=1, max_length=500),
                         limit: int = Query(default=20, ge=1, le=30),
                         user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     rows = db.query(KnowledgeBaseArticle).filter(
-        KnowledgeBaseArticle.status == "published"
+        KnowledgeBaseArticle.status == "published",
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
     ).order_by(KnowledgeBaseArticle.updated_at.desc()).limit(1000).all()
     articles = [{**_article_dict(row), "result_type": "article", "relevance": score}
                 for score, row in _rank(rows, q)[:limit]]
