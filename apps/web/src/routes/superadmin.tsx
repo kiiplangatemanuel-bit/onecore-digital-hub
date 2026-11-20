@@ -22,9 +22,9 @@ export const ORGANIZATION_INVITATION_ROLES = [
   "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
 ] as const;
 const tabs: {id:Tab;label:string}[] = [
-  {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
-  {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"},{id:"integrations",label:"Integrations"},{id:"operations",label:"Platform operations"},{id:"knowledge",label:"Knowledge base"}
+  {id:"overview",label:"Dashboard"},{id:"access",label:"My Permissions"},{id:"security",label:"Security & MFA"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Superadmin Roles"},{id:"support",label:"Support Tickets"},
+  {id:"subscriptions",label:"Subscriptions & Billing"},{id:"payments",label:"Payment Reviews"},{id:"plans",label:"Subscription Plans"},
+  {id:"notices",label:"Announcements"},{id:"products",label:"Products"},{id:"modules",label:"Module Catalogue"},{id:"globalConfig",label:"Platform Settings"},{id:"entitlements",label:"Module Entitlements"},{id:"partners",label:"Partner Programme"},{id:"featureFlags",label:"Feature Flags"},{id:"maintenance",label:"Maintenance Mode"},{id:"incidents",label:"Incident Management"},{id:"audit",label:"Audit Logs"},{id:"integrations",label:"Integrations"},{id:"operations",label:"System Monitoring"},{id:"knowledge",label:"Knowledge Base"}
 ];
 function localDateTimeValue(value:unknown):string {
   const date=new Date(String(value??""));
@@ -432,7 +432,6 @@ export function Superadmin() {
             {label:"Monitoring & Compliance",items:["audit","operations","incidents","featureFlags"] as Tab[]},
             {label:"Support & Communication",items:["support","knowledge","notices"] as Tab[]},
             {label:"Operations & Releases",items:["maintenance","operations","incidents"] as Tab[]},
-            {label:"Settings",items:["globalConfig"] as Tab[]},
           ].map(group=>{
             const entries=group.items.map(id=>visibleTabs.find(item=>item.id===id)).filter((item):item is {id:Tab;label:string}=>Boolean(item))
               .filter(item=>!sidebarSearch.trim()||item.label.toLowerCase().includes(sidebarSearch.trim().toLowerCase()));
