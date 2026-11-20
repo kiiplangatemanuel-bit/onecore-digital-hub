@@ -58,6 +58,7 @@ def upgrade() -> None:
         "knowledge_article_feedback",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("article_id", sa.Integer(), sa.ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("article_title", sa.String(180), nullable=False, server_default=""),
         sa.Column("organization_id", sa.Integer(), sa.ForeignKey("organizations.id"), nullable=True),
         sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("rating", sa.Integer(), nullable=False),
