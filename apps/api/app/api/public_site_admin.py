@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import AnyHttpUrl, BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -25,7 +25,7 @@ class ContentIn(BaseModel):
     slug: str = Field(min_length=1, max_length=180, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     summary: str = Field(default="", max_length=1000)
     body: str = Field(min_length=1, max_length=100000)
-    image_url: str | None = Field(default=None, max_length=2048)
+    image_url: AnyHttpUrl | None = None
     audience: Literal["public", "organization", "superadmin"] = "public"
     seo_title: str = Field(default="", max_length=200)
     seo_description: str = Field(default="", max_length=320)
@@ -184,7 +184,7 @@ def public_content(section: str, db: Session = Depends(get_db)):
                 row.status = "published"
                 row.visibility = "public"
                 row.payload = {**p, "published_at": now.isoformat(), "published_by": "scheduler"}
-                db.add(AuditEvent(organization_id=None, actor_user_id=row.owner_user_id,
+                db.add(AuditEvent(organization_id=None, actor_user_id=None,
                     action="public_site.content.scheduled_published", resource_type="public_site_content",
                     resource_id=str(row.id), detail=f"section={p.get('section')}"))
                 db.commit()
@@ -201,5 +201,5 @@ def public_content(section: str, db: Session = Depends(get_db)):
                 if expiry.tzinfo is None: expiry = expiry.replace(tzinfo=timezone.utc)
                 if expiry <= now: continue
             except (ValueError, TypeError): continue
-        output.append(_out(row))
+        output.append({"id": row.id, "section": p.get("section"), "title": p.get("title"),\n            "slug": p.get("slug"), "summary": p.get("summary", ""), "body": p.get("body", ""),\n            "image_url": p.get("image_url"), "seo_title": p.get("seo_title", ""),\n            "seo_description": p.get("seo_description", ""), "published_at": p.get("published_at"),\n            "updated_at": row.updated_at.isoformat()})
     return output
