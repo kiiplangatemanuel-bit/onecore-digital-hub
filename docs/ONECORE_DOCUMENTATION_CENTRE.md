@@ -29,7 +29,7 @@ Repository-imported articles carry the `system-generated-docs` tag. That tag per
 
 ## Current repository import
 
-The initial production import contains 60 repository-derived draft articles:
+The documentation centre now contains 94 repository-derived draft articles:
 
 - 3 public guides
 - 22 organisation guides for the current Nexus organisation
