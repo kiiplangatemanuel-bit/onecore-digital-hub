@@ -427,17 +427,20 @@ export function Superadmin() {
             <button type="button" onClick={()=>{setTab("overview");setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm ${tab==="overview"?"bg-blue-600 font-semibold text-white shadow":"text-blue-100 hover:bg-white/10"}`}><LayoutDashboard className="size-4"/>Dashboard</button>
           </div>
           {[
-            {label:"Platform Administration",items:["organizations","modules","entitlements","subscriptions","payments","plans"] as Tab[]},
-            {label:"User & Access Management",items:["users","roles","access","security"] as Tab[]},
-            {label:"System Management",items:["integrations","partners","globalConfig"] as Tab[]},
-            {label:"Monitoring & Compliance",items:["audit","operations","incidents","featureFlags"] as Tab[]},
-            {label:"Support & Communication",items:["support","knowledge","notices"] as Tab[]},
-            {label:"Operations & Releases",items:["maintenance","operations","incidents"] as Tab[]},
+            {label:"Platform Administration",items:[["organizations","Organizations"],["modules","Module Catalogue"],["entitlements","Module Entitlements"],["subscriptions","Subscriptions & Billing"]] as [Tab,string][]},
+            {label:"User & Access Management",items:[["users","Users"],["roles","Roles & Permissions"],["roles","Superadmin Roles"],["security","Security & MFA"]] as [Tab,string][]},
+            {label:"System Management",items:[["integrations","Integrations"],["integrations","Developer Console"],["integrations","API Management"],["integrations","Webhooks"],["globalConfig","Custom Domains"]] as [Tab,string][]},
+            {label:"Monitoring & Compliance",items:[["audit","Audit Logs"],["operations","System Monitoring"],["operations","Reports & Analytics"],["operations","Data Management"]] as [Tab,string][]},
+            {label:"Support & Communication",items:[["support","Support Tickets"],["knowledge","Knowledge Base"],["notices","Announcements"]] as [Tab,string][]},
+            {label:"AI & Automation",items:[["knowledge","OneCore AI"],["knowledge","AI Knowledge & Training"],["operations","Workflow Engine"],["operations","Automation Jobs"]] as [Tab,string][]},
+            {label:"Operations & Releases",items:[["operations","System Health"],["incidents","Incident Management"],["operations","Backups & Recovery"],["operations","Migrations"],["operations","Deployments & Releases"]] as [Tab,string][]},
+            {label:"Settings",items:[["globalConfig","Platform Settings"],["globalConfig","Branding"],["notices","Notifications"],["maintenance","Maintenance Mode"]] as [Tab,string][]},
           ].map(group=>{
-            const entries=group.items.map(id=>visibleTabs.find(item=>item.id===id)).filter((item):item is {id:Tab;label:string}=>Boolean(item))
+            const entries=group.items.map(([id,label])=>({id,label,allowed:visibleTabs.some(item=>item.id===id)}))
+              .filter(item=>item.allowed)
               .filter(item=>!sidebarSearch.trim()||item.label.toLowerCase().includes(sidebarSearch.trim().toLowerCase()));
             if(!entries.length)return null;
-            return <div key={group.label}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.label}</p><div className="space-y-1">{entries.map(item=><button key={group.label+"-"+item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>{setTab(item.id);setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${tab===item.id?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><span className="grid size-5 shrink-0 place-items-center"><Boxes className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></button>)}</div></div>;
+            return <div key={group.label}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.label}</p><div className="space-y-1">{entries.map((item,index)=><button key={group.label+"-"+item.id+"-"+index} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>{setTab(item.id);setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${tab===item.id?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><span className="grid size-5 shrink-0 place-items-center"><Boxes className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></button>)}</div></div>;
           })}
           {role==="root_superadmin"&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">AI & Automation</p><a href="/superadmin-ai-usage" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Rocket className="size-4"/>OneCore AI & Usage</a><button type="button" onClick={()=>{setTab("knowledge");setSidebarOpen(false);}} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-blue-100 hover:bg-white/10"><FileText className="size-4"/>AI Knowledge Base</button></div>}
           {(can("developers.read")||can("developers.manage"))&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">Developer tools</p><a href="/superadmin-developer-access" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Wrench className="size-4"/>Developer Console</a></div>}
