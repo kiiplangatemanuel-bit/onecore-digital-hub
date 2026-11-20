@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import {
-  Activity, Annoyed, Bell, BookOpen, Boxes, Building2, ChartNoAxesCombined,
+  Activity, BookOpen, Boxes, Building2, ChartNoAxesCombined,
   Code2, CreditCard, Database, Globe2, LifeBuoy, Megaphone, Package,
-  Plug, Settings, ShieldCheck, Users, Webhook, Workflow, Gauge,
+  Plug, Settings, ShieldCheck, Users, Webhook, Gauge,
 } from "lucide-react";
 
 type NavTab = { id: string; label: string };
