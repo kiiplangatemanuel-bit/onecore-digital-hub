@@ -142,8 +142,9 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     setActiveOrganizationId(id);
   },[developerOrganizations.data]);
   const developerAccess = useQuery({ queryKey:["developer-login-access",developerOrg], queryFn:api.workspaceAccess, enabled:developerMode && signedIn && !!developerOrg, retry:false });
-  const developerAllowed = developerAccess.data?.modules.includes("developer") === true;
+  const developerModuleAvailable = developerAccess.data?.modules.includes("developer") === true;
   const developerRequests = useQuery({queryKey:["developer-access-requests",developerOrg],queryFn:()=>apiRequest<{requests:Array<{id:number;status:string;requested_scopes:string[];review_reason:string;expires_at:string|null}>;developer_api_enabled:boolean}>(`/developer/access-requests?organization_id=${encodeURIComponent(developerOrg)}`),enabled:developerMode&&signedIn&&!!developerOrg&&!privileged,retry:false});
+  const developerAllowed = developerModuleAvailable && developerRequests.data?.developer_api_enabled === true;
   const developerRequest = useMutation({mutationFn:()=>apiRequest<{id:number;status:string}>("/developer/access-requests",{method:"POST",body:{organization_id:Number(developerOrg),requested_scopes:["organization:read","inventory:read","procurement:read","invoices:read","payments:read"],requested_environment:"sandbox",business_justification:developerReason}}),onSuccess:()=>{setDeveloperRequestMessage("Your request has been submitted for Superadmin review.");setDeveloperReason("");void queryClient.invalidateQueries({queryKey:["developer-access-requests",developerOrg]});},onError:error=>setDeveloperRequestMessage(describeApiError(error))});
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
@@ -169,7 +170,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (applicantMode) { window.location.assign("/careers/portal"); return; }
     if (partnerMode) { window.location.assign("/partners/portal"); return; }
     if (developerMode) {
-      if (developerOrganizations.isPending || developerAccess.isPending) return;
+      if (developerOrganizations.isPending || developerAccess.isPending || developerRequests.isPending) return;
       if (developerAllowed) window.location.assign("/app/developer");
       else { setAccessMessage("Your developer account is verified and signed in. Developer API access is pending approval; your account remains active. Contact OneCore to request the Developer module."); }
       return;
@@ -179,7 +180,7 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
     if (safeNext === "/app" && isTenantDomain) window.location.assign("/app");
     else if (safeNext === "/app") void navigate({ to: "/app" });
     else window.location.assign(safeNext);
-  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerAllowed,navigate,isTenantDomain,tenantHostContext.isPending,tenantHostContext.isError,tenantHostContext.data]);
+  },[signedIn,profile.isPending,profile.isError,profile.data,adminMode,developerMode,applicantMode,partnerMode,canOpenAdmin,adminDestination,privileged,developerOrganizations.isPending,developerAccess.isPending,developerRequests.isPending,developerAllowed,navigate,isTenantDomain,tenantHostContext.isPending,tenantHostContext.isError,tenantHostContext.data]);
 
   return (
     <AuthShell brand={tenantHostBrand.data?.custom_domain?tenantHostBrand.data.brand:undefined} title={tenantHostBrand.data?.custom_domain?tenantHostBrand.data.brand.name+" sign in":adminMode ? "Administrator sign in" : developerMode ? "Developer sign in" : applicantMode ? "Applicant sign in" : partnerMode ? "Partner sign in" : "Customer sign in"} subtitle={tenantHostBrand.data?.custom_domain?"Sign in to access your organisation workspace. Your existing OneCore roles and permissions apply.":adminMode ? "Use your privileged account to access platform administration." : developerMode ? "Sign in to the developer console. Your organization must have Developer API access enabled." : applicantMode ? "Sign in to manage your OneCore job applications." : partnerMode ? "Sign in to access your OneCore partner account." : "Access your OneCore customer workspace."}
