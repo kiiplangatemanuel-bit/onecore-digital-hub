@@ -202,7 +202,12 @@ def active_notices(user:User=Depends(current_user),x_organization_id:int|None=He
     if x_organization_id is not None:
         membership=db.query(Membership).filter_by(user_id=user.id,organization_id=x_organization_id,is_active=True).first()
         if not membership:
-            raise HTTPException(404,"Organization not found")
+            # Platform administrators can receive global platform notices even when
+            # their browser retains an organization selected during an earlier session.
+            if user.platform_role in {"root_superadmin", "platform_admin", "cms_admin"}:
+                x_organization_id = None
+            else:
+                raise HTTPException(404,"Organization not found")
     now=datetime.now(timezone.utc)
     q=db.query(SystemNotice).filter(SystemNotice.status=="published",SystemNotice.starts_at<=now)
     q=q.filter((SystemNotice.expires_at.is_(None))|(SystemNotice.expires_at>now))
@@ -230,7 +235,12 @@ def notice_history(
     if x_organization_id is not None and not db.query(Membership).filter_by(
         user_id=user.id, organization_id=x_organization_id, is_active=True
     ).first():
-        raise HTTPException(404, "Organization not found")
+        # Match the unread endpoint: stale browser organization context must not
+        # prevent privileged platform users from opening global notice history.
+        if user.platform_role in {"root_superadmin", "platform_admin", "cms_admin"}:
+            x_organization_id = None
+        else:
+            raise HTTPException(404, "Organization not found")
     now = datetime.now(timezone.utc)
     query = db.query(SystemNotice).filter(
         SystemNotice.status == "published",
