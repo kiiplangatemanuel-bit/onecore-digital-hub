@@ -17,6 +17,8 @@ def test_knowledge_lifecycle_routes_are_registered():
     assert "/api/v1/knowledge-base/lifecycle/platform/feedback/{feedback_id}" in paths
     assert "/api/v1/knowledge-base/lifecycle/platform/feedback/{feedback_id}/correction" in paths
     assert "/api/v1/knowledge-base/lifecycle/managed-files" in paths
+    assert "/api/v1/knowledge-base/lifecycle/public/articles/{article_id}/sources" in paths
+    assert "/api/v1/knowledge-base/lifecycle/developer/articles/{article_id}/sources" in paths
 
 
 def test_lifecycle_tenant_routes_require_active_membership():
