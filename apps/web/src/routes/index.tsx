@@ -44,7 +44,9 @@ function Home() {
     queryKey: ["public-homepage-hero-image"],
     queryFn: () => apiRequest<{ url?: string | null }>("/public/homepage-image/metadata"),
     retry: false,
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: true,
   });
   const publishedHero = homepageImage.data?.url && getApiBaseUrl()
     ? getApiBaseUrl() + homepageImage.data.url
