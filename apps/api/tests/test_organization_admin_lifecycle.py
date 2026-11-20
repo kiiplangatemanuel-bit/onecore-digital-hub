@@ -160,3 +160,13 @@ def test_platform_module_and_tenant_entitlement_routes_are_platform_permission_g
     assert ("/api/v1/admin/platform/modules", "POST") in routes
     assert ("/api/v1/admin/platform/organizations/{organization_id}/entitlements", "GET") in routes
     assert ("/api/v1/admin/platform/organizations/{organization_id}/entitlements", "PUT") in routes
+
+
+
+def test_employee_invitation_schema_cannot_assign_organization_admin():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        InvitationIn(email="new-admin@example.test", role="org_admin", branch_scope="*")
+    invitation = InvitationIn(email="employee@example.test", role="staff", branch_scope="*")
+    assert invitation.role == "staff"
