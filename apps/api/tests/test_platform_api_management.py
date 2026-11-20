@@ -90,3 +90,6 @@ def test_platform_api_management_rls_is_additive_and_role_scoped():
     assert "platform_developer_api_key_usage_select" in source
     assert "'root_superadmin', 'developer_api_admin'" in source
     assert "DISABLE ROW LEVEL SECURITY" not in source
+    assert "SECURITY DEFINER" in source
+    assert "onecore_is_developer_api_admin" in source
+    assert "SET search_path = pg_catalog, public" in source
