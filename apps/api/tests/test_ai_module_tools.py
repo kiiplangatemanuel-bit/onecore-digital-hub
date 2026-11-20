@@ -6,7 +6,7 @@ from sqlalchemy import Column, Integer, MetaData, String, Table
 
 from app.api.ai_module_tools import (
     BLOCKED_COLUMNS, MODULE_TABLE_PREFIXES, _module_tables,
-    _safe_columns, query_module_records, route_module,
+    _safe_columns, is_sensitive_execution_request, query_module_records, route_module,
 )
 
 
@@ -131,3 +131,12 @@ def test_module_query_does_not_retrieve_when_module_entitlement_is_disabled(monk
         )
     assert denied.value.status_code == 403
     assert called == []
+
+
+def test_sensitive_business_operations_are_never_treated_as_read_only_queries():
+    assert is_sensitive_execution_request("Generate payroll for this month")
+    assert is_sensitive_execution_request("Approve purchase order 123")
+    assert is_sensitive_execution_request("Disburse this SACCO loan")
+    assert is_sensitive_execution_request("Post a journal entry")
+    assert not is_sensitive_execution_request("Show unpaid supplier invoices")
+    assert not is_sensitive_execution_request("Which inventory items are low?")
