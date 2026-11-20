@@ -1,14 +1,20 @@
 from datetime import datetime, timezone, timedelta
+from io import BytesIO
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from starlette.datastructures import Headers, UploadFile
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
+from app.core.identity_models import PlatformPermissionOverride
 from app.api import public_site_admin as cms
+from app.core.security import current_user, require_platform_permission
+from app.api.portal_workflows import list_public_portal_content
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
     publish_content, withdraw_content, public_content, publish_due_scheduled_content, update_content,
@@ -17,7 +23,7 @@ from app.api.public_site_admin import (
 
 def _db():
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__, PlatformPermissionOverride.__table__])
     return engine
 
 
@@ -156,6 +162,23 @@ def test_platform_role_permissions_for_cms_and_denied_roles():
     assert unknown_role == set()
 
 
+def test_backend_cms_permission_guard_allows_cms_and_root_but_denies_others():
+    engine = _db()
+    with Session(engine) as db:
+        cms_user = User(email="cms@example.test", full_name="CMS", password_hash="unused", platform_role="cms_admin")
+        root_user = User(email="root@example.test", full_name="Root", password_hash="unused", platform_role="root_superadmin")
+        other_user = User(email="recruitment@example.test", full_name="Recruitment", password_hash="unused", platform_role="recruitment_admin")
+        db.add_all([cms_user, root_user, other_user])
+        db.commit()
+        guard = require_platform_permission("notices.create")
+        assert guard(cms_user, db).id == cms_user.id
+        assert guard(root_user, db).id == root_user.id
+        with pytest.raises(HTTPException) as denied:
+            guard(other_user, db)
+        assert denied.value.status_code == 403
+    engine.dispose()
+
+
 def test_public_careers_feed_never_returns_private_applications():
     engine = _db()
     with Session(engine) as db:
@@ -165,8 +188,18 @@ def test_public_careers_feed_never_returns_private_applications():
             owner_user_id=author.id, visibility="private", status="submitted",
             payload={"applicant_email": "private@example.test", "cv_object_key": "private/cv.pdf"},
         ))
+        db.add(PortalWorkflowRecord(
+            portal_key="careers", record_type="vacancy", organization_id=None,
+            owner_user_id=author.id, visibility="public", status="published",
+            payload={"title": "Public role", "description": "Public vacancy"},
+        ))
         db.commit()
         assert public_content("careers", db) == []
+        public_vacancies = list_public_portal_content("careers", "vacancy", 50, db)
+        assert len(public_vacancies) == 1
+        assert public_vacancies[0]["payload"]["title"] == "Public role"
+        assert "applicant_email" not in str(public_vacancies)
+        assert "cv_object_key" not in str(public_vacancies)
     engine.dispose()
 
 
@@ -181,6 +214,9 @@ def test_media_is_private_until_linked_to_published_public_content(monkeypatch):
     engine = _db()
     with Session(engine) as db:
         author, reviewer = _users(db)
+        publisher = User(email="publisher@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
         media_id = "ab" * 16
         db.add(PlatformGlobalConfig(
             config_key="public_site_media:" + media_id, version=1,
@@ -196,9 +232,156 @@ def test_media_is_private_until_linked_to_published_public_content(monkeypatch):
         ), author, db)
         submit_content(item["id"], author, db)
         review_content(item["id"], "approve", "approved", reviewer, db)
-        publish_content(item["id"], "published", reviewer, db)
+        with pytest.raises(HTTPException) as same_reviewer:
+            publish_content(item["id"], "published", reviewer, db)
+        assert same_reviewer.value.status_code == 403
+        publish_content(item["id"], "published", publisher, db)
         response = cms.public_site_media(media_id, db)
         assert response.media_type == "image/png"
         assert response.body.startswith(b"\x89PNG")
         assert public_content("homepage", db)[0]["image_url"] == "/api/v1/public-site/media/" + media_id
+    engine.dispose()
+
+
+def test_homepage_publication_requires_a_second_approver():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="publisher@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
+        item = create_content(ContentIn(
+            section="homepage", title="Homepage hero", slug="homepage-hero", body="Hero content",
+        ), author, db)
+        submit_content(item["id"], author, db)
+        review_content(item["id"], "approve", "First review complete", reviewer, db)
+        with pytest.raises(HTTPException) as same_reviewer:
+            publish_content(item["id"], "Publish attempt by reviewer", reviewer, db)
+        assert same_reviewer.value.status_code == 403
+        published = publish_content(item["id"], "Second approver published", publisher, db)
+        assert published["status"] == "published"
+    engine.dispose()
+
+
+def test_media_upload_scans_and_stores_image_in_existing_object_storage(monkeypatch):
+    class Storage:
+        def __init__(self):
+            self.objects = {}
+        def put_object(self, **kwargs):
+            self.objects[(kwargs["Bucket"], kwargs["Key"])] = kwargs
+        def delete_object(self, **kwargs):
+            self.objects.pop((kwargs["Bucket"], kwargs["Key"]), None)
+    storage = Storage()
+    monkeypatch.setattr(cms, "_s3", lambda: storage)
+    monkeypatch.setattr(cms, "_scan", lambda data: None)
+    monkeypatch.setattr(cms.settings, "s3_bucket", "onecore-test-media")
+    engine = _db()
+    with Session(engine) as db:
+        author, _ = _users(db)
+        image_bytes = b"\x89PNG\r\n\x1a\n" + b"safe-image-data"
+        upload = UploadFile(
+            filename="../homepage-hero.png",
+            file=BytesIO(image_bytes),
+            headers=Headers({"content-type": "image/png"}),
+        )
+        result = __import__("asyncio").run(cms.upload_public_site_media(upload, author, db))
+        assert result["filename"] == "homepage-hero.png"
+        assert result["media_id"]
+        assert len(storage.objects) == 1
+        stored = db.query(PlatformGlobalConfig).filter_by(
+            config_key="public_site_media:" + result["media_id"], is_current=True,
+        ).one()
+        assert stored.value["content_type"] == "image/png"
+        assert stored.value["sha256"]
+        assert db.query(AuditEvent).filter_by(action="public_site.media.uploaded").count() == 1
+    engine.dispose()
+
+
+def test_http_publishing_lifecycle_and_unauthorized_role(monkeypatch):
+    from app.core import database
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="http-publisher@example.test", full_name="Publisher", password_hash="unused", platform_role="cms_admin")
+        denied_user = User(email="http-denied@example.test", full_name="Recruitment", password_hash="unused", platform_role="recruitment_admin")
+        author.platform_role = "cms_admin"
+        reviewer.platform_role = "cms_admin"
+        db.add_all([publisher, denied_user])
+        db.commit()
+        app = FastAPI()
+        app.include_router(cms.router)
+        app.dependency_overrides[cms.get_db] = lambda: db
+        active_user = {"value": author}
+        app.dependency_overrides[current_user] = lambda: active_user["value"]
+        client = TestClient(app)
+        try:
+            created = client.post("/api/v1/admin/public-site/content", json={
+                "section": "events", "title": "Staging workflow event",
+                "slug": "staging-workflow-event", "body": "Event details",
+            })
+            assert created.status_code == 201
+            content_id = created.json()["id"]
+            assert created.json()["status"] == "draft"
+
+            submitted = client.post(f"/api/v1/admin/public-site/content/{content_id}/submit")
+            assert submitted.status_code == 200
+            assert submitted.json()["status"] == "pending_review"
+
+            active_user["value"] = reviewer
+            rejected = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/review",
+                params={"decision": "reject", "reason": "Needs more detail"},
+            )
+            assert rejected.status_code == 200
+            assert rejected.json()["status"] == "draft"
+
+            active_user["value"] = author
+            revised = client.patch(f"/api/v1/admin/public-site/content/{content_id}", json={
+                "summary": "Revised event summary", "body": "Revised event details",
+            })
+            assert revised.status_code == 200
+            assert revised.json()["status"] == "draft"
+
+            resubmitted = client.post(f"/api/v1/admin/public-site/content/{content_id}/submit")
+            assert resubmitted.json()["status"] == "pending_review"
+            active_user["value"] = reviewer
+            approved = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/review",
+                params={"decision": "approve", "reason": "Approved for staging"},
+            )
+            assert approved.json()["status"] == "approved"
+
+            scheduled_at = datetime.now(timezone.utc) + timedelta(days=1)
+            scheduled = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/schedule",
+                params={"scheduled_at": scheduled_at.isoformat(), "reason": "Scheduled staging publication"},
+            )
+            assert scheduled.status_code == 200
+            assert scheduled.json()["status"] == "scheduled"
+            assert client.get("/api/v1/public-site/events?slug=staging-workflow-event").json() == []
+
+            row = db.get(PortalWorkflowRecord, content_id)
+            row.payload = {**row.payload, "scheduled_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()}
+            db.commit()
+            monkeypatch.setattr(database, "SessionLocal", lambda: Session(engine))
+            assert publish_due_scheduled_content() == 1
+            public = client.get("/api/v1/public-site/events?slug=staging-workflow-event")
+            assert public.status_code == 200
+            assert public.json()[0]["title"] == "Staging workflow event"
+
+            active_user["value"] = publisher
+            withdrawn = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/withdraw",
+                params={"reason": "Withdraw staging test content"},
+            )
+            assert withdrawn.status_code == 200
+            assert withdrawn.json()["status"] == "draft"
+            assert client.get("/api/v1/public-site/events?slug=staging-workflow-event").json() == []
+
+            active_user["value"] = denied_user
+            forbidden = client.get("/api/v1/admin/public-site/content")
+            assert forbidden.status_code == 403
+        finally:
+            app.dependency_overrides.clear()
+            client.close()
     engine.dispose()

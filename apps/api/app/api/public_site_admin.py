@@ -61,6 +61,20 @@ def _out(row):
             "created_at": row.created_at.isoformat(), "updated_at": row.updated_at.isoformat(),
             "owner_user_id": row.owner_user_id, "reviewer_user_id": payload.get("reviewer_user_id")}
 
+def _ensure_media_exists(db: Session, media_id: str | None) -> None:
+    if not media_id:
+        return
+    media = db.query(PlatformGlobalConfig).filter_by(
+        config_key="public_site_media:" + media_id, is_current=True
+    ).first()
+    if not media or not isinstance(media.value, dict) or not media.value.get("object_key"):
+        raise HTTPException(422, "Selected website media does not exist")
+
+
+def _requires_second_approver(row: PortalWorkflowRecord) -> bool:
+    return (row.payload or {}).get("section") in {"homepage", "maintenance"}
+
+
 def _audit(db, user, row, action, reason=""):
     db.add(AuditEvent(organization_id=None, actor_user_id=user.id, action=action,
         resource_type="public_site_content", resource_id=str(row.id),
@@ -84,6 +98,7 @@ def create_content(data: ContentIn, user: User = Depends(require_platform_permis
     if any((r.payload or {}).get("section") == data.section and (r.payload or {}).get("slug") == data.slug
            and r.status != "archived" for r in duplicate):
         raise HTTPException(409, "A content item with this section and slug already exists")
+    _ensure_media_exists(db, data.media_id)
     payload = data.model_dump(mode="json")
     row = PortalWorkflowRecord(portal_key="website", record_type="content", organization_id=None,
         owner_user_id=user.id, visibility="private", status="draft", payload=payload)
@@ -108,6 +123,7 @@ def update_content(content_id: int, data: ContentPatch,
         duplicates = db.query(PortalWorkflowRecord).filter_by(portal_key="website", record_type="content", organization_id=None).all()
         if any(other.id != row.id and (other.payload or {}).get("section") == next_section and (other.payload or {}).get("slug") == next_slug and other.status != "archived" for other in duplicates):
             raise HTTPException(409, "A content item with this section and slug already exists")
+    _ensure_media_exists(db, changes.get("media_id", (row.payload or {}).get("media_id")))
     row.payload = {**(row.payload or {}), **changes}
     row.status = "draft"; row.visibility = "private"; row.updated_at = datetime.now(timezone.utc)
     _audit(db, user, row, "public_site.content.updated")
@@ -148,7 +164,10 @@ def schedule_content(content_id: int, scheduled_at: datetime,
         record_type="content", organization_id=None).with_for_update().first()
     if not row: raise HTTPException(404, "Content not found")
     if row.status != "approved": raise HTTPException(409, "Only approved content can be scheduled")
-    row.payload = {**(row.payload or {}), "scheduled_at": scheduled_at.astimezone(timezone.utc).isoformat()}
+    if _requires_second_approver(row) and row.payload.get("reviewer_user_id") == user.id:
+        raise HTTPException(403, "Homepage and maintenance changes require a second approver to schedule")
+    row.payload = {**(row.payload or {}), "scheduled_at": scheduled_at.astimezone(timezone.utc).isoformat(),
+                   "scheduled_by": user.id}
     row.status = "scheduled"; _audit(db, user, row, "public_site.content.scheduled", reason)
     db.commit(); db.refresh(row); return _out(row)
 
@@ -159,6 +178,8 @@ def publish_content(content_id: int, reason: str = Query(min_length=3, max_lengt
         record_type="content", organization_id=None).with_for_update().first()
     if not row: raise HTTPException(404, "Content not found")
     if row.status != "approved": raise HTTPException(409, "Only approved content can be published")
+    if _requires_second_approver(row) and row.payload.get("reviewer_user_id") == user.id:
+        raise HTTPException(403, "Homepage and maintenance changes require a second approver to publish")
     row.status = "published"; row.visibility = "public"
     row.payload = {**(row.payload or {}), "published_at": datetime.now(timezone.utc).isoformat(),
                    "published_by": user.id}
@@ -185,6 +206,25 @@ SITE_IMAGES = {
     "image/gif": (b"GIF87a", b"GIF89a"),
     "image/webp": (b"RIFF",),
 }
+
+
+@router.get("/api/v1/admin/public-site/media")
+def list_public_site_media(
+    user: User = Depends(require_platform_permission("notices.read")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(PlatformGlobalConfig).filter(
+        PlatformGlobalConfig.config_key.like("public_site_media:%"),
+        PlatformGlobalConfig.is_current.is_(True),
+    ).order_by(PlatformGlobalConfig.created_at.desc()).limit(200).all()
+    return [{
+        "media_id": (row.value or {}).get("media_id"),
+        "filename": (row.value or {}).get("filename"),
+        "content_type": (row.value or {}).get("content_type"),
+        "sha256": (row.value or {}).get("sha256"),
+        "created_at": row.created_at.isoformat(),
+        "preview_url": "/api/v1/admin/public-site/media/" + str((row.value or {}).get("media_id")) + "/preview",
+    } for row in rows if isinstance(row.value, dict) and row.value.get("media_id")]
 
 
 @router.post("/api/v1/admin/public-site/media", status_code=201)
@@ -248,6 +288,9 @@ def preview_public_site_media(
     row = db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + media_id, is_current=True).first()
     if not row or not isinstance(row.value, dict):
         raise HTTPException(404, "Website media not found")
+    content_type = row.value.get("content_type", "")
+    if content_type not in SITE_IMAGES:
+        raise HTTPException(415, "Website media has an unsupported image type")
     try:
         remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
         data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
@@ -351,7 +394,7 @@ def publish_due_scheduled_content() -> int:
 
 
 @router.get("/api/v1/public-site/{section}")
-def public_content(section: str, slug: str | None = Query(default=None, max_length=180), db: Session = Depends(get_db)):
+def public_content(section: str, db: Session = Depends(get_db), slug: str | None = Query(default=None, max_length=180)):
     if section not in SECTIONS:
         raise HTTPException(404, "Public section not found")
     now = datetime.now(timezone.utc)
@@ -379,7 +422,7 @@ def public_content(section: str, slug: str | None = Query(default=None, max_leng
         output.append({
             "id": row.id, "section": payload.get("section"), "title": payload.get("title"),
             "slug": payload.get("slug"), "summary": payload.get("summary", ""),
-            "body": payload.get("body", ""), "image_url": payload.get("image_url"),
+            "body": payload.get("body", ""), "image_url": ("/api/v1/public-site/media/" + payload["media_id"] if payload.get("media_id") else payload.get("image_url")),
             "seo_title": payload.get("seo_title", ""),
             "seo_description": payload.get("seo_description", ""),
             "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),

@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { apiRequest, getApiBaseUrl, isApiConfigured } from "@/lib/api";
+import { publicApiRequest, getApiBaseUrl, isApiConfigured } from "@/lib/api";
 
 type Item={id:number;title:string;summary:string;body:string;image_url?:string|null;seo_title?:string;seo_description?:string;published_at?:string|null};
-function routeTarget(path:string):{section:string;slug?:string}|null{
+export function routeTarget(path:string):{section:string;slug?:string}|null{
  if(path==="/")return {section:"homepage"};
  if(path==="/about")return {section:"pages",slug:"about"};
  if(path==="/community")return {section:"community"};
@@ -28,7 +28,7 @@ function routeTarget(path:string):{section:string;slug?:string}|null{
 export function PublicSiteContentSlot(){
  const path=useRouterState({select:s=>s.location.pathname});
  const target=routeTarget(path);
- const query=useQuery({queryKey:["public-site-content-slot",target?.section,target?.slug],queryFn:()=>apiRequest<Item[]>("/public-site/"+target!.section+(target!.slug?"?slug="+encodeURIComponent(target!.slug):"")),enabled:!!target&&isApiConfigured(),staleTime:30_000,retry:1});
+ const query=useQuery({queryKey:["public-site-content-slot",target?.section,target?.slug],queryFn:()=>publicApiRequest<Item[]>("/public-site/"+target!.section+(target!.slug?"?slug="+encodeURIComponent(target!.slug):"")),enabled:!!target&&isApiConfigured(),staleTime:30_000,retry:1});
  const item=query.data?.[0];
  useEffect(()=>{
   if(!item)return;
