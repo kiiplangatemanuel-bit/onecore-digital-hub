@@ -1,13 +1,15 @@
 """Inventory completion APIs: warehouse logistics, reservations, batches, stocktakes, pricing and controls."""
 from datetime import datetime, timedelta, timezone, date
+import hmac
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from uuid import uuid4
 from pydantic import BaseModel, Field, field_validator, model_validator
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Header
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.models import User, Branch, InventoryProduct, InventoryStockMovement, AuditEvent, ProcurementRequisition, ProcurementRequisitionLine
 from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, InventoryTransferLine,
     InventoryReservation, InventoryBatch, InventoryStocktake, InventoryStocktakeLine,
@@ -15,6 +17,7 @@ from app.core.inventory_models import (InventoryWarehouse, InventoryTransfer, In
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, branch_scope_ids, can_access_branch
+from app.core.procurement_workflow_models import ProcurementLandedCost, ProcurementLandedCostAllocation
 
 router = APIRouter(prefix="/api/v1/inventory", tags=["Inventory completion"])
 Q3 = Decimal("0.001")
@@ -499,7 +502,7 @@ def receive_batch(payload:BatchReceiptIn,membership=Depends(active_membership),u
         batch_id=existing.reference.split(":",1)[1] if existing.reference.startswith("batch:") else None
         return {"id":int(batch_id) if batch_id and batch_id.isdigit() else None,"status":"already_applied","movement_id":existing.id}
     row=InventoryBatch(organization_id=membership.organization_id,warehouse_id=wh.id,product_id=product.id,lot_number=payload.lot_number,
-        serial_number=payload.serial_number or None,expiry_date=datetime.combine(payload.expiry_date,datetime.min.time(),tzinfo=timezone.utc) if payload.expiry_date else None,
+        serial_number=payload.serial_number or None,expiry_date=datetime.combine(payload.expiry_date,datetime.max.time(),tzinfo=timezone.utc) if payload.expiry_date else None,
         quantity_on_hand=payload.quantity.quantize(Q3),unit_cost=payload.unit_cost,status="available")
     db.add(row);db.flush()
     db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=product.id,branch_id=wh.branch_id,warehouse_id=wh.id,
@@ -526,7 +529,7 @@ def issue_batches(payload:BatchIssueIn,membership=Depends(active_membership),use
     q=db.query(InventoryBatch).filter(InventoryBatch.organization_id==membership.organization_id,
         InventoryBatch.warehouse_id==wh.id,InventoryBatch.product_id==payload.product_id,
         InventoryBatch.status=="available",InventoryBatch.quantity_on_hand>0)
-    q=q.filter((InventoryBatch.expiry_date.is_(None)) | (InventoryBatch.expiry_date>=today))
+    q=q.filter((InventoryBatch.expiry_date.is_(None)) | (InventoryBatch.expiry_date>=datetime.combine(today.date(),datetime.min.time(),tzinfo=timezone.utc)))
     q=q.order_by(InventoryBatch.expiry_date.asc().nullslast(),InventoryBatch.created_at.asc()) if payload.method=="FEFO" else q.order_by(InventoryBatch.created_at.asc())
     batches=q.with_for_update().all();remaining=payload.quantity
     for batch in batches:
@@ -581,7 +584,7 @@ def update_batch_status(batch_id:int,payload:BatchStatusIn,membership=Depends(ac
     if payload.status=="expired":
         if not row.expiry_date: raise HTTPException(422,"An expiry date is required before marking a batch expired")
         exp=row.expiry_date if row.expiry_date.tzinfo else row.expiry_date.replace(tzinfo=timezone.utc)
-        if exp>datetime.now(timezone.utc): raise HTTPException(422,"Batch has not reached its expiry date")
+        if exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc): raise HTTPException(422,"Batch has not reached the day after its expiry date")
     if row.status=="available" and payload.status in ("damaged","expired","quarantined") and dec(row.quantity_on_hand)>0:
         wh=get_warehouse(db,membership.organization_id,row.warehouse_id,membership)
         db.add(InventoryStockMovement(organization_id=membership.organization_id,product_id=row.product_id,
@@ -846,16 +849,16 @@ def get_price_list_prices(price_list_id:int,membership=Depends(active_membership
         for price,p in rows]
 
 
-def _value_inventory_batch_layers(layers, valued_batch_qty: Decimal, method: str) -> Decimal:
-    """Value the batch-managed portion using the requested costing policy.
-
-    Legacy/non-batch issues cannot identify a specific lot. FIFO therefore
-    preserves the newest remaining layers (the oldest layers are assumed
-    consumed first), while weighted average uses the weighted cost of all
-    available layers and applies it to the remaining batch-managed quantity.
-    """
+def _value_inventory_batch_layers(
+    layers,
+    valued_batch_qty: Decimal,
+    method: str,
+    landed_cost_by_batch: dict[int, Decimal] | None = None,
+) -> Decimal:
+    """Value remaining receipt layers using FIFO or weighted average, including landed cost."""
     if valued_batch_qty <= 0 or not layers:
         return Decimal("0")
+    landed_cost_by_batch = landed_cost_by_batch or {}
 
     if method == "fifo":
         remaining = valued_batch_qty
@@ -863,8 +866,11 @@ def _value_inventory_batch_layers(layers, valued_batch_qty: Decimal, method: str
         for batch in reversed(layers):
             if remaining <= 0:
                 break
-            quantity = min(dec(batch.quantity_on_hand), remaining)
-            value += quantity * dec(batch.unit_cost)
+            batch_quantity = dec(batch.quantity_on_hand)
+            quantity = min(batch_quantity, remaining)
+            landed_cost_total = dec(landed_cost_by_batch.get(batch.id, Decimal("0")))
+            per_unit_landed = landed_cost_total / batch_quantity if batch_quantity > 0 else Decimal("0")
+            value += quantity * (dec(batch.unit_cost) + per_unit_landed)
             remaining -= quantity
         if remaining > 0:
             raise ValueError("Batch valuation quantity exceeds available receipt layers")
@@ -874,7 +880,11 @@ def _value_inventory_batch_layers(layers, valued_batch_qty: Decimal, method: str
     if total_quantity <= 0:
         return Decimal("0")
     total_cost = sum(
-        (dec(batch.quantity_on_hand) * dec(batch.unit_cost) for batch in layers),
+        (
+            dec(batch.quantity_on_hand) * dec(batch.unit_cost)
+            + dec(landed_cost_by_batch.get(batch.id, Decimal("0")))
+            for batch in layers
+        ),
         Decimal("0"),
     )
     weighted_unit_cost = total_cost / total_quantity
@@ -903,12 +913,32 @@ def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(
             batch_query=batch_query.filter(InventoryWarehouse.branch_id.in_(allowed)) if allowed else batch_query.filter(False)
         layers=batch_query.order_by(InventoryBatch.created_at.asc(),InventoryBatch.id.asc()).all()
         batch_qty=sum((dec(b.quantity_on_hand) for b in layers),Decimal("0"))
-        # Any legacy or non-batch-managed quantity is valued at the configured product cost.
+        # Capitalized landed costs follow their receipt batch and are prorated as units are issued.
+        landed_cost_by_batch = {}
+        if layers:
+            batch_ids = [batch.id for batch in layers]
+            landed_rows = db.query(ProcurementLandedCostAllocation.inventory_batch_id,
+                func.coalesce(func.sum(
+                    ProcurementLandedCostAllocation.allocation_amount *
+                    InventoryBatch.quantity_on_hand / ProcurementLandedCostAllocation.accepted_quantity
+                ), 0)).join(ProcurementLandedCost,
+                    ProcurementLandedCost.id == ProcurementLandedCostAllocation.landed_cost_id
+                ).join(InventoryBatch, InventoryBatch.id == ProcurementLandedCostAllocation.inventory_batch_id).filter(
+                    ProcurementLandedCost.organization_id == membership.organization_id,
+                    ProcurementLandedCost.status == "capitalized",
+                    ProcurementLandedCostAllocation.organization_id == membership.organization_id,
+                    ProcurementLandedCostAllocation.inventory_batch_id.in_(batch_ids),
+                    ProcurementLandedCostAllocation.accepted_quantity > 0,
+                ).group_by(ProcurementLandedCostAllocation.inventory_batch_id).all()
+            landed_cost_by_batch = {int(batch_id): dec(value or 0) for batch_id, value in landed_rows}
+        # Legacy/non-batch stock remains valued at the configured product cost.
         valued_batch_qty=min(batch_qty,on_hand)
         # Batch-aware FEFO/FIFO issues update their source layers directly.
         # For legacy untracked issues, FIFO assumes oldest layers were consumed
-        # first; weighted average uses the weighted receipt cost.
-        batch_value=_value_inventory_batch_layers(layers,valued_batch_qty,method)
+        # first; weighted average uses weighted receipt cost, including capitalized landed costs.
+        batch_value=_value_inventory_batch_layers(
+            layers, valued_batch_qty, method, landed_cost_by_batch
+        )
         unbatched_qty=max(Decimal("0"),on_hand-valued_batch_qty)
         unbatched_value=unbatched_qty*dec(product.cost_price)
         value=(batch_value+unbatched_value).quantize(MONEY,rounding=ROUND_HALF_UP)
@@ -920,6 +950,126 @@ def inventory_valuation(method:str=Query(default="weighted_average",pattern=r"^(
     return {"method":method,"currency":"organization_currency","items":out,
         "total_value":str(total_value.quantize(MONEY,rounding=ROUND_HALF_UP))}
 
+
+@router.post("/jobs/expire")
+def run_inventory_expiry_job(
+    x_onecore_job_token: str = Header(default="", alias="X-OneCore-Job-Token"),
+    membership=Depends(active_membership),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Trusted scheduled task: expire reservations and remove expired lots from sellable stock."""
+    configured = settings.inventory_expiry_job_token.strip()
+    if not configured:
+        raise HTTPException(503, "Inventory expiry automation is not configured")
+    if not hmac.compare_digest(x_onecore_job_token, configured):
+        raise HTTPException(401, "Invalid inventory job credential")
+    require_permission(membership, "manage")
+    allowed = branch_scope_ids(membership)
+    if allowed is not None:
+        raise HTTPException(403, "Inventory expiry scheduler requires organization-wide branch scope")
+    now = datetime.now(timezone.utc)
+    expiry_cutoff = datetime.combine(now.date(), datetime.min.time(), tzinfo=timezone.utc)
+    reservation_query = db.query(InventoryReservation).join(
+        InventoryWarehouse, InventoryWarehouse.id == InventoryReservation.warehouse_id
+    ).filter(
+        InventoryReservation.organization_id == membership.organization_id,
+        InventoryReservation.status == "active",
+        InventoryReservation.expires_at <= now,
+    )
+    expired_reservations = reservation_query.with_for_update(skip_locked=True).all()
+    for reservation in expired_reservations:
+        reservation.status = "expired"
+
+    # Preserve the global stock lock order (product, then batch) used by issues and dispositions.
+    batch_query = db.query(InventoryBatch).join(
+        InventoryWarehouse, InventoryWarehouse.id == InventoryBatch.warehouse_id
+    ).filter(
+        InventoryBatch.organization_id == membership.organization_id,
+        InventoryBatch.status == "available",
+        InventoryBatch.quantity_on_hand > 0,
+        InventoryBatch.expiry_date.is_not(None),
+        InventoryBatch.expiry_date < expiry_cutoff,
+    )
+    expired_candidates = batch_query.order_by(InventoryBatch.product_id, InventoryBatch.id).all()
+    expired_batches = 0
+    expired_quantity = Decimal("0")
+    for candidate in expired_candidates:
+        product = db.query(InventoryProduct).filter_by(
+            id=candidate.product_id, organization_id=membership.organization_id, is_active=True
+        ).with_for_update().first()
+        if not product:
+            continue
+        batch = db.query(InventoryBatch).filter_by(
+            id=candidate.id, organization_id=membership.organization_id, status="available"
+        ).with_for_update(skip_locked=True).first()
+        if not batch or dec(batch.quantity_on_hand) <= 0:
+            continue
+        expiry = batch.expiry_date if batch.expiry_date.tzinfo else batch.expiry_date.replace(tzinfo=timezone.utc)
+        if expiry >= expiry_cutoff:
+            continue
+        warehouse = db.query(InventoryWarehouse).filter_by(
+            id=batch.warehouse_id, organization_id=membership.organization_id
+        ).first()
+        if not warehouse:
+            continue
+        quantity = dec(batch.quantity_on_hand)
+        db.add(InventoryStockMovement(
+            organization_id=membership.organization_id, product_id=batch.product_id,
+            branch_id=warehouse.branch_id, warehouse_id=warehouse.id, quantity_delta=-quantity,
+            movement_type="batch_disposition", reference=f"batch:{batch.id}:expired",
+            idempotency_key=f"batch-{batch.id}-disposition", created_by=user.id,
+        ))
+        batch.status = "expired"
+        expired_batches += 1
+        expired_quantity += quantity
+        audit(db, user, membership.organization_id, "inventory.batch.expired_automatically",
+              "inventory_batch", batch.id, f"quantity:{quantity};expiry:{expiry.date().isoformat()}")
+    audit(db, user, membership.organization_id, "inventory.expiry_job.completed",
+          "inventory_expiry_job", membership.organization_id,
+          f"reservations:{len(expired_reservations)};batches:{expired_batches};quantity:{expired_quantity}")
+    db.commit()
+    return {
+        "reservations_expired": len(expired_reservations),
+        "batches_expired": expired_batches,
+        "expired_quantity_removed_from_sellable_stock": str(expired_quantity.quantize(Q3)),
+        "completed_at": now.isoformat(),
+    }
+
+
+@router.get("/reconciliation")
+def inventory_stock_reconciliation(membership=Depends(active_membership), db: Session = Depends(get_db)):
+    """Compare append-only warehouse stock ledger balances with available batch quantities."""
+    require_permission(membership, "read")
+    warehouses = db.query(InventoryWarehouse).filter_by(
+        organization_id=membership.organization_id, is_active=True
+    ).order_by(InventoryWarehouse.id).all()
+    products = db.query(InventoryProduct).filter_by(
+        organization_id=membership.organization_id, is_active=True
+    ).order_by(InventoryProduct.id).all()
+    rows = []
+    for warehouse in warehouses:
+        if not can_access_branch(membership, warehouse.branch_id):
+            continue
+        for product in products:
+            ledger_quantity = stock_balance(db, membership.organization_id, product.id, warehouse)
+            batch_quantity = db.query(func.coalesce(func.sum(InventoryBatch.quantity_on_hand), 0)).filter_by(
+                organization_id=membership.organization_id, warehouse_id=warehouse.id,
+                product_id=product.id, status="available",
+            ).scalar() or Decimal("0")
+            batch_quantity = dec(batch_quantity)
+            unbatched_quantity = ledger_quantity - batch_quantity
+            rows.append({
+                "warehouse_id": warehouse.id, "branch_id": warehouse.branch_id,
+                "product_id": product.id, "sku": product.sku,
+                "ledger_quantity": str(ledger_quantity.quantize(Q3)),
+                "available_batch_quantity": str(batch_quantity.quantize(Q3)),
+                "unbatched_quantity": str(unbatched_quantity.quantize(Q3)),
+                "status": "reconcile" if unbatched_quantity < 0 else ("unbatched_stock" if unbatched_quantity > 0 else "balanced"),
+            })
+    exceptions = sum(1 for item in rows if item["status"] == "reconcile")
+    return {"items": rows, "item_count": len(rows), "batch_ledger_exceptions": exceptions,
+            "status": "attention_required" if exceptions else "balanced_with_legacy_unbatched_stock"}
 
 @router.get("/dashboard")
 def inventory_dashboard(membership=Depends(active_membership),db:Session=Depends(get_db)):
@@ -960,8 +1110,8 @@ def inventory_alerts(membership=Depends(active_membership),db:Session=Depends(ge
     for b in batches:
         if b.expiry_date:
             exp=b.expiry_date if b.expiry_date.tzinfo else b.expiry_date.replace(tzinfo=timezone.utc)
-            if exp<now:alerts.append({"type":"expired_stock","batch_id":b.id,"product_id":b.product_id,"quantity":str(b.quantity_on_hand)})
-            elif exp<=now+timedelta(days=30):alerts.append({"type":"expiring_soon","batch_id":b.id,"product_id":b.product_id,"expiry_date":exp.date().isoformat()})
+            if exp.date()<now.date():alerts.append({"type":"expired_stock","batch_id":b.id,"product_id":b.product_id,"quantity":str(b.quantity_on_hand)})
+            elif exp.date()<=(now.date()+timedelta(days=30)):alerts.append({"type":"expiring_soon","batch_id":b.id,"product_id":b.product_id,"expiry_date":exp.date().isoformat()})
     for item in replenishment(membership,db):
         alerts.append({"type":"low_stock","product_id":item["product_id"],"warehouse_id":item["warehouse_id"],"available":item["available"]})
     return alerts

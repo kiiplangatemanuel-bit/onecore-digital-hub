@@ -1,9 +1,13 @@
 # OneCore POS checkout, receipts and controlled returns
 
-The POS foundation supports cashier shifts, catalogue pricing, multi-line sale
-synchronization, stock deduction and an encrypted browser transaction queue. This
-delivery adds tenant-scoped sale receipt retrieval and supervisor-authorized partial
-returns. It is not a complete 24-hour offline POS or a live payment terminal.
+The POS workflow now covers server-priced checkout, stock deduction, tender allocation,
+cashier shifts, denomination-based close, independent shift review, sale receipts,
+partial/full returns, provider-evidenced refunds, cash controls, offline sync/conflict
+review, trusted devices, loyalty, printer/drawer commands, local hardware bridge,
+card-terminal adapters and a POS-to-general-ledger accounting bridge. Production
+readiness still depends on provider, physical-device, PostgreSQL concurrency and
+customer acceptance testing; a sandbox or API acknowledgement is not proof of live
+settlement or physical print quality.
 
 ## Checkout and offline synchronization
 
@@ -21,10 +25,11 @@ its inventory issue movements, lines and payment records are committed atomicall
 Client transaction IDs are tenant-unique; a canonical request hash makes identical
 replays idempotent and conflicting reuse return HTTP 409.
 
-Shift close compares counted cash with opening float plus recorded cash tender and
-returns the variance. Credit tenders are stored as unsettled. Cash/card/bank are
-cash/card/bank tender records are manual; M-Pesa STK Push is available through
-the configured Safaricom Daraja integration and is settled only after verified callback.
+Shift close compares denomination-counted cash with opening float, cash sales,
+cash-in, cash-out/safe drops and confirmed cash refunds, then records the variance
+for independent review. Credit tenders remain unsettled receivables. M-Pesa is only
+settled after a verified Daraja callback; card terminal and bank-transfer settlement
+require their provider or imported bank-statement evidence respectively.
 
 ## Sale receipts and returns
 
@@ -45,41 +50,40 @@ the configured Safaricom Daraja integration and is settled only after verified c
 - Return valuation uses the original tax-inclusive discounted line snapshots.
   POS returns create a pending accounting bridge until every allocated payout is confirmed.
 
-## Browser offline behavior
+## Browser offline behavior and shift controls
 
-- POS shell can be cached by the service worker after the first successful visit.
-- The last downloaded branch catalogue is encrypted with AES-GCM using a
-  non-extractable Web Crypto key stored in IndexedDB.
-- Pending transaction payloads are encrypted before IndexedDB persistence.
-- Manual and online-event sync sends queued transactions to the idempotent API.
-- The browser keeps a local stock snapshot and blocks a sale that exceeds that
-  snapshot; the server rechecks stock at sync and rejects stale/oversold transactions.
+The POS shell can be cached after the first authenticated visit. The branch catalogue,
+pending transactions and a bounded 24-hour local session envelope are encrypted with
+AES-GCM in IndexedDB using a non-extractable key. The service worker attempts
+Background Sync where supported; foreground online, tab-focus and manual retry paths
+remain available. Server sync revalidates stock, shift ownership, device lease,
+permissions and idempotency. Offline revocation cannot take effect until reconnect;
+expired sessions or closed shifts can require re-authentication and supervisor review.
 
-Offline sale creation requires the page to remain open with a valid in-memory
-authenticated session and an open shift. Refreshing the browser loses the access
-token; offline login/session restoration is not implemented. The service worker
-caches only the POS shell, not private API responses. Browser-profile storage is
-not a substitute for managed device encryption, hardware-backed keys or device
-attestation.
+Shift close is a two-stage control: the cashier submits the denomination count and
+the server calculates expected cash and variance; a separate authorized reviewer
+accepts or rejects the close. Cash movements are append-only, reference- and
+idempotency-protected, and cash refunds are included once only after linked cash-out
+verification. See the trusted terminal, offline security and hardware sections below
+for supported device behavior and limitations.
 
-## Remaining POS requirements
+## POS operational acceptance gates
 
-- Customer accounts, receipt rendering/thermal printing and cash drawer integration.
-- Offline re-authentication/device registration, local authorization expiry/revocation
-  and a robust 24-hour offline entitlement.
-- Discounts, tax calculation, customer accounts, receipt rendering/thermal printing
-  and cash drawer integration.
-- Cashier permissions, multi-user/multi-till shift reconciliation and approval
-  thresholds beyond the manager permission on returns.
-- Card/bank gateway integrations and automated settlement feeds remain future work.
-  M-Pesa requires approved Daraja credentials, a public HTTPS callback host and
-  production shortcode/B2C entitlements; sandbox CI does not prove live provider settlement.
-- Server-side stock reservations, supervisor review of stale offline stock conflicts,
-  queue dead-letter/retry visibility, background sync and sync telemetry.
-- Bandwidth-aware catalogue refresh, crash recovery, cross-device/cross-branch
-  reconciliation, accessibility, threat modelling, browser/device matrix,
-  PostgreSQL race tests, performance, security assessment and pilot UAT.
-
+- Configure tenant POS accounting mappings and verify every sale and return has one
+  balanced, branch-scoped journal link. Use the pending integration report to repair
+  missing mappings and post pending/backfilled sources; investigate every failure reason.
+- Reconcile cash, card clearing, bank clearing, M-Pesa clearing, credit receivables,
+  sales revenue, discounts, output tax and sales returns against the source sale,
+  provider statement and posted journal.
+- Run PostgreSQL concurrency tests for duplicate checkout, stock races, shift close,
+  refund allocation, provider callback replay and multiple tills.
+- Complete Daraja and acquirer sandbox/provider UAT. Co-operative Bank terminal
+  support requires its official ECR/terminal SDK or protocol and a real terminal test;
+  generic REST support does not establish bank certification.
+- Complete a supported printer/drawer model and operating-system matrix, and verify
+  physical receipt quality, drawer kick, failure recovery and device revocation.
+- Complete two-tenant/two-branch authorization tests, offline expiry/recovery tests,
+  accessibility review, performance testing, security review and customer UAT.
 
 ## Product tax and controlled POS discounts
 
@@ -333,6 +337,20 @@ The bridge accepts bounded text receipt lines only; it does not accept arbitrary
 A successful API acknowledgement proves the bridge reported the command result; it does not prove paper quality or physical output. Complete real-device acceptance for each model/OS/firmware before marking it supported.
 
 
+## Checkout-to-ledger, returns and shift-close acceptance
+
+The supported end-to-end transaction sequence is:
+
+1. Configure tenant POS ledger mappings for cash, card clearing, bank clearing, credit receivables, sales revenue, discounts, output tax and sales returns.
+2. Open a cashier shift for an authorized branch. Checkout reads the server catalogue price/tax, checks stock and shift ownership, validates tender allocations, writes inventory issue movements and persists the sale atomically.
+3. A posted sale automatically creates a balanced `POS-S` journal and a source link when mappings are valid. Missing mappings/currency or a closed fiscal period leave a visible pending link for later posting; the operational sale is not silently treated as reconciled.
+4. Create a manager-authorized return against original sale lines. The server locks the original sale, enforces remaining returnable quantities, reverses the original line tax/discount snapshots and writes an append-only stock receipt movement.
+5. Refund records remain pending until cash-out movement verification, imported bank-statement matching, M-Pesa B2C success callback or signed card-terminal provider confirmation is received. Failed/unknown provider outcomes are not treated as paid.
+6. Once refund evidence is recorded, the return accounting bridge posts a balanced `POS-R` journal reversing sales/discount/tax and crediting the corresponding tender clearing/cash accounts. The original sale journal must already be posted.
+7. Cashier submits denomination counts at shift close. The API calculates expected cash from opening float, recorded cash tenders, confirmed cash refunds and cash movements. Non-zero variances require an independent manager review; zero variances are recorded as reconciled.
+8. Finance reviews `/api/v1/accounting/pos-integrations` and posts any pending sale/return links after correcting mappings or period issues. Bank and M-Pesa settlement journals require independent external evidence.
+
+Acceptance tests must cover split tenders, tax and discounts, partial returns, cumulative return caps, duplicate checkout/return/callback requests, failed/timeout provider refunds, cash refund cash-out evidence, terminal refund status, branch isolation, shift variance review and balanced GL totals. Hardware acceptance must separately test the actual terminal/printer/drawer bridge and provider sandbox/live certification; API command acknowledgement is not proof that a physical device completed the action.
 ## Checkout-to-ledger reconciliation
 
 Every posted checkout invokes `post_pos_source` inside the same database transaction as the sale, stock issue movements, tender records and hardware print/drawer commands. If the POS account mapping is missing or the journal cannot be balanced, the sale remains committed with a durable `pending` accounting link; it is not silently dropped or treated as posted.

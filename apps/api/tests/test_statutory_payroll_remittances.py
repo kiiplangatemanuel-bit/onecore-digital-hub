@@ -15,15 +15,18 @@ from app.main import app
 
 
 def test_statutory_batch_approval_remittance_and_ledger_settlement():
+    from contextlib import asynccontextmanager
+
     engine=create_engine("sqlite://",connect_args={"check_same_thread":False},poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session=sessionmaker(bind=engine,autoflush=False,autocommit=False,expire_on_commit=False)
     db=Session()
     org=Organization(name="Statutory Test",slug="statutory-test",currency="KES")
+    other_org=Organization(name="Other Statutory Tenant",slug="other-statutory-tenant",currency="KES")
     preparer=User(email="payroll-manager@example.test",full_name="Payroll Manager",password_hash="x")
     approver=User(email="payroll-approver@example.test",full_name="Payroll Approver",password_hash="x")
     payer=User(email="payroll-payer@example.test",full_name="Payroll Payer",password_hash="x")
-    db.add_all([org,preparer,approver,payer]);db.flush()
+    db.add_all([org,other_org,preparer,approver,payer]);db.flush()
     rules=PayrollRuleSet(organization_id=org.id,version=1,effective_from=datetime(2026,1,1,tzinfo=timezone.utc),currency="KES",rules={},source_evidence=[],created_by=preparer.id)
     db.add(rules);db.flush()
     employee=HREmployee(organization_id=org.id,employee_number="ST-001",first_name="Jane",last_name="Worker",hire_date=datetime(2026,1,1,tzinfo=timezone.utc),base_salary=Decimal("50000.00"),currency="KES",created_by=preparer.id)
@@ -39,7 +42,7 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
     account_specs=[("1000","Bank","asset"),("2100","PAYE payable","liability"),("2110","NSSF payable","liability"),("2120","SHIF payable","liability"),("2130","Housing Levy payable","liability"),("2140","Pension payable","liability")]
     accounts=[AccountingAccount(organization_id=org.id,code=code,name=name,account_type=kind,created_by=preparer.id) for code,name,kind in account_specs]
     db.add_all(accounts);db.commit()
-    org_id=org.id;run_id=run.id;user_map={"preparer":preparer,"approver":approver,"payer":payer};account_ids=[x.id for x in accounts];actor={"user":preparer,"role":"payroll_manager"}
+    org_id=org.id;other_org_id=other_org.id;run_id=run.id;user_map={"preparer":preparer,"approver":approver,"payer":payer};account_ids=[x.id for x in accounts];actor={"user":preparer,"role":"payroll_manager"}
     db.close()
     def override_db():
         session=Session()
@@ -47,10 +50,17 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
         finally: session.close()
     def override_user(): return actor["user"]
     def override_membership():
-        return type("MembershipContext",(),{"organization_id":org_id,"role":actor["role"],"branch_scope":"*"})()
+        return type("MembershipContext",(),{"organization_id":actor.get("organization_id",org_id),"role":actor["role"],"branch_scope":"*"})()
     app.dependency_overrides[get_db]=override_db
     app.dependency_overrides[current_user]=override_user
     app.dependency_overrides[active_membership]=override_membership
+    original_lifespan=app.router.lifespan_context
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    app.router.lifespan_context=test_lifespan
     try:
         with TestClient(app) as client:
             created=client.post("/api/v1/payroll/statutory-batches",json={"payroll_run_ids":[run_id],"idempotency_key":"statutory-batch-001"})
@@ -58,6 +68,15 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
             batch_id=created.json()["id"]
             assert created.json()["totals"]["NSSF_EMPLOYEE"]=="600.00"
             assert created.json()["totals"]["HOUSING_LEVY_EMPLOYER"]=="300.00"
+            # A second tenant must not read, export or mutate the first tenant's
+            # statutory batch or use its payroll run as a source.
+            actor["organization_id"]=other_org_id
+            assert client.get(f"/api/v1/payroll/statutory-batches/{batch_id}/return").status_code==404
+            assert client.get("/api/v1/payroll/statutory-batches").json()==[]
+            cross_tenant_create=client.post("/api/v1/payroll/statutory-batches",json={
+                "payroll_run_ids":[run_id],"idempotency_key":"other-tenant-key-001"})
+            assert cross_tenant_create.status_code==409
+            actor["organization_id"]=org_id
             replay=client.post("/api/v1/payroll/statutory-batches",json={"payroll_run_ids":[run_id],"idempotency_key":"statutory-batch-001"})
             assert replay.status_code==201 and replay.json()["replayed"] is True
             duplicate_batch=client.post("/api/v1/payroll/statutory-batches",json={"payroll_run_ids":[run_id],"idempotency_key":"statutory-batch-002"})
@@ -104,6 +123,7 @@ def test_statutory_batch_approval_remittance_and_ledger_settlement():
             finally:
                 check.close()
     finally:
+        app.router.lifespan_context=original_lifespan
         app.dependency_overrides.pop(get_db,None)
         app.dependency_overrides.pop(current_user,None)
         app.dependency_overrides.pop(active_membership,None)

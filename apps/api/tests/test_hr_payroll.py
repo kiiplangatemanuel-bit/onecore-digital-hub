@@ -223,26 +223,21 @@ def test_payroll_run_requires_full_calendar_month_and_unique_employee_ids():
                      employee_ids=[1, 1], idempotency_key="payroll-feb-2026")
 
 
-def test_only_sole_member_org_admin_can_approve_own_work(monkeypatch):
+def test_maker_checker_prevents_self_approval_for_all_roles():
     from app.core.authorization import ROLE_PERMISSIONS
-    from app.api import hr_payroll
 
     admin = SimpleNamespace(role="org_admin", organization_id=12)
     assert "manage" in ROLE_PERMISSIONS["org_admin"]
-    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: True)
     for resource in ("rule set", "payroll run", "payment batch"):
-        assert_approval_actor(admin, 6, 6, 6, resource, db=object())
-
-    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: False)
-    with pytest.raises(HTTPException) as exc:
-        assert_approval_actor(admin, 6, 6, 6, "payroll run", db=object())
-    assert exc.value.status_code == 409
+        with pytest.raises(HTTPException) as exc:
+            assert_approval_actor(admin, 6, 6, 6, resource)
+        assert exc.value.status_code == 409
+    assert_approval_actor(admin, 6, 5, 5, "payroll run")
 
     specialist = SimpleNamespace(role="payroll_approver", organization_id=12)
-    monkeypatch.setattr(hr_payroll, "is_single_member_organization", lambda db, membership: True)
-    assert_approval_actor(specialist, 8, 6, 7, "payroll run", db=object())
+    assert_approval_actor(specialist, 8, 6, 7, "payroll run")
     with pytest.raises(HTTPException) as exc:
-        assert_approval_actor(specialist, 6, 6, 7, "payroll run", db=object())
+        assert_approval_actor(specialist, 6, 6, 7, "payroll run")
     assert exc.value.status_code == 409
 
 
@@ -298,6 +293,7 @@ def test_payroll_applies_approved_overtime_and_unpaid_leave_adjustments():
         recurring_allowances={"transport": "1000.00"},
         recurring_benefits={"housing": "500.00"},
         pension_contribution=Decimal("1000.00"),
+        scheduled_workdays_per_month=Decimal("26.00"),
     )
     employee.overtime_multiplier = Decimal("1.50")
     employee.scheduled_minutes_per_day = 480
@@ -744,6 +740,7 @@ def test_employee_directory_masks_salary_and_pension_fields_from_general_read_ro
         planned_termination_status=None, branch_id="branch-a", employee_number="EMP-012",
         first_name="Private", last_name="Employee", email="private@example.test",
         phone="+254700000000", department="Finance", job_title="Officer",
+        department_record_id=None,
         manager_employee_id=3, employment_type="permanent", employment_status="active",
         hire_date=datetime(2026, 1, 1, tzinfo=timezone.utc), base_salary=Decimal("125000.00"),
         currency="KES", recurring_allowances={"housing": "10000.00"},
@@ -854,6 +851,38 @@ def test_employee_department_record_validation_enforces_tenant_branch_and_active
     finally:
         engine.dispose()
 
+
+
+def test_hr_employee_leave_attendance_approval_and_payroll_routes_are_registered():
+    paths = set(app.openapi()["paths"])
+    expected = {
+        "/api/v1/hr/employees",
+        "/api/v1/hr/employees/{employee_id}",
+        "/api/v1/hr/employees/{employee_id}/employment-status",
+        "/api/v1/hr/employees/{employee_id}/leave",
+        "/api/v1/hr/leave-requests",
+        "/api/v1/hr/leave-requests/{request_id}/decision",
+        "/api/v1/hr/attendance",
+        "/api/v1/hr/attendance/{attendance_id}/decision",
+        "/api/v1/payroll/runs",
+        "/api/v1/payroll/runs/{run_id}/submit",
+        "/api/v1/payroll/runs/{run_id}/approve",
+        "/api/v1/payroll/runs/{run_id}/post-to-accounting",
+    }
+    assert expected <= paths
+
+
+def test_hr_leave_and_attendance_decisions_enforce_independent_approvers_and_payroll_uses_approved_records():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "hr_payroll.py"
+    code = source.read_text(encoding="utf-8")
+    leave = code.split('def decide_leave(', 1)[1].split('@router.get("/payroll/rule-sets")', 1)[0]
+    attendance = code.split('def decide_attendance(', 1)[1].split('@router.get("/hr/payroll-adjustments")', 1)[0]
+    assert "row.requested_by == user.id" in leave
+    assert "row.submitted_by == user.id" in attendance
+    assert 'status="approved"' in code
+    assert "attendance_rows" in code
+    assert "approved" in code
 
 
 def test_payroll_run_supports_all_eligible_without_explicit_employee_ids():

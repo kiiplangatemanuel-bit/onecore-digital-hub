@@ -7,6 +7,7 @@ from app.core.procurement_workflow_models import (
     ProcurementSettlement, ProcurementSettlementAllocation, ProcurementApprovalDelegation,
     ProcurementSupplierPortalToken, ProcurementInvoiceDiscrepancy,
     ProcurementSupplierStatement, ProcurementSupplierStatementLine, ProcurementPurchaseOrderAmendment, ProcurementDeliveryMilestone,
+    ProcurementLandedCost, ProcurementLandedCostAllocation,
 )
 from app.main import app
 
@@ -20,6 +21,8 @@ def test_procurement_workflow_tables_are_registered():
     assert ProcurementSupplierStatement.__tablename__ == "procurement_supplier_statements"
     assert ProcurementSupplierStatementLine.__tablename__ == "procurement_supplier_statement_lines"
     assert ProcurementPurchaseOrderAmendment.__tablename__ == "procurement_purchase_order_amendments"
+    assert ProcurementLandedCost.__tablename__ == "procurement_landed_costs"
+    assert ProcurementLandedCostAllocation.__tablename__ == "procurement_landed_cost_allocations"
 
 
 def test_procurement_workflow_routes_are_registered():
@@ -48,6 +51,9 @@ def test_procurement_workflow_routes_are_registered():
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/resolve",
         "/api/v1/procurement/invoice-discrepancies/{discrepancy_id}/auto-resolve",
         "/api/v1/procurement/accounting-reconciliation",
+        "/api/v1/procurement/goods-receipts/{receipt_id}/landed-costs",
+        "/api/v1/procurement/landed-costs",
+        "/api/v1/procurement/landed-costs/{landed_cost_id}/capitalize",
         "/api/v1/procurement/orders/{order_id}/amendments",
         "/api/v1/procurement/purchase-order-amendments",
         "/api/v1/procurement/purchase-order-amendments/{amendment_id}/approve",
@@ -336,14 +342,14 @@ def test_manual_supplier_settlement_requires_independent_bank_statement_evidence
     db.commit()
     monkeypatch.setattr(workflows, "_accounting_assert_period_open", lambda *args, **kwargs: None)
     membership = SimpleNamespace(organization_id=1, role="org_admin", branch_scope="*")
-    user = SimpleNamespace(id=1)
+    user = SimpleNamespace(id=2)
 
     with pytest.raises(HTTPException) as error:
         workflows.verify_supplier_settlement(
             41, SettlementVerifyIn(provider_reference="BANK-REF-VERIFIED-41"),
             membership, user, db,
         )
-    assert error.value.status_code == 409
+    assert error.value.status_code == 422
     assert "bank-statement line" in error.value.detail
     db.refresh(invoice)
     db.refresh(settlement)
@@ -418,10 +424,10 @@ def test_purchase_order_amendment_payload_requires_unique_changed_lines():
 
 def test_purchase_order_amendment_migration_is_reversible_and_chained():
     from pathlib import Path
-    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0106_procurement_amendments.py"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0109_procurement_amendments.py"
     source = migration.read_text(encoding="utf-8")
-    assert 'revision = "0106_procurement_amendments"' in source
-    assert 'down_revision = "0105_pos_peripheral_delivery_retry_lease"' in source
+    assert 'revision = "0109_procurement_amendments"' in source
+    assert 'down_revision = "0108_merge_current_heads"' in source
     assert 'def upgrade():' in source and 'def downgrade():' in source
     assert '"procurement_purchase_order_amendments"' in source
 
@@ -448,10 +454,10 @@ def test_delivery_milestone_model_and_migration_contract():
     from app.core.procurement_workflow_models import ProcurementDeliveryMilestone
     from pathlib import Path
     assert ProcurementDeliveryMilestone.__tablename__ == "procurement_delivery_milestones"
-    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0107_procurement_delivery_milestones.py"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0110_procurement_delivery_milestones.py"
     source = migration.read_text(encoding="utf-8")
-    assert 'revision = "0107_procurement_delivery_milestones"' in source
-    assert 'down_revision = "0106_procurement_amendments"' in source
+    assert 'revision = "0110_procurement_delivery_milestones"' in source
+    assert 'down_revision = "0109_procurement_amendments"' in source
     assert "def upgrade():" in source and "def downgrade():" in source
     assert "ENABLE ROW LEVEL SECURITY" in source and "FORCE ROW LEVEL SECURITY" in source
 
@@ -465,10 +471,10 @@ def test_delivery_milestone_receipt_payload_requires_positive_grn_line():
 
 def test_delivery_receipt_evidence_migration_is_reversible_and_chained():
     from pathlib import Path
-    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0108_procurement_delivery_receipt_evidence.py"
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0111_procurement_delivery_receipt_evidence.py"
     source = migration.read_text(encoding="utf-8")
-    assert 'revision = "0108_procurement_delivery_receipt_evidence"' in source
-    assert 'down_revision = "0107_procurement_delivery_milestones"' in source
+    assert 'revision = "0111_procurement_delivery_receipt_evidence"' in source
+    assert 'down_revision = "0110_procurement_delivery_milestones"' in source
     assert "goods_receipt_line_id" in source and "actual_received_at" in source
     assert "unique=True" in source
     assert "def upgrade():" in source and "def downgrade():" in source
@@ -548,7 +554,9 @@ def test_procurement_transaction_csv_exports_are_registered_and_branch_scoped():
         ("export_procurement_goods_receipts", "ProcurementGoodsReceipt.branch_id.in_(allowed)"),
     ]:
         start = source.index(f"def {name}(")
-        end = source.index("\n\n", source.index("return Response(", start))
+        end = source.find("\n@router.", start)
+        if end == -1:
+            end = len(source)
         handler = source[start:end]
         assert "require_permission(membership, \"read\")" in handler
         assert "branch_scope_ids(membership)" in handler
@@ -570,7 +578,7 @@ def test_supplier_csv_import_preview_validates_headers_rows_and_in_file_duplicat
     assert rows[0]["email"] == "buy@acme.co.ke"
     assert rows[0]["tax_pin"] == "P051234567X"
     assert any(error["field"] == "email" and error["row"] == 3 for error in errors)
-    bom_rows, bom_errors = _parse_supplier_import_csv("\\ufeffname,email,phone,tax_pin\\nAcme Supplies,bom@example.co.ke,+254700000001,P051234567Z\\n")
+    bom_rows, bom_errors = _parse_supplier_import_csv("\ufeffname,email,phone,tax_pin\nAcme Supplies,bom@example.co.ke,+254700000001,P051234567Z\n")
     assert len(bom_rows) == 1 and not bom_errors
 
     rows, errors = _parse_supplier_import_csv("supplier,email\nAcme,buy@example.com\n")
@@ -613,7 +621,7 @@ def test_supplier_csv_import_enforces_500_supplier_limit():
     from app.api.procurement_workflows import _parse_supplier_import_csv
     lines = ["name,email,phone,tax_pin"]
     lines.extend(f"Supplier {i},supplier{i}@example.co.ke,+254700000001,PIN{i}" for i in range(501))
-    rows, errors = _parse_supplier_import_csv("\\n".join(lines))
+    rows, errors = _parse_supplier_import_csv("\n".join(lines))
     assert len(rows) == 500
     assert any(error["field"] == "file" and "500" in error["message"] for error in errors)
 
@@ -692,6 +700,7 @@ def test_supplier_settlement_accepts_exact_imported_bank_debit_and_posts_once(mo
     )
     evidence = AccountingBankStatementLine(
         id=71, organization_id=1, statement_id=61, line_number=1,
+        bank_account_id=12,
         transaction_date=datetime(2026, 11, 8), description="Supplier transfer",
         reference="BANK-TRACE-41", amount=Decimal("-100.00"),
     )
@@ -825,7 +834,8 @@ def test_supplier_statement_payment_and_settlement_matching_prevents_double_coun
     assert "allocation_payment_ids" in matcher
     assert "individually_matched" in matcher
     assert "duplicate_target" in matcher
-    assert "target.supplier_id == statement.supplier_id" in matcher
+    assert "supplier_id=statement.supplier_id" in matcher
+    assert "AccountingInvoice.supplier_id == statement.supplier_id" in matcher
     assert "Decimal(target.amount) != abs(Decimal(line.amount))" in matcher
     assert "target.payment_date.date() < statement.start_date.date()" in matcher
     assert "target.payment_date.date() > statement.end_date.date()" in matcher
@@ -845,3 +855,69 @@ def test_supplier_settlement_creator_cannot_verify_own_payment():
     _require_independent_settlement_verifier(
         SimpleNamespace(created_by=9), SimpleNamespace(id=10)
     )
+
+
+def test_landed_cost_payload_validates_currency_basis_and_dates():
+    from app.api.procurement_workflows import LandedCostCreateIn
+    valid = LandedCostCreateIn(
+        invoice_number="FREIGHT-001", invoice_date="2026-11-19", due_date="2026-12-19",
+        reference="Container freight", amount="1250.00", tax_total="200.00", tax_account_id=12,
+        currency="KES", allocation_basis="value", inventory_asset_account_id=10,
+        payable_control_account_id=11, idempotency_key="landed-cost-001",
+    )
+    assert valid.amount == Decimal("1250.00")
+    assert valid.tax_total == Decimal("200.00")
+    assert valid.allocation_basis == "value"
+    with pytest.raises(ValidationError):
+        LandedCostCreateIn(
+            invoice_number="FREIGHT-002", invoice_date="2026-12-01", due_date="2026-11-30",
+            reference="Invalid dates", amount="100.00", currency="KES",
+            allocation_basis="lifo", inventory_asset_account_id=10,
+            payable_control_account_id=11, idempotency_key="landed-cost-002",
+        )
+
+
+def test_landed_cost_inventory_valuation_includes_capitalized_allocations():
+    from types import SimpleNamespace
+    from app.api.inventory_completion import _value_inventory_batch_layers
+    layers = [
+        SimpleNamespace(id=1, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("10.00")),
+        SimpleNamespace(id=2, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("20.00")),
+    ]
+    landed = {1: Decimal("10.00"), 2: Decimal("30.00")}
+    fifo = _value_inventory_batch_layers(layers, Decimal("10.000"), "fifo", landed)
+    weighted = _value_inventory_batch_layers(layers, Decimal("10.000"), "weighted_average", landed)
+    assert fifo == Decimal("230.00000")
+    assert weighted == Decimal("170.000000")
+
+
+def test_landed_cost_is_not_capitalized_until_linked_ap_invoice_is_posted():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "procurement_workflows.py"
+    code = source.read_text(encoding="utf-8")
+    section = code.split('def capitalize_landed_cost(', 1)[1].split('@router.get("/landed-costs")', 1)[0]
+    assert 'invoice.status not in {"posted", "partially_paid", "paid"}' in section
+    assert 'landed.created_by == user.id' in section
+    assert 'landed.status = "capitalized"' in section
+
+
+def test_goods_receipt_inspection_captures_valid_batch_expiry_date():
+    from app.core.schemas import GoodsReceiptInspectionLineIn
+    line = GoodsReceiptInspectionLineIn(
+        receipt_line_id=1, quantity_accepted="5", quantity_rejected="0", expiry_date="2027-12-31"
+    )
+    assert line.expiry_date.isoformat() == "2027-12-31"
+    with pytest.raises(ValidationError):
+        GoodsReceiptInspectionLineIn(
+            receipt_line_id=2, quantity_accepted="5", quantity_rejected="0", expiry_date="2020-01-01"
+        )
+
+
+def test_landed_cost_migration_backfills_existing_grn_batch_links_and_enables_rls():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0110_inventory_landed_costs.py"
+    code = source.read_text(encoding="utf-8")
+    assert "SET inventory_batch_id = batch.id" in code
+    assert "'GRN-' || CAST(gr.id AS VARCHAR) || '-LINE-' || CAST(grl.id AS VARCHAR)" in code
+    assert '_tenant_rls("procurement_landed_costs")' in code
+    assert '_tenant_rls("procurement_landed_cost_allocations")' in code

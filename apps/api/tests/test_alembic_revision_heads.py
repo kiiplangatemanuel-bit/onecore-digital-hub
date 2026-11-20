@@ -10,9 +10,9 @@ def test_alembic_migrations_have_one_merged_head():
     config.set_main_option("script_location", str(api_root / "migrations"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
-    merge_revision = script.get_revision("0140_merge_platform_api_and_knowledge_heads")
+    assert script.get_heads() == ["0141_merge_inventory_landed_costs_head"]
+    merge_revision = script.get_revision("0141_merge_inventory_landed_costs_head")
     assert set(merge_revision.down_revision) == {
-        "0138_platform_developer_api_admin_rls",
-        "0139_platform_knowledge_attachment_objects",
+        "0110_inventory_landed_costs",
+        "0140_merge_platform_api_and_knowledge_heads",
     }

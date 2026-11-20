@@ -147,6 +147,32 @@ def test_transfer_stock_mutations_lock_products_in_deterministic_order():
     assert "Acquire them in ascending product order" in receive
 
 
+def test_inventory_expiry_job_and_stock_reconciliation_routes_are_registered():
+    from app.main import app
+    paths = set(app.openapi()["paths"])
+    assert "/api/v1/inventory/jobs/expire" in paths
+    assert "/api/v1/inventory/reconciliation" in paths
+
+
+def test_inventory_expiry_job_requires_configured_constant_time_token_check():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    assert "hmac.compare_digest(x_onecore_job_token, configured)" in code
+    assert "InventoryReservation.expires_at <= now" in code
+    assert "InventoryBatch.expiry_date < expiry_cutoff" in code
+    assert "batch-{batch.id}-disposition" in code
+
+
+def test_inventory_expiry_is_after_the_expiry_calendar_day_not_at_midnight():
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1] / "app" / "api" / "inventory_completion.py"
+    code = source.read_text(encoding="utf-8")
+    assert "datetime.combine(payload.expiry_date,datetime.max.time()" in code
+    assert "InventoryBatch.expiry_date>=datetime.combine(today.date(),datetime.min.time(),tzinfo=timezone.utc)" in code
+    assert "exp>=datetime.combine(datetime.now(timezone.utc).date(),datetime.min.time(),tzinfo=timezone.utc)" in code
+
+
 def test_inventory_valuation_distinguishes_fifo_from_weighted_average():
     from types import SimpleNamespace
     from app.api.inventory_completion import _value_inventory_batch_layers
@@ -155,8 +181,8 @@ def test_inventory_valuation_distinguishes_fifo_from_weighted_average():
     # 10-unit receipt layers because the older issue was recorded by a legacy
     # non-batch movement. FIFO retains the newer layer; weighted average does not.
     layers = [
-        SimpleNamespace(quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("10.00")),
-        SimpleNamespace(quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("20.00")),
+        SimpleNamespace(id=1, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("10.00")),
+        SimpleNamespace(id=2, quantity_on_hand=Decimal("10.000"), unit_cost=Decimal("20.00")),
     ]
     remaining_batch_quantity = Decimal("10.000")
 
@@ -172,7 +198,7 @@ def test_inventory_fifo_valuation_rejects_more_quantity_than_receipt_layers():
     from app.api.inventory_completion import _value_inventory_batch_layers
 
     layers = [
-        SimpleNamespace(quantity_on_hand=Decimal("2.000"), unit_cost=Decimal("5.00")),
+        SimpleNamespace(id=1, quantity_on_hand=Decimal("2.000"), unit_cost=Decimal("5.00")),
     ]
     with pytest.raises(ValueError, match="exceeds available receipt layers"):
         _value_inventory_batch_layers(layers, Decimal("3.000"), "fifo")

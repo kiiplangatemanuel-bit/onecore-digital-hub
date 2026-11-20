@@ -1215,7 +1215,7 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     migration_config = Config(str(root / "alembic.ini"))
     migration_config.set_main_option("script_location", str(root / "migrations"))
     migration_script = ScriptDirectory.from_config(migration_config)
-    assert migration_script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
+    assert migration_script.get_heads() == ["0141_merge_inventory_landed_costs_head"]
     assert set(migration_script.get_revision("0140_merge_platform_api_and_knowledge_heads").down_revision) == {
         "0138_platform_developer_api_admin_rls",
         "0139_platform_knowledge_attachment_objects",

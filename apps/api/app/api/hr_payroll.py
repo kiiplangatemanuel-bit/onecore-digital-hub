@@ -498,7 +498,6 @@ def list_employees(membership=Depends(active_membership), db: Session=Depends(ge
     return [employee_out(x, include_compensation=can_view_employee_compensation(membership)) for x in q.order_by(HREmployee.employee_number).limit(limit).all()]
 
 
-@router.post("/hr/employees", status_code=201)
 def _validate_employee_department(db, organization_id: int, branch_id: str | None,
                                    department_record_id: int | None):
     if department_record_id is None:
@@ -544,6 +543,7 @@ def _validate_employee_manager(db, organization_id: int, branch_id: str | None,
             raise HTTPException(409, "Reporting manager chain must remain within the same organization")
 
 
+@router.post("/hr/employees", status_code=201)
 def create_employee(payload: EmployeeIn, membership=Depends(active_membership),
                     user: User=Depends(current_user), db: Session=Depends(get_db)):
     require_hr_write(membership)

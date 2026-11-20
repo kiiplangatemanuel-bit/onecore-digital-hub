@@ -124,6 +124,72 @@ describe("multi-record workflow action paths", () => {
 });
 
 
+describe("procurement requisition conversion action path", () => {
+  it("resolves the backend requisition_id placeholder from the record ID field", () => {
+    expect(resolveWorkflowActionPath(
+      "/procurement/requisitions/{requisition_id}/convert-to-order",
+      "314",
+    )).toBe("/procurement/requisitions/314/convert-to-order");
+  });
+});
+
+
+describe("procurement landed-cost action paths", () => {
+  it("resolves the receipt ID placeholder", () => {
+    expect(resolveWorkflowActionPath(
+      "/procurement/goods-receipts/{receipt_id}/landed-costs",
+      "52",
+    )).toBe("/procurement/goods-receipts/52/landed-costs");
+  });
+
+  it("resolves the landed-cost ID placeholder", () => {
+    expect(resolveWorkflowActionPath(
+      "/procurement/landed-costs/{landed_cost_id}/capitalize",
+      "93",
+    )).toBe("/procurement/landed-costs/93/capitalize");
+  });
+});
+
+
+describe("workflow action path resolution for domain-specific IDs", () => {
+  it("resolves employee, leave, attendance and payroll identifiers", () => {
+    expect(resolveWorkflowActionPath("/hr/employees/{employee_id}/leave", "21"))
+      .toBe("/hr/employees/21/leave");
+    expect(resolveWorkflowActionPath("/hr/leave-requests/{request_id}/decision", "22"))
+      .toBe("/hr/leave-requests/22/decision");
+    expect(resolveWorkflowActionPath("/hr/attendance/{attendance_id}/decision", "23"))
+      .toBe("/hr/attendance/23/decision");
+    expect(resolveWorkflowActionPath("/payroll/runs/{run_id}/approve", "24"))
+      .toBe("/payroll/runs/24/approve");
+  });
+
+  it("resolves POS payment, refund, device and conflict identifiers", () => {
+    expect(resolveWorkflowActionPath("/pos/payments/{payment_id}/terminal/status", "31"))
+      .toBe("/pos/payments/31/terminal/status");
+    expect(resolveWorkflowActionPath("/pos/refunds/{refund_id}/terminal/execute", "32"))
+      .toBe("/pos/refunds/32/terminal/execute");
+    expect(resolveWorkflowActionPath("/pos/devices/{device_id}/approve", "33"))
+      .toBe("/pos/devices/33/approve");
+    expect(resolveWorkflowActionPath("/pos/conflicts/{conflict_id}/resolve", "34"))
+      .toBe("/pos/conflicts/34/resolve");
+  });
+
+  it("keeps parent and child identifiers distinct", () => {
+    expect(resolveWorkflowActionPath("/hr/workforce/candidates/{candidate_id}/interviews/{interview_id}/outcome", "41,42"))
+      .toBe("/hr/workforce/candidates/41/interviews/42/outcome");
+    expect(resolveWorkflowActionPath("/procurement/supplier-statements/{id}/lines/{line_id}/match", "51,52"))
+      .toBe("/procurement/supplier-statements/51/lines/52/match");
+    expect(resolveWorkflowActionPath("/hr/workforce/candidates/{record_id}/interviews/{interview_id}/outcome", "61,62"))
+      .toBe("/hr/workforce/candidates/61/interviews/62/outcome");
+  });
+
+  it("requires all path identifiers before issuing a request", () => {
+    expect(() => resolveWorkflowActionPath("/hr/employees/{employee_id}/leave", "")).toThrow();
+    expect(() => resolveWorkflowActionPath("/hr/workforce/candidates/{candidate_id}/interviews/{interview_id}/outcome", "41")).toThrow();
+  });
+});
+
+
 describe("POS and HR workflow action routing", () => {
   it("resolves POS refund IDs without changing the method-specific action", () => {
     expect(resolveWorkflowActionPath("/pos/refunds/{id}/verify-settlement", "81"))

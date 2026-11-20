@@ -138,6 +138,16 @@ jobs:
           test "$(printf '%s\\n' "$HEADS" | grep -c '(head)')" -eq 1
           alembic upgrade head 2>&1 | tee /tmp/onecore-backend-migrations.log
           alembic current
+      - name: Verify complete PostgreSQL downgrade and re-upgrade on disposable CI database
+        id: migration_roundtrip
+        run: |
+          set -o pipefail
+          # This job owns an ephemeral postgres:17 service. Never point this
+          # destructive round-trip at Render or Supabase production.
+          alembic downgrade base 2>&1 | tee /tmp/onecore-backend-downgrade.log
+          alembic upgrade head 2>&1 | tee /tmp/onecore-backend-reupgrade.log
+          test "$(alembic heads | grep -c '(head)')" -eq 1
+          alembic current
       - name: Provision isolated NOBYPASSRLS test role and narrowly scoped grants
         run: |
           python - <<'PY'
@@ -154,6 +164,10 @@ jobs:
                       "NOCREATEROLE NOINHERIT NOBYPASSRLS; END IF; END $onecore$"
                   ))
                   connection.execute(text("GRANT USAGE ON SCHEMA public TO onecore_ci_runtime"))
+                  connection.execute(text(
+                      "GRANT SELECT ON TABLE public.users, public.organizations, public.branches, "
+                      "public.membership_permission_overrides, public.organization_role_permissions TO onecore_ci_runtime"
+                  ))
                   connection.execute(text(
                       "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "
                       "public.memberships, public.records, public.audit_events, public.developer_webhook_endpoints, public.developer_webhook_deliveries, public.sacco_members, "
@@ -240,7 +254,8 @@ jobs:
             echo "| Stage | Outcome |"
             echo "|---|---|"
             echo "| Dependency installation | ${{ steps.install_backend.outcome }} |"
-            echo "| PostgreSQL migrations | ${{ steps.migrate_postgres.outcome }} |"
+            echo "| PostgreSQL clean upgrade | ${{ steps.migrate_postgres.outcome }} |"
+            echo "| PostgreSQL downgrade and re-upgrade | ${{ steps.migration_roundtrip.outcome }} |"
             echo "| Backend and tenant-isolation tests | ${{ steps.backend_tests.outcome }} |"
             echo "| PostgreSQL backup and restore rehearsal | ${{ steps.postgres_restore.outcome }} |"
             echo "| Live API integration test | ${{ steps.live_api_test.outcome }} |"

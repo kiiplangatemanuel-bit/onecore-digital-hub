@@ -308,7 +308,7 @@ def test_procurement_release_gate_covers_variance_partial_and_postgres_race_case
         "price variance",
         "quantity variance",
         "concurrent invoice",
-        "bank-statement",
+        "bank statement",
         "positive",
         "negative",
     )

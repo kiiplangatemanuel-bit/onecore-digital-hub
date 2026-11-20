@@ -16,6 +16,8 @@ from app.main import app
 
 
 def test_inventory_transfer_moves_stock_once_and_enforces_both_branch_scopes():
+    from contextlib import asynccontextmanager
+
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
@@ -68,6 +70,13 @@ def test_inventory_transfer_moves_stock_once_and_enforces_both_branch_scopes():
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[current_user] = lambda: state["user"]
     app.dependency_overrides[active_membership] = lambda: state["membership"]
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    app.router.lifespan_context = test_lifespan
 
     try:
         with TestClient(app) as client:
@@ -146,6 +155,7 @@ def test_inventory_transfer_moves_stock_once_and_enforces_both_branch_scopes():
             hidden = client.post("/api/v1/inventory/transfers/999999/receive")
             assert hidden.status_code == 404
     finally:
+        app.router.lifespan_context = original_lifespan
         app.dependency_overrides.clear()
         db.close()
         Base.metadata.drop_all(engine)

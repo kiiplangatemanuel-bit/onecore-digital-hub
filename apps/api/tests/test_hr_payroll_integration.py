@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -69,6 +71,13 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[current_user] = override_user
     app.dependency_overrides[active_membership] = override_membership
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def test_lifespan(_app):
+        yield
+
+    app.router.lifespan_context = test_lifespan
 
     try:
         with TestClient(app) as client:
@@ -250,7 +259,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert {x["status"] for x in adjustments.json()} == {"applied"}
             assert {x["payroll_run_id"] for x in adjustments.json()} == {run_id}
 
-            actor["user"], actor["role"] = users[3], "payroll_accounting"
+            actor["user"], actor["role"], actor["branch_scope"] = users[3], "payroll_accounting", branch_id
             mapping = client.put("/api/v1/payroll/accounting-mapping", json={
                 "salary_expense_account_id": account_ids[0],
                 "employer_contribution_expense_account_id": account_ids[1],
@@ -267,8 +276,8 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             posted = client.post(f"/api/v1/payroll/runs/{run_id}/post-to-accounting")
             assert posted.status_code == 201, posted.text
             assert posted.json()["status"] == "pending_approval"
-            assert posted.json()["debits"] == "24342.54"
-            assert posted.json()["credits"] == "24342.54"
+            assert posted.json()["debits"] == "24317.88"
+            assert posted.json()["credits"] == "24317.88"
 
             # General-ledger approval is independent from payroll preparation and accounting posting.
             actor["user"], actor["role"], actor["branch_scope"] = users[4], "org_admin", "*"
@@ -346,12 +355,27 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             actor["user"], actor["role"] = users[3], "payroll_accounting"
             december_post = client.post(f"/api/v1/payroll/runs/{december_id}/post-to-accounting")
             assert december_post.status_code == 201, december_post.text
+            actor["user"], actor["role"], actor["branch_scope"] = users[4], "org_admin", "*"
+            approved_december_journal = client.post(
+                f"/api/v1/accounting/journals/{december_post.json()['journal_id']}/approve"
+            )
+            assert approved_december_journal.status_code == 200, approved_december_journal.text
+            actor["user"], actor["role"], actor["branch_scope"] = users[3], "payroll_accounting", branch_id
             reversed_journal = client.post(
                 f"/api/v1/payroll/runs/{december_id}/reverse-accounting-journal",
                 json={"reason": "Correction required before payment"},
             )
             assert reversed_journal.status_code == 200, reversed_journal.text
             assert reversed_journal.json()["status"] == "reversed"
+            from app.core.hr_payroll_models import PayrollRun
+            with TestingSession() as check_db:
+                cancelled_run = check_db.query(PayrollRun).filter_by(id=december_id).one()
+                assert cancelled_run.status == "cancelled"
+                active_period_run = check_db.query(PayrollRun).filter_by(
+                    organization_id=org_id, branch_id=branch_id,
+                    period_start=cancelled_run.period_start, period_end=cancelled_run.period_end,
+                ).filter(PayrollRun.status != "cancelled").first()
+                assert active_period_run is None
 
             actor["role"] = "payroll_manager"
             replacement = client.post("/api/v1/payroll/runs", json={
@@ -369,9 +393,9 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert forbidden_pdf.status_code == 403
 
             # Termination is audited and excludes the employee from later payroll.
-            actor["user"], actor["role"] = users[0], "hr_admin"
+            actor["user"], actor["role"], actor["branch_scope"] = users[0], "hr_admin", other_branch_id
             new_employee = client.post("/api/v1/hr/employees", json={
-                "branch_id": branch_id, "employee_number": "EMP-TERMINATE",
+                "branch_id": other_branch_id, "employee_number": "EMP-TERMINATE",
                 "first_name": "Grace", "last_name": "Exit", "hire_date": "2026-01-01",
                 "base_salary": "18000.00", "currency": "KES",
             })
@@ -388,10 +412,12 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert activate_exit_employee.status_code == 200, activate_exit_employee.text
             actor["user"], actor["role"] = users[0], "hr_admin"
 
+            actor["branch_scope"] = branch_id
             linked_email = client.patch(f"/api/v1/hr/employees/{employee.json()['id']}", json={
                 "email": "amina@example.test",
             })
             assert linked_email.status_code == 200, linked_email.text
+            actor["branch_scope"] = other_branch_id
             duplicate_email = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
                 "email": "AMINA@example.test",
             })
@@ -438,7 +464,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert duplicate_number.status_code == 409
 
             cross_branch_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
-                "branch_id": other_branch_id,
+                "branch_id": branch_id,
             })
             assert cross_branch_edit.status_code == 404
             unscoped_branch_edit = client.patch(f"/api/v1/hr/employees/{employee_id}", json={
@@ -477,7 +503,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             assert offboarding_approved.status_code == 200, offboarding_approved.text
             actor["user"], actor["role"] = users[0], "payroll_manager"
             final_run = client.post("/api/v1/payroll/runs", json={
-                "branch_id": branch_id, "period_start": "2026-11-01",
+                "branch_id": other_branch_id, "period_start": "2026-11-01",
                 "period_end": "2026-11-30", "employee_ids": [employee_id],
                 "idempotency_key": "payroll-final-employee-november-2026",
             })
@@ -491,7 +517,7 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
             actor["user"], actor["role"] = users[3], "payroll_accounting"
             final_posted = client.post(f"/api/v1/payroll/runs/{final_run_id}/post-to-accounting")
             assert final_posted.status_code == 201, final_posted.text
-            actor["user"], actor["role"] = users[2], "payroll_payment"
+            actor["user"], actor["role"] = users[0], "payroll_manager"
             final_batch = client.post("/api/v1/payroll/payment-batches", json={
                 "payroll_run_ids": [final_run_id], "idempotency_key": "payroll-final-batch-2026-11"
             })
@@ -542,12 +568,13 @@ def test_employee_to_approved_paid_payroll_flow_is_tenant_and_role_scoped():
 
             actor["user"], actor["role"] = users[0], "payroll_manager"
             excluded = client.post("/api/v1/payroll/runs", json={
-                "branch_id": branch_id, "period_start": "2026-12-01",
+                "branch_id": other_branch_id, "period_start": "2026-12-01",
                 "period_end": "2026-12-31", "employee_ids": [employee_id],
                 "idempotency_key": "payroll-terminated-employee-december-2026",
             })
             assert excluded.status_code == 404
     finally:
+        app.router.lifespan_context = original_lifespan
         app.dependency_overrides.clear()
         Base.metadata.drop_all(engine)
         engine.dispose()

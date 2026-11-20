@@ -1045,6 +1045,7 @@ class ProcurementGoodsReceiptLine(Base):
     quantity_rejected: Mapped[Decimal] = mapped_column(Numeric(18, 3), default=Decimal("0"))
     idempotency_key: Mapped[str] = mapped_column(String(100))
     rejection_reason: Mapped[str] = mapped_column(String(500), default="")
+    inventory_batch_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_batches.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         Index("ix_procurement_grn_line_org_key", "organization_id", "idempotency_key", unique=True),

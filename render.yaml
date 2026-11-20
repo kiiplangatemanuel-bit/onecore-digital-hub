@@ -117,6 +117,8 @@ services:
         sync: false
       - key: ONECORE_AI_WORKER_TOKEN
         generateValue: true
+      - key: INVENTORY_EXPIRY_JOB_TOKEN
+        generateValue: true
       - key: ONECORE_AI_WORKER_MODE
         value: external
       # Approved jobs remain disabled until staging acceptance and explicit rollout approval.
@@ -252,3 +254,32 @@ services:
           envVarKey: ONECORE_AI_WORKER_TOKEN
       - key: ONECORE_AI_WORKER_API_URL
         value: https://onecore-digital-hub.onrender.com
+
+  - type: cron
+    name: onecore-inventory-expiry
+    runtime: docker
+    plan: starter
+    region: ohio
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    dockerCommand: python -m app.workers.inventory_expiry
+    schedule: "*/15 * * * *"
+    buildFilter:
+      paths:
+        - apps/api/**
+        - render.yaml
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: INVENTORY_EXPIRY_API_URL
+        value: https://onecore-digital-hub.onrender.com
+      - key: INVENTORY_EXPIRY_ORGANIZATION_IDS
+        sync: false
+      - key: INVENTORY_EXPIRY_LOGIN_EMAIL
+        sync: false
+      - key: INVENTORY_EXPIRY_LOGIN_PASSWORD
+        sync: false
+      - key: INVENTORY_EXPIRY_JOB_TOKEN
+        fromService:
+          type: web
+          name: onecore-digital-hub
+          envVarKey: INVENTORY_EXPIRY_JOB_TOKEN

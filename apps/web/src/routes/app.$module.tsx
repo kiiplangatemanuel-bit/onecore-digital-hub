@@ -18,11 +18,15 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 export function resolveWorkflowActionPath(template: string, targetId: string): string {
   const ids = targetId.split(",").map(value => value.trim());
-  if (template.includes("{id}") && !ids[0]) throw new Error("Enter the record ID");
-  if (template.includes("{line_id}") && !ids[1]) throw new Error("Enter statement ID and line ID separated by a comma");
-  if (template.includes("{event_id}") && !ids[1]) throw new Error("Enter webhook ID and event ID separated by a comma");
-  if (template.includes("{interview_id}") && !ids[1]) throw new Error("Enter candidate ID and interview ID separated by a comma");
-  return template.replace("{id}", encodeURIComponent(ids[0] ?? "")).replace("{line_id}", encodeURIComponent(ids[1] ?? "")).replace("{event_id}", encodeURIComponent(ids[1] ?? "")).replace("{interview_id}", encodeURIComponent(ids[1] ?? ""));
+  const placeholders = [...template.matchAll(/\{([a-z_]+)\}/g)].map(match => match[1]);
+  const secondary = new Set(["line_id", "event_id", "item_id"]);
+  if (placeholders.some(name => !secondary.has(name)) && !ids[0]) throw new Error("Enter the record ID");
+  if (placeholders.some(name => secondary.has(name)) && !ids[1]) throw new Error("Enter the parent record ID and related record ID separated by a comma");
+  const hasInterviewPair = placeholders.includes("interview_id") && placeholders.some(name => name !== "interview_id");
+  return template.replace(/\{([a-z_]+)\}/g, (_match, name: string) => {
+    const index = secondary.has(name) || (name === "interview_id" && hasInterviewPair) ? 1 : 0;
+    return encodeURIComponent(ids[index] ?? "");
+  });
 }
 // Resource examples are schemas, never real customer records. Strip illustrative foreign keys
 // so a new transaction cannot silently target database row 1 from a copied template.
@@ -194,6 +198,13 @@ export const modules: Record<string, ModuleConfig> = {
   pos: { title:"Point of Sale", description:"Operate retail shifts, catalogue, customers, device approvals, settlement and reconciliation.", resources:[
     resource("catalog","POS Catalogue","/pos/catalog"),
     resource("current","Current Shift","/pos/shifts/current","/pos/shifts/open",{branch_id:"REPLACE-WITH-BRANCH-ID",opening_cash:"0"},[{label:"Close shift after cash count",path:"/pos/shifts/{id}/close",body:json({closing_cash:"0.00",cash_count:{"1":0,"5":0,"10":0,"20":0,"40":0,"50":0,"100":0,"200":0,"500":0,"1000":0},note:"Counted and reconciled"})},{label:"Approve or reject closed shift",path:"/pos/shifts/{id}/review",body:json({decision:"approve",note:"Reconciled and independently checked"})},{label:"Get shift cash reconciliation",method:"GET",path:"/pos/shifts/{id}/reconciliation"},{label:"Record cash in, cash out or safe drop",path:"/pos/shifts/{id}/cash-movements",body:json({movement_type:"cash_in",amount:"100.00",reason:"Documented till float adjustment",reference:"FLOAT-001",idempotency_key:"replace-with-unique-key"})}]),
+    resource("ledger-mapping","POS Ledger Mapping","/accounting/pos-mapping",undefined,undefined,[
+      {label:"Save POS ledger account mappings",method:"PUT",path:"/accounting/pos-mapping",body:json({cash_account_id:1,card_clearing_account_id:2,bank_clearing_account_id:3,credit_receivable_account_id:4,sales_revenue_account_id:5,sales_discount_account_id:6,output_tax_account_id:null,sales_returns_account_id:7})}
+    ]),
+    resource("ledger-reconciliation","POS Checkout-to-Ledger Reconciliation","/accounting/pos-integrations",undefined,undefined,[
+      {label:"Post pending POS sales and returns to the general ledger",path:"/accounting/pos-integrations/post-pending"},
+      {label:"Backfill missing POS accounting links for legacy sales and returns",path:"/accounting/pos-integrations/backfill"}
+    ]),
     resource("report","POS Operations Report","/pos/operations/report"),
     resource("ledger-reconciliation","POS-to-Ledger Reconciliation","/accounting/pos-integrations/reconciliation",undefined,undefined,[
       {label:"Post pending POS accounting links",path:"/accounting/pos-integrations/post-pending"},
@@ -246,11 +257,19 @@ export const modules: Record<string, ModuleConfig> = {
       {label:"Integrate matched invoice to accounts payable",path:"/procurement/supplier-invoices/{id}/integrate-to-ap"},
       {label:"Export supplier invoices CSV",method:"GET",path:"/procurement/supplier-invoices/export.csv",download:true,filename:"procurement-supplier-invoices.csv"}
     ]),
+    resource("landed-costs","Landed Cost Accounting","/procurement/landed-costs",undefined,undefined,[
+      {label:"Create landed-cost supplier bill and allocate to an inspected GRN",path:"/procurement/goods-receipts/{receipt_id}/landed-costs",body:json({invoice_number:"FREIGHT-001",invoice_date:"2026-11-19",due_date:"2026-12-19",reference:"Freight and import duty",amount:"1250.00",currency:"KES",allocation_basis:"value",inventory_asset_account_id:1,payable_control_account_id:2,idempotency_key:"landed-cost-001"})},
+      {label:"Capitalize after AP invoice approval and posting",path:"/procurement/landed-costs/{landed_cost_id}/capitalize"}
+    ]),
     resource("requisitions","Requisitions","/procurement/requisitions","/procurement/requisitions",{justification:"Office supplies required for operations",lines:[{product_id:1,quantity:"1"}]},[
       {label:"Submit requisition",path:"/procurement/requisitions/{id}/submit"},{label:"Approve requisition",path:"/procurement/requisitions/{id}/approve"},
-      {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})}
+      {label:"Reject requisition",path:"/procurement/requisitions/{id}/reject",body:json({reason:"Rejected"})},
+      {label:"Convert approved requisition to a draft purchase order",path:"/procurement/requisitions/{requisition_id}/convert-to-order",body:json({supplier_id:1,currency:"KES",unit_costs:{"1":"1000"}})}
     ]),
-    resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[{label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}]),
+    resource("receipts","Goods Receipts","/procurement/goods-receipts",undefined,undefined,[
+      {label:"Inspect receipt and register lot expiry dates",path:"/procurement/goods-receipts/{id}/inspect",body:json({note:"Goods received and inspected",lines:[{receipt_line_id:1,quantity_accepted:"1",quantity_rejected:"0",rejection_reason:"",expiry_date:"2027-12-31"}]})},
+      {label:"Export goods receipts CSV",method:"GET",path:"/procurement/goods-receipts/export.csv",download:true,filename:"procurement-goods-receipts.csv"}
+    ]),
     resource("settlements","Supplier Settlements","/procurement/supplier-settlements","/procurement/supplier-settlements",{supplier_id:null,payment_account_id:null,payment_date:"",provider:"bank_transfer",provider_reference:"",reference:"",idempotency_key:"",allocations:[]},[{label:"Find eligible imported bank evidence",method:"GET",path:"/procurement/supplier-settlements/{id}/bank-evidence"},{label:"Verify bank/manual supplier settlement (enter evidence line ID)",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"",bank_statement_line_id:1,verification_note:"Matched against imported bank statement"})},{label:"Verify M-Pesa settlement after successful callback",path:"/procurement/supplier-settlements/{id}/verify",body:json({provider_reference:"MPESA-RECEIPT",verification_note:"Provider callback confirmed successful B2C settlement"})}]),
     resource("supplier-statements","Supplier Statements","/procurement/supplier-statements","/procurement/supplier-statements",{supplier_id:1,statement_reference:"STMT-001",start_date:"2026-11-01",end_date:"2026-11-30",opening_balance:"0",closing_balance:"0",lines:[{transaction_date:"2026-11-13",description:"Supplier statement line",reference:"STMT-LINE-001",amount:"1000.00"}]},[{label:"Match supplier statement line",path:"/procurement/supplier-statements/{id}/lines/{line_id}/match",body:json({invoice_id:1})},{label:"Reconcile supplier statement",path:"/procurement/supplier-statements/{id}/reconcile"}]),
     resource("delegations","Approval Delegations","/procurement/approval-delegations","/procurement/approval-delegations",{principal_user_id:1,delegate_user_id:2,starts_at:"2026-11-13T00:00:00Z",ends_at:"2026-11-20T00:00:00Z",reason:"Temporary leave cover"}),
@@ -1035,7 +1054,7 @@ function ModulePage() {
               <div className="flex items-center gap-2"><Play className="size-5 text-primary"/><h3 className="font-semibold">Workflow actions</h3></div>
               <form onSubmit={runAction} className="mt-4 space-y-3">
                 <label className="block text-sm">Action<select value={selectedAction || action?.label || ""} onChange={e=>{setSelectedAction(e.target.value);setActionPayload(actions.find(x=>x.label===e.target.value)?.body ?? "{}");}} className="mt-1 h-10 w-full rounded-md border bg-background px-3">{actions.map(x=><option key={x.label}>{x.label}</option>)}</select></label>
-                <label className="block text-sm">Record ID<input required={!!action?.path.includes("{id}") || !!action?.path.includes("{interview_id}")} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.includes("{id}")?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+                <label className="block text-sm">Record ID<input required={!!action?.path.match(/\{[a-z_]+\}/)} value={targetId} onChange={e=>setTargetId(e.target.value)} placeholder={action?.path.includes("{candidate_id}") && action?.path.includes("{interview_id}")?"Candidate ID, interview ID":action?.path.includes("{line_id}")?(current?.id==="rfqs"?"RFQ ID, quotation ID":"Statement ID, line ID"):action?.path.match(/\{[a-z_]+\}/)?"Enter the record ID":"Not required for this action"} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
                 {action?.body!==undefined && <div className="rounded-lg border p-3"><p className="mb-3 text-sm font-medium">Workflow details</p><GuidedPayloadForm value={actionPayload} onChange={setActionPayload}/></div>}
                 <Button type="submit">Run workflow action</Button>
               </form>

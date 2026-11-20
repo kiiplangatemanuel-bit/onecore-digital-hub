@@ -229,13 +229,72 @@ API paths:
 
 
 
-## Employee lifecycle, approvals, attendance and leave acceptance
+## Employee lifecycle, attendance and leave acceptance
 
-- Employee creation requires an authorized HR role and compensation visibility. Employee numbers, department, manager, branch and employment details are tenant/branch validated. General management roles receive masked compensation fields.
-- Employee status changes follow the explicit lifecycle transition table. New records move through draft and pending approval; the creator cannot approve their own activation. Resignation, termination and retirement require the separate offboarding workflow and final-pay controls before archival.
-- Leave requests are attached to an employee and branch, validate date range and days, reject overlapping pending/approved requests, and require a different user to approve or reject. The requester cannot approve their own leave.
-- Attendance submissions require an active employee, valid timezone-aware clock-in/out times, break and scheduled minutes, one record per employee/work date, and an idempotency key. Overtime is derived server-side and is available to payroll only after independent approval.
-- The organization workspace exposes employee profile/lifecycle actions, offboarding, leave decisions, attendance submission and attendance approval. Employee leave requests are submitted from the employee record action; the Leave Requests resource is the review queue.
-- Payroll calculation consumes approved attendance and approved unpaid leave only. Pending/rejected records do not change pay. Payroll rule sets and payroll runs retain separate maker-checker approval.
+The employee lifecycle is deliberately gated and auditable:
 
-Acceptance still requires two distinct organization users to exercise create/submit/approve/reject flows, branch/tenant negative tests, leave overlap concurrency, attendance duplicate submission, approved overtime/unpaid-leave payroll calculation, and staging UAT. This implementation records operational decisions; it does not replace local employment-law review or a signed contract repository.
+1. HR creates a draft employee profile with a unique tenant employee number, active
+   department reference, valid branch and reporting-manager relationship. Compensation
+   fields are visible only to the HR/payroll role allowlist.
+2. The employee is submitted for independent review. Activation cannot be performed
+   by the preparer and follows the allowed employment-status transition graph.
+3. Recruitment offers require authenticated applicant acceptance before hire. Hire
+   creates a `pending_onboarding` employee and the relational onboarding checklist.
+   Employee self-service remains unavailable until all required onboarding tasks are
+   completed and a different HR approver activates the employee.
+4. Contracts move through draft, signature and activation states with evidence and
+   audit history. Renewal, suspension, resignation and termination use controlled
+   transition/offboarding workflows; offboarding cannot complete until final payroll,
+   leave balances, assets and final documents have been reviewed.
+5. Attendance is recorded per employee/day with timezone-aware clock times, break and
+   schedule validation, idempotency and derived ordinary/overtime minutes. HR approval
+   or rejection is a separate action; unapproved attendance is not included in payroll.
+6. Leave is requested for an active linked employee and branch, checked for valid
+   dates and overlap, and decided by an independent authorized approver. Approved
+   unpaid leave affects payroll only in the applicable period; pending/rejected leave
+   does not alter payroll calculations.
+7. Payroll uses only approved attendance, approved leave and a currently effective,
+   independently approved statutory rule set. Payroll approval, accounting posting,
+   payment instruction and bank settlement are separate maker-checker stages.
+
+The guided HR workspace at `/app/hr-workforce` provides recruitment, interview,
+offer acceptance, contracts, onboarding, shifts, performance, training, discipline,
+statutory filing and employee self-service flows. The HR module workspace provides
+employee profiles, employment status, leave, attendance approvals, payroll runs,
+payment batches, bank reconciliation and payroll accounting actions. Employees submit
+leave from their employee record action; the Leave Requests resource is the review queue.
+
+## HR release gates
+
+Run the HR/payroll and HR workforce suites on PostgreSQL with FORCE RLS enabled,
+using two organizations and multiple branches. Verify self-service cannot read another
+employee, employee compensation is redacted for non-HR roles, employee activation
+cannot be self-approved, leave and attendance decisions cannot be self-approved,
+overlapping leave/attendance and interview bookings are rejected, and branch-scoped
+users cannot cross branch boundaries. Complete recruitment-to-hire, all onboarding
+tasks, contract signature, probation, leave accrual/approval, attendance approval,
+unpaid-leave payroll effect, termination/offboarding and final payroll UAT with two
+distinct users. Validate staging behavior against local employment-law requirements;
+the platform records operational decisions but does not replace legal review.
+
+Biometric clocks, turnstiles and external HRIS/time-clock products require a signed
+vendor-specific connector and device/provider UAT; the attendance API is not proof
+of biometric identity. Statutory rules remain organization-configured and must be
+approved against current official KRA, NSSF and SHA evidence. The platform records
+external payment/filed evidence but does not claim to submit statutory returns or
+initiate bank transfers without a configured, certified provider.
+
+
+## HR operational acceptance sequence
+
+1. Create an employee in draft with a tenant-unique employee number, valid active department and branch, and an allowed reporting manager. Compensation fields are restricted to HR/payroll roles.
+2. Submit the profile for independent approval and follow the permitted employment-state transitions. Recruitment hiring requires authenticated offer acceptance and creates a pending-onboarding employee.
+3. Complete each required onboarding checklist item and have a different HR approver activate the employee. Self-service access is not enabled before activation.
+4. Record contract evidence, probation, suspension, resignation, retirement or termination through the controlled lifecycle. Final offboarding requires the final working date, leave-balance review, returned/cleared assets, final documents, a final payroll run and confirmed net-pay settlement before linked organization membership is deactivated.
+5. Employees submit leave through `/api/v1/hr/self-service/leave`; HR submits on behalf of employees through `/api/v1/hr/employees/{employee_id}/leave`. Both paths enforce employee/branch ownership, active employment, valid date ranges and overlap checks. Pending requests do not affect payroll. An independent HR approver accepts or rejects each request. Approved unpaid leave is prorated into the corresponding payroll calculation.
+6. HR submits daily timezone-aware attendance with an idempotency key. The API derives worked/overtime minutes, rejects duplicate employee/day submissions and requires independent approval. Only approved attendance and explicit employee overtime policy are included in payroll.
+7. Payroll preparation, submission, independent approval, GL posting, payment-batch approval and bank-statement confirmation are separate stages. Payslips are available as tenant/employee-scoped PDF downloads and employee self-service records.
+
+## Explicit HR release boundaries
+
+Employee onboarding/offboarding, attendance submission and approval, leave request/approval, payroll calculation and accounting/payment controls are implemented as API workflows. Leave entitlement accrual/balance calculation is not yet a configured policy engine in this release; offboarding requires HR to review and attest the employee leave balance externally. Do not represent leave balances as automatically accrued until the organization configures and accepts a leave policy implementation. Biometric clock identity, statutory filing and external payment initiation also require provider/device acceptance.

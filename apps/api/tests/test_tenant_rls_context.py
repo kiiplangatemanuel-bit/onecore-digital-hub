@@ -153,7 +153,12 @@ def test_branded_staff_origin_selects_existing_tenant_on_shared_render_api(monke
             return organization
 
     from app.core import security
+    from app.api import platform_admin
     monkeypatch.setattr(tenancy, "organization_for_host", resolve_host)
+    monkeypatch.setattr(
+        platform_admin, "tenant_entitlement_state",
+        lambda db, organization_id, entitlement_key: {"enabled": True},
+    )
     monkeypatch.setattr(security, "set_verified_user_context", lambda db, user_id: None)
     monkeypatch.setattr(tenancy, "set_verified_organization_context", lambda db, org_id: None)
     monkeypatch.setattr(tenancy, "_has_active_module_entitlement", lambda db, org_id, module: True)
