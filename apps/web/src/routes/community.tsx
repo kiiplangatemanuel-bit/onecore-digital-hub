@@ -4,7 +4,7 @@ import { BookOpen, Code2, MessagesSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { PageHero, Section } from "@/components/site/blocks";
-import { api, apiRequest, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
+import { api, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
 import { pageHead, type StaticPath } from "@/lib/site";
 
 export const Route = createFileRoute("/community")({
@@ -14,7 +14,6 @@ export const Route = createFileRoute("/community")({
 
 function Community() {
   const configured = isApiConfigured();
-  const websiteContent = useQuery({ queryKey: ["public-site-community"], queryFn: () => apiRequest<Array<{id:number;title:string;summary:string;body:string}>>("/public-site/community"), enabled: configured, staleTime: 60_000, retry: 1 });
   const announcements = useQuery({ queryKey: ["public-community-announcements"], queryFn: ({ signal }) => api.listPublicPortalContent("community", "announcement", signal), enabled: configured, staleTime: 60_000, retry: 1 });
   const items: { icon: typeof Code2; t: string; b: string; to: StaticPath; cta: string }[] = [
     { icon: Code2, t: "Developers", b: "Integration conventions and API resources.", to: "/developers", cta: "Developer hub" },
@@ -31,7 +30,6 @@ function Community() {
           announcements.data?.length ? <div className="space-y-3">{announcements.data.map((item: PublicPortalRecord)=><article key={item.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(item.payload.title ?? "Community announcement")}</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{String(item.payload.body ?? "")}</p><p className="mt-3 text-xs text-muted-foreground">Updated {new Date(item.updated_at).toLocaleDateString()}</p></article>)}</div> :
           <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">No community announcements have been published yet.</p>}
       </Section>
-      {websiteContent.data?.length ? <Section eyebrow="From OneCore" title="Community highlights"><div className="space-y-3">{websiteContent.data.map(item=><article key={item.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{item.title}</h2>{item.summary&&<p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>}<p className="mt-2 whitespace-pre-wrap text-sm leading-6">{item.body}</p></article>)}</div></Section> : null}
       <Section eyebrow="Explore" title="Connect, learn and build">
         <div className="grid gap-5 md:grid-cols-3">
           {items.map((i) => (
