@@ -89,6 +89,7 @@ def test_developer_audience_is_in_model_and_migration():
     assert "'developer'" in model
     assert "audience = 'developer'" in migration
     assert "m.role = 'developer'" in migration
+    assert "developer_root_write" in migration
 
 
 
