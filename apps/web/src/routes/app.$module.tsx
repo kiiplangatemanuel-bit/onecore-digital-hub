@@ -1049,6 +1049,7 @@ function ModulePage() {
               <form onSubmit={uploadVersion} className="mt-5 space-y-3 border-t pt-4"><h3 className="font-semibold">Upload a new version</h3><label className="block text-sm">Existing file ID<input required value={versionTargetId} onChange={e=>setVersionTargetId(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><input required type="file" onChange={e=>setVersionFile(e.target.files?.[0] ?? null)} className="block w-full text-sm"/><Button type="submit" disabled={!versionFile}><Upload className="mr-2 size-4"/> Upload new version</Button></form>
             </div>}
             {module==="developer" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><KeyRound className="size-5 text-primary"/><h3 className="font-semibold">API credential security</h3></div><p className="mt-2 text-sm text-muted-foreground">Production keys require organization-admin privileges. The secret is returned once by the API and stored only as a hash. Copy the secret from the result immediately and store it in your server-side secret manager, never in browser code. Choose only the scopes your integration needs in the API-key request; each endpoint enforces its exact read scope, active module entitlement and key-owner permission.</p></div>}
+            {module==="customer-admin" && <DeveloperAccessRequestPanel/>}
             {module==="website" && <WebsiteBrandingPanel/>}
             {module==="customer-admin" && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Users className="size-5 text-primary"/><h3 className="font-semibold">Access administration</h3></div><p className="mt-2 text-sm text-muted-foreground">Only organization administrators can change member roles, branch scopes and invitations. The backend prevents removing the last active organization administrator.</p></div>}
             {resultText && <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><FileText className="size-4 text-primary"/><h3 className="font-semibold">API response</h3></div>{module==="hr" && current?.id==="payroll-runs" && selectedAction==="Load payslips" && <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={downloadPayslipsPdf}><Download className="mr-2 size-4"/>Download official PDF</Button><Button variant="outline" size="sm" onClick={printPayslips}>Print API preview</Button></div>}<pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-muted p-3 text-xs">{resultText}</pre><Button variant="outline" size="sm" className="mt-3" onClick={()=>{navigator.clipboard.writeText(resultText);toast.success("Response copied");}}>Copy response</Button></div>}
@@ -1060,4 +1061,36 @@ function ModulePage() {
       </div>
     </Section>
   </SiteLayout>;
+}
+
+
+function DeveloperAccessRequestPanel() {
+  const organizationId = getActiveOrganizationId();
+  const [reason,setReason] = useState("");
+  const [message,setMessage] = useState("");
+  const qc = useQueryClient();
+  const access = useQuery({
+    queryKey:["organization-developer-access-requests",organizationId],
+    queryFn:()=>apiRequest<{requests:Array<{id:number;status:string;requested_scopes:string[];review_reason:string;created_at:string}>;developer_api_enabled:boolean}>("/developer/access-requests?organization_id="+encodeURIComponent(organizationId)),
+    enabled:!!organizationId,retry:false,
+  });
+  const submit = useMutation({
+    mutationFn:()=>apiRequest("/developer/access-requests",{method:"POST",body:{
+      organization_id:Number(organizationId),
+      requested_scopes:["organization:read","inventory:read","procurement:read","invoices:read","payments:read"],
+      requested_environment:"sandbox",business_justification:reason,
+    }}),
+    onSuccess:()=>{setMessage("Developer API access request submitted for Superadmin review.");setReason("");void qc.invalidateQueries({queryKey:["organization-developer-access-requests",organizationId]});},
+    onError:error=>setMessage(describeApiError(error)),
+  });
+  return <section className="rounded-xl border bg-card p-5">
+    <h3 className="font-semibold">Developer API access</h3>
+    <p className="mt-1 text-sm text-muted-foreground">Organization administrators can request access here. OneCore Superadmin must approve the request before API credentials or protected developer tools become available.</p>
+    {access.isPending?<p className="mt-3 text-sm">Loading access status…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<>
+      <p className="mt-3 text-sm"><strong>Status:</strong> {access.data?.developer_api_enabled?"Enabled":access.data?.requests[0]?.status??"Not requested"}</p>
+      {access.data?.requests.slice(0,3).map(item=><div key={item.id} className="mt-2 rounded-md border p-3 text-sm"><p>Request #{item.id}: {item.status}</p>{item.review_reason&&<p className="text-muted-foreground">Review: {item.review_reason}</p>}</div>)}
+      {!access.data?.developer_api_enabled&&<div className="mt-4 space-y-2"><label htmlFor="org-developer-access-reason" className="block text-sm font-medium">Integration requirements</label><textarea id="org-developer-access-reason" value={reason} onChange={e=>setReason(e.target.value)} minLength={10} maxLength={2000} rows={3} placeholder="Describe the integration and business purpose." className="w-full rounded-md border bg-background p-2 text-sm"/><Button type="button" disabled={submit.isPending||reason.trim().length<10||access.data?.requests.some(item=>item.status==="pending")} onClick={()=>submit.mutate()}>{submit.isPending?"Submitting…":access.data?.requests.some(item=>item.status==="pending")?"Awaiting Superadmin review":"Request Developer API access"}</Button></div>}
+    </>}
+    {message&&<p role="status" className="mt-3 text-sm">{message}</p>}
+  </section>;
 }
