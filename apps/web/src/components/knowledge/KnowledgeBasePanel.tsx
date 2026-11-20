@@ -25,11 +25,21 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [editingId,setEditingId] = useState<number|null>(null);
   const [mode,setMode] = useState("");
   const [reason,setReason] = useState("");
+  const [moduleResults,setModuleResults] = useState<any[]>([]);
+  const [versions,setVersions] = useState<any[]>([]);
+  const [sources,setSources] = useState<any[]>([]);
+  const [attachments,setAttachments] = useState<any[]>([]);
+  const [knowledgeStatus,setKnowledgeStatus] = useState<any>(null);
+  const [sourceLabel,setSourceLabel] = useState("");
+  const [sourceReference,setSourceReference] = useState("");
+  const [managedFileId,setManagedFileId] = useState("");
 
   const base = platform ? "/knowledge-base/platform" : "/knowledge-base/organization";
   const refresh = async () => {
-    try { setArticles(await apiRequest<Article[]>(base+"/articles")); }
-    catch(error) { toast.error(describeApiError(error)); }
+    try {
+      setArticles(await apiRequest<Article[]>(base+"/articles"));
+      setKnowledgeStatus(await apiRequest<any>(platform?"/knowledge-base/platform/status":"/knowledge-base/status"));
+    } catch(error) { toast.error(describeApiError(error)); }
   };
   const search = async () => {
     if(!query.trim()) return;
@@ -42,6 +52,10 @@ export function KnowledgeBasePanel({ audience }:Props) {
         ? await apiRequest<SearchResult>(endpoint,{method:"POST",body:{query,ai_assist:true,limit:20}})
         : await apiRequest<SearchResult>(endpoint+"?q="+encodeURIComponent(query)+"&limit=20");
       setResults(result.results||[]);
+      try {
+        const combined = await apiRequest<any>((platform?"/knowledge-base/platform/search/all":"/knowledge-base/search/all")+"?q="+encodeURIComponent(query)+"&limit=20");
+        setModuleResults((combined.results||[]).filter((x:any)=>x.result_type==="module_or_workflow"));
+      } catch { setModuleResults([]); }
       setMode(result.mode||"keyword");
       setReason(result.reason||"");
       setSelected(null);
@@ -52,6 +66,13 @@ export function KnowledgeBasePanel({ audience }:Props) {
     try {
       const item = await apiRequest<Article>(platform?base+"/articles/"+id:"/knowledge-base/articles/"+id);
       setSelected(item);
+      const prefix=platform?"/knowledge-base/lifecycle/platform/articles/":"/knowledge-base/lifecycle/articles/";
+      const [v,src,att]=await Promise.all([
+        apiRequest<any[]>(prefix+id+"/versions").catch(()=>[]),
+        apiRequest<any[]>(prefix+id+"/sources").catch(()=>[]),
+        apiRequest<any[]>(prefix+id+"/attachments").catch(()=>[]),
+      ]);
+      setVersions(v);setSources(src);setAttachments(att);
     } catch(error) { toast.error(describeApiError(error)); }
   };
   const save = async (event:React.FormEvent) => {
@@ -86,6 +107,11 @@ export function KnowledgeBasePanel({ audience }:Props) {
   useEffect(()=>{void refresh();},[audience]);
 
   return <div className="space-y-5">
+    {knowledgeStatus&&<section className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3">
+      <div><p className="text-xs text-muted-foreground">Repository index</p><p className="font-semibold">{knowledgeStatus.repository_index?.available?"Available":"Not generated"}</p></div>
+      <div><p className="text-xs text-muted-foreground">Last indexed</p><p className="text-sm font-medium">{knowledgeStatus.repository_index?.last_indexed_at?new Date(knowledgeStatus.repository_index.last_indexed_at).toLocaleString():"Not available"}</p></div>
+      <div><p className="text-xs text-muted-foreground">Published articles / stale over 90 days</p><p className="font-semibold">{knowledgeStatus.published_articles??0} / {knowledgeStatus.stale_articles_over_90_days??0}</p></div>
+    </section>}
     <section className="rounded-xl border bg-card p-5">
       <div><h2 className="text-lg font-semibold">{platform?"OneCore platform knowledge base":"Organisation knowledge base"}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{platform?"Govern internal administration guidance and approved public help articles. Internal articles are Root Superadmin-only.":"Search approved OneCore guides and your organisation's private procedures. Other organisations' private articles are never included."}</p></div>
@@ -102,22 +128,51 @@ export function KnowledgeBasePanel({ audience }:Props) {
           <span className="mt-1 block text-sm text-muted-foreground">{item.summary}</span>
           <span className="mt-1 block text-xs text-muted-foreground">{(item.tags||[]).join(" · ")}</span>
         </button>)}
-        {mode&&visibleResults.length===0&&<p className="text-sm text-muted-foreground">No matching published articles were found.</p>}
+        {moduleResults.map((item:any,i)=><article key={"module-"+i} className="rounded-lg border border-dashed p-3">
+          <p className="text-sm font-semibold">{item.title||item.module||"OneCore module or workflow"}</p>
+          <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{item.content||item.snippet||item.summary||""}</p>
+          <p className="mt-2 text-xs text-primary">{item.citation||item.source_path||"Repository knowledge index"}</p>
+        </article>)}
+        {mode&&visibleResults.length===0&&moduleResults.length===0&&<p className="text-sm text-muted-foreground">No matching articles, modules or workflows were found.</p>}
       </div>
       {selected&&<article className="mt-4 rounded-xl border bg-muted/20 p-4">
         <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{selected.title}</h3><p className="text-xs text-muted-foreground">{selected.category} · {selected.status}</p></div><Button size="sm" variant="outline" onClick={()=>setSelected(null)}>Close</Button></div>
         {selected.summary&&<p className="mt-3 text-sm font-medium">{selected.summary}</p>}
         <div className="mt-3 whitespace-pre-wrap text-sm leading-6">{selected.content}</div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {selected.status==="draft"&&<Button size="sm" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/submit",{method:"POST",body:{note:"Submitted from Knowledge Base workspace"}});toast.success("Article submitted for review");await openArticle(selected.id);await refresh();}catch(e){toast.error(describeApiError(e));}}}>Submit for approval</Button>}
+          {selected.status==="pending_review"&&<><Button size="sm" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/approve",{method:"POST",body:{note:"Approved in Knowledge Base workspace"}});toast.success("Article approved");await openArticle(selected.id);await refresh();}catch(e){toast.error(describeApiError(e));}}}>Approve</Button><Button size="sm" variant="outline" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/reject",{method:"POST",body:{note:"Changes required before publication"}});toast.success("Article returned for changes");await openArticle(selected.id);await refresh();}catch(e){toast.error(describeApiError(e));}}}>Reject</Button></>}
+        </div>
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <section className="space-y-2"><h4 className="text-sm font-semibold">Source citations</h4>
+            {sources.map(x=><div key={x.id} className="rounded-md border p-2 text-xs"><a className="text-primary underline" href={x.source_reference} target="_blank" rel="noreferrer">{x.label}</a><p>{x.excerpt}</p></div>)}
+            <input value={sourceLabel} onChange={e=>setSourceLabel(e.target.value)} placeholder="Source label" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
+            <input value={sourceReference} onChange={e=>setSourceReference(e.target.value)} placeholder="HTTPS URL or source reference" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
+            <Button size="sm" variant="outline" disabled={!sourceLabel.trim()||!sourceReference.trim()} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/sources",{method:"POST",body:{label:sourceLabel,source_reference:sourceReference,source_type:"url",excerpt:""}});setSourceLabel("");setSourceReference("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Add citation</Button>
+          </section>
+          <section className="space-y-2"><h4 className="text-sm font-semibold">Document attachments</h4>
+            {attachments.map(x=><div key={x.id} className="rounded-md border p-2 text-xs">{x.filename} · {x.scan_status} · {x.byte_size} bytes</div>)}
+            <input value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} placeholder="Existing managed file ID" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
+            <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId),filename:"Linked managed file",content_type:"application/octet-stream",byte_size:1}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing file</Button>
+            <p className="text-xs text-muted-foreground">Links an existing managed-file record. File bytes and downloads remain protected by the managed-file service.</p>
+          </section>
+        </div>
+        <section className="mt-4"><h4 className="text-sm font-semibold">Version history</h4>
+          {versions.map(x=><div key={x.id} className="mt-2 rounded-md border p-2 text-xs">Version {x.version} · {new Date(x.created_at).toLocaleString()} · {x.change_note}</div>)}
+          {!versions.length&&<p className="text-xs text-muted-foreground">No saved versions yet.</p>}
+        </section>
       </article>}
     </section>
     <section className="rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Article management</h3><p className="text-xs text-muted-foreground">Drafts remain private to administrators until published.</p></div><Button size="sm" variant="outline" onClick={()=>void refresh()}>Load articles</Button></div>
       <form className="mt-4 space-y-2" onSubmit={save}>
-        <div className="grid gap-2 sm:grid-cols-2"><input required minLength={3} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Article title" className="h-10 rounded-md border bg-background px-3"/><input value={category} onChange={e=>setCategory(e.target.value)} placeholder="Category" className="h-10 rounded-md border bg-background px-3"/></div>
+        <div className="grid gap-2 sm:grid-cols-2"><input required minLength={3} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Article title" className="h-10 rounded-md border bg-background px-3"/><select value={category} onChange={e=>setCategory(e.target.value)} className="h-10 rounded-md border bg-background px-3">
+          {["finance","hr","payroll","inventory","pos","school","healthcare","sacco","procurement","property","hotel","restaurant","services","billing","payments","developer","security","support","general"].map(x=><option key={x} value={x}>{x.toUpperCase()}</option>)}
+        </select></div>
         <input value={summary} onChange={e=>setSummary(e.target.value)} placeholder="Short summary" className="h-10 w-full rounded-md border bg-background px-3"/>
         <input value={tags} onChange={e=>setTags(e.target.value)} placeholder="Tags, comma separated" className="h-10 w-full rounded-md border bg-background px-3"/>
         <textarea required minLength={30} maxLength={50000} rows={5} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write verified guidance, procedures, FAQs or instructions…" className="w-full rounded-md border bg-background p-3"/>
-        <div className="flex flex-wrap items-center gap-3"><select value={status} onChange={e=>setStatus(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="draft">Save as draft</option><option value="published">Publish</option></select>
+        <div className="flex flex-wrap items-center gap-3"><select value={status} onChange={e=>setStatus(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="draft">Save as draft</option><option value="pending_review">Submit for approval</option></select>
           {platform&&<select value={visibility} onChange={e=>setVisibility(e.target.value)} className="h-10 rounded-md border bg-background px-3"><option value="platform_internal">Superadmin internal</option><option value="platform_public">Public to authenticated users</option></select>}
           <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>{editingId?"Update article":"Save article"}</Button>{editingId&&<Button type="button" variant="outline" onClick={()=>{setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");}}>Cancel edit</Button>}
         </div>
