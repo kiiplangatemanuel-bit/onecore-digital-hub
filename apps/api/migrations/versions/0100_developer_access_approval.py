@@ -31,6 +31,7 @@ def upgrade():
     op.create_index("ix_developer_access_requests_requested_by_user_id", "developer_access_requests", ["requested_by_user_id"])
     op.create_index("ix_developer_access_requests_status", "developer_access_requests", ["status"])
     op.create_index("ix_developer_access_org_created", "developer_access_requests", ["organization_id", "created_at"])
+    op.create_index("uq_developer_access_pending_org", "developer_access_requests", ["organization_id"], unique=True, postgresql_where=sa.text("status = " + chr(39) + "pending" + chr(39) + "))
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
         op.execute("ALTER TABLE public.developer_access_requests ENABLE ROW LEVEL SECURITY")
@@ -80,4 +81,5 @@ def downgrade():
         op.execute("DROP POLICY IF EXISTS developer_access_platform_admin ON public.developer_access_requests")
         op.execute("DROP POLICY IF EXISTS developer_access_tenant_insert ON public.developer_access_requests")
         op.execute("DROP POLICY IF EXISTS developer_access_tenant_select ON public.developer_access_requests")
+    op.drop_index("uq_developer_access_pending_org", table_name="developer_access_requests")
     op.drop_table("developer_access_requests")
