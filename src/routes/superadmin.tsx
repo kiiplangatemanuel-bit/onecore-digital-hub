@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Building2, GitBranch, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, LifeBuoy, CheckCircle2, XCircle, Plug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
+import { Section, EmptyNotice } from "@/components/site/blocks";
 import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
@@ -403,6 +403,23 @@ export function Superadmin() {
           <section className="rounded-xl border bg-card p-5 lg:col-span-2"><h2 className="font-semibold">Recent security events</h2><p className="mt-1 text-sm text-muted-foreground">Events are drawn from the immutable administrative audit stream; this is not a substitute for external SIEM alerting.</p>
             {Array.isArray(overview.data.recent_security_events)&&overview.data.recent_security_events.length>0?<div className="mt-3 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Time</th><th className="p-2">Action</th><th className="p-2">Target</th><th className="p-2">Actor</th></tr></thead><tbody>{overview.data.recent_security_events.map((event:Row)=><tr key={String(event.id)} className="border-b"><td className="p-2 whitespace-nowrap">{event.created_at?new Date(String(event.created_at)).toLocaleString():"—"}</td><td className="p-2">{String(event.action)}</td><td className="p-2">{String(event.resource_type??"")} {String(event.resource_id??"")}</td><td className="p-2">{String(event.actor_user_id??"System")}</td></tr>)}</tbody></table></div>:<p className="mt-3 text-sm text-muted-foreground">No matching security-related audit events were recorded in the last seven days.</p>}
           </section>
+          <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(260px,.7fr)]">
+            <div className="rounded-xl border bg-card p-5">
+              <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Recent system activity</h2><p className="mt-1 text-xs text-muted-foreground">Latest security and administrative events returned by the platform API.</p></div>{can("audit.read")&&<Button size="sm" variant="link" onClick={()=>setTab("audit")}>View all →</Button>}</div>
+              <div className="mt-3 space-y-3">{(Array.isArray(overview.data.recent_security_events)?overview.data.recent_security_events:[]).slice(0,5).map((event:Row)=><div key={String(event.id)} className="flex items-start gap-3 border-b pb-3 last:border-0 last:pb-0"><span className="mt-1 size-2 rounded-full bg-blue-600"/><div className="min-w-0 flex-1"><p className="text-sm font-medium">{String(event.action??"Platform event").replaceAll("_"," ")}</p><p className="text-xs text-muted-foreground">{String(event.resource_type??"System")} · {String(event.resource_id??"")}</p></div><time className="shrink-0 text-[11px] text-muted-foreground">{event.created_at?new Date(String(event.created_at)).toLocaleString(): "—"}</time></div>)}
+                {!Array.isArray(overview.data.recent_security_events)||overview.data.recent_security_events.length===0?<p className="text-sm text-muted-foreground">No recent activity is available.</p>:null}</div>
+            </div>
+            <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Quick actions</h2><p className="mt-1 text-xs text-muted-foreground">Open authorized platform workspaces.</p><div className="mt-4 grid gap-2">
+              {can("organizations.read")&&<Button variant="outline" className="justify-start" onClick={()=>setTab("organizations")}><Building2 className="mr-2 size-4"/> Manage organizations</Button>}
+              {can("modules.read")&&<Button variant="outline" className="justify-start" onClick={()=>setTab("modules")}><Package className="mr-2 size-4"/> Manage modules</Button>}
+              {can("audit.read")&&<Button variant="outline" className="justify-start" onClick={()=>setTab("audit")}><FileText className="mr-2 size-4"/> View audit logs</Button>}
+              {can("global_config.read")&&<Button variant="outline" className="justify-start" onClick={()=>setTab("globalConfig")}><Settings className="mr-2 size-4"/> System settings</Button>}
+            </div></div>
+          </section>
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-emerald-900">
+            <div className="flex items-center gap-3"><ShieldCheck className="size-6 shrink-0"/><div><p className="text-sm font-semibold">Platform security status</p><p className="text-xs text-emerald-800">Service health is based on live API health records. Review Security for configuration checks.</p></div></div>
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold">{Array.isArray(overview.data.system_services)?overview.data.system_services.filter((service:Row)=>String(service.status).toLowerCase()==="healthy").length+" healthy services":"Health data unavailable"}</span>
+          </section>
         </div>}
 </>}
         {tab==="organizations"&&<div className="space-y-5">
@@ -614,7 +631,7 @@ function UserPermissionManager({users,roles,onSave}:{users:Row[];roles:Row[];onS
     </>}
   </div>;
 }
-function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm">{label}</span></div><p className="mt-3 text-3xl font-semibold tabular-nums">{Number(value??0).toLocaleString()}</p></div>;}
+function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 shadow-sm"><span className="grid size-12 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700">{icon}</span><div className="min-w-0"><p className="truncate text-xs font-medium text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-bold tracking-tight tabular-nums text-slate-900">{Number(value??0).toLocaleString()}</p></div></div>;}
 function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
 function DataPanel({title,query,columns,action}:{title:string;query:{data?:Row[];isPending:boolean;isError:boolean;error:unknown};columns:string[];action?:(row:Row)=>React.ReactNode}){
   return <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{title}</h2>{query.isPending?<p className="mt-4 text-sm text-muted-foreground">Loading live platform records…</p>:query.isError?<p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(query.error)}</p>:!query.data?.length?<p className="mt-4 text-sm text-muted-foreground">No records returned by the platform API.</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(c=><th key={c} className="px-3 py-3 font-semibold capitalize">{c.replaceAll("_"," ")}</th>)}{action&&<th className="px-3 py-3">Action</th>}</tr></thead><tbody>{query.data.map((row,i)=><tr key={String(row.id??i)} className="border-t">{columns.map(c=><td key={c} className="max-w-[280px] truncate px-3 py-3">{row[c]==null?"—":typeof row[c]==="object"?JSON.stringify(row[c]):String(row[c])}</td>)}{action&&<td className="px-3 py-3">{action(row)}</td>}</tr>)}</tbody></table></div>}</div>;
