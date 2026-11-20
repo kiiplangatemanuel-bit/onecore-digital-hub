@@ -15,6 +15,14 @@ def upgrade() -> None:
     if op.get_bind().dialect.name == "sqlite":
         return
 
+    # Organization audience articles may be global templates (NULL tenant) or
+    # private tenant articles. Other audiences remain platform-wide with NULL tenant.
+    op.drop_constraint("ck_kb_article_audience_tenant", "knowledge_base_articles", type_="check")
+    op.create_check_constraint(
+        "ck_kb_article_audience_tenant", "knowledge_base_articles",
+        "(audience = 'organization') OR (organization_id IS NULL)",
+    )
+
     # A shared manual has audience='organization' and organization_id IS NULL.
     # It is readable only when the caller has an active membership in the
     # current tenant context. Existing tenant-owned article policies remain
@@ -69,3 +77,9 @@ def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS knowledge_article_sources_global_org_select ON knowledge_article_sources")
     op.execute("DROP POLICY IF EXISTS knowledge_article_versions_global_org_select ON knowledge_article_versions")
     op.execute("DROP POLICY IF EXISTS kb_article_global_org_select ON knowledge_base_articles")
+    op.drop_constraint("ck_kb_article_audience_tenant", "knowledge_base_articles", type_="check")
+    op.create_check_constraint(
+        "ck_kb_article_audience_tenant", "knowledge_base_articles",
+        "(audience = 'organization' AND organization_id IS NOT NULL) OR "
+        "(audience <> 'organization' AND organization_id IS NULL)",
+    )
