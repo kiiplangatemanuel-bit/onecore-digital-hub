@@ -33,6 +33,8 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [sourceLabel,setSourceLabel] = useState("");
   const [sourceReference,setSourceReference] = useState("");
   const [managedFileId,setManagedFileId] = useState("");
+  const [feedbackRating,setFeedbackRating] = useState("5");
+  const [feedbackComment,setFeedbackComment] = useState("");
 
   const base = platform ? "/knowledge-base/platform" : "/knowledge-base/organization";
   const refresh = async () => {
@@ -152,11 +154,17 @@ export function KnowledgeBasePanel({ audience }:Props) {
           </section>
           <section className="space-y-2"><h4 className="text-sm font-semibold">Document attachments</h4>
             {attachments.map(x=><div key={x.id} className="rounded-md border p-2 text-xs">{x.filename} · {x.scan_status} · {x.byte_size} bytes</div>)}
-            <input value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} placeholder="Existing managed file ID" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
-            <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId),filename:"Linked managed file",content_type:"application/octet-stream",byte_size:1}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing file</Button>
-            <p className="text-xs text-muted-foreground">Links an existing managed-file record. File bytes and downloads remain protected by the managed-file service.</p>
+            {!platform&&<><input value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} placeholder="Existing managed file ID" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
+            <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId)}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing clean file</Button>
+            <p className="text-xs text-muted-foreground">Only clean, malware-scanned managed documents belonging to this organisation can be linked.</p></>}
+            {platform&&<p className="text-xs text-muted-foreground">Global platform file upload is not enabled yet; tenant files cannot be attached to global articles.</p>}
           </section>
         </div>
+        {!platform&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
+          <div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm"><option value="5">5 — Very helpful</option><option value="4">4 — Helpful</option><option value="3">3 — Neutral</option><option value="2">2 — Not helpful</option><option value="1">1 — Incorrect</option></select>
+          <input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Feedback or correction evidence" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/>
+          <Button size="sm" variant="outline" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/feedback",{method:"POST",body:{rating:Number(feedbackRating),comment:feedbackComment,evidence_reference:""}});setFeedbackComment("");toast.success("Feedback submitted for review");}catch(e){toast.error(describeApiError(e));}}}>Send feedback</Button></div>
+        </section>}
         <section className="mt-4"><h4 className="text-sm font-semibold">Version history</h4>
           {versions.map(x=><div key={x.id} className="mt-2 rounded-md border p-2 text-xs">Version {x.version} · {new Date(x.created_at).toLocaleString()} · {x.change_note}</div>)}
           {!versions.length&&<p className="text-xs text-muted-foreground">No saved versions yet.</p>}
