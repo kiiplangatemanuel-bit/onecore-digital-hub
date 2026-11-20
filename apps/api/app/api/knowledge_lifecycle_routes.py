@@ -74,8 +74,7 @@ def _org_article(db, article_id, membership, include_draft=False):
 def _platform_article(db, article_id):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
-        KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer"]),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer", "organization"]),
     ).first()
     if not row:
         raise HTTPException(404, "Platform knowledge article not found")
@@ -226,7 +225,7 @@ def approve_platform_article(article_id: int, payload: ReviewIn,
     ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
     if not approval:
         raise HTTPException(404, "Pending article review not found")
-    return _decide(db, article, approval, user, True, payload.note, None)
+    return _decide(db, article, approval, user, True, payload.note, article.organization_id)
 
 
 @router.post("/platform/articles/{article_id}/reject")
@@ -234,11 +233,11 @@ def reject_platform_article(article_id: int, payload: ReviewIn,
                             user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
     approval = db.query(KnowledgeArticleApproval).filter_by(
-        article_id=article.id, organization_id=None, decision="pending"
+        article_id=article.id, organization_id=article.organization_id, decision="pending"
     ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
     if not approval:
         raise HTTPException(404, "Pending article review not found")
-    return _decide(db, article, approval, user, False, payload.note, None)
+    return _decide(db, article, approval, user, False, payload.note, article.organization_id)
 
 
 @router.post("/platform/articles/bulk-approve")
@@ -251,7 +250,6 @@ def bulk_approve_platform_articles(payload: BulkReviewIn,
         raise HTTPException(422, "Select at least one article")
     articles = (db.query(KnowledgeBaseArticle)
         .filter(KnowledgeBaseArticle.id.in_(ids),
-                KnowledgeBaseArticle.organization_id.is_(None),
                 KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
                 KnowledgeBaseArticle.status == "pending_review")
         .with_for_update().all())
@@ -275,7 +273,7 @@ def bulk_approve_platform_articles(payload: BulkReviewIn,
         row.status, row.published_at = "published", now
         row.updated_by, row.updated_at = user.id, now
         _version(db, row, user, "Bulk approved: " + payload.note)
-        db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        db.add(AuditEvent(organization_id=row.organization_id, actor_user_id=user.id,
             action="knowledge_base.article.approved", resource_type="knowledge_base_article",
             resource_id=str(row.id), detail=("Bulk publication: " + payload.note)[:500]))
     db.commit()
