@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, apiUpload, describeApiError, getApiBaseUrl } from "@/lib/api";
+import { apiRequest, apiUpload, apiDownloadAsset, describeApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
@@ -20,7 +20,15 @@ export function PublicWebsitePanel(){
  const [showPreview,setShowPreview]=useState(false);
  const [schedule,setSchedule]=useState<Record<number,string>>({});
  const query=useQuery({queryKey:["superadmin-public-site-content",status],queryFn:()=>apiRequest<Content[]>("/admin/public-site/content"+(status==="all"?"":"?status="+status)),retry:false});
- useEffect(()=>{if(!imageFile){setImagePreview(null);return;}const url=URL.createObjectURL(imageFile);setImagePreview(url);return()=>URL.revokeObjectURL(url);},[imageFile]);
+ useEffect(()=>{
+  if(imageFile){const url=URL.createObjectURL(imageFile);setImagePreview(url);return()=>URL.revokeObjectURL(url);}
+  if(!form.media_id){setImagePreview(null);return;}
+  let cancelled=false;let objectUrl:string|undefined;
+  apiDownloadAsset("/admin/public-site/media/"+form.media_id+"/preview").then(blob=>{
+   if(!cancelled){objectUrl=URL.createObjectURL(blob);setImagePreview(objectUrl);}
+  }).catch(()=>{if(!cancelled)setImagePreview(null);});
+  return()=>{cancelled=true;if(objectUrl)URL.revokeObjectURL(objectUrl);};
+ },[imageFile,form.media_id]);
  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-public-site-content"]});}
  function resetEditor(){setEditingId(null);setForm(emptyDraft);setImageFile(null);setShowPreview(false);}
  function edit(item:Content){setEditingId(item.id);setForm({section:item.section,title:item.title,slug:item.slug,summary:item.summary??"",body:item.body,seo_title:item.seo_title??"",seo_description:item.seo_description??"",media_id:item.media_id??""});setImageFile(null);setShowPreview(false);window.scrollTo({top:0,behavior:"smooth"});}
