@@ -54,7 +54,6 @@ export function PublicSiteContentSlot(){
   };
  },[item]);
  if(!target||!query.data?.length)return null;
- const imageUrl=item.image_url?.startsWith("/api/v1/")&&getApiBaseUrl()?getApiBaseUrl()+item.image_url:item.image_url;
  return <section aria-label="Published OneCore updates" className="mx-auto w-full max-w-7xl space-y-4 px-4 py-6 sm:px-6 lg:px-8">
   {query.data.map(entry=><article key={entry.id} className="overflow-hidden rounded-xl border bg-card p-5 shadow-sm">
    {entry.image_url&&<img src={entry.image_url.startsWith("/api/v1/")&&getApiBaseUrl()?getApiBaseUrl()+entry.image_url:entry.image_url} alt="" loading="lazy" className="mb-4 max-h-72 w-full rounded-lg object-cover"/>}
