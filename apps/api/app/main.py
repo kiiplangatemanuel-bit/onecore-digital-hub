@@ -63,6 +63,7 @@ from app.api.organization_registration import router as organization_registratio
 from app.api.portal_auth import router as portal_auth_router
 from app.api.portal_workflows import router as portal_workflows_router
 from app.api.public_site_admin import router as public_site_admin_router
+from app.api.public_site_admin import publish_due_scheduled_content
 from app.api.auth_mfa import router as auth_mfa_router
 from app.api.user_sessions import router as user_sessions_router
 from app.api.supabase_auth import router as supabase_auth_router
@@ -107,6 +108,21 @@ from app.workers.support_email_outbox import run_support_email_outbox
 from app.workers.ai_agent_execution import run_one_ai_agent_job
 
 logger = logging.getLogger(__name__)
+
+async def _public_site_publication_loop():
+    """Publish due CMS content on the API service using the existing database."""
+    await asyncio.sleep(10)
+    while True:
+        try:
+            published = await asyncio.to_thread(publish_due_scheduled_content)
+            if published:
+                logger.info("Published %s scheduled public website items", published)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled public website publication iteration failed")
+        await asyncio.sleep(30)
+
 
 async def _identity_email_delivery_loop():
     """Drain only the encrypted identity-email outbox from the main API service."""
@@ -257,6 +273,7 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
     escalation_task = asyncio.create_task(_workflow_escalation_loop())
+    public_site_publication_task = asyncio.create_task(_public_site_publication_loop())
     support_sla_task = asyncio.create_task(_support_sla_alert_loop())
     support_email_task = asyncio.create_task(_support_email_outbox_loop())
     ai_agent_task = asyncio.create_task(_ai_agent_execution_loop())
@@ -272,7 +289,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        tasks = [task for task in (escalation_task, support_sla_task, support_email_task, email_task, ai_agent_task) if task is not None]
+        tasks = [task for task in (escalation_task, public_site_publication_task, support_sla_task, support_email_task, email_task, ai_agent_task) if task is not None]
         for task in tasks:
             task.cancel()
         for task in tasks:
