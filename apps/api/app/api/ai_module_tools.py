@@ -43,7 +43,8 @@ MODULE_ALIASES = {
 BLOCKED_COLUMNS = (
     "password", "secret", "token", "credential", "email", "phone", "mobile",
     "national_id", "identity", "dob", "birth", "patient", "medical", "diagnosis",
-    "account_number", "card", "bank_account", "tax_pin", "kra_pin",
+    "account_number", "account_id", "card", "bank_account", "tax_pin", "kra_pin",
+    "employee", "staff", "member", "student", "learner", "patient", "contact", "person",
 )
 SEARCHABLE_TYPES = {"str", "int", "float", "bool"}
 
@@ -110,7 +111,10 @@ def query_module_records(db: Session, organization_id: int, module: str,
         if len(results) >= limit:
             break
         predicates = [table.c.organization_id == organization_id]
-        if branch_id and "branch_id" in table.c:
+        if branch_id:
+            if "branch_id" not in table.c:
+                # Never widen a branch-scoped request to an organization-wide table.
+                continue
             predicates.append(table.c.branch_id == branch_id)
         columns = _safe_columns(table)
         if not columns:
