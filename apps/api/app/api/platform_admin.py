@@ -451,6 +451,110 @@ def platform_overview(
             PlatformModule.status, func.count(PlatformModule.id)
         ).group_by(PlatformModule.status).all()}
 
+    # Module adoption is calculated from effective tenant entitlements, not UI
+    # estimates. Explicit tenant overrides take precedence over active plan
+    # entitlements, matching tenant_entitlement_state() authorization semantics.
+    if "*" in permissions or "modules.read" in permissions:
+        active_org_ids = [row[0] for row in db.query(Organization.id).filter(
+            Organization.is_active.is_(True)
+        ).all()]
+        adoption_modules = db.query(PlatformModule).filter(
+            PlatformModule.status.in_(("active", "beta", "deprecated"))
+        ).order_by(PlatformModule.name.asc()).all()
+        adoption_keys = [module.module_key for module in adoption_modules]
+        module_products = {
+            product.id: product for product in db.query(PlatformProduct).filter(
+                PlatformProduct.id.in_({module.product_id for module in adoption_modules})
+            ).all()
+        } if adoption_modules else {}
+        adoption_overrides = {
+            (row.organization_id, row.entitlement_key): row
+            for row in db.query(TenantEntitlement).filter(
+                TenantEntitlement.organization_id.in_(active_org_ids),
+                TenantEntitlement.entitlement_key.in_(adoption_keys),
+            ).all()
+        } if active_org_ids and adoption_keys else {}
+        active_subscriptions = db.query(OrganizationSubscription).filter(
+            OrganizationSubscription.organization_id.in_(active_org_ids),
+            OrganizationSubscription.status.in_(("active", "trialing")),
+        ).order_by(OrganizationSubscription.created_at.desc(), OrganizationSubscription.id.desc()).all() if active_org_ids else []
+        latest_subscription_by_org = {}
+        for subscription in active_subscriptions:
+            latest_subscription_by_org.setdefault(subscription.organization_id, subscription)
+        plan_ids = {subscription.plan_id for subscription in latest_subscription_by_org.values()}
+        adoption_plans = {
+            plan.id: plan for plan in db.query(SubscriptionPlan).filter(
+                SubscriptionPlan.id.in_(plan_ids)
+            ).all()
+        } if plan_ids else {}
+
+        adoption_rows = []
+        for module in adoption_modules:
+            enabled_count = 0
+            parent_product = module_products.get(module.product_id)
+            for organization_id in active_org_ids:
+                override = adoption_overrides.get((organization_id, module.module_key))
+                if override is not None:
+                    starts = override.starts_at
+                    ends = override.expires_at
+                    if starts is not None and starts.tzinfo is None:
+                        starts = starts.replace(tzinfo=timezone.utc)
+                    if ends is not None and ends.tzinfo is None:
+                        ends = ends.replace(tzinfo=timezone.utc)
+                    if (starts is None or starts <= now) and (ends is None or ends > now) and override.enabled:
+                        enabled_count += 1
+                    continue
+
+                subscription = latest_subscription_by_org.get(organization_id)
+                if subscription is None:
+                    continue
+                starts = subscription.starts_at
+                ends = subscription.ends_at
+                if starts is not None and starts.tzinfo is None:
+                    starts = starts.replace(tzinfo=timezone.utc)
+                if ends is not None and ends.tzinfo is None:
+                    ends = ends.replace(tzinfo=timezone.utc)
+                if (starts and starts > now) or (ends and ends <= now):
+                    continue
+                plan = adoption_plans.get(subscription.plan_id)
+                if not plan or not plan.is_active:
+                    continue
+                entitlements = plan.entitlements or {}
+                raw = entitlements.get(module.module_key, False)
+                module_values = entitlements.get("modules", entitlements.get("module_keys", []))
+                if isinstance(module_values, list) and module.module_key in module_values:
+                    raw = True
+                elif isinstance(module_values, dict):
+                    raw = module_values.get(module.module_key, raw)
+                elif module_values == "*":
+                    from app.core.authorization import ALL_TENANT_MODULES
+                    raw = module.module_key in ALL_TENANT_MODULES
+                product_values = entitlements.get("products", entitlements.get("product_keys", []))
+                if parent_product:
+                    if product_values == "*" or (
+                        isinstance(product_values, list) and parent_product.product_key in product_values
+                    ):
+                        raw = True
+                    elif isinstance(product_values, dict):
+                        product_value = product_values.get(parent_product.product_key, False)
+                        if product_value is True or (
+                            isinstance(product_value, dict) and bool(product_value.get("enabled", True))
+                        ):
+                            raw = True
+                enabled = bool(raw) if isinstance(raw, bool) else (
+                    bool(raw.get("enabled", True)) if isinstance(raw, dict) else False
+                )
+                if enabled:
+                    enabled_count += 1
+            adoption_rows.append({
+                "module_key": module.module_key,
+                "name": module.name,
+                "enabled_organizations": enabled_count,
+                "eligible_organizations": len(active_org_ids),
+                "percentage": round((enabled_count / len(active_org_ids)) * 100) if active_org_ids else 0,
+            })
+        result["module_adoption"] = adoption_rows
+
     if "*" in permissions or "support.read" in permissions:
         open_support_statuses = ("open", "in_progress", "waiting_on_customer")
         result["open_support_tickets"] = db.query(func.count(SupportTicket.id)).filter(
