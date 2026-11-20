@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
-import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Smartphone, Landmark, Server, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Smartphone, Landmark, Server, Sparkles, Zap, Headset, GraduationCap, HeartPulse, Users, Pill, FlaskConical, House, BedDouble, Utensils, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { CtaBand, Section } from "@/components/site/blocks";
@@ -98,58 +98,69 @@ function Home() {
 
   return (
     <SiteLayout>
-      <section className="relative isolate overflow-hidden bg-slate-50">
-        <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_12%_15%,rgba(35,110,220,0.10),transparent_36%),linear-gradient(115deg,#f8fbff_0%,#ffffff_58%,#eef4fb_100%)]" />
-        <div className="container-page grid min-h-[620px] items-center gap-12 py-14 md:py-20 lg:grid-cols-[1.03fr_.97fr]">
-          <div className="relative z-10">
-            <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-4 py-2 text-xs font-semibold text-blue-800 shadow-sm">
-              <Sparkles className="size-3.5" /> Technology that moves business forward
-            </div>
-            <p className="eyebrow mt-8 text-primary">OneCore Technologies Ltd · Kenya</p>
-            <h1 className="mt-4 max-w-2xl text-4xl font-bold leading-[1.04] tracking-tight text-slate-950 md:text-6xl xl:text-7xl">
-              One platform. <span className="text-primary">Every part</span> of your business connected.
+      <section className="relative isolate overflow-hidden bg-[#f4f8ff]">
+        <div className="absolute inset-0 -z-10 bg-[linear-gradient(110deg,#f8fbff_0%,#edf4ff_58%,#dceaff_100%)]" />
+        <div className="container-page grid min-h-[390px] items-center gap-5 py-9 md:min-h-[440px] md:grid-cols-[1.02fr_.98fr] md:py-12">
+          <div className="relative z-10 max-w-3xl">
+            <h1 className="text-4xl font-bold leading-[1.08] tracking-tight text-[#071b53] md:text-5xl xl:text-6xl">
+              Powering Your Business<br/>with <span className="text-[#1262e9]">Smart Digital Solutions</span>
             </h1>
-            <p className="mt-6 max-w-xl text-base leading-7 text-slate-600 md:text-lg">
-              Run your operations with connected finance, people, inventory, payments and industry workflows — supported by secure infrastructure and integrations.
+            <p className="mt-5 max-w-xl text-base leading-7 text-slate-700 md:text-lg">
+              OneCore brings together powerful business modules, seamless integrations and intelligent tools to help you work smarter, boost productivity and grow your business.
             </p>
-            <div className="mt-9 flex flex-wrap gap-3">
-              <Button size="lg" asChild><Link to="/register">Get Started <ArrowRight /></Link></Button>
-              <Button variant="outline" size="lg" asChild><Link to="/solutions">Explore solutions <ArrowUpRight /></Link></Button>
-            </div>
-            <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-slate-600">
-              <span className="inline-flex items-center gap-2"><ShieldCheck className="size-4 text-primary"/> Secure access controls</span>
-              <span className="inline-flex items-center gap-2"><Check className="size-4 text-primary"/> Connected workflows</span>
-              <span className="inline-flex items-center gap-2"><Cloud className="size-4 text-primary"/> Cloud-ready platform</span>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Button size="lg" asChild><Link to="/register"><Zap className="mr-1 size-4"/> Get Started <ArrowRight/></Link></Button>
+              <Button variant="outline" size="lg" asChild><Link to="/solutions"><span className="mr-1">▶</span> Watch Demo</Link></Button>
             </div>
           </div>
-          <div className="relative mx-auto w-full max-w-2xl">
-            <div className="absolute -inset-5 rounded-[2rem] bg-blue-200/40 blur-2xl" />
-            <div className="relative overflow-hidden rounded-3xl border border-white bg-slate-900 shadow-2xl">
-              <img src={hero} alt="Modern digital infrastructure and connected technology systems" width={1600} height={1104} className="h-[340px] w-full object-cover sm:h-[430px] lg:h-[500px]"/>
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950 via-slate-950/75 to-transparent p-6 pt-24 text-white sm:p-8 sm:pt-28">
-                <p className="text-xs font-semibold uppercase tracking-[.2em] text-blue-200">OneCore Digital Hub</p>
-                <p className="mt-2 max-w-md text-2xl font-semibold leading-tight sm:text-3xl">Your business operations, working together.</p>
+          <div className="relative min-w-0 self-stretch">
+            <div className="absolute inset-y-0 right-[-8vw] w-[115%] rounded-l-[48%] bg-gradient-to-br from-blue-100 via-white to-blue-500/30"/>
+            <div className="relative flex h-full min-h-[280px] items-center justify-center overflow-hidden md:min-h-[400px]">
+              <img src={hero} alt="OneCore digital technology supporting business teams" width={1600} height={1104} className="h-full max-h-[420px] w-full rounded-2xl object-cover shadow-xl"/>
+              <div className="absolute right-2 top-8 rounded-xl border border-white/80 bg-white/90 px-4 py-3 shadow-lg backdrop-blur sm:right-4">
+                <p className="text-xs font-bold text-[#071b53]">Reliable <span className="px-1 text-blue-600">•</span> Secure <span className="px-1 text-blue-600">•</span> Scalable</p>
+                <div className="mt-2 flex items-center justify-around gap-5 text-blue-600"><ShieldCheck className="size-7"/><Cloud className="size-7"/><Landmark className="size-7"/></div>
               </div>
-              <div className="absolute left-4 top-4 rounded-xl border border-white/20 bg-slate-950/70 px-4 py-3 text-white backdrop-blur sm:left-6 sm:top-6">
-                <p className="text-[10px] uppercase tracking-wider text-blue-200">Connected platform</p><p className="mt-1 text-sm font-semibold">OneCore ecosystem</p>
-              </div>
-            </div>
-            <div className="relative -mt-5 ml-auto mr-3 flex max-w-[90%] flex-wrap items-center gap-3 rounded-2xl border bg-white p-4 shadow-xl sm:mr-7">
-              <span className="grid size-10 place-items-center rounded-xl bg-blue-50 text-primary"><ShieldCheck className="size-5"/></span>
-              <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-slate-900">Built for secure operations</p><p className="text-xs text-slate-500">Roles, approvals and audit-ready workflows</p></div>
             </div>
           </div>
         </div>
       </section>
 
-      <section className="border-y bg-white">
-        <div className="container-page grid gap-6 py-8 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="relative z-10 -mt-1 bg-[#f7f9fd]">
+        <div className="container-page grid gap-3 py-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            {icon:Server,title:"Infrastructure",body:"Hosting, deployment and operations"},
-            {icon:ShieldCheck,title:"Security",body:"Access, protection and governance"},
-            {icon:Smartphone,title:"Digital products",body:"Web and mobile experiences"},
-            {icon:Landmark,title:"Financial integrations",body:"Payments, tax and reconciliation"},
-          ].map(item=><div key={item.title} className="flex items-center gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-blue-50 text-primary"><item.icon className="size-5"/></span><div><p className="text-sm font-semibold text-slate-900">{item.title}</p><p className="text-xs text-slate-500">{item.body}</p></div></div>)}
+            {icon:Zap,title:"All-in-One Platform",body:"Manage multiple business functions from one platform.",tone:"bg-blue-600"},
+            {icon:ShieldCheck,title:"Enterprise-Grade Security",body:"Your data is always protected with advanced security.",tone:"bg-violet-600"},
+            {icon:Cloud,title:"Cloud Ready",body:"Access your business anytime, anywhere.",tone:"bg-emerald-600"},
+            {icon:Headset,title:"Dedicated Support",body:"Get expert help when you need it.",tone:"bg-orange-500"},
+          ].map(item=><div key={item.title} className="flex min-h-[94px] items-center gap-4 rounded-xl border border-slate-100 bg-white p-4 shadow-[0_4px_18px_rgba(15,45,90,.08)]">
+            <span className={`grid size-14 shrink-0 place-items-center rounded-full text-white ${item.tone}`}><item.icon className="size-7"/></span>
+            <div><h2 className="text-sm font-bold text-[#071b53] md:text-base">{item.title}</h2><p className="mt-1 text-xs leading-4 text-slate-600">{item.body}</p></div>
+          </div>)}
+        </div>
+      </section>
+
+      <section className="bg-[#f7f9fd] pb-10 pt-3">
+        <div className="container-page">
+          <div className="mb-5 text-center">
+            <h2 className="text-2xl font-bold tracking-tight text-[#071b53] md:text-3xl">Solutions for Every Industry</h2>
+            <p className="mt-1 text-sm text-slate-600 md:text-base">Tailored solutions to meet the unique needs of your industry.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-9">
+            {[
+              {name:"Education",icon:GraduationCap,tone:"bg-blue-100 text-blue-700"},
+              {name:"Healthcare",icon:HeartPulse,tone:"bg-blue-100 text-blue-700"},
+              {name:"SACCO",icon:Users,tone:"bg-emerald-100 text-emerald-700"},
+              {name:"Pharmacy",icon:Pill,tone:"bg-orange-100 text-orange-700"},
+              {name:"Laboratory",icon:FlaskConical,tone:"bg-blue-100 text-blue-700"},
+              {name:"Property",icon:House,tone:"bg-emerald-100 text-emerald-700"},
+              {name:"Hotel",icon:BedDouble,tone:"bg-violet-100 text-violet-700"},
+              {name:"Restaurant",icon:Utensils,tone:"bg-orange-100 text-orange-700"},
+              {name:"Services",icon:Settings,tone:"bg-blue-100 text-blue-700"},
+            ].map(item=><Link key={item.name} to="/solutions" className={`flex min-h-[82px] flex-col items-center justify-center gap-2 rounded-xl px-2 py-3 text-center transition hover:-translate-y-0.5 hover:shadow-md ${item.tone}`}>
+              <item.icon className="size-7"/><span className="text-xs font-semibold text-[#071b53]">{item.name}</span>
+            </Link>)}
+          </div>
         </div>
       </section>
 
