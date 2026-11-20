@@ -558,3 +558,77 @@ def list_developer_article_sources(article_id: int, membership=Depends(active_me
     rows = db.query(KnowledgeArticleSource).filter_by(article_id=article.id).all()
     return [{"id": x.id, "label": x.label, "source_type": x.source_type,
              "source_reference": x.source_reference, "excerpt": x.excerpt} for x in rows]
+
+
+
+@router.get("/public/articles/{article_id}/attachments")
+def list_public_article_attachments(article_id: int, db: Session = Depends(get_db)):
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="platform_public", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Public knowledge article not found")
+    rows = db.query(KnowledgeArticleAttachment).filter_by(article_id=article.id, scan_status="clean").all()
+    return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
+             "byte_size": x.byte_size} for x in rows]
+
+
+@router.get("/public/articles/{article_id}/attachments/{attachment_id}/download")
+def download_public_article_attachment(article_id: int, attachment_id: int, db: Session = Depends(get_db)):
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="platform_public", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Public knowledge article not found")
+    row = db.query(KnowledgeArticleAttachment).filter_by(
+        id=attachment_id, article_id=article.id, scan_status="clean"
+    ).first()
+    if not row or not row.object_key:
+        raise HTTPException(404, "Public knowledge attachment not found")
+    try:
+        url = _s3().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": row.object_key,
+        }, ExpiresIn=300)
+    except Exception as exc:
+        raise HTTPException(502, "Private object storage could not issue a download link") from exc
+    return {"url": url, "filename": row.filename, "expires_in_seconds": 300}
+
+
+@router.get("/developer/articles/{article_id}/attachments")
+def list_developer_article_attachments(article_id: int, membership=Depends(active_membership),
+                                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "developer":
+        raise HTTPException(403, "Developer knowledge access is required")
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="developer", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Developer knowledge article not found")
+    rows = db.query(KnowledgeArticleAttachment).filter_by(article_id=article.id, scan_status="clean").all()
+    return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
+             "byte_size": x.byte_size} for x in rows]
+
+
+@router.get("/developer/articles/{article_id}/attachments/{attachment_id}/download")
+def download_developer_article_attachment(article_id: int, attachment_id: int,
+                                          membership=Depends(active_membership),
+                                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "developer":
+        raise HTTPException(403, "Developer knowledge access is required")
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="developer", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Developer knowledge article not found")
+    row = db.query(KnowledgeArticleAttachment).filter_by(
+        id=attachment_id, article_id=article.id, scan_status="clean"
+    ).first()
+    if not row or not row.object_key:
+        raise HTTPException(404, "Developer knowledge attachment not found")
+    try:
+        url = _s3().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": row.object_key,
+        }, ExpiresIn=300)
+    except Exception as exc:
+        raise HTTPException(502, "Private object storage could not issue a download link") from exc
+    return {"url": url, "filename": row.filename, "expires_in_seconds": 300}
