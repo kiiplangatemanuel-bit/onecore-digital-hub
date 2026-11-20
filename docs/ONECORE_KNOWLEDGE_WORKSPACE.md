@@ -30,7 +30,7 @@ The workspace provides Finance, HR, Payroll, Inventory, POS, School, Healthcare,
 - Organisation attachments link to an existing managed file belonging to the same organisation. The API checks the file is not deleted, is not a folder and has a clean malware-scan status before linking it.
 - The attachment record stores filename, media type, byte size, SHA-256 and scan status. Actual bytes and download authorization remain owned by the managed-file service.
 - Root Superadmin can upload platform documents (PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX, up to 20 MB) into a separate private object-storage prefix. Uploads fail closed unless the malware scanner and private object storage are configured; clean status, checksum and object reference are recorded.
-- Platform attachment downloads require Root Superadmin authorization and use short-lived presigned URLs. Tenant files are never exposed as global platform attachments.
+- Platform attachment downloads require Root Superadmin authorization for internal articles, active developer membership for developer articles, or no login for published public articles. All use short-lived presigned URLs. Tenant files are never exposed as global platform attachments.
 - Organisation readers can submit a 1–5 rating, comments and an evidence reference. Evidence should be specific enough for an administrator to reproduce the correction.
 
 ## Freshness and indexing
