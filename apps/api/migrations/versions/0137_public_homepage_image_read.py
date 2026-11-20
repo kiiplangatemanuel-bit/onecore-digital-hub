@@ -5,8 +5,8 @@ Revises: 0136_ai_usage_control_read_policies
 """
 from alembic import op
 
-revision = "0137_public_homepage_image_read"
-down_revision = "0136_ai_usage_control_read_policies"
+revision = "0143_public_homepage_image_read"
+down_revision = "0142_superadmin_maintenance_no_approval"
 branch_labels = None
 depends_on = None
 
