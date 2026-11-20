@@ -35,9 +35,13 @@ export function MaintenanceNoticeBanner() {
   const notices = useQuery({
     queryKey: ["public-maintenance-notices"],
     queryFn: ({ signal }) => api.listPublicMaintenanceNotices(signal),
-    staleTime: 15_000,
-    refetchInterval: 30_000,
-    retry: 2,
+    // Refresh on every page mount and continue polling while backgrounded,
+    // so Superadmin publications reach users without a manual reload.
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: true,
+    retry: 5,
+    refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
 
@@ -66,7 +70,7 @@ export function MaintenanceNoticeBanner() {
   if (notices.isError) {
     return (
       <div className="fixed bottom-4 right-4 z-[100] flex max-w-sm items-center gap-3 rounded-lg border border-amber-500/40 bg-background p-3 text-sm text-foreground shadow-xl" role="status">
-        <span className="min-w-0">OneCore service announcements could not be loaded.</span>
+        <span className="min-w-0">Maintenance notices are temporarily unavailable. OneCore will keep checking automatically.</span>
         <button type="button" onClick={() => void notices.refetch()} className="shrink-0 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground">
           Retry
         </button>
