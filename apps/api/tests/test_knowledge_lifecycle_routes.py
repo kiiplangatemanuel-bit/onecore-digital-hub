@@ -106,3 +106,19 @@ def test_platform_feedback_rls_allows_root_review_without_tenant_scope():
     assert "knowledge_article_feedback_root_read" in migration
     assert "knowledge_article_feedback_root_update" in migration
     assert "u.platform_role = 'root_superadmin'" in migration
+
+
+
+def test_platform_attachment_upload_is_scanned_and_private():
+    source = (Path(__file__).parents[1] / "app" / "api" / "knowledge_lifecycle_routes.py").read_text()
+    assert "_scan(data)" in source
+    assert "platform/knowledge/" in source
+    assert "generate_presigned_url" in source
+    assert "scan_status != \"clean\"" in source
+
+
+def test_platform_attachment_object_key_migration_is_additive():
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0139_platform_knowledge_attachment_objects.py").read_text()
+    assert 'revision = "0139_platform_knowledge_attachment_objects"' in migration
+    assert 'down_revision = "0138_knowledge_developer_audience"' in migration
+    assert 'sa.Column("object_key", sa.String(512), nullable=True)' in migration
