@@ -307,7 +307,7 @@ export const api = {
   requestPasswordReset: (email: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/request", { method: "POST", body: { email } }),
   confirmPasswordReset: (token: string, newPassword: string) => apiRequest<{ status: string; message: string }>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password: newPassword } }),
   listPublicIncidents: (signal?: AbortSignal) => rootRequest<PublicIncident[]>("/api/v1/portals/status/public/incident", signal),
-  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
+  listPublicMaintenanceNotices: (signal?: AbortSignal) => rootRequest<Array<{id:number;title:string;description:string;mode:string;status:string;services:string[];timezone:string;starts_at:string;ends_at:string;updated_at:string}>>("/api/v1/admin/platform/public-maintenance-notices", signal),
   status: async (signal?: AbortSignal): Promise<PlatformStatus> => {
     const [health, ready] = await Promise.allSettled([rootRequest<Health>("/health", signal), rootRequest<Health>("/ready", signal)]);
     const ok = health.status === "fulfilled" && health.value.status === "ok";
