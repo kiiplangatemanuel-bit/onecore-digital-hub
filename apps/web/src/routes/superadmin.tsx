@@ -416,8 +416,18 @@ export function Superadmin() {
       const scope={...maintenanceScope};
       if(maintenance.services.trim())scope.services=maintenance.services.split(",").map(v=>v.trim()).filter(Boolean);
       else delete scope.services;
+      const title=maintenance.title.trim();
+      const reasonText=maintenance.reason.trim();
+      const start=new Date(maintenance.starts_at);
+      const end=new Date(maintenance.ends_at);
+      if(title.length<3){toast.error("Enter a maintenance title with at least 3 characters");return;}
+      if(reasonText.length<3){toast.error("Enter a reason with at least 3 characters");return;}
+      if(!maintenance.starts_at||Number.isNaN(start.getTime())){toast.error("Choose a valid maintenance start date and time");return;}
+      if(!maintenance.ends_at||Number.isNaN(end.getTime())){toast.error("Choose a valid maintenance end date and time");return;}
+      if(end<=start){toast.error("Maintenance end time must be later than its start time");return;}
+      if(maintenance.mode!=="announcement_only"&&!Object.values(scope).some(values=>Array.isArray(values)&&values.length>0)){toast.error("Restrictive maintenance requires at least one affected service, module, tenant, branch, environment or user group");return;}
       const editingId=maintenanceEditId;
-      await apiRequest(editingId?`/admin/platform/maintenance-windows/${editingId}`:"/admin/platform/maintenance-windows",{method:editingId?"PATCH":"POST",body:{title:maintenance.title,description:maintenance.description,mode:maintenance.mode,scope,timezone:maintenance.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:new Date(maintenance.starts_at).toISOString(),ends_at:new Date(maintenance.ends_at).toISOString(),reason:maintenance.reason}});
+      await apiRequest(editingId?`/admin/platform/maintenance-windows/${editingId}`:"/admin/platform/maintenance-windows",{method:editingId?"PATCH":"POST",body:{title,description:maintenance.description,mode:maintenance.mode,scope,timezone:maintenance.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",starts_at:start.toISOString(),ends_at:end.toISOString(),reason:reasonText}});
       setMaintenanceEditId(null);
       setMaintenanceScope({});
       setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
