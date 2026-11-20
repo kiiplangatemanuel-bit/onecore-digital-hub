@@ -585,7 +585,6 @@ def list_organization_members(membership=Depends(active_membership), db: Session
              "user_is_active": u.is_active} for m, u in rows]
 
 
-@router.patch("/members/{membership_id}")
 def _validate_organization_admin_member_change(actor_membership, target_membership, payload):
     """Tenant admins may manage staff, but cannot appoint or administer peer org admins."""
     target_is_admin = (target_membership.role or "").lower() == "org_admin"
@@ -598,6 +597,7 @@ def _validate_organization_admin_member_change(actor_membership, target_membersh
         raise HTTPException(409, "You cannot remove your own organization administrator access")
 
 
+@router.patch("/members/{membership_id}")
 def update_organization_member(membership_id: int, payload: OrganizationMemberUpdateIn,
                                membership=Depends(active_membership), user: User=Depends(current_user),
                                db: Session=Depends(get_db)):
