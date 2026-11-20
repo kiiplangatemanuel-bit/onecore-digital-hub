@@ -11,6 +11,7 @@ from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.core.identity_models import PlatformPermissionOverride
 from app.api import public_site_admin as cms
 from app.core.security import require_platform_permission
+from app.api.portal_workflows import list_public_portal_content
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
     publish_content, withdraw_content, public_content, publish_due_scheduled_content, update_content,
@@ -184,8 +185,18 @@ def test_public_careers_feed_never_returns_private_applications():
             owner_user_id=author.id, visibility="private", status="submitted",
             payload={"applicant_email": "private@example.test", "cv_object_key": "private/cv.pdf"},
         ))
+        db.add(PortalWorkflowRecord(
+            portal_key="careers", record_type="vacancy", organization_id=None,
+            owner_user_id=author.id, visibility="public", status="published",
+            payload={"title": "Public role", "description": "Public vacancy"},
+        ))
         db.commit()
         assert public_content("careers", db) == []
+        public_vacancies = list_public_portal_content("careers", "vacancy", 50, db)
+        assert len(public_vacancies) == 1
+        assert public_vacancies[0]["payload"]["title"] == "Public role"
+        assert "applicant_email" not in str(public_vacancies)
+        assert "cv_object_key" not in str(public_vacancies)
     engine.dispose()
 
 
