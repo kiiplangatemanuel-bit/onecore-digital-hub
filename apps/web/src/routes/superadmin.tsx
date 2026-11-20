@@ -84,6 +84,7 @@ export function Superadmin() {
   const [tab,setTab]=useState<Tab>("overview");
   const [sidebarOpen,setSidebarOpen]=useState(false);
   const [sidebarSearch,setSidebarSearch]=useState("");
+  const [dateRange,setDateRange]=useState("30");
   const [reason,setReason]=useState("Administrative action approved");
   const [subscriptionReason,setSubscriptionReason]=useState("");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
@@ -132,7 +133,7 @@ export function Superadmin() {
     return ()=>window.removeEventListener("hashchange",selectHashTab);
   },[visibleTabs]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
-  const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
+  const overview=useQuery({queryKey:["superadmin-overview",dateRange],queryFn:()=>{const end=new Date();const start=new Date(end.getTime()-(Number(dateRange)-1)*24*60*60*1000);return apiRequest<Row>("/admin/platform/overview?date_from="+encodeURIComponent(start.toISOString())+"&date_to="+encodeURIComponent(end.toISOString()));},enabled:!!token&&can("dashboard.read"),retry:false});
   const dashboardOrganizations=useQuery({queryKey:["superadmin-dashboard-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=5"),enabled:!!token&&tab==="overview"&&can("organizations.read"),retry:false});
   const integrations=useQuery({queryKey:["superadmin-integrations"],queryFn:()=>apiRequest<Row>("/admin/platform/integrations/overview"),enabled:!!token&&(tab==="integrations"||tab==="operations")&&can("integrations.read"),retry:false});
   const operationsStatus=useQuery({queryKey:["superadmin-operations-status"],queryFn:()=>api.status(),enabled:!!token&&tab==="operations",retry:false,refetchInterval:30_000});
@@ -511,13 +512,14 @@ export function Superadmin() {
           {overview.isPending?<div className="rounded-xl border bg-white p-8 text-sm text-slate-500">Loading live platform metrics…</div>:overview.isError?<div role="alert" className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-700">{describeApiError(overview.error)}</div>:<>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div><h2 className="text-xl font-bold tracking-tight text-[#0b2458]">Superadmin Dashboard</h2><p className="text-xs text-slate-500">Manage the OneCore platform, organizations and system operations.</p></div>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Date range<select aria-label="Dashboard date range" value={dateRange} onChange={event=>setDateRange(event.target.value)} className="bg-transparent font-semibold outline-none"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select></label>
               <div className="flex items-center gap-2"><span className="rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><span className="mr-2 inline-block size-2 rounded-full bg-emerald-500"/>API {overview.isSuccess?"Connected":"Checking"}</span><Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/>Refresh</Button></div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
               <DashboardMetric icon={<Building2 className="size-5"/>} label="Total Organizations" value={overview.data.organizations??"—"} sub={String(overview.data.active_organizations??0)+" active organizations"} tone="blue"/>
               <DashboardMetric icon={<Boxes className="size-5"/>} label="Active Modules" value={overview.data.enabled_modules??"—"} sub="Across organizations" tone="green"/>
               <DashboardMetric icon={<Users className="size-5"/>} label="Total Users" value={overview.data.users??"—"} sub={String(overview.data.active_users??0)+" active users"} tone="purple"/>
-              <DashboardMetric icon={<ShieldCheck className="size-5"/>} label="System Health" value={dashboardServices.length?dashboardServices.every(service=>String(service.status)==="healthy")?"Healthy":dashboardServices.some(service=>String(service.status)==="unhealthy")?"Attention":"Unverified":"Unverified"} sub="Based on reported service checks; uptime is not fabricated" tone="orange"/>
+              <DashboardMetric icon={<ShieldCheck className="size-5"/>} label="System Uptime" value={overview.data.system_uptime_percent==null?"Not reported":String(overview.data.system_uptime_percent)+"%"} sub={overview.data.system_uptime_percent==null?"Uptime telemetry is not exposed by the current API":"Verified uptime telemetry"} tone="orange"/>
             </div>
             <div className="mt-4 grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(280px,0.48fr)_220px]">
               <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm 2xl:col-span-2">
