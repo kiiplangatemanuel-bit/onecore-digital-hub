@@ -8,6 +8,7 @@ from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.developer_access_models import DeveloperAccessRequest
 from app.api.developer_access import DeveloperAccessReviewIn, review_developer_access_request
+from app.api.developer_api_keys import DeveloperApiKeyCreate, create_developer_api_key
 
 
 def _db():
@@ -95,3 +96,58 @@ def test_developer_access_approval_routes_are_registered():
     assert "/api/v1/developer/access-requests" in paths
     assert "/api/v1/admin/platform/developer-access-requests" in paths
     assert "/api/v1/admin/platform/developer-access-requests/{request_id}/review" in paths
+
+def test_api_key_issuance_is_denied_until_request_is_approved():
+    engine = _db()
+    with Session(engine) as db:
+        org, admin, row = _seed(db)
+        requestor = db.get(User, row.requested_by_user_id)
+        with pytest.raises(HTTPException) as error:
+            create_developer_api_key(
+                DeveloperApiKeyCreate(organization_id=org.id, name="Pre-approval key"),
+                requestor, db,
+            )
+        assert error.value.status_code == 403
+    engine.dispose()
+
+
+def test_api_key_scope_cannot_exceed_approved_request():
+    engine = _db()
+    with Session(engine) as db:
+        org, admin, row = _seed(db)
+        row.status = "approved"
+        row.requested_environment = "sandbox"
+        row.requested_scopes = ["organization:read"]
+        db.commit()
+        requestor = db.get(User, row.requested_by_user_id)
+        with pytest.raises(HTTPException) as error:
+            create_developer_api_key(
+                DeveloperApiKeyCreate(
+                    organization_id=org.id, name="Excess scope",
+                    scopes=["inventory:read"],
+                ),
+                requestor, db,
+            )
+        assert error.value.status_code == 403
+    engine.dispose()
+
+
+def test_production_key_requires_explicit_production_approval():
+    engine = _db()
+    with Session(engine) as db:
+        org, admin, row = _seed(db)
+        row.status = "approved"
+        row.requested_environment = "sandbox"
+        row.requested_scopes = ["organization:read"]
+        db.commit()
+        requestor = db.get(User, row.requested_by_user_id)
+        with pytest.raises(HTTPException) as error:
+            create_developer_api_key(
+                DeveloperApiKeyCreate(
+                    organization_id=org.id, name="Production key",
+                    environment="production", scopes=["organization:read"],
+                ),
+                requestor, db,
+            )
+        assert error.value.status_code == 403
+    engine.dispose()
