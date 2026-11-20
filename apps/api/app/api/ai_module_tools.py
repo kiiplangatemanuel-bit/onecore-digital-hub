@@ -56,6 +56,21 @@ class ModuleQueryIn(BaseModel):
     limit: int = Field(default=25, ge=1, le=50)
 
 
+SENSITIVE_EXECUTION_PATTERNS = (
+    r"\\b(generate|run|process|approve|finali[sz]e)\\s+(the\\s+)?payroll\\b",
+    r"\\b(pay|send money|transfer funds|disburse)\\b",
+    r"\\b(post|reverse)\\s+(a\\s+)?journal\\b",
+    r"\\b(approve|issue|create)\\s+(a\\s+)?(purchase order|requisition)\\b",
+    r"\\b(disburse|approve)\\s+(a\\s+)?loan\\b",
+    r"\\b(change|update|delete)\\s+(employee|student|member|stock)\\b",
+)
+
+
+def is_sensitive_execution_request(question: str) -> bool:
+    value = (question or "").lower()
+    return any(re.search(pattern, value) for pattern in SENSITIVE_EXECUTION_PATTERNS)
+
+
 def route_module(question: str, explicit: str | None = None) -> str:
     if explicit:
         return explicit
@@ -147,6 +162,8 @@ def query_onecore_module(payload: ModuleQueryIn,
                          user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
     enforce_ai_access(db, membership.organization_id)
+    if is_sensitive_execution_request(payload.question):
+        raise HTTPException(409, "This tool is read-only. Sensitive operations must use an authorized OneCore workflow with maker-checker approval.")
     module = route_module(payload.question, payload.module)
     if not _has_active_module_entitlement(db, membership.organization_id, module):
         raise HTTPException(403, f"The {module} module is not enabled for this organization")
