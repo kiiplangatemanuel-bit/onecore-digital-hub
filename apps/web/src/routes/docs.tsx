@@ -17,6 +17,8 @@ export const Route = createFileRoute("/docs")({
   component: Docs,
 });
 
+type PublicKnowledgeArticle = { id: number; title: string; summary: string; content: string; category: string; updated_at?: string | null };
+
 const areas = [
   { icon: BookOpen, t: "Getting started", topics: ["Creating your organisation", "Inviting your team", "Requesting services"] },
   { icon: Building2, t: "Workspace & accounts", topics: ["Roles and permissions", "Billing and invoices", "Support tickets"] },
@@ -28,7 +30,7 @@ const areas = [
 
 function Docs() {
   const configured = isApiConfigured();
-  const guides = useQuery({ queryKey: ["public-knowledge-articles"], queryFn: () => apiRequest<any[]>("/knowledge-base/public/articles"), enabled: configured, staleTime: 60_000, retry: 1 });
+  const guides = useQuery({ queryKey: ["public-knowledge-articles"], queryFn: () => apiRequest<PublicKnowledgeArticle[]>("/knowledge-base/public/articles"), enabled: configured, staleTime: 60_000, retry: 1 });
   return (
     <SiteLayout>
       <PageHero eyebrow="Documentation" title="Guides and references." intro="Browse approved OneCore guides and references. New articles appear here only after Superadmin review and publication." />
@@ -36,7 +38,7 @@ function Docs() {
         {!configured ? <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">The live documentation library will appear when the OneCore API is configured. The topic map below is a guide to available documentation areas, not a list of published articles.</p> :
           guides.isPending ? <div className="grid gap-4 md:grid-cols-2">{[1,2].map(n=><div key={n} className="h-28 animate-pulse rounded-xl bg-muted/40"/>)}</div> :
           guides.isError ? <p role="alert" className="rounded-xl border p-5 text-sm text-muted-foreground">{describeApiError(guides.error)}</p> :
-          guides.data?.length ? <div className="grid gap-4 md:grid-cols-2">{guides.data.map((guide: any)=><article key={guide.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(guide.title ?? "Documentation guide")}</h2>{guide.summary && <p className="mt-2 text-sm text-muted-foreground">{String(guide.summary)}</p>}<div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{String(guide.content ?? "")}</div><p className="mt-4 text-xs text-muted-foreground">{guide.category} · Updated {guide.updated_at ? new Date(guide.updated_at).toLocaleDateString() : "Recently"}</p></article>)}</div> :
+          guides.data?.length ? <div className="grid gap-4 md:grid-cols-2">{guides.data.map((guide: PublicKnowledgeArticle)=><article key={guide.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{String(guide.title ?? "Documentation guide")}</h2>{guide.summary && <p className="mt-2 text-sm text-muted-foreground">{String(guide.summary)}</p>}<div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{String(guide.content ?? "")}</div><p className="mt-4 text-xs text-muted-foreground">{guide.category} · Updated {guide.updated_at ? new Date(guide.updated_at).toLocaleDateString() : "Recently"}</p></article>)}</div> :
           <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">No public knowledge articles have been published yet. Approved guides will appear here automatically.</p>}
       </Section>
       <Section eyebrow="Documentation map" title="Browse by area">
