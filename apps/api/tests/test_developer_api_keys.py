@@ -10,6 +10,7 @@ from app.core.models import (
     AuditEvent, DeveloperApiKey, DeveloperApiKeyUsage, Membership, Organization, Record, User,
     OrganizationRolePermission, MembershipPermissionOverride,
 )
+from app.core.developer_access_models import DeveloperAccessRequest
 from app.core.platform_commerce_models import SubscriptionPlan, OrganizationSubscription
 from app.api.developer_api_keys import (
     DeveloperApiKeyCreate, create_developer_api_key, list_developer_api_keys,
@@ -24,6 +25,7 @@ def _db():
         AuditEvent.__table__, DeveloperApiKey.__table__, DeveloperApiKeyUsage.__table__, Record.__table__,
         SubscriptionPlan.__table__, OrganizationSubscription.__table__,
         OrganizationRolePermission.__table__, MembershipPermissionOverride.__table__,
+        DeveloperAccessRequest.__table__,
     ])
     return engine
 
@@ -47,6 +49,18 @@ def _user(db, organization, email, role="developer"):
     db.add(OrganizationSubscription(
         organization_id=organization.id, plan_id=plan.id, status="active",
         created_by=user.id,
+    ))
+    db.flush()
+    db.add(DeveloperAccessRequest(
+        organization_id=organization.id, requested_by_user_id=user.id,
+        status="approved",
+        requested_scopes=[
+            "organization:read", "inventory:read", "procurement:read", "invoices:read",
+            "payments:read", "procurement:suppliers:read", "finance:accounts:read",
+            "inventory:products:read", "hr:employees:read", "pos:sales:read",
+        ],
+        requested_environment="production",
+        business_justification="Approved test access", review_reason="Test approval",
     ))
     db.flush()
     return user
