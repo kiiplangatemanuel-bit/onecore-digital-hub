@@ -76,3 +76,17 @@ def test_platform_api_key_revocation_requires_reason_and_writes_audit_event():
         assert audit.organization_id == org.id
         assert "Security incident review" in audit.detail
     engine.dispose()
+
+
+def test_platform_api_management_rls_is_additive_and_role_scoped():
+    from pathlib import Path
+
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0138_platform_developer_api_admin_rls.py"
+    source = migration.read_text()
+    assert 'revision = "0138_platform_developer_api_admin_rls"' in source
+    assert 'down_revision = "0137_developer_access_approval"' in source
+    assert "platform_developer_api_key_select" in source
+    assert "platform_developer_api_key_update" in source
+    assert "platform_developer_api_key_usage_select" in source
+    assert "'root_superadmin', 'developer_api_admin'" in source
+    assert "DISABLE ROW LEVEL SECURITY" not in source
