@@ -9,6 +9,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.developer_access_models import DeveloperAccessRequest
 from app.core.models import (
     AccountingAccount, AccountingInvoice, AccountingInvoicePayment, AuditEvent, DeveloperApiKey,
     DeveloperApiKeyUsage, DeveloperWebhookDelivery, DeveloperWebhookEndpoint, POSSale,
@@ -68,6 +69,26 @@ def _can_manage_key(db: Session, key: DeveloperApiKey, user: User) -> bool:
     if not membership or membership.role not in {"org_admin", "developer"}:
         return False
     return membership.role == "org_admin" or key.created_by_user_id == user.id
+
+
+def _approved_access(db: Session, organization_id: int, scopes: list[str] | None = None, environment: str | None = None):
+    """Require a live platform approval and enforce the approved scope ceiling."""
+    rows = db.query(DeveloperAccessRequest).filter_by(
+        organization_id=organization_id, status="approved"
+    ).order_by(DeveloperAccessRequest.reviewed_at.desc()).all()
+    now = _now()
+    approval = next((row for row in rows if row.expires_at is None or
+        (row.expires_at.replace(tzinfo=timezone.utc) if row.expires_at.tzinfo is None else row.expires_at) > now), None)
+    if not approval:
+        raise HTTPException(403, "Developer API access has not been approved or is no longer active")
+    approved_scopes = set(approval.requested_scopes or [])
+    requested = set(scopes or [])
+    denied = sorted(requested - approved_scopes)
+    if denied:
+        raise HTTPException(403, {"message": "Requested API key scopes exceed the approved access", "scopes": denied})
+    if environment == "production" and approval.requested_environment != "production":
+        raise HTTPException(403, "Production API access requires explicit production approval")
+    return approval
 
 
 def _key_out(key: DeveloperApiKey, usage_count: int = 0) -> dict:
@@ -206,6 +227,7 @@ def create_developer_api_key(
     if payload.organization_id != active.organization_id:
         raise HTTPException(404, "Developer resource not found")
     membership = _membership(db, user, payload.organization_id)
+    _approved_access(db, payload.organization_id, payload.scopes, payload.environment)
     if payload.environment == "production" and membership.role != "org_admin":
         raise HTTPException(403, "Only an organization administrator may issue production API keys")
     invalid = sorted(set(payload.scopes) - ALLOWED_SCOPES)
@@ -354,6 +376,7 @@ def current_developer_api_key(
         raise HTTPException(403, "Developer module is not included in the organization's active subscription")
     if not has_effective_permission(db, membership, "developer", "read"):
         raise HTTPException(403, "Developer API key owner no longer has developer module access")
+    _approved_access(db, key.organization_id, key.scopes, key.environment)
     request.state.developer_api_key_id = key.id
     return key
 
