@@ -460,6 +460,25 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
              "a2": journal_a2_id, "b": journal_b_id},
         ).scalars().all())
         assert visible_accounting_journals == {journal_orgwide_id, journal_a1_id}
+
+        # Exercise the exact read-only adapter used by OneCore AI under the
+        # production-equivalent NOBYPASSRLS runtime role. Tenant A can retrieve
+        # its selected-branch journal, but even an explicit Tenant B ID cannot
+        # widen the query beyond the verified app.organization_id context.
+        from app.api.ai_module_tools import query_module_records
+        class _ConnectionReadAdapter:
+            def execute(self, statement):
+                return connection.execute(statement)
+        ai_read_db = _ConnectionReadAdapter()
+        tenant_a_ai_rows = query_module_records(
+            ai_read_db, org_a_id, "finance", "RLS test", branch_a1_id, 10,
+        )
+        assert tenant_a_ai_rows["count"] == 1
+        assert tenant_a_ai_rows["records"][0]["record"]["journal_number"].startswith("RLS-A1-")
+        tenant_b_ai_rows = query_module_records(
+            ai_read_db, org_b_id, "finance", "RLS test", None, 10,
+        )
+        assert tenant_b_ai_rows["count"] == 0
         with pytest.raises(DBAPIError):
             with connection.begin_nested():
                 connection.execute(insert(WorkflowNotificationDelivery).values(
