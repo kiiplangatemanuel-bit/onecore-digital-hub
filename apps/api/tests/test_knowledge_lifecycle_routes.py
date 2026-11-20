@@ -166,3 +166,12 @@ def test_global_organization_knowledge_rls_migration_is_additive():
     assert "knowledge_article_attachments_global_org_select" in source
     assert "current_setting('app.organization_id', true)" in source
     assert "m.is_active = true" in source
+
+
+def test_global_organization_attachment_download_is_registered():
+    paths = {route.path: route for route in lifecycle.router.routes}
+    path = "/api/v1/knowledge-base/lifecycle/organization/articles/{article_id}/attachments/{attachment_id}/download"
+    assert path in paths
+    names = {getattr(dep.call, "__name__", "") for dep in paths[path].dependant.dependencies}
+    assert "active_membership" in names
+    assert "current_user" in names
