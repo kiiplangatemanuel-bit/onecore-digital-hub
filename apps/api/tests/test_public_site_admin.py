@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
-from app.core.platform_catalog_models import PlatformGlobalConfig, PlatformPermissionOverride
+from app.core.platform_catalog_models import PlatformGlobalConfig
+from app.core.identity_models import PlatformPermissionOverride
 from app.api import public_site_admin as cms
 from app.core.security import require_platform_permission
 from app.api.public_site_admin import (
