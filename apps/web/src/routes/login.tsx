@@ -30,6 +30,8 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   const [accessMessage,setAccessMessage] = useState("");
   const [loginStatus, setLoginStatus] = useState("");
   const [developerOrg,setDeveloperOrg] = useState("");
+  const [developerReason,setDeveloperReason] = useState("");
+  const [developerRequestMessage,setDeveloperRequestMessage] = useState("");
   const challengeSubmitted = useRef(false);
 
   // Clean credentials left in the URL by an older deployed login bundle or
@@ -141,6 +143,8 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
   },[developerOrganizations.data]);
   const developerAccess = useQuery({ queryKey:["developer-login-access",developerOrg], queryFn:api.workspaceAccess, enabled:developerMode && signedIn && !!developerOrg, retry:false });
   const developerAllowed = developerAccess.data?.modules.includes("developer") === true;
+  const developerRequests = useQuery({queryKey:["developer-access-requests",developerOrg],queryFn:()=>apiRequest<{requests:Array<{id:number;status:string;requested_scopes:string[];review_reason:string;expires_at:string|null}>;developer_api_enabled:boolean}>(`/developer/access-requests?organization_id=${encodeURIComponent(developerOrg)}`),enabled:developerMode&&signedIn&&!!developerOrg&&!privileged,retry:false});
+  const developerRequest = useMutation({mutationFn:()=>apiRequest<{id:number;status:string}>("/developer/access-requests",{method:"POST",body:JSON.stringify({organization_id:Number(developerOrg),requested_scopes:["organization:read","inventory:read","procurement:read","invoices:read","payments:read"],requested_environment:"sandbox",business_justification:developerReason})}),onSuccess:()=>{setDeveloperRequestMessage("Your request has been submitted for Superadmin review.");setDeveloperReason("");void queryClient.invalidateQueries({queryKey:["developer-access-requests",developerOrg]});},onError:error=>setDeveloperRequestMessage(describeApiError(error))});
   useEffect(() => {
     if (!signedIn || profile.isPending || profile.isError || !profile.data) return;
     if (isTenantDomain) {
@@ -217,6 +221,14 @@ export function LoginForm({ adminMode = false, developerMode = false, applicantM
               <p className="mt-3 text-muted-foreground">Checking developer access…</p>
             ) : developerMode && developerAllowed ? (
               <a href="/app/developer" className="mt-3 block font-semibold text-primary underline">Open developer console →</a>
+            ) : developerMode ? (
+              <div className="mt-3 space-y-3 text-muted-foreground">
+                <p>{accessMessage || "Your developer account is active. Developer API access must be approved by OneCore before credentials can be issued."}</p>
+                {developerRequests.isPending ? <p>Loading access request status…</p> : developerRequests.isError ? <p role="alert" className="text-destructive">{describeApiError(developerRequests.error)}</p> : <>
+                  {developerRequests.data?.requests.slice(0,3).map(item=><div key={item.id} className="rounded-md border p-3 text-sm"><p className="font-medium text-foreground">Request #{item.id}: {item.status}</p><p>Scopes: {item.requested_scopes.join(", ")}</p>{item.review_reason&&<p>Review: {item.review_reason}</p>}</div>)}
+                  {developerRequests.data?.developer_api_enabled ? <a href="/app/developer" className="font-semibold text-primary underline">Open developer console →</a> : <div className="space-y-2"><label htmlFor="developer-request-reason" className="block text-sm font-medium text-foreground">Why does your organization need API access?</label><textarea id="developer-request-reason" value={developerReason} onChange={event=>setDeveloperReason(event.target.value)} minLength={10} maxLength={2000} rows={3} className="w-full rounded-md border bg-background p-2 text-sm text-foreground" placeholder="Describe the systems you plan to integrate and the data you need."/><Button type="button" className="w-full" disabled={developerRequest.isPending||developerReason.trim().length<10||developerRequests.data?.requests.some(item=>item.status==="pending")} onClick={()=>developerRequest.mutate()}>{developerRequest.isPending?"Submitting request…":developerRequests.data?.requests.some(item=>item.status==="pending")?"Request awaiting review":"Request Developer API access"}</Button>{developerRequestMessage&&<p role="status" className="text-sm">{developerRequestMessage}</p>}</div>}
+                </>}
+              </div>
             ) : (
               <p className="mt-3 text-muted-foreground">{accessMessage || "This account is not authorized for this sign-in area."}</p>
             )
