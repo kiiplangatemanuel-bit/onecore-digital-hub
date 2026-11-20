@@ -388,3 +388,41 @@ def list_attachable_organization_files(membership=Depends(active_membership),
     """), {"organization_id": membership.organization_id}).mappings().all()
     return [{"id": row["id"], "name": row["name"], "content_type": row["content_type"],
              "size_bytes": row["size_bytes"], "sha256": row["sha256"]} for row in rows]
+
+
+
+@router.post("/platform/feedback/{feedback_id}/correction", status_code=201)
+def create_correction_from_feedback(feedback_id: int, payload: ReviewIn,
+                                    user: User = Depends(require_root_superadmin),
+                                    db: Session = Depends(get_db)):
+    feedback = db.query(KnowledgeArticleFeedback).filter_by(id=feedback_id).with_for_update().first()
+    if not feedback:
+        raise HTTPException(404, "Knowledge feedback not found")
+    if not feedback.evidence_reference.strip():
+        raise HTTPException(422, "Evidence reference is required before creating a correction candidate")
+    source_article = db.query(KnowledgeBaseArticle).filter_by(id=feedback.article_id).first()
+    if not source_article:
+        raise HTTPException(404, "Source article not found")
+    candidate = KnowledgeBaseArticle(
+        organization_id=None, audience="platform_internal", title=("Correction: " + source_article.title)[:180],
+        summary=("Evidence-backed correction from organisation feedback. " + feedback.comment)[:500],
+        content=("Proposed correction requires source review.\n\nReader feedback:\n" + feedback.comment +
+                 "\n\nEvidence reference:\n" + feedback.evidence_reference +
+                 "\n\nReviewer note:\n" + payload.note)[:50000],
+        category="ai-correction", tags=["feedback:" + str(feedback.id), "source-article:" + str(source_article.id)],
+        status="draft", created_by=user.id, updated_by=user.id,
+    )
+    db.add(candidate); db.flush()
+    db.add(KnowledgeArticleVersion(article_id=candidate.id, version_number=1,
+        snapshot={"title":candidate.title,"summary":candidate.summary,"content":candidate.content,
+                  "category":candidate.category,"tags":candidate.tags,"audience":candidate.audience,"status":"draft"},
+        change_note="Created from evidence-backed reader feedback", created_by=user.id))
+    db.add(KnowledgeArticleSource(article_id=candidate.id, label="Reader-submitted evidence",
+        source_type="document", source_reference=feedback.evidence_reference[:1000],
+        excerpt=feedback.comment[:2000], created_by=user.id))
+    feedback.status = "triaged"
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="knowledge_base.correction.created_from_feedback", resource_type="knowledge_base_article",
+        resource_id=str(candidate.id), detail=f"feedback_id={feedback.id}; source_article_id={source_article.id}"))
+    db.commit()
+    return {"id": candidate.id, "status": candidate.status, "approval_endpoint": f"/api/v1/knowledge-base/platform/corrections/{candidate.id}/approve"}
