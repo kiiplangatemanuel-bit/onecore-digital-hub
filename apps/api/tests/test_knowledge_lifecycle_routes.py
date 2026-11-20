@@ -13,6 +13,10 @@ def test_knowledge_lifecycle_routes_are_registered():
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/sources" in paths
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/attachments" in paths
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/feedback" in paths
+    assert "/api/v1/knowledge-base/lifecycle/platform/feedback" in paths
+    assert "/api/v1/knowledge-base/lifecycle/platform/feedback/{feedback_id}" in paths
+    assert "/api/v1/knowledge-base/lifecycle/platform/feedback/{feedback_id}/correction" in paths
+    assert "/api/v1/knowledge-base/lifecycle/managed-files" in paths
 
 
 def test_lifecycle_tenant_routes_require_active_membership():
@@ -83,3 +87,18 @@ def test_developer_audience_is_in_model_and_migration():
     assert "'developer'" in model
     assert "audience = 'developer'" in migration
     assert "m.role = 'developer'" in migration
+
+
+
+def test_evidence_correction_requires_submitted_evidence_and_maker_checker():
+    source = (Path(__file__).parents[1] / "app" / "api" / "knowledge_lifecycle_routes.py").read_text()
+    assert "if not feedback.evidence_reference.strip()" in source
+    assert "approval.submitted_by == user.id" in source
+    assert "knowledge_base.correction.created_from_feedback" in source
+
+
+def test_platform_feedback_rls_allows_root_review_without_tenant_scope():
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0137_knowledge_article_lifecycle.py").read_text()
+    assert "knowledge_article_feedback_root_read" in migration
+    assert "knowledge_article_feedback_root_update" in migration
+    assert "u.platform_role = 'root_superadmin'" in migration
