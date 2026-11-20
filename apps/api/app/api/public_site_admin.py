@@ -279,6 +279,9 @@ def preview_public_site_media(
     row = db.query(PlatformGlobalConfig).filter_by(config_key="public_site_media:" + media_id, is_current=True).first()
     if not row or not isinstance(row.value, dict):
         raise HTTPException(404, "Website media not found")
+    content_type = row.value.get("content_type", "")
+    if content_type not in SITE_IMAGES:
+        raise HTTPException(415, "Website media has an unsupported image type")
     try:
         remote = _s3().get_object(Bucket=settings.s3_bucket, Key=row.value["object_key"])
         data = remote["Body"].read(MAX_SITE_IMAGE_BYTES + 1)
