@@ -40,6 +40,11 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [feedbackEvidence,setFeedbackEvidence] = useState("");
   const [feedbackQueue,setFeedbackQueue] = useState<any[]>([]);
   const [selectedIds,setSelectedIds] = useState<number[]>([]);
+  const [assistantQuestion,setAssistantQuestion] = useState("");
+  const [assistantLanguage,setAssistantLanguage] = useState<"en"|"sw">("en");
+  const [assistantAnswer,setAssistantAnswer] = useState<any>(null);
+  const [assistantBusy,setAssistantBusy] = useState(false);
+  const [relatedArticles,setRelatedArticles] = useState<Article[]>([]);
 
   const base = platform ? "/knowledge-base/platform" : "/knowledge-base/organization";
   const refresh = async () => {
@@ -74,6 +79,9 @@ export function KnowledgeBasePanel({ audience }:Props) {
     try {
       const item = await apiRequest<Article>(platform?base+"/articles/"+id:"/knowledge-base/articles/"+id);
       setSelected(item);
+      const relatedEndpoint=platform?"/knowledge-base/platform/articles/"+id+"/related":"/knowledge-base/articles/"+id+"/related";
+      const related=await apiRequest<any>(relatedEndpoint).catch(()=>({results:[]}));
+      setRelatedArticles(related.results||[]);
       const prefix=platform?"/knowledge-base/lifecycle/platform/articles/":"/knowledge-base/lifecycle/articles/";
       const sourcePrefix=platform?prefix:item.audience==="developer"?"/knowledge-base/lifecycle/developer/articles/":prefix;
       const versionPrefix=!platform&&item.audience==="developer"?"/knowledge-base/lifecycle/developer/articles/":prefix;
@@ -127,10 +135,34 @@ export function KnowledgeBasePanel({ audience }:Props) {
     } catch(error) { toast.error(describeApiError(error)); }
     finally { setBusy(false); }
   };
+  const askAssistant = async () => {
+    if(!assistantQuestion.trim()) return;
+    setAssistantBusy(true);
+    try {
+      const endpoint=platform?"/knowledge-base/platform/assistant":"/knowledge-base/assistant";
+      const answer=await apiRequest<any>(endpoint,{method:"POST",body:{question:assistantQuestion,language:assistantLanguage,limit:8}});
+      setAssistantAnswer(answer);
+    } catch(error) { toast.error(describeApiError(error)); }
+    finally { setAssistantBusy(false); }
+  };
   const visibleResults = useMemo(()=>results,[results]);
   useEffect(()=>{void refresh();},[audience]);
 
   return <div className="space-y-5">
+    <section className="rounded-xl border bg-card p-5">
+      <div><h2 className="text-lg font-semibold">OneCore Knowledge Assistant</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Answers are grounded only in published documentation you are allowed to read. Each supported answer includes article citations; unsupported questions are declined.</p></div>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <input value={assistantQuestion} onChange={e=>setAssistantQuestion(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")void askAssistant();}} placeholder="Ask about an approved OneCore guide or procedure…" className="h-11 min-w-0 flex-1 rounded-md border bg-background px-3"/>
+        <select value={assistantLanguage} onChange={e=>setAssistantLanguage(e.target.value as "en"|"sw")} className="h-11 rounded-md border bg-background px-3 text-sm"><option value="en">English</option><option value="sw">Kiswahili</option></select>
+        <Button disabled={assistantBusy||!assistantQuestion.trim()} onClick={()=>void askAssistant()}>{assistantBusy?"Checking guides…":"Ask assistant"}</Button>
+      </div>
+      {assistantAnswer&&<div className="mt-4 rounded-lg border bg-muted/20 p-4">
+        <p className="whitespace-pre-wrap text-sm leading-6">{assistantAnswer.answer}</p>
+        <p className="mt-2 text-xs text-muted-foreground">{assistantAnswer.abstained?"No approved source was sufficient.":"Based on approved articles only."}</p>
+        {assistantAnswer.citations?.length>0&&<div className="mt-3 flex flex-wrap gap-2">{assistantAnswer.citations.map((source:any)=><button key={source.article_id} type="button" onClick={()=>void openArticle(source.article_id)} className="rounded-md border px-2 py-1 text-xs text-primary hover:bg-muted">{source.title} · #{source.article_id}</button>)}</div>}
+      </div>}
+    </section>
     {knowledgeStatus&&<section className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3">
       <div><p className="text-xs text-muted-foreground">Repository index</p><p className="font-semibold">{knowledgeStatus.repository_index?.available?(knowledgeStatus.repository_index?.stale?"Stale — refresh required":"Available — fresh"):"Not generated"}</p></div>
       <div><p className="text-xs text-muted-foreground">Last indexed</p><p className="text-sm font-medium">{knowledgeStatus.repository_index?.last_indexed_at?new Date(knowledgeStatus.repository_index.last_indexed_at).toLocaleString():"Not available"}</p></div>
@@ -163,6 +195,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
         <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{selected.title}</h3><p className="text-xs text-muted-foreground">{selected.category} · {selected.status}</p></div><Button size="sm" variant="outline" onClick={()=>setSelected(null)}>Close</Button></div>
         {selected.summary&&<p className="mt-3 text-sm font-medium">{selected.summary}</p>}
         <div className="mt-3 whitespace-pre-wrap text-sm leading-6">{selected.content}</div>
+        {relatedArticles.length>0&&<section className="mt-5 border-t pt-4"><h4 className="text-sm font-semibold">Related approved articles</h4><div className="mt-2 grid gap-2 sm:grid-cols-2">{relatedArticles.map(item=><button key={item.id} type="button" onClick={()=>void openArticle(item.id)} className="rounded-lg border p-3 text-left hover:bg-muted/40"><span className="block text-sm font-medium">{item.title}</span><span className="mt-1 block text-xs text-muted-foreground">{item.category} · {item.summary}</span></button>)}</div></section>}
         <div className="mt-4 flex flex-wrap gap-2">
           {selected.status==="draft"&&<Button size="sm" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/submit",{method:"POST",body:{note:"Submitted from Knowledge Base workspace"}});toast.success("Article submitted for review");await openArticle(selected.id);await refresh();}catch(e){toast.error(describeApiError(e));}}}>Submit for approval</Button>}
           {selected.status==="pending_review"&&<><Button size="sm" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/approve",{method:"POST",body:{note:"Approved in Knowledge Base workspace"}});toast.success("Article approved");await openArticle(selected.id);await refresh();}catch(e){toast.error(describeApiError(e));}}}>Approve</Button><Button size="sm" variant="outline" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/reject",{method:"POST",body:{note:"Changes required before publication"}});toast.success("Article returned for changes");await openArticle(selected.id);await refresh();}catch(e){toast.error(describeApiError(e));}}}>Reject</Button></>}
