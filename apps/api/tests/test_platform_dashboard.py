@@ -6,11 +6,13 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
     from app.core.database import Base
     from app.core.models import AuditEvent, Membership, Organization, User
     from app.core.platform_catalog_models import PlatformModule, PlatformProduct, TenantEntitlement
+    from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__,
         AuditEvent.__table__, PlatformProduct.__table__, PlatformModule.__table__, TenantEntitlement.__table__,
+        SubscriptionPlan.__table__, OrganizationSubscription.__table__,
     ])
     now = datetime.now(timezone.utc)
     try:
