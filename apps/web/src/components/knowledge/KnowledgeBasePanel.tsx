@@ -74,8 +74,9 @@ export function KnowledgeBasePanel({ audience }:Props) {
       setSelected(item);
       const prefix=platform?"/knowledge-base/lifecycle/platform/articles/":"/knowledge-base/lifecycle/articles/";
       const sourcePrefix=platform?prefix:item.audience==="developer"?"/knowledge-base/lifecycle/developer/articles/":prefix;
+      const versionPrefix=!platform&&item.audience==="developer"?"/knowledge-base/lifecycle/developer/articles/":prefix;
       const [v,src,att,files]=await Promise.all([
-        apiRequest<any[]>(prefix+id+"/versions").catch(()=>[]),
+        apiRequest<any[]>(versionPrefix+id+"/versions").catch(()=>[]),
         apiRequest<any[]>(sourcePrefix+id+"/sources").catch(()=>[]),
         apiRequest<any[]>(prefix+id+"/attachments").catch(()=>[]),
         platform?Promise.resolve([]):apiRequest<any[]>("/knowledge-base/lifecycle/managed-files").catch(()=>[]),
