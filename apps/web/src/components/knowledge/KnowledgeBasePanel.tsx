@@ -157,7 +157,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
         </div>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <section className="space-y-2"><h4 className="text-sm font-semibold">Source citations</h4>
-            {sources.map(x=><div key={x.id} className="rounded-md border p-2 text-xs"><a className="text-primary underline" href={x.source_reference} target="_blank" rel="noreferrer">{x.label}</a><p>{x.excerpt}</p></div>)}
+            {sources.map(x=><div key={x.id} className="rounded-md border p-2 text-xs">{/^https?:\/\//i.test(x.source_reference||"")?<a className="text-primary underline" href={x.source_reference} target="_blank" rel="noreferrer">{x.label}</a>:<span className="font-medium">{x.label}</span>}<p>{x.excerpt}</p><p className="break-all text-muted-foreground">{x.source_reference}</p></div>)}
             <input value={sourceLabel} onChange={e=>setSourceLabel(e.target.value)} placeholder="Source label" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
             <input value={sourceReference} onChange={e=>setSourceReference(e.target.value)} placeholder="HTTPS URL or source reference" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
             <Button size="sm" variant="outline" disabled={!sourceLabel.trim()||!sourceReference.trim()} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/"+(platform?"platform/":"")+"articles/"+selected.id+"/sources",{method:"POST",body:{label:sourceLabel,source_reference:sourceReference,source_type:"url",excerpt:""}});setSourceLabel("");setSourceReference("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Add citation</Button>
