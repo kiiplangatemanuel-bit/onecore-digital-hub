@@ -210,7 +210,6 @@ def get_organization_module_catalog(
     db: Session = Depends(get_db),
 ):
     """Return canonical groups with independent entitlement, activation and user access flags."""
-    _require_org_admin(membership)
     entitled = {
         module for module in ALL_TENANT_MODULES
         if _has_active_module_entitlement(db, membership.organization_id, module)
