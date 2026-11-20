@@ -1,5 +1,5 @@
 from app.core.authorization import ALL_TENANT_MODULES
-from app.core.module_registry import MODULE_CATALOG, MODULE_GROUPS, TENANT_MODULE_KEYS, grouped_module_catalog
+from app.core.module_registry import MODULE_CATALOG, MODULE_GROUPS, TENANT_MODULE_KEYS, grouped_module_catalog, missing_module_dependencies
 
 
 def test_registry_is_the_authoritative_tenant_module_set():
@@ -30,3 +30,14 @@ def test_grouped_catalog_keeps_entitlement_activation_and_user_access_separate()
     assert items["inventory"]["user_can_read"] is False
     assert items["inventory"]["available"] is False
     assert items["pos"]["available"] is False
+
+
+def test_shared_dependencies_are_required_but_never_automatically_enabled():
+    assert missing_module_dependencies({"school"}) == ["billing", "finance"]
+    assert missing_module_dependencies({"school", "billing", "finance"}) == []
+    assert missing_module_dependencies({"finance"}) == []
+
+
+def test_grouped_catalog_route_is_membership_scoped_not_customer_admin_only():
+    from app.core.authorization import module_for_request_path
+    assert module_for_request_path("/api/v1/workspace/modules/catalog") is None
