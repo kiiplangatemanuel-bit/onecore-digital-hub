@@ -268,7 +268,7 @@ function WorkflowWorkspace() {
         {(definitions.isError || tasks.isError) && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{describeApiError(definitions.error ?? tasks.error)}</div>}
 
         <section className="space-y-4 rounded-xl border bg-white p-5 shadow-sm">
-          <div><h2 className="text-lg font-semibold">My employee dashboard</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
+          <div><h2 className="text-lg font-semibold">My work summary</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
           {employeeDashboard.isError ? <p className="text-sm text-muted-foreground">{describeApiError(employeeDashboard.error)}</p> : employeeDashboard.isPending ? <p className="text-sm text-muted-foreground">Loading dashboard…</p> :
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Assigned</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.assigned_tasks}</p></div>
