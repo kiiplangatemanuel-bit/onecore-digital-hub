@@ -79,6 +79,13 @@ def upgrade():
             FOR INSERT WITH CHECK (
                 organization_id = NULLIF(current_setting('app.organization_id', true), '')::integer
                 AND requested_by_user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                AND EXISTS (
+                    SELECT 1 FROM public.memberships m
+                    WHERE m.organization_id = developer_access_requests.organization_id
+                      AND m.user_id = NULLIF(current_setting('app.user_id', true), '')::integer
+                      AND m.is_active = true
+                      AND m.role IN ('org_admin','owner','developer')
+                )
             )
         """)
         op.execute("""
