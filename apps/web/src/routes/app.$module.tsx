@@ -1071,7 +1071,7 @@ function DeveloperAccessRequestPanel() {
   const qc = useQueryClient();
   const access = useQuery({
     queryKey:["organization-developer-access-requests",organizationId],
-    queryFn:()=>apiRequest<{requests:Array<{id:number;status:string;requested_scopes:string[];review_reason:string;created_at:string}>;developer_api_enabled:boolean}>("/developer/access-requests?organization_id="+encodeURIComponent(organizationId)),
+    queryFn:()=>apiRequest<{requests:Array<{id:number;status:string;requested_scopes:string[];review_reason:string;created_at:string}>;developer_api_enabled:boolean}>("/developer/access-requests?organization_id="+encodeURIComponent(organizationId ?? "")),
     enabled:!!organizationId,retry:false,
   });
   const submit = useMutation({
