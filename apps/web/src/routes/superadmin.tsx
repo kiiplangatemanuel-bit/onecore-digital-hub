@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, GitBranch, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Boxes, Settings, Rocket, Plug, ScrollText, Wrench, LifeBuoy, TrendingUp, Server, Clock3, ArrowUpRight, Globe2 } from "lucide-react";
+import { Activity, Building2, GitBranch, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Boxes, Settings, Rocket, Plug, ScrollText, Wrench, LifeBuoy, TrendingUp, Server, Clock3, ArrowUpRight, Globe2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SiteLayout } from "@/components/site/SiteLayout";
 import { Section, EmptyNotice } from "@/components/site/blocks";
 import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
@@ -83,6 +82,8 @@ export function Superadmin() {
   const [token,setToken]=useState<string|null>(null);
   const qc = useQueryClient();
   const [tab,setTab]=useState<Tab>("overview");
+  const [sidebarOpen,setSidebarOpen]=useState(false);
+  const [sidebarSearch,setSidebarSearch]=useState("");
   const [reason,setReason]=useState("Administrative action approved");
   const [subscriptionReason,setSubscriptionReason]=useState("");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
@@ -132,6 +133,7 @@ export function Superadmin() {
   },[visibleTabs]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
+  const dashboardOrganizations=useQuery({queryKey:["superadmin-dashboard-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=5"),enabled:!!token&&tab==="overview"&&can("organizations.read"),retry:false});
   const integrations=useQuery({queryKey:["superadmin-integrations"],queryFn:()=>apiRequest<Row>("/admin/platform/integrations/overview"),enabled:!!token&&(tab==="integrations"||tab==="operations")&&can("integrations.read"),retry:false});
   const operationsStatus=useQuery({queryKey:["superadmin-operations-status"],queryFn:()=>api.status(),enabled:!!token&&tab==="operations",retry:false,refetchInterval:30_000});
   // Platform Operations is a permission-aware aggregation of existing operational APIs.
@@ -410,7 +412,50 @@ export function Superadmin() {
     ["Account session controls",Boolean(securityData?.session_management_enabled),"Tracked sessions and server-side revocation"],
     ["Security audit trail",Boolean(securityData?.audit_log_enabled),"Platform actions recorded in the audit log"],
   ];
-  return <SiteLayout>
+  return <div className="min-h-screen bg-[#f2f6fd] text-slate-900">
+    <div className="flex min-h-screen">
+      <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col bg-[#071d4b] text-white shadow-xl transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${sidebarOpen?"translate-x-0":"-translate-x-full"}`}>
+        <div className="flex h-[76px] items-center gap-3 border-b border-white/10 px-5">
+          <div className="grid size-10 place-items-center rounded-xl bg-blue-500 shadow-lg"><Boxes className="size-6 text-white"/></div>
+          <div><p className="text-lg font-bold leading-tight">OneCore</p><p className="text-[11px] text-blue-200">Digital Hub</p></div>
+          <button type="button" aria-label="Close navigation" onClick={()=>setSidebarOpen(false)} className="ml-auto rounded-md p-2 text-blue-100 hover:bg-white/10 lg:hidden">×</button>
+        </div>
+        <div className="border-b border-white/10 p-3"><div className="flex items-center gap-2 rounded-lg bg-blue-950/70 px-3 py-2 text-xs text-blue-100"><ShieldCheck className="size-4 text-emerald-300"/> Restricted platform access</div></div>
+        <nav aria-label="Superadmin navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
+          <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-blue-300">Main</p>
+            <button type="button" onClick={()=>{setTab("overview");setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm ${tab==="overview"?"bg-blue-600 font-semibold text-white shadow":"text-blue-100 hover:bg-white/10"}`}><LayoutDashboard className="size-4"/>Dashboard</button>
+          </div>
+          {[
+            {label:"Platform Administration",items:["organizations","modules","entitlements","subscriptions","payments","plans"] as Tab[]},
+            {label:"User & Access Management",items:["users","roles","access","security"] as Tab[]},
+            {label:"System Management",items:["integrations","partners","globalConfig"] as Tab[]},
+            {label:"Monitoring & Compliance",items:["audit","operations","incidents","featureFlags"] as Tab[]},
+            {label:"Support & Communication",items:["support","knowledge","notices"] as Tab[]},
+            {label:"Operations & Releases",items:["maintenance","operations","incidents"] as Tab[]},
+            {label:"Settings",items:["globalConfig"] as Tab[]},
+          ].map(group=>{
+            const entries=group.items.map(id=>visibleTabs.find(item=>item.id===id)).filter((item):item is {id:Tab;label:string}=>Boolean(item))
+              .filter(item=>!sidebarSearch.trim()||item.label.toLowerCase().includes(sidebarSearch.trim().toLowerCase()));
+            if(!entries.length)return null;
+            return <div key={group.label}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.label}</p><div className="space-y-1">{entries.map(item=><button key={group.label+"-"+item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>{setTab(item.id);setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${tab===item.id?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><span className="grid size-5 shrink-0 place-items-center"><Boxes className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></button>)}</div></div>;
+          })}
+          {role==="root_superadmin"&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">AI & Automation</p><a href="/superadmin-ai-usage" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Rocket className="size-4"/>OneCore AI & Usage</a><button type="button" onClick={()=>{setTab("knowledge");setSidebarOpen(false);}} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-blue-100 hover:bg-white/10"><FileText className="size-4"/>AI Knowledge Base</button></div>}
+          {(can("developers.read")||can("developers.manage"))&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">Developer tools</p><a href="/superadmin-developer-access" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Wrench className="size-4"/>Developer Console</a></div>}
+          {role==="root_superadmin"&&<a href="/superadmin-white-label" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Globe2 className="size-4"/>Custom Domains</a>}
+        </nav>
+        <div className="border-t border-white/10 p-4"><p className="text-xs font-semibold text-white">OneCore Digital Hub</p><p className="mt-1 text-[10px] text-blue-300">Secure · Scalable · Reliable</p></div>
+      </aside>
+      {sidebarOpen&&<button type="button" aria-label="Close navigation overlay" onClick={()=>setSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"/>}
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex min-h-[76px] flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur sm:px-6">
+          <button type="button" aria-label="Open navigation" onClick={()=>setSidebarOpen(true)} className="rounded-lg border p-2 text-slate-600 hover:bg-slate-50 lg:hidden"><LayoutDashboard className="size-4"/></button>
+          <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-blue-600">OneCore Digital Hub</p><h1 className="truncate text-xl font-bold tracking-tight text-[#0a2458] sm:text-2xl">Superadmin Dashboard</h1><p className="hidden text-xs text-slate-500 sm:block">Complete platform control. Real-time insights. Enterprise-grade administration.</p></div>
+          <div className="relative hidden w-56 md:block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400"/><input aria-label="Search dashboard navigation" placeholder="Search sections…" value={sidebarSearch} onChange={event=>setSidebarSearch(event.target.value)} className="h-10 w-full rounded-full border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-blue-400"/></div>
+          <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><span className="size-2 rounded-full bg-emerald-500"/>{overview.isSuccess?"API connected":"Checking API"}</span>
+          <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-blue-100 font-bold text-blue-800">{String(me.data?.full_name??"S").slice(0,1).toUpperCase()}</span><span className="max-w-28 truncate">{String(me.data?.full_name??"Superadmin")}</span></div>
+        </header>
+        <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">
+
     {tab!=="overview"&&<>
     <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-white shadow-xl sm:px-8 sm:py-10">
       <div className="pointer-events-none absolute -right-16 -top-24 -z-10 size-80 rounded-full bg-blue-500/20 blur-3xl"/>
@@ -432,7 +477,7 @@ export function Superadmin() {
     </section>
     </>}
     <Section>
-      {token && isPlatformAdministrator && visibleTabs.length>0 && <nav aria-label="Superadmin modules" className="mb-6 rounded-xl border bg-card p-3"><div className="mb-2 flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">Superadmin modules</h2><span className="text-xs text-muted-foreground">{visibleTabs.length} authorized sections</span></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{visibleTabs.map(item=><button key={item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>setTab(item.id)} className={"min-h-10 rounded-lg border px-3 py-2 text-left text-xs font-medium transition hover:bg-muted "+(tab===item.id?"border-primary bg-primary/10 text-primary":"")}>{item.label}</button>)}</div>{role==="root_superadmin"&&<a href="/superadmin-ai-usage" className="mt-3 inline-flex rounded-lg border px-3 py-2 text-xs font-semibold text-primary hover:bg-muted">AI Usage Management</a>}{role==="root_superadmin"&&<a href="/superadmin-white-label" className="mt-3 ml-2 inline-flex rounded-lg border px-3 py-2 text-xs font-semibold text-primary hover:bg-muted">Organisation White-Label &amp; Domains</a>}{(can("developers.read")||can("developers.manage"))&&<a href="/superadmin-developer-access" className="mt-3 ml-2 inline-flex rounded-lg border px-3 py-2 text-xs font-semibold text-primary hover:bg-muted">Developer API approvals</a>}</nav>}
+
       {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
       isPlatformAdministrator&&access.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your platform permissions…</div>:
@@ -503,7 +548,10 @@ export function Superadmin() {
                 </section>
               </div>
               <div className="grid gap-4 xl:grid-cols-3">
-                <section className="rounded-xl border bg-card p-4 shadow-sm xl:col-span-1"><div className="flex items-center justify-between"><h3 className="font-semibold">Recent activity</h3><button onClick={()=>setTab("audit")} className="text-xs font-semibold text-blue-600">View audit log ↗</button></div>
+                <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Recent organizations</h3><button type="button" onClick={()=>setTab("organizations")} className="text-xs font-semibold text-blue-600">View all →</button></div>
+                  {dashboardOrganizations.isPending?<p className="mt-4 text-sm text-muted-foreground">Loading organizations…</p>:dashboardOrganizations.isError?<p className="mt-4 text-xs text-destructive">{describeApiError(dashboardOrganizations.error)}</p>:!dashboardOrganizations.data?.length?<p className="mt-4 text-sm text-muted-foreground">No organizations are available to display.</p>:<div className="mt-3 space-y-3">{dashboardOrganizations.data.slice(0,5).map((org,index)=><div key={String(org.id??index)} className="flex items-center justify-between gap-2 border-b pb-2 last:border-0"><div className="min-w-0"><p className="truncate text-sm font-semibold">{String(org.name??"Organization")}</p><p className="truncate text-[11px] text-muted-foreground">{String(org.industry??"General")} · {String(org.slug??"")}</p></div><span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${org.is_active===true?"bg-emerald-50 text-emerald-700":"bg-amber-50 text-amber-700"}`}>{org.is_active===true?"Active":"Inactive"}</span></div>)}</div>}
+                </section>
+                <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center justify-between"><h3 className="font-semibold">Recent activity</h3><button onClick={()=>setTab("audit")} className="text-xs font-semibold text-blue-600">View audit log ↗</button></div>
                   {!dashboardActivity.length?<p className="mt-4 text-sm text-muted-foreground">No audit activity has been recorded yet.</p>:<div className="mt-3 space-y-3">{dashboardActivity.slice(0,6).map((item,index)=><div key={String(item.id??index)} className="flex gap-3 border-b pb-3 last:border-0"><span className="mt-1 grid size-7 shrink-0 place-items-center rounded-full bg-blue-50 text-blue-700"><Activity className="size-4"/></span><div className="min-w-0"><p className="text-sm font-medium">{String(item.action??"Platform event").replaceAll("."," · ").replaceAll("_"," ")}</p><p className="truncate text-xs text-muted-foreground">{String(item.actor??"System")} · {String(item.resource_type??"")}{item.resource_id? " #"+String(item.resource_id):""}</p><p className="text-[11px] text-muted-foreground">{item.created_at?new Date(String(item.created_at)).toLocaleString():"Time unavailable"}</p></div></div>)}</div>}
                 </section>
                 <section className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex items-center gap-2"><Server className="size-5"/><h3 className="font-semibold">System services</h3></div><div className="mt-4 space-y-3">{dashboardServices.map((service,index)=>{const status=String(service.status??"unknown");return <div key={String(service.service??index)} className="flex items-start justify-between gap-2 border-b pb-3 last:border-0"><div className="flex items-start gap-2"><span className={"mt-1 size-2 rounded-full "+(status==="healthy"?"bg-emerald-500":status==="unhealthy"?"bg-red-500":"bg-amber-500")}/><div><p className="text-sm font-medium">{String(service.service??"Service")}</p><p className="text-[11px] text-muted-foreground">{String(service.detail??"Status not reported")}</p></div></div><span className={"text-xs font-semibold capitalize "+(status==="healthy"?"text-emerald-700":status==="unhealthy"?"text-red-700":"text-amber-700")}>{status}</span></div>})}</div><p className="mt-2 text-[11px] text-muted-foreground">Unreported worker and integration states are intentionally not shown as healthy.</p></section>
@@ -680,7 +728,10 @@ export function Superadmin() {
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>
-  </SiteLayout>;
+        </main>
+      </div>
+    </div>
+  </div>;
 }
 function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:string)=>void}){
   const current=String(row.platform_role??"");
