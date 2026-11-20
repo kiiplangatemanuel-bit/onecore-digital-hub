@@ -214,6 +214,9 @@ def create_organization_article(payload: ArticleIn, membership=Depends(active_me
         published_at=None,
     )
     db.add(row); db.flush()
+    db.add(KnowledgeArticleVersion(article_id=row.id, version_number=1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Initial version", created_by=user.id))
     if payload.status == "pending_review":
         db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=membership.organization_id, submitted_by=user.id, decision="pending"))
     _audit(db, user, membership.organization_id, "knowledge_base.article.created", row.id, row.title)
@@ -347,6 +350,9 @@ def create_platform_article(payload: ArticleIn,
         published_at=None,
     )
     db.add(row); db.flush()
+    db.add(KnowledgeArticleVersion(article_id=row.id, version_number=1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Initial version", created_by=user.id))
     if payload.status == "pending_review":
         db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=None, submitted_by=user.id, decision="pending"))
     _audit(db, user, None, "knowledge_base.platform_article.created", row.id, row.title)
