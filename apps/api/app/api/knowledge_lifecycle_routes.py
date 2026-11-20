@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 from typing import Literal
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import text, or_ as sa_or
 from app.api.platform_commerce import _s3, _scan, MAX_FILE_BYTES
 
 from app.core.config import settings
@@ -61,7 +61,11 @@ def _org_article(db, article_id, membership, include_draft=False):
     query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
         KnowledgeBaseArticle.audience == "organization",
-        KnowledgeBaseArticle.organization_id == membership.organization_id,
+        sa_or(
+            KnowledgeBaseArticle.organization_id == membership.organization_id,
+            (KnowledgeBaseArticle.organization_id.is_(None)) &
+            (KnowledgeBaseArticle.status == "published"),
+        ),
     )
     if membership.role != "org_admin" or not include_draft:
         query = query.filter(KnowledgeBaseArticle.status == "published")
@@ -316,6 +320,8 @@ def link_organization_attachment(article_id: int, payload: AttachmentIn,
     if membership.role != "org_admin":
         raise HTTPException(403, "Organisation administrator permission required")
     article = _org_article(db, article_id, membership, include_draft=True)
+    if article.organization_id is None:
+        raise HTTPException(403, "Only Root Superadmin can attach media to a shared organization manual")
     file = db.execute(text("SELECT name, content_type, size_bytes, sha256, scan_status, is_folder, deleted_at FROM managed_files WHERE id=:file_id AND organization_id=:organization_id"),
         {"file_id": payload.managed_file_id, "organization_id": membership.organization_id}).mappings().first()
     if not file or file["deleted_at"] is not None or file["is_folder"]:
