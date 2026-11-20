@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import Base
 from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
-from app.core.platform_catalog_models import PlatformGlobalConfig
+from app.core.platform_catalog_models import PlatformGlobalConfig, PlatformPermissionOverride
 from app.api import public_site_admin as cms
+from app.core.security import require_platform_permission
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
     publish_content, withdraw_content, public_content, publish_due_scheduled_content, update_content,
@@ -17,7 +18,7 @@ from app.api.public_site_admin import (
 
 def _db():
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__])
+    Base.metadata.create_all(engine, tables=[User.__table__, Organization.__table__, AuditEvent.__table__, PortalWorkflowRecord.__table__, PlatformGlobalConfig.__table__, PlatformPermissionOverride.__table__])
     return engine
 
 
@@ -154,6 +155,23 @@ def test_platform_role_permissions_for_cms_and_denied_roles():
     assert "notices.create" not in recruitment_role
     assert "notices.publish" not in recruitment_role
     assert unknown_role == set()
+
+
+def test_backend_cms_permission_guard_allows_cms_and_root_but_denies_others():
+    engine = _db()
+    with Session(engine) as db:
+        cms_user = User(email="cms@example.test", full_name="CMS", password_hash="unused", platform_role="cms_admin")
+        root_user = User(email="root@example.test", full_name="Root", password_hash="unused", platform_role="root_superadmin")
+        other_user = User(email="recruitment@example.test", full_name="Recruitment", password_hash="unused", platform_role="recruitment_admin")
+        db.add_all([cms_user, root_user, other_user])
+        db.commit()
+        guard = require_platform_permission("notices.create")
+        assert guard(cms_user, db).id == cms_user.id
+        assert guard(root_user, db).id == root_user.id
+        with pytest.raises(HTTPException) as denied:
+            guard(other_user, db)
+        assert denied.value.status_code == 403
+    engine.dispose()
 
 
 def test_public_careers_feed_never_returns_private_applications():
