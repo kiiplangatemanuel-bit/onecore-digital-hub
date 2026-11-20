@@ -91,11 +91,13 @@ def upgrade() -> None:
             "knowledge_article_attachments", "knowledge_article_feedback",
             "knowledge_article_approvals",
         )
+        runtime_role = bind.execute(sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api'")).first()
         for table in tables:
             op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
             op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
-            op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO onecore_api")
-            op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {table}_id_seq TO onecore_api")
+            if runtime_role:
+                op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO onecore_api")
+                op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {table}_id_seq TO onecore_api")
             op.execute(f"""
                 CREATE POLICY {table}_read ON {table} FOR SELECT USING (
                     EXISTS (
@@ -138,10 +140,26 @@ def upgrade() -> None:
                           AND m.organization_id = a.organization_id AND m.is_active = true AND m.role = 'org_admin'))))
                 )
             """)
+        op.execute("""
+            CREATE POLICY knowledge_article_feedback_member_insert
+            ON knowledge_article_feedback FOR INSERT WITH CHECK (
+                user_id::text = current_setting('app.user_id', true)
+                AND organization_id::text = current_setting('app.organization_id', true)
+                AND EXISTS (
+                    SELECT 1 FROM knowledge_base_articles a
+                    JOIN memberships m ON m.organization_id = a.organization_id
+                    WHERE a.id = knowledge_article_feedback.article_id
+                      AND a.audience = 'organization' AND a.status = 'published'
+                      AND m.user_id::text = current_setting('app.user_id', true)
+                      AND m.organization_id = a.organization_id AND m.is_active = true
+                )
+            )
+        """)
 
 
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP POLICY IF EXISTS knowledge_article_feedback_member_insert ON knowledge_article_feedback")
         for table in ("knowledge_article_approvals", "knowledge_article_feedback",
                       "knowledge_article_attachments", "knowledge_article_sources",
                       "knowledge_article_versions"):
