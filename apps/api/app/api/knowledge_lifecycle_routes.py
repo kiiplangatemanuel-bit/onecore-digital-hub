@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.api.platform_commerce import _s3, _scan, MAX_FILE_BYTES
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.models import (
     User, KnowledgeBaseArticle, KnowledgeArticleVersion,
@@ -341,10 +342,56 @@ def add_platform_source(article_id: int, payload: SourceIn,
 
 
 @router.post("/platform/articles/{article_id}/attachments", status_code=201)
-def link_platform_attachment(article_id: int, payload: AttachmentIn,
-                             user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+async def upload_platform_attachment(article_id: int, file: UploadFile = File(...),
+                                     user: User = Depends(require_root_superadmin),
+                                     db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
-    raise HTTPException(409, "Platform attachments require a platform-managed document source; tenant files cannot be attached to global articles")
+    data = await file.read(MAX_FILE_BYTES + 1)
+    if not data or len(data) > MAX_FILE_BYTES:
+        raise HTTPException(413, "Knowledge attachments must be between 1 byte and 20 MB")
+    filename = (file.filename or "knowledge-document").replace("\\\\", "/").split("/")[-1].strip()[:255]
+    if not filename or filename in {".", ".."}:
+        raise HTTPException(422, "A valid attachment filename is required")
+    content_type = (file.content_type or "application/octet-stream").lower()[:120]
+    allowed = {
+        ".pdf": {"application/pdf"},
+        ".txt": {"text/plain"},
+        ".md": {"text/markdown", "text/plain", "application/octet-stream"},
+        ".csv": {"text/csv", "application/csv", "text/plain"},
+        ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        ".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        ".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+    }
+    suffix = __import__("pathlib").Path(filename).suffix.lower()
+    if suffix not in allowed or content_type not in allowed[suffix]:
+        raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX")
+    _scan(data)
+    digest = hashlib.sha256(data).hexdigest()
+    key = f"platform/knowledge/{article.id}/{uuid.uuid4().hex}"
+    client = _s3()
+    try:
+        client.put_object(Bucket=settings.s3_bucket, Key=key, Body=data, ContentType=content_type,
+                          Metadata={"sha256": digest, "article-id": str(article.id)})
+    except Exception as exc:
+        raise HTTPException(502, "Private object storage rejected the knowledge attachment") from exc
+    row = KnowledgeArticleAttachment(article_id=article.id, managed_file_id=None,
+        object_key=key, filename=filename, content_type=content_type, byte_size=len(data),
+        checksum_sha256=digest, scan_status="clean", created_by=user.id)
+    db.add(row)
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="knowledge_base.platform_attachment.uploaded", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=f"filename={filename}; sha256={digest}"))
+    try:
+        db.commit(); db.refresh(row)
+    except Exception:
+        db.rollback()
+        try:
+            client.delete_object(Bucket=settings.s3_bucket, Key=key)
+        except Exception:
+            pass
+        raise
+    return {"id": row.id, "filename": row.filename, "content_type": row.content_type,
+            "byte_size": row.byte_size, "scan_status": row.scan_status, "sha256": row.checksum_sha256}
 
 
 @router.get("/platform/articles/{article_id}/attachments")
@@ -353,9 +400,24 @@ def list_platform_attachments(article_id: int, user: User = Depends(require_root
     article = _platform_article(db, article_id)
     rows = db.query(KnowledgeArticleAttachment).filter_by(article_id=article.id).all()
     return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
-             "byte_size": x.byte_size, "scan_status": x.scan_status,
-             "managed_file_id": x.managed_file_id} for x in rows]
+             "byte_size": x.byte_size, "scan_status": x.scan_status} for x in rows]
 
+
+@router.get("/platform/articles/{article_id}/attachments/{attachment_id}/download")
+def download_platform_attachment(article_id: int, attachment_id: int,
+                                 user: User = Depends(require_root_superadmin),
+                                 db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    row = db.query(KnowledgeArticleAttachment).filter_by(id=attachment_id, article_id=article.id).first()
+    if not row or not row.object_key or row.scan_status != "clean":
+        raise HTTPException(404, "Platform knowledge attachment not found")
+    try:
+        url = _s3().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": row.object_key,
+        }, ExpiresIn=300)
+    except Exception as exc:
+        raise HTTPException(502, "Private object storage could not issue a download link") from exc
+    return {"url": url, "filename": row.filename, "expires_in_seconds": 300}
 
 
 class FeedbackReviewIn(BaseModel):
