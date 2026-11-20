@@ -333,6 +333,10 @@ def transcribe_voice(file: UploadFile = File(...), language: str = "en",
             transcript = transcript.strip()[:MAX_PROMPT_CHARS]
             _audit(db, membership, user, "onecore_ai.voice.transcribed", "audio",
                 f"language={language}; bytes={len(raw)}; provider={provider['name']}; chars={len(transcript)}")
+            db.add(Record(organization_id=membership.organization_id, module_key=MODULE, record_type="ai_usage", created_by=user.id,
+                data={"user_id": user.id, "provider": provider["name"], "model": settings.ai_stt_model,
+                      "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                      "voice_request": "transcription", "audio_bytes": len(raw), "created_at": datetime.now(timezone.utc).isoformat()}))
             db.commit()
             return {"text": transcript, "language": language, "provider": provider["name"]}
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -367,6 +371,10 @@ def speak_voice(payload: VoiceSpeakIn,
                 raise ValueError("Speech provider returned empty or oversized audio")
             _audit(db, membership, user, "onecore_ai.voice.generated", "speech",
                 f"language={language}; chars={len(payload.text)}; bytes={len(response.content)}; provider={provider['name']}")
+            db.add(Record(organization_id=membership.organization_id, module_key=MODULE, record_type="ai_usage", created_by=user.id,
+                data={"user_id": user.id, "provider": provider["name"], "model": settings.ai_tts_model,
+                      "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                      "voice_request": "synthesis", "audio_bytes": len(response.content), "created_at": datetime.now(timezone.utc).isoformat()}))
             db.commit()
             return Response(content=response.content, media_type="audio/mpeg",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
