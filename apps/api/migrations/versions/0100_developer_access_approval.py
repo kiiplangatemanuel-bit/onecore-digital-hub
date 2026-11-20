@@ -26,7 +26,6 @@ def upgrade():
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("status IN ('pending','approved','rejected','suspended','revoked')", name="ck_developer_access_status"),
         sa.CheckConstraint("requested_environment IN ('sandbox','production')", name="ck_developer_access_environment"),
-        sa.UniqueConstraint("organization_id", "status", name="uq_developer_access_one_status"),
     )
     op.create_index("ix_developer_access_requests_organization_id", "developer_access_requests", ["organization_id"])
     op.create_index("ix_developer_access_requests_requested_by_user_id", "developer_access_requests", ["requested_by_user_id"])
