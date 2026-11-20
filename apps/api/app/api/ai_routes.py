@@ -354,7 +354,7 @@ def speak_voice(payload: VoiceSpeakIn,
     _enforce_org_ai_budget(db, membership)
     providers = _voice_provider_config()
     language = payload.language if payload.language in SUPPORTED_LANGUAGES else "en"
-    voice = settings.ai_tts_voice.strip() or "alloy"
+    voice = (settings.ai_tts_voice_sw.strip() if language == "sw" and settings.ai_tts_voice_sw.strip() else settings.ai_tts_voice.strip()) or "alloy"
     last_error = None
     for provider in providers:
         try:
