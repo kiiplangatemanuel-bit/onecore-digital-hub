@@ -211,6 +211,9 @@ def test_media_is_private_until_linked_to_published_public_content(monkeypatch):
     engine = _db()
     with Session(engine) as db:
         author, reviewer = _users(db)
+        publisher = User(email="publisher@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
         media_id = "ab" * 16
         db.add(PlatformGlobalConfig(
             config_key="public_site_media:" + media_id, version=1,
@@ -226,9 +229,32 @@ def test_media_is_private_until_linked_to_published_public_content(monkeypatch):
         ), author, db)
         submit_content(item["id"], author, db)
         review_content(item["id"], "approve", "approved", reviewer, db)
-        publish_content(item["id"], "published", reviewer, db)
+        with pytest.raises(HTTPException) as same_reviewer:
+            publish_content(item["id"], "published", reviewer, db)
+        assert same_reviewer.value.status_code == 403
+        publish_content(item["id"], "published", publisher, db)
         response = cms.public_site_media(media_id, db)
         assert response.media_type == "image/png"
         assert response.body.startswith(b"\x89PNG")
         assert public_content("homepage", db)[0]["image_url"] == "/api/v1/public-site/media/" + media_id
+    engine.dispose()
+
+
+def test_homepage_publication_requires_a_second_approver():
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="publisher@example.test", full_name="Publisher", password_hash="unused")
+        db.add(publisher)
+        db.commit()
+        item = create_content(ContentIn(
+            section="homepage", title="Homepage hero", slug="homepage-hero", body="Hero content",
+        ), author, db)
+        submit_content(item["id"], author, db)
+        review_content(item["id"], "approve", "First review complete", reviewer, db)
+        with pytest.raises(HTTPException) as same_reviewer:
+            publish_content(item["id"], "Publish attempt by reviewer", reviewer, db)
+        assert same_reviewer.value.status_code == 403
+        published = publish_content(item["id"], "Second approver published", publisher, db)
+        assert published["status"] == "published"
     engine.dispose()
