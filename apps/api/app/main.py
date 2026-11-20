@@ -26,6 +26,7 @@ from app.core import identity_models  # noqa: F401 - register account-owned iden
 from app.core import platform_control_models  # noqa: F401 - register platform feature flags
 from app.core import platform_operations_models  # noqa: F401 - register maintenance and incident records
 from app.core import platform_catalog_models  # noqa: F401 - register products, global config and tenant entitlements
+from app.core import developer_access_models  # noqa: F401 - register developer access approvals
 from app.core.security import hash_password, set_verified_user_context
 from app.api.routes import router
 from app.api.inventory_completion import router as inventory_completion_router
@@ -63,6 +64,7 @@ from app.api.auth_mfa import router as auth_mfa_router
 from app.api.user_sessions import router as user_sessions_router
 from app.api.supabase_auth import router as supabase_auth_router
 from app.api.developer_api_keys import router as developer_api_keys_router
+from app.api.developer_access import router as developer_access_router
 from app.api.developer_webhooks import router as developer_webhooks_router
 from app.api.platform_commerce import router as platform_commerce_router
 from app.api.platform_admin import router as platform_admin_router
@@ -343,6 +345,7 @@ app.include_router(auth_mfa_router)
 app.include_router(user_sessions_router)
 app.include_router(supabase_auth_router)
 app.include_router(developer_api_keys_router)
+app.include_router(developer_access_router)
 app.include_router(developer_webhooks_router)
 app.include_router(platform_commerce_router)
 app.include_router(platform_admin_router)
