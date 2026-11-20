@@ -42,8 +42,10 @@ function OrganizationWorkspaceNavigation({ pathname, onNavigate }: { pathname:st
       {label:"Approval Workflows",href:"/app/workflows",icon:Workflow},
       {label:"Audit Logs",href:"/app/customer-admin#audit",icon:FileText},
     ]},
-    {title:"Team & Operations",visible:isManager||isOrgAdmin,items:[
+    {title:"My Work",visible:true,items:[
       {label:"Tasks & Approvals",href:"/app/workflows",icon:CheckSquare},
+    ]},
+    {title:"Team & Operations",visible:isManager||isOrgAdmin,items:[
       {label:"Reports & Analytics",href:"/app/reports",icon:ChartNoAxesCombined},
     ]},
     {title:"Business Modules",visible:true,items:modules.map(key=>({label:moduleLabels[key]??key.replaceAll("-"," ").replaceAll("_"," "),href:"/app/"+key,icon:moduleIcons[key]??Package}))},
