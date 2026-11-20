@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { CtaBand, Section } from "@/components/site/blocks";
 import { getOffering, offerings, pageHead } from "@/lib/site";
-import hero from "@/assets/hero-infrastructure.jpg";
+// Pexels free-to-use hero photograph (RDNE Stock project, photo 7491551).
+const hero = "https://images.pexels.com/photos/7491551/pexels-photo-7491551.jpeg?auto=compress&cs=tinysrgb&w=1600";
 
 export const Route = createFileRoute("/")({
   head: () =>
@@ -116,7 +117,7 @@ function Home() {
           <div className="relative min-w-0 self-stretch">
             <div className="absolute inset-y-0 right-[-8vw] w-[115%] rounded-l-[48%] bg-gradient-to-br from-blue-100 via-white to-blue-500/30"/>
             <div className="relative flex h-full min-h-[280px] items-center justify-center overflow-hidden md:min-h-[400px]">
-              <img src={hero} alt="OneCore digital technology supporting business teams" width={1600} height={1104} className="h-full max-h-[420px] w-full rounded-2xl object-cover shadow-xl"/>
+              <img src={hero} alt="Businesswoman in a blue blazer working on a laptop in a modern office" width={1600} height={1104} className="h-full max-h-[420px] w-full rounded-2xl object-cover shadow-xl"/>
               <div className="absolute right-2 top-8 rounded-xl border border-white/80 bg-white/90 px-4 py-3 shadow-lg backdrop-blur sm:right-4">
                 <p className="text-xs font-bold text-[#071b53]">Reliable <span className="px-1 text-blue-600">•</span> Secure <span className="px-1 text-blue-600">•</span> Scalable</p>
                 <div className="mt-2 flex items-center justify-around gap-5 text-blue-600"><ShieldCheck className="size-7"/><Cloud className="size-7"/><Landmark className="size-7"/></div>
