@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
-import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Smartphone, BarChart3, Landmark, Server, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Smartphone, Landmark, Server, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { CtaBand, Section } from "@/components/site/blocks";
