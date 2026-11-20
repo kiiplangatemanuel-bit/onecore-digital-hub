@@ -471,12 +471,12 @@ def test_runtime_role_enforces_tenant_reads_writes_and_append_only_audit(monkeyp
                 return connection.execute(statement)
         ai_read_db = _ConnectionReadAdapter()
         tenant_a_ai_rows = query_module_records(
-            ai_read_db, org_a_id, "finance", "RLS test", branch_a1_id, 10,
+            ai_read_db, org_a_id, "finance", f"RLS-A1-{suffix[:12]}", branch_a1_id, 10,
         )
         assert tenant_a_ai_rows["count"] == 1
         assert tenant_a_ai_rows["records"][0]["record"]["journal_number"].startswith("RLS-A1-")
         tenant_b_ai_rows = query_module_records(
-            ai_read_db, org_b_id, "finance", "RLS test", None, 10,
+            ai_read_db, org_b_id, "finance", f"RLS-A1-{suffix[:12]}", None, 10,
         )
         assert tenant_b_ai_rows["count"] == 0
         with pytest.raises(DBAPIError):
