@@ -1,10 +1,9 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Clock3, GitBranch, RefreshCw, ShieldCheck, Workflow, XCircle } from "lucide-react";
+import { Activity, Bell, BookOpen, Building2, CheckCircle2, Clock3, GitBranch, Headset, Home, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Workflow, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SiteLayout } from "@/components/site/SiteLayout";
-import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
+import { EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
@@ -73,7 +72,7 @@ function WorkflowWorkspace() {
 
   const workspaceAccess = useQuery({
     queryKey: ["workflow-workspace-access", organizationId],
-    queryFn: () => apiRequest<{ role: string }>("/workspace/access"),
+    queryFn: () => apiRequest<{ role: string; actions?: string[]; modules?: string[] }>("/workspace/access"),
     enabled: !!token && !!organizationId,
     retry: false,
   });
@@ -211,6 +210,11 @@ function WorkflowWorkspace() {
     onError: error => toast.error(describeApiError(error)),
   });
 
+  const role = (workspaceAccess.data?.role ?? "").toLowerCase();
+  const actions = workspaceAccess.data?.actions ?? [];
+  const canManageWorkflows = actions.includes("manage");
+  const canCreateWorkflows = actions.includes("create");
+  const canReviewWorkflows = actions.includes("update");
   const activeDefinitions = useMemo(() => (definitions.data ?? []).filter(item => item.status === "active"), [definitions.data]);
   const pendingTasks = tasks.data ?? [];
   const unreadNotifications = (notifications.data ?? []).filter(item => !item.is_read);
@@ -218,9 +222,40 @@ function WorkflowWorkspace() {
   const submitDefinition = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); createDefinition.mutate(); };
   const submitRequest = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); startWorkflow.mutate(); };
 
-  return <SiteLayout>
-    <PageHero eyebrow="Workspace approvals" title="Workflow task queue" intro="Submit requests, review assigned approvals, enforce maker/checker separation and monitor overdue work across your organization." />
-    <Section>
+  return <div className="min-h-screen bg-[#f3f6fc] text-slate-900">
+    <div className="flex min-h-screen">
+      <aside className="hidden w-64 shrink-0 flex-col bg-[#10264d] text-white lg:flex">
+        <a href="/app" className="flex items-center gap-3 border-b border-white/10 px-5 py-5"><span className="grid size-10 place-items-center rounded-xl bg-blue-600 font-black">O</span><span><strong className="block text-lg">OneCore</strong><span className="text-xs text-blue-200">Digital Hub</span></span></a>
+        <nav aria-label="Workspace navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-5 text-sm">
+          <a href="/app" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-white/10"><Home className="size-5"/>Home</a>
+          <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-widest text-blue-200">My workspace</p>
+          <a href="/app/workflows" aria-current="page" className="flex items-center gap-3 rounded-lg bg-blue-600 px-3 py-2.5 font-semibold shadow"><Workflow className="size-5"/>Tasks & Approvals</a>
+          <a href="/app/customer-admin" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-white/10"><Building2 className="size-5"/>Organization</a>
+          <a href="/app/knowledge-base" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-white/10"><BookOpen className="size-5"/>Knowledge Base</a>
+          <a href="/app/support" className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-white/10"><Headset className="size-5"/>Help & Support</a>
+          <p className="px-3 pb-1 pt-5 text-[10px] font-bold uppercase tracking-widest text-blue-200">Enabled modules</p>
+          {(workspaceAccess.data?.modules ?? []).slice(0,10).map(module => <a key={module} href={"/app/"+module} className="block rounded-lg px-3 py-2 capitalize text-blue-50 hover:bg-white/10">{module.replaceAll("_"," ").replaceAll("-"," ")}</a>)}
+        </nav>
+        <div className="m-3 rounded-xl bg-blue-900/70 p-4"><p className="flex items-center gap-2 font-semibold"><Headset className="size-5"/>Need Help?</p><a href="/app/support" className="mt-1 block text-sm text-blue-100 underline">Contact Support</a></div>
+        <p className="px-5 pb-5 text-center text-xs text-blue-200">OneCore Digital Hub</p>
+      </aside>
+      <main className="min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b bg-white/95 px-4 py-3 backdrop-blur md:px-7">
+          <div className="flex min-w-0 items-center gap-3"><a href="/app" className="rounded-lg p-2 hover:bg-slate-100 lg:hidden" aria-label="Back to workspace"><Home className="size-5"/></a><div><p className="text-sm font-bold text-slate-900">OneCore Workspace</p><p className="text-xs capitalize text-slate-500">{role.replaceAll("_"," ") || "Member"}</p></div></div>
+          <div className="hidden min-w-0 max-w-md flex-1 items-center gap-2 rounded-full border bg-slate-50 px-4 py-2 sm:flex"><Search className="size-4 text-slate-500"/><span className="truncate text-sm text-slate-500">Workflow & approvals</span></div>
+          <a href="/app/workflows" aria-label="Workflow notifications" className="rounded-full border p-2 text-slate-700 hover:bg-slate-50"><Bell className="size-5"/></a>
+        </header>
+        <div className="mx-auto max-w-[1500px] space-y-6 p-4 md:p-7">
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-100 via-white to-sky-50 p-5 shadow-sm md:p-6">
+            <div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Workspace operations</p><h1 className="mt-2 text-2xl font-extrabold tracking-tight md:text-3xl">Tasks & Approvals</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Manage assigned work, approval requests, department tasks and notifications with organization and branch-level access controls.</p></div>
+            <div className="flex items-center gap-2 rounded-xl border bg-white px-4 py-3 text-sm"><span className="size-2.5 rounded-full bg-emerald-500"/><span className="font-semibold capitalize">{role.replaceAll("_"," ") || "Workspace member"}</span></div>
+          </section>
+          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pending approvals</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{tasks.data?.length ?? "—"}</p><p className="mt-1 text-xs text-slate-500">Assigned to you or your role</p></div>
+            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Unread notifications</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{unreadNotifications.length}</p><p className="mt-1 text-xs text-slate-500">Workflow updates</p></div>
+            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Overdue approvals</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{escalations.data?.length ?? "—"}</p><p className="mt-1 text-xs text-slate-500">Awaiting escalation</p></div>
+            <div className="rounded-xl border bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Departments</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{departments.data?.length ?? "—"}</p><p className="mt-1 text-xs text-slate-500">Within your permitted scope</p></div>
+          </section>
       <div className="grid gap-6">
         <div>
       {!token ? <EmptyNotice title="Sign in required" body="Approval tasks are private to your organization." action={<Link to="/login" className="font-semibold text-primary underline">Sign in</Link>} /> :
@@ -232,7 +267,7 @@ function WorkflowWorkspace() {
         </div>
         {(definitions.isError || tasks.isError) && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{describeApiError(definitions.error ?? tasks.error)}</div>}
 
-        <section className="space-y-4 rounded-xl border bg-card p-5">
+        <section className="space-y-4 rounded-xl border bg-white p-5 shadow-sm">
           <div><h2 className="text-lg font-semibold">My employee dashboard</h2><p className="text-sm text-muted-foreground">Assigned work, submissions, performance and notifications.</p></div>
           {employeeDashboard.isError ? <p className="text-sm text-muted-foreground">{describeApiError(employeeDashboard.error)}</p> : employeeDashboard.isPending ? <p className="text-sm text-muted-foreground">Loading dashboard…</p> :
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -246,7 +281,7 @@ function WorkflowWorkspace() {
               <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Approved on time</p><p className="text-2xl font-semibold">{employeeDashboard.data?.summary.on_time_approved_tasks}</p></div>
             </div>}
         </section>
-        <section className="space-y-5 rounded-xl border bg-card p-5">
+        <section className="space-y-5 rounded-xl border bg-white p-5 shadow-sm">
           <div><h2 className="text-lg font-semibold">Department operations</h2><p className="text-sm text-muted-foreground">Organization setup, manager task assignment, employee submissions and department reporting.</p></div>
           <div className="grid gap-5 xl:grid-cols-2">
             {["org_admin","hr_admin"].includes(workspaceAccess.data?.role ?? "") && <form onSubmit={event => { event.preventDefault(); createDepartment.mutate(); }} className="space-y-3 rounded-lg border p-4">
@@ -274,15 +309,15 @@ function WorkflowWorkspace() {
         </section>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <form onSubmit={submitRequest} className="space-y-3 rounded-xl border bg-card p-5">
+          {canCreateWorkflows && <form onSubmit={submitRequest} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2"><Workflow className="size-5 text-primary"/><h2 className="font-semibold">Submit an approval request</h2></div>
             <label className="block text-sm font-medium">Workflow definition<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionId} onChange={event => setDefinitionId(event.target.value)} required><option value="">Select a workflow</option>{activeDefinitions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
             <label className="block text-sm font-medium">Request title<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={title} onChange={event => setTitle(event.target.value)} maxLength={180} required placeholder="e.g. Approve supplier payment batch"/></label>
             <label className="block text-sm font-medium">Module<select className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={moduleKey} onChange={event => setModuleKey(event.target.value)}>{["finance","accounting","procurement","hr","billing","school","hospital","pharmacy","laboratory","sacco","property","hotel","restaurant","industry"].map(value => <option key={value}>{value}</option>)}</select></label>
             <label className="block text-sm font-medium">Branch ID <span className="text-muted-foreground font-normal">(required for branch-scoped memberships)</span><input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={branchId} onChange={event => setBranchId(event.target.value)} placeholder="Branch UUID; leave blank for organization-wide access"/></label>
             <Button type="submit" disabled={startWorkflow.isPending || !definitionId || !title.trim() || activeDefinitions.length === 0}>{startWorkflow.isPending ? "Submitting…" : "Submit for approval"}</Button>
-          </form>
-          <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-card p-5">
+          </form>}
+          {canManageWorkflows && <form onSubmit={submitDefinition} className="space-y-3 rounded-xl border bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary"/><h2 className="font-semibold">Configure an approval chain</h2></div>
             <label className="block text-sm font-medium">Workflow name<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionName} onChange={event => setDefinitionName(event.target.value)} maxLength={120} required placeholder="e.g. Purchase approval"/></label>
             <label className="block text-sm font-medium">Approver role<input className="mt-1 h-10 w-full rounded-md border bg-background px-3" value={definitionRole} onChange={event => setDefinitionRole(event.target.value)} required placeholder="manager"/></label>
@@ -292,10 +327,10 @@ function WorkflowWorkspace() {
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={makerChecker} onChange={event => setMakerChecker(event.target.checked)}/> Enforce maker/checker separation</label>
             <p className="text-xs text-muted-foreground">The API requires workflow-management permission and validates all assignees against active organization membership.</p>
             <Button type="submit" variant="outline" disabled={createDefinition.isPending || !definitionName.trim() || !definitionRole.trim()}>{createDefinition.isPending ? "Saving…" : "Create workflow definition"}</Button>
-          </form>
+          </form>}
         </div>
 
-        <div className="rounded-xl border bg-card p-5">
+        <div className="rounded-xl border bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">Workflow notifications</h2><p className="text-sm text-muted-foreground">New assignments, decisions and automated overdue escalations</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{unreadNotifications.length} unread</span></div>
           {notifications.isError ? <p className="text-sm text-muted-foreground">{describeApiError(notifications.error)}</p> :
           notifications.isPending ? <p className="text-sm text-muted-foreground">Loading notifications…</p> :
@@ -309,14 +344,14 @@ function WorkflowWorkspace() {
           })}</div>}
         </div>
 
-        <div className="rounded-xl border bg-card p-5">
+        <div className="rounded-xl border bg-white p-5 shadow-sm">
           <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">My pending approvals</h2><p className="text-sm text-muted-foreground">Tasks assigned to your user or organization role</p></div><span className="rounded-full bg-muted px-3 py-1 text-sm tabular-nums">{pendingTasks.length}</span></div>
           {tasks.isPending ? <p className="text-sm text-muted-foreground">Loading assigned tasks…</p> : pendingTasks.length === 0 ? <p className="text-sm text-muted-foreground">No pending approvals assigned to you.</p> :
           <div className="space-y-3">{pendingTasks.map(task => <article key={task.id} className="rounded-lg border p-4">
             <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-medium">{task.title}</h3><p className="mt-1 text-xs text-muted-foreground">{task.module_key || "General"} · {task.branch_id ? `Branch ${task.branch_id}` : "Organization-wide"}</p></div><span className="text-xs text-muted-foreground">Step {(task.current_step ?? 0) + 1} of {task.steps?.length ?? 1}</span></div>
             {task.due_at && <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><Clock3 className="size-3.5"/>Due {new Date(task.due_at).toLocaleString()}</p>}
             <textarea className="mt-3 min-h-20 w-full rounded-md border bg-background p-3 text-sm" value={comment[task.id] ?? ""} onChange={event => setComment(current => ({ ...current, [task.id]: event.target.value }))} placeholder="Decision note (optional)"/>
-            <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"approve"})}><CheckCircle2 className="mr-2 size-4"/>Approve</Button><Button size="sm" variant="destructive" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"reject"})}><XCircle className="mr-2 size-4"/>Reject</Button></div>
+            {canReviewWorkflows && <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"approve"})}><CheckCircle2 className="mr-2 size-4"/>Approve</Button><Button size="sm" variant="destructive" disabled={decide.isPending} onClick={() => decide.mutate({id:task.id,decision:"reject"})}><XCircle className="mr-2 size-4"/>Reject</Button></div>}
           </article>)}</div>}
         </div>
 
@@ -330,6 +365,8 @@ function WorkflowWorkspace() {
       </div>}
         </div>
       </div>
-    </Section>
-  </SiteLayout>;
+        </div>
+      </main>
+    </div>
+  </div>;
 }
