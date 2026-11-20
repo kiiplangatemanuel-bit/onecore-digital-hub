@@ -1,0 +1,66 @@
+from pathlib import Path
+
+from app.api import knowledge_base_routes as kb
+from app.api import knowledge_lifecycle_routes as lifecycle
+
+
+def test_knowledge_lifecycle_routes_are_registered():
+    paths = {route.path for route in lifecycle.router.routes}
+    assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/versions" in paths
+    assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/submit" in paths
+    assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/approve" in paths
+    assert "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/approve" in paths
+    assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/sources" in paths
+    assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/attachments" in paths
+    assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/feedback" in paths
+
+
+def test_lifecycle_tenant_routes_require_active_membership():
+    paths = {route.path: route for route in lifecycle.router.routes}
+    for path in (
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/versions",
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/submit",
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/approve",
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/reject",
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/sources",
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/attachments",
+        "/api/v1/knowledge-base/lifecycle/articles/{article_id}/feedback",
+    ):
+        names = {getattr(dep.call, "__name__", "") for dep in paths[path].dependant.dependencies}
+        assert "active_membership" in names
+
+
+def test_platform_lifecycle_routes_are_root_superadmin_guarded():
+    paths = {route.path: route for route in lifecycle.router.routes}
+    for path in (
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/versions",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/submit",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/approve",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/reject",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/sources",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/attachments",
+    ):
+        names = {getattr(dep.call, "__name__", "") for dep in paths[path].dependant.dependencies}
+        assert "require_root_superadmin" in names
+
+
+def test_article_publication_requires_review_state():
+    assert kb.ArticleIn.model_fields["status"].annotation == __import__("typing").Literal["draft", "pending_review"]
+    source = (Path(__file__).parents[1] / "app" / "api" / "knowledge_lifecycle_routes.py").read_text()
+    assert "approval.submitted_by == user.id" in source
+    assert 'article.status = "published" if approve else "rejected"' in source
+
+
+def test_lifecycle_migration_has_rls_and_additive_tables():
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0137_knowledge_article_lifecycle.py"
+    source = migration.read_text()
+    assert 'revision = "0137_knowledge_article_lifecycle"' in source
+    assert 'down_revision = "0135_onecore_knowledge_base"' in source
+    for table in ("knowledge_article_versions", "knowledge_article_sources",
+                  "knowledge_article_attachments", "knowledge_article_feedback",
+                  "knowledge_article_approvals"):
+        assert f'"{table}"' in source
+        assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY" in source
+        assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY" in source
+    assert "current_setting('app.organization_id', true)" in source
+    assert "knowledge_article_feedback_member_insert" in source
