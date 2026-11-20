@@ -21,6 +21,7 @@ export function resolveActiveBranchId(currentId: string | null | undefined, bran
 }
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
+export type WorkspaceModuleCatalog = { groups: Array<{ key: string; name: string; description: string; order: number; modules: Array<{ key: string; name: string; group: string; description: string; order: number; dependencies: string[]; platform_status: string; entitled: boolean; organization_enabled: boolean; user_can_read: boolean; available: boolean }> }>; access_model: { entitlement: string; organization_activation: string; user_permission: string; module_activation_grants_user_access: false } };
 export function getApiBaseUrl(): string | null {
   const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
@@ -266,6 +267,7 @@ export const api = {
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
+  workspaceModuleCatalog: () => apiRequest<WorkspaceModuleCatalog>("/workspace/modules/catalog"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
   registerPartner: (body: { full_name: string; organization_name: string; email: string; password: string; partner_type: string; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { ...body, full_name: body.full_name.trim(), organization_name: body.organization_name.trim(), email: body.email.trim().toLowerCase(), website: body.website?.trim() || null, overview: body.overview.trim() } }),
