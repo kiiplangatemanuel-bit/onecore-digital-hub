@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { SiteHeader } from "@/components/site/SiteHeader";
-import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
+import { WorkspaceSidebar, groupWorkspaceModules } from "@/components/workspace/WorkspaceSidebar";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) =>
@@ -22,6 +22,17 @@ function renderSidebar() {
 }
 
 describe("workspace navigation", () => {
+  it("groups enabled modules without granting access to unassigned modules", () => {
+    const groups = groupWorkspaceModules(["finance", "hr", "inventory", "pos", "school", "hospital", "sacco", "procurement", "ai", "custom-operations"]);
+    expect(groups.map(group => group.label)).toEqual([
+      "OneCore Platform", "Finance · HR & Payroll", "Inventory · POS",
+      "School · Healthcare", "SACCO · Procurement", "Additional services",
+    ]);
+    expect(groups.find(group => group.id === "platform")?.modules).toEqual(["ai"]);
+    expect(groups.find(group => group.id === "additional")?.modules).toEqual(["custom-operations"]);
+    expect(groups.flatMap(group => group.modules)).not.toContain("superadmin");
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     window.sessionStorage.clear();
