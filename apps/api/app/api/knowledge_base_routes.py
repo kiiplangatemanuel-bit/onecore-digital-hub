@@ -82,7 +82,10 @@ def _visible_query(db, membership=None, platform_admin=False):
     if membership is None:
         return q.filter(KnowledgeBaseArticle.audience == "platform_public")
     audiences = [KnowledgeBaseArticle.audience == "platform_public",
-        (KnowledgeBaseArticle.audience == "organization") & (KnowledgeBaseArticle.organization_id == membership.organization_id)]
+        (KnowledgeBaseArticle.audience == "organization") & or_(
+            KnowledgeBaseArticle.organization_id.is_(None),
+            KnowledgeBaseArticle.organization_id == membership.organization_id,
+        )]
     if membership.role == "developer":
         audiences.append(KnowledgeBaseArticle.audience == "developer")
     return q.filter(or_(*audiences))
@@ -194,16 +197,9 @@ def ai_search_knowledge_base(
 @router.get("/articles/{article_id}")
 def get_knowledge_article(article_id: int, membership=Depends(active_membership),
                           user: User = Depends(current_user), db: Session = Depends(get_db)):
-    if membership.role == "org_admin":
-        row = db.query(KnowledgeBaseArticle).filter(
-            KnowledgeBaseArticle.id == article_id,
-            KnowledgeBaseArticle.organization_id == membership.organization_id,
-            KnowledgeBaseArticle.audience == "organization",
-        ).first()
-    else:
-        row = _visible_query(db, membership=membership).filter(
-            KnowledgeBaseArticle.id == article_id
-        ).first()
+    row = _visible_query(db, membership=membership).filter(
+        KnowledgeBaseArticle.id == article_id
+    ).first()
     if not row:
         raise HTTPException(404, "Knowledge article not found")
     return _article_dict(row, include_content=True)
@@ -424,8 +420,11 @@ def archive_platform_article(article_id: int, user: User = Depends(require_root_
 def list_organization_articles(membership=Depends(active_membership),
                                user: User = Depends(current_user), db: Session = Depends(get_db)):
     query = db.query(KnowledgeBaseArticle).filter(
-        KnowledgeBaseArticle.organization_id == membership.organization_id,
         KnowledgeBaseArticle.audience == "organization",
+        or_(
+            KnowledgeBaseArticle.organization_id.is_(None),
+            KnowledgeBaseArticle.organization_id == membership.organization_id,
+        ),
     )
     # Drafts are an authoring surface, not part of the ordinary employee library.
     # Keep this application filter even though PostgreSQL RLS independently enforces it.
