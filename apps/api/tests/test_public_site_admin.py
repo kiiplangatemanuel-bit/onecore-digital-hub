@@ -1,7 +1,9 @@
 from datetime import datetime, timezone, timedelta
+from io import BytesIO
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import Headers, UploadFile
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -257,4 +259,38 @@ def test_homepage_publication_requires_a_second_approver():
         assert same_reviewer.value.status_code == 403
         published = publish_content(item["id"], "Second approver published", publisher, db)
         assert published["status"] == "published"
+    engine.dispose()
+
+
+def test_media_upload_scans_and_stores_image_in_existing_object_storage(monkeypatch):
+    class Storage:
+        def __init__(self):
+            self.objects = {}
+        def put_object(self, **kwargs):
+            self.objects[(kwargs["Bucket"], kwargs["Key"])] = kwargs
+        def delete_object(self, **kwargs):
+            self.objects.pop((kwargs["Bucket"], kwargs["Key"]), None)
+    storage = Storage()
+    monkeypatch.setattr(cms, "_s3", lambda: storage)
+    monkeypatch.setattr(cms, "_scan", lambda data: None)
+    monkeypatch.setattr(cms.settings, "s3_bucket", "onecore-test-media")
+    engine = _db()
+    with Session(engine) as db:
+        author, _ = _users(db)
+        image_bytes = b"\x89PNG\r\n\x1a\n" + b"safe-image-data"
+        upload = UploadFile(
+            filename="../homepage-hero.png",
+            file=BytesIO(image_bytes),
+            headers=Headers({"content-type": "image/png"}),
+        )
+        result = __import__("asyncio").run(cms.upload_public_site_media(upload, author, db))
+        assert result["filename"] == "homepage-hero.png"
+        assert result["media_id"]
+        assert len(storage.objects) == 1
+        stored = db.query(PlatformGlobalConfig).filter_by(
+            config_key="public_site_media:" + result["media_id"], is_current=True,
+        ).one()
+        assert stored.value["content_type"] == "image/png"
+        assert stored.value["sha256"]
+        assert db.query(AuditEvent).filter_by(action="public_site.media.uploaded").count() == 1
     engine.dispose()
