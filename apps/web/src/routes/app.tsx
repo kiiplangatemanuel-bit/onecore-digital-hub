@@ -17,11 +17,11 @@ export const Route = createFileRoute("/app")({
 });
 
 /** Keep workspace rendering failures recoverable without reusing the failing shell. */
-export function WorkspaceRouteError({ reset }: { error: Error; reset: () => void }) {
+export function WorkspaceRouteError({ error, reset }: { error: Error; reset: () => void }) {
   return <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
     <section role="alert" className="w-full max-w-xl rounded-xl border border-destructive/30 bg-card p-6 shadow-sm">
       <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive" /> Your organization workspace could not be displayed</div>
-      <p className="mt-2 text-sm text-muted-foreground">Your sign-in session has been preserved. Retry loading the workspace, or return to sign-in if your session has expired.</p>
+      <p className="mt-2 text-sm text-muted-foreground">Your sign-in session has been preserved. Retry loading the workspace, or return to sign-in if your session has expired.</p>{error?.message&&<p className="mt-2 break-words rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Diagnostic: {error.message.slice(0,240)}</p>}
       <div className="mt-4 flex flex-wrap gap-2">
         <Button onClick={reset}>Try again</Button>
         <Button variant="outline" onClick={() => window.location.assign("/login")}>Return to sign in</Button>
