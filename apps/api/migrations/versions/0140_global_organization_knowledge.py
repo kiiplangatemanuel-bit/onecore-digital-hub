@@ -4,6 +4,7 @@ Revision ID: 0140_global_organization_knowledge
 Revises: 0139_platform_knowledge_attachment_objects
 """
 from alembic import op
+from sqlalchemy import text
 
 revision = "0140_global_organization_knowledge"
 down_revision = "0139_platform_knowledge_attachment_objects"
@@ -73,6 +74,12 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name == "sqlite":
         return
+    global_templates = op.get_bind().execute(text(
+        "SELECT count(*) FROM knowledge_base_articles "
+        "WHERE audience = 'organization' AND organization_id IS NULL"
+    )).scalar_one()
+    if global_templates:
+        raise RuntimeError("Cannot downgrade while global organization knowledge templates exist; re-scope or export them first.")
     op.execute("DROP POLICY IF EXISTS knowledge_article_attachments_global_org_select ON knowledge_article_attachments")
     op.execute("DROP POLICY IF EXISTS knowledge_article_sources_global_org_select ON knowledge_article_sources")
     op.execute("DROP POLICY IF EXISTS knowledge_article_versions_global_org_select ON knowledge_article_versions")
