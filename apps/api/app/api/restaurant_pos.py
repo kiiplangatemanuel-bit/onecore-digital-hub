@@ -156,6 +156,7 @@ def reconcile_restaurant_order_accounting(
     ingredients_reconciled = (
         bool(ingredient_movements) and ingredient_journal is not None
         and ingredient_debit == ingredient_cost and ingredient_credit == ingredient_cost
+        and {line.account_id for line in ingredient_lines} == set(data.get("ingredient_consumption_account_ids") or [])
         and all(line.branch_id == order.branch_id for line in ingredient_lines)
     )
     return {
@@ -314,6 +315,7 @@ def post_restaurant_ingredient_consumption(order_id: int, payload: dict = Body(.
     )
     data["ingredient_consumption_journal_id"] = journal.id
     data["ingredient_consumption_cost"] = str(cost)
+    data["ingredient_consumption_account_ids"] = [cogs_id, inventory_id]
     order.data = data
     db.add(AuditEvent(
         organization_id=membership.organization_id, actor_user_id=user.id,
@@ -396,7 +398,8 @@ def post_restaurant_waste_accounting(waste_id: int, payload: dict = Body(...),
         ], waste.branch_id,
     )
     data.update(product_id=product_id, quantity=str(quantity), accounting_journal_id=journal.id,
-                accounting_cost=str(cost), inventory_movement_id=key)
+                accounting_cost=str(cost), inventory_movement_id=key,
+                accounting_account_ids=[expense_id, inventory_id])
     waste.data = data
     db.add(AuditEvent(
         organization_id=membership.organization_id, actor_user_id=user.id,
@@ -446,6 +449,7 @@ def reconcile_restaurant_waste_accounting(waste_id: int, membership=Depends(acti
         movement and journal and movement.product_id == product_id
         and abs(Decimal(str(movement.quantity_delta))) == quantity
         and len(lines) == 2 and debit == cost and credit == cost and cost > 0
+        and {line.account_id for line in lines} == set(data.get("accounting_account_ids") or [])
         and all(line.branch_id == waste.branch_id for line in lines)
     )
     return {

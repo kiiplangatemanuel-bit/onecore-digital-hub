@@ -265,6 +265,43 @@ def test_loan_origination_requires_independent_assessment_guarantor_consent_and_
         engine.dispose()
 
 
+def test_sacco_application_reconciliation_checks_disbursement_and_installment_subledger():
+    from app.api.sacco_loans import (
+        _post_sacco_disbursement_to_general_ledger,
+        reconcile_loan_portfolio_accounting,
+        reconcile_loan_disbursement_general_ledger,
+    )
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        disbursement = db.query(SaccoLoanDisbursement).filter_by(
+            organization_id=org.id, application_id=application.id, status="verified",
+        ).one()
+        membership = _membership(org.id, "sacco_auditor")
+        _post_sacco_disbursement_to_general_ledger(
+            db, membership, requester, application, disbursement,
+        )
+        db.commit()
+        result = reconcile_loan_disbursement_general_ledger(
+            disbursement.id, membership=membership, db=db,
+        )
+        assert result["reconciled"] is True
+        portfolio_result = reconcile_loan_portfolio_accounting(membership, db)
+        assert portfolio_result["status"] == "reconciled"
+        assert portfolio_result["reconciled"] is True
+        assert len(portfolio_result["loans"]) == 1
+        loan_result = portfolio_result["loans"][0]
+        assert loan_result["application_id"] == application.id
+        assert loan_result["principal_disbursed"] == "10000.00"
+        assert loan_result["principal_repaid"] == "0.00"
+        assert loan_result["principal_outstanding"] == "10000.00"
+        assert loan_result["issues"] == []
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_loan_assessment_blocks_excessive_debt_service_ratio_from_approval():
     from app.api.sacco_loans import assess_loan_application, decide_loan_application
 
@@ -1179,7 +1216,10 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     migration_config.set_main_option("script_location", str(root / "migrations"))
     migration_script = ScriptDirectory.from_config(migration_config)
     assert migration_script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
-    assert migration_script.get_revision("0097_pos_refund_branch_scope").down_revision == "0096_pos_refund_provider_reference_unique"
+    assert set(migration_script.get_revision("0140_merge_platform_api_and_knowledge_heads").down_revision) == {
+        "0138_platform_developer_api_admin_rls",
+        "0139_platform_knowledge_attachment_objects",
+    }
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
@@ -1402,17 +1442,17 @@ def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
         assert other_branch["loans"] == []
 
         from app.api.sacco_loans import create_loan_product
-        with pytest.raises(HTTPException) as currency_mismatch:
+        with pytest.raises(HTTPException) as currency_denied:
             create_loan_product(
                 _product_payload(code="USD-LOAN", currency="USD"),
                 manager, _membership(org.id, "sacco_manager"), db,
             )
-        assert currency_mismatch.value.status_code == 409
-        single_currency = reconcile_loan_portfolio_accounting(
+        assert currency_denied.value.status_code == 409
+        currency_report = reconcile_loan_portfolio_accounting(
             _membership(org.id, "sacco_auditor"), db
         )
-        assert set(single_currency["totals"]["by_currency"]) == {"KES"}
-        assert "principal_disbursed" not in single_currency["totals"]
+        assert set(currency_report["totals"]["by_currency"]) == {"KES"}
+        assert currency_report["totals"]["by_currency"]["KES"]["principal_disbursed"] == "0.00"
 
         other_org = Organization(
             name="Other SACCO", slug="other-sacco-portfolio-scope", currency="KES"
