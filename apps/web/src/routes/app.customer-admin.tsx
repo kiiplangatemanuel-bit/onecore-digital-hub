@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Bell, BookOpen, Boxes, Building2, ChartNoAxesCombined, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, GitBranch, GraduationCap, HeartPulse, Headset, LayoutDashboard, Mail, Package, Plug, Settings, ShieldCheck, ShoppingCart, Users, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
-import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
+import { Section, EmptyNotice } from "@/components/site/blocks";
 import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toggleAllMemberBranches, toggleMemberBranchScope } from "@/lib/branch-scope";
