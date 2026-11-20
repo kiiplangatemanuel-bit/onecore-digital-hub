@@ -2179,6 +2179,7 @@ def list_public_maintenance_notices(db: Session = Depends(get_db)):
             "timezone": row.timezone,
             "starts_at": row.starts_at.isoformat(),
             "ends_at": row.ends_at.isoformat(),
+            "updated_at": row.updated_at.isoformat(),
         })
     return notices
 
