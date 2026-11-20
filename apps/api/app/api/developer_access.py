@@ -201,7 +201,7 @@ def review_developer_access_request(
         row.status = "approved"
         row.expires_at = now + timedelta(days=payload.expires_in_days)
     else:
-        if payload.decision in {"suspend", "revoke"} and entitlement and entitlement.source == "manual":
+        if payload.decision in {"suspend", "revoke"} and entitlement and entitlement.source == "manual" and entitlement.created_by_user_id == row.reviewed_by_user_id:
             entitlement.enabled = False
             entitlement.reason = payload.reason
             entitlement.source = "manual"
