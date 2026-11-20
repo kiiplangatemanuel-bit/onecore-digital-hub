@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, getApiBaseUrl } from "@/lib/api";
 import { ArrowRight, ArrowUpRight, Check, ShieldCheck, Cloud, Landmark, Zap, Headset, GraduationCap, HeartPulse, Users, Pill, FlaskConical, House, BedDouble, Utensils, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -40,6 +40,15 @@ function Home() {
   const platformHost = !hostname || hostname === "onecore.co.ke" || hostname === "www.onecore.co.ke" ||
     hostname === "onecore-digital-hub.vercel.app" || hostname.endsWith(".vercel.app") ||
     hostname === "localhost" || hostname === "127.0.0.1";
+  const homepageImage = useQuery({
+    queryKey: ["public-homepage-hero-image"],
+    queryFn: () => apiRequest<{ url?: string | null }>("/public/homepage-image/metadata"),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const publishedHero = homepageImage.data?.url && getApiBaseUrl()
+    ? getApiBaseUrl() + homepageImage.data.url
+    : hero;
   const tenantWebsite = useQuery({
     queryKey: ["public-tenant-website", hostname],
     queryFn: () => apiRequest<PublicTenantWebsite>("/website/public?host=" + encodeURIComponent(hostname)),
@@ -117,7 +126,7 @@ function Home() {
           <div className="relative min-w-0 self-stretch">
             <div className="absolute inset-y-0 right-[-8vw] w-[115%] rounded-l-[48%] bg-gradient-to-br from-blue-100 via-white to-blue-500/30"/>
             <div className="relative flex h-full min-h-[280px] items-center justify-center overflow-hidden md:min-h-[400px]">
-              <img src={hero} alt="Businesswoman in a blue blazer working on a laptop in a modern office" width={1600} height={1104} className="h-full max-h-[420px] w-full rounded-2xl object-cover shadow-xl"/>
+              <img src={publishedHero} alt="Businesswoman in a blue blazer working on a laptop in a modern office" width={1600} height={1104} className="h-full max-h-[420px] w-full rounded-2xl object-cover shadow-xl"/>
               <div className="absolute right-2 top-8 rounded-xl border border-white/80 bg-white/90 px-4 py-3 shadow-lg backdrop-blur sm:right-4">
                 <p className="text-xs font-bold text-[#071b53]">Reliable <span className="px-1 text-blue-600">•</span> Secure <span className="px-1 text-blue-600">•</span> Scalable</p>
                 <div className="mt-2 flex items-center justify-around gap-5 text-blue-600"><ShieldCheck className="size-7"/><Cloud className="size-7"/><Landmark className="size-7"/></div>
