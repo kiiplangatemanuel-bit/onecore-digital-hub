@@ -140,3 +140,9 @@ def test_sensitive_business_operations_are_never_treated_as_read_only_queries():
     assert is_sensitive_execution_request("Post a journal entry")
     assert not is_sensitive_execution_request("Show unpaid supplier invoices")
     assert not is_sensitive_execution_request("Which inventory items are low?")
+
+
+def test_authenticated_ai_module_query_route_is_registered():
+    from app.main import app
+    operation = app.openapi()["paths"]["/api/v1/ai-platform/module-tools/query"]["post"]
+    assert operation["responses"]["200"]
