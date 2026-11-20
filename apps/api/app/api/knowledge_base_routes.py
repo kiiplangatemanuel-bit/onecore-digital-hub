@@ -241,10 +241,6 @@ def update_organization_article(article_id: int, payload: ArticleIn,
     row.category = payload.category.strip().lower()
     row.tags = [str(x).strip()[:50] for x in payload.tags if str(x).strip()][:30]
     row.status, row.updated_by, row.updated_at = payload.status, user.id, _now()
-    db.add(KnowledgeArticleVersion(article_id=row.id,
-        version_number=db.query(KnowledgeArticleVersion).filter_by(article_id=row.id).count()+1,
-        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,"tags":row.tags or [],"audience":row.audience,"status":row.status},
-        change_note="Article updated",created_by=user.id))
     if payload.status == "pending_review":
         db.add(KnowledgeArticleApproval(article_id=row.id, organization_id=membership.organization_id, submitted_by=user.id, decision="pending"))
     _audit(db, user, membership.organization_id, "knowledge_base.article.updated", row.id, row.title)
