@@ -2,7 +2,8 @@ from datetime import datetime, timezone, timedelta
 from io import BytesIO
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from starlette.datastructures import Headers, UploadFile
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -12,7 +13,7 @@ from app.core.models import AuditEvent, Organization, PortalWorkflowRecord, User
 from app.core.platform_catalog_models import PlatformGlobalConfig
 from app.core.identity_models import PlatformPermissionOverride
 from app.api import public_site_admin as cms
-from app.core.security import require_platform_permission
+from app.core.security import current_user, require_platform_permission
 from app.api.portal_workflows import list_public_portal_content
 from app.api.public_site_admin import (
     ContentIn, create_content, submit_content, review_content,
@@ -293,4 +294,94 @@ def test_media_upload_scans_and_stores_image_in_existing_object_storage(monkeypa
         assert stored.value["content_type"] == "image/png"
         assert stored.value["sha256"]
         assert db.query(AuditEvent).filter_by(action="public_site.media.uploaded").count() == 1
+    engine.dispose()
+
+
+def test_http_publishing_lifecycle_and_unauthorized_role(monkeypatch):
+    from app.core import database
+    engine = _db()
+    with Session(engine) as db:
+        author, reviewer = _users(db)
+        publisher = User(email="http-publisher@example.test", full_name="Publisher", password_hash="unused", platform_role="cms_admin")
+        denied_user = User(email="http-denied@example.test", full_name="Recruitment", password_hash="unused", platform_role="recruitment_admin")
+        author.platform_role = "cms_admin"
+        reviewer.platform_role = "cms_admin"
+        db.add_all([publisher, denied_user])
+        db.commit()
+        app = FastAPI()
+        app.include_router(cms.router)
+        app.dependency_overrides[cms.get_db] = lambda: db
+        active_user = {"value": author}
+        app.dependency_overrides[current_user] = lambda: active_user["value"]
+        client = TestClient(app)
+        try:
+            created = client.post("/api/v1/admin/public-site/content", json={
+                "section": "events", "title": "Staging workflow event",
+                "slug": "staging-workflow-event", "body": "Event details",
+            })
+            assert created.status_code == 201
+            content_id = created.json()["id"]
+            assert created.json()["status"] == "draft"
+
+            submitted = client.post(f"/api/v1/admin/public-site/content/{content_id}/submit")
+            assert submitted.status_code == 200
+            assert submitted.json()["status"] == "pending_review"
+
+            active_user["value"] = reviewer
+            rejected = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/review",
+                params={"decision": "reject", "reason": "Needs more detail"},
+            )
+            assert rejected.status_code == 200
+            assert rejected.json()["status"] == "draft"
+
+            active_user["value"] = author
+            revised = client.patch(f"/api/v1/admin/public-site/content/{content_id}", json={
+                "summary": "Revised event summary", "body": "Revised event details",
+            })
+            assert revised.status_code == 200
+            assert revised.json()["status"] == "draft"
+
+            resubmitted = client.post(f"/api/v1/admin/public-site/content/{content_id}/submit")
+            assert resubmitted.json()["status"] == "pending_review"
+            active_user["value"] = reviewer
+            approved = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/review",
+                params={"decision": "approve", "reason": "Approved for staging"},
+            )
+            assert approved.json()["status"] == "approved"
+
+            scheduled_at = datetime.now(timezone.utc) + timedelta(days=1)
+            scheduled = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/schedule",
+                params={"scheduled_at": scheduled_at.isoformat(), "reason": "Scheduled staging publication"},
+            )
+            assert scheduled.status_code == 200
+            assert scheduled.json()["status"] == "scheduled"
+            assert client.get("/api/v1/public-site/events?slug=staging-workflow-event").json() == []
+
+            row = db.get(PortalWorkflowRecord, content_id)
+            row.payload = {**row.payload, "scheduled_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()}
+            db.commit()
+            monkeypatch.setattr(database, "SessionLocal", lambda: Session(engine))
+            assert publish_due_scheduled_content() == 1
+            public = client.get("/api/v1/public-site/events?slug=staging-workflow-event")
+            assert public.status_code == 200
+            assert public.json()[0]["title"] == "Staging workflow event"
+
+            active_user["value"] = publisher
+            withdrawn = client.post(
+                f"/api/v1/admin/public-site/content/{content_id}/withdraw",
+                params={"reason": "Withdraw staging test content"},
+            )
+            assert withdrawn.status_code == 200
+            assert withdrawn.json()["status"] == "draft"
+            assert client.get("/api/v1/public-site/events?slug=staging-workflow-event").json() == []
+
+            active_user["value"] = denied_user
+            forbidden = client.get("/api/v1/admin/public-site/content")
+            assert forbidden.status_code == 403
+        finally:
+            app.dependency_overrides.clear()
+            client.close()
     engine.dispose()
