@@ -15,55 +15,43 @@ def upgrade():
     if op.get_bind().dialect.name != "postgresql":
         return
 
-    # current_user has already been authenticated and bound to app.user_id.
-    # The API additionally checks developers.read/manage including per-user
-    # permission overrides. These policies only open the two API-key tables.
+    # Use a narrowly scoped SECURITY DEFINER predicate so users-table RLS cannot
+    # hide the authenticated administrator's platform role during policy checks.
+    # The predicate reads only the current app.user_id and returns a boolean.
     op.execute("""
-        CREATE POLICY platform_developer_api_key_select
-        ON developer_api_keys
-        FOR SELECT
-        USING (
-            EXISTS (
-                SELECT 1 FROM users u
+        CREATE OR REPLACE FUNCTION public.onecore_is_developer_api_admin()
+        RETURNS boolean
+        LANGUAGE sql STABLE SECURITY DEFINER
+        SET search_path = pg_catalog, public
+        AS $$
+            SELECT EXISTS (
+                SELECT 1 FROM public.users u
                 WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
                   AND u.platform_role IN ('root_superadmin', 'developer_api_admin')
                   AND u.is_active = true
             )
-        )
+        $$
+    """)
+    op.execute("GRANT EXECUTE ON FUNCTION public.onecore_is_developer_api_admin() TO PUBLIC")
+
+    op.execute("""
+        CREATE POLICY platform_developer_api_key_select
+        ON developer_api_keys
+        FOR SELECT
+        USING (public.onecore_is_developer_api_admin())
     """)
     op.execute("""
         CREATE POLICY platform_developer_api_key_update
         ON developer_api_keys
         FOR UPDATE
-        USING (
-            EXISTS (
-                SELECT 1 FROM users u
-                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                  AND u.platform_role IN ('root_superadmin', 'developer_api_admin')
-                  AND u.is_active = true
-            )
-        )
-        WITH CHECK (
-            EXISTS (
-                SELECT 1 FROM users u
-                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                  AND u.platform_role IN ('root_superadmin', 'developer_api_admin')
-                  AND u.is_active = true
-            )
-        )
+        USING (public.onecore_is_developer_api_admin())
+        WITH CHECK (public.onecore_is_developer_api_admin())
     """)
     op.execute("""
         CREATE POLICY platform_developer_api_key_usage_select
         ON developer_api_key_usages
         FOR SELECT
-        USING (
-            EXISTS (
-                SELECT 1 FROM users u
-                WHERE u.id = NULLIF(current_setting('app.user_id', true), '')::integer
-                  AND u.platform_role IN ('root_superadmin', 'developer_api_admin')
-                  AND u.is_active = true
-            )
-        )
+        USING (public.onecore_is_developer_api_admin())
     """)
 
 
@@ -73,3 +61,4 @@ def downgrade():
     op.execute("DROP POLICY IF EXISTS platform_developer_api_key_usage_select ON developer_api_key_usages")
     op.execute("DROP POLICY IF EXISTS platform_developer_api_key_update ON developer_api_keys")
     op.execute("DROP POLICY IF EXISTS platform_developer_api_key_select ON developer_api_keys")
+    op.execute("DROP FUNCTION IF EXISTS public.onecore_is_developer_api_admin()")
