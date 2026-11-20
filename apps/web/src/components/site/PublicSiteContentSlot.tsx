@@ -4,7 +4,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { apiRequest, getApiBaseUrl, isApiConfigured } from "@/lib/api";
 
 type Item={id:number;title:string;summary:string;body:string;image_url?:string|null;seo_title?:string;seo_description?:string;published_at?:string|null};
-function routeTarget(path:string):{section:string;slug?:string}|null{
+export function routeTarget(path:string):{section:string;slug?:string}|null{
  if(path==="/")return {section:"homepage"};
  if(path==="/about")return {section:"pages",slug:"about"};
  if(path==="/community")return {section:"community"};
