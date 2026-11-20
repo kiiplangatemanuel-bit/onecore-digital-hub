@@ -15,6 +15,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { themeInitScript } from "@/components/site/ThemeToggle";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { OneCoreAIFloatingAssistant } from "@/components/workspace/OneCoreAIFloatingAssistant";
+import { PublicSiteContentSlot } from "@/components/site/PublicSiteContentSlot";
 
 function NotFoundComponent() {
   return (
@@ -134,6 +135,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
+      <PublicSiteContentSlot />
       <OneCoreAIFloatingAssistant />
       <Toaster />
     </QueryClientProvider>
