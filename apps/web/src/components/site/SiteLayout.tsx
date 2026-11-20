@@ -30,8 +30,8 @@ function OrganizationWorkspaceNavigation({ pathname, onNavigate }: { pathname:st
   const access = useQuery({queryKey:["workspace-access",organizationId],queryFn:api.workspaceAccess,enabled:!!token && !!organizationId && user.isSuccess,retry:false,staleTime:15_000});
   const modules = [...new Set(access.data?.modules ?? [])].filter(key=>/^[a-z0-9][a-z0-9-]{0,63}$/.test(key) && !["platform-admin","customer-admin","permissions","support"].includes(key));
   const role=String(access.data?.role??"").toLowerCase();
-  const isOrgAdmin=["org_admin","owner","organization_admin"].includes(role);
-  const isManager=["manager","department_manager","department_lead","hr_admin","finance_manager"].includes(role);
+  const isOrgAdmin=role==="org_admin";
+  const isManager=["branch_admin","manager","accountant","hr_admin","hr_manager","payroll_manager","payroll_approver","school_admin","sacco_manager"].includes(role);
   const navGroups = [
     {title:"Organization Administration",visible:isOrgAdmin,items:[
       {label:"Organization Profile",href:"/app/customer-admin#org-profile",icon:Building2},
@@ -45,7 +45,7 @@ function OrganizationWorkspaceNavigation({ pathname, onNavigate }: { pathname:st
     {title:"My Work",visible:true,items:[
       {label:"Tasks & Approvals",href:"/app/workflows",icon:CheckSquare},
     ]},
-    {title:"Team & Operations",visible:isManager||isOrgAdmin,items:[
+    {title:"Team & Operations",visible:isManager||isOrgAdmin||modules.includes("reports"),items:[
       {label:"Reports & Analytics",href:"/app/reports",icon:ChartNoAxesCombined},
     ]},
     {title:"Business Modules",visible:true,items:modules.map(key=>({label:moduleLabels[key]??key.replaceAll("-"," ").replaceAll("_"," "),href:"/app/"+key,icon:moduleIcons[key]??Package}))},
