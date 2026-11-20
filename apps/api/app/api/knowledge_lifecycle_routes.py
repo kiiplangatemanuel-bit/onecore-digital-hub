@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from app.core.database import get_db
 from app.core.models import (
@@ -80,11 +81,7 @@ class SourceIn(BaseModel):
 
 
 class AttachmentIn(BaseModel):
-    managed_file_id: int
-    filename: str = Field(min_length=1, max_length=255)
-    content_type: str = Field(min_length=3, max_length=120)
-    byte_size: int = Field(gt=0, le=50_000_000)
-    checksum_sha256: str = Field(default="", max_length=64)
+    managed_file_id: int = Field(gt=0)
 
 
 class FeedbackIn(BaseModel):
@@ -255,9 +252,15 @@ def link_organization_attachment(article_id: int, payload: AttachmentIn,
     if membership.role != "org_admin":
         raise HTTPException(403, "Organisation administrator permission required")
     article = _org_article(db, article_id, membership, include_draft=True)
+    file = db.execute(text("SELECT name, content_type, size_bytes, sha256, scan_status, is_folder, deleted_at FROM managed_files WHERE id=:file_id AND organization_id=:organization_id"),
+        {"file_id": payload.managed_file_id, "organization_id": membership.organization_id}).mappings().first()
+    if not file or file["deleted_at"] is not None or file["is_folder"]:
+        raise HTTPException(404, "Managed document not found in this organisation")
+    if file["scan_status"] != "clean":
+        raise HTTPException(409, "Only malware-scanned clean documents can be attached")
     row = KnowledgeArticleAttachment(article_id=article.id, managed_file_id=payload.managed_file_id,
-        filename=payload.filename, content_type=payload.content_type, byte_size=payload.byte_size,
-        checksum_sha256=payload.checksum_sha256, scan_status="pending", created_by=user.id)
+        filename=file["name"], content_type=file["content_type"], byte_size=file["size_bytes"],
+        checksum_sha256=file["sha256"], scan_status=file["scan_status"], created_by=user.id)
     db.add(row); db.commit(); db.refresh(row)
     return {"id": row.id, "filename": row.filename, "scan_status": row.scan_status,
             "managed_file_id": row.managed_file_id}
@@ -309,11 +312,7 @@ def add_platform_source(article_id: int, payload: SourceIn,
 def link_platform_attachment(article_id: int, payload: AttachmentIn,
                              user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
-    row = KnowledgeArticleAttachment(article_id=article.id, managed_file_id=payload.managed_file_id,
-        filename=payload.filename, content_type=payload.content_type, byte_size=payload.byte_size,
-        checksum_sha256=payload.checksum_sha256, scan_status="pending", created_by=user.id)
-    db.add(row); db.commit(); db.refresh(row)
-    return {"id": row.id, "filename": row.filename, "scan_status": row.scan_status}
+    raise HTTPException(409, "Platform attachments require a platform-managed document source; tenant files cannot be attached to global articles")
 
 
 @router.get("/platform/articles/{article_id}/attachments")
