@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.models import AuditEvent, Branch, Organization, Record, User
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
+from app.core.platform_catalog_models import PlatformModule
+from app.core.module_registry import grouped_module_catalog, missing_module_dependencies
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import ALL_TENANT_MODULES, ROLE_PERMISSIONS, branch_scope_ids, has_effective_permission
@@ -202,6 +204,36 @@ def get_organization_audit(
     ]
 
 
+@router.get("/modules/catalog")
+def get_organization_module_catalog(
+    membership=Depends(active_membership),
+    db: Session = Depends(get_db),
+):
+    """Return canonical groups with independent entitlement, activation and user access flags."""
+    entitled = {
+        module for module in ALL_TENANT_MODULES
+        if _has_active_module_entitlement(db, membership.organization_id, module)
+    }
+    enabled = _organization_module_activation(db, membership.organization_id, entitled)
+    readable = {
+        module for module in enabled
+        if has_effective_permission(db, membership, module, "read")
+    }
+    platform_rows = db.query(PlatformModule).filter(
+        PlatformModule.module_key.in_(list(ALL_TENANT_MODULES))
+    ).all()
+    platform_status = {row.module_key: row.status for row in platform_rows}
+    return {
+        "groups": grouped_module_catalog(entitled, enabled, readable, platform_status),
+        "access_model": {
+            "entitlement": "platform_subscription_or_superadmin_grant",
+            "organization_activation": "organization_admin_configuration",
+            "user_permission": "membership_role_and_individual_override",
+            "module_activation_grants_user_access": False,
+        },
+    }
+
+
 @router.get("/modules")
 def list_organization_modules(membership=Depends(active_membership), db: Session = Depends(get_db)):
     _require_org_admin(membership)
@@ -237,6 +269,9 @@ def replace_organization_modules(payload: ModuleActivationIn, membership=Depends
     unsupported = requested - entitled
     if unsupported:
         raise HTTPException(403, f"Modules are not included in the active subscription: {', '.join(sorted(unsupported))}")
+    missing_dependencies = missing_module_dependencies(requested)
+    if missing_dependencies:
+        raise HTTPException(422, f"Enable required shared modules first: {', '.join(sorted(missing_dependencies))}")
     # Serialize first-write and update operations per organization.
     db.query(Organization).filter_by(id=membership.organization_id).with_for_update().first()
     row = db.query(Record).filter_by(

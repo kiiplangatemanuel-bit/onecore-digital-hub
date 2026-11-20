@@ -1,6 +1,6 @@
 # Shared OneCore AI integration API
 
-All routes require a bearer token and an active organization context through X-Organization-ID (unless the request host resolves a tenant). Records are persisted in the configured application database and isolated by organization and owning user.
+All authenticated routes require a bearer token and an active organization context through `X-Organization-ID` (unless a verified custom request host resolves a tenant). On the shared OneCore host, the browser AI client must fail locally if no active organization is selected; it must never omit the header, guess an organization ID, or reuse an ID from another tenant. Select Nexus Digital in the workspace organization switcher before opening OneCore AI. The client sends the selected ID on JSON and file-upload requests. The API independently verifies active membership and binds the verified tenant context before accessing tenant records; the header is not trusted as authorization. Records are persisted in the configured application database and isolated by organization and owning user.
 
 - GET /api/v1/ai/status — provider configuration and capability availability; no secrets are returned.
 - GET /api/v1/ai/sessions — recent conversations owned by the signed-in user.

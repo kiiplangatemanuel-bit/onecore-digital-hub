@@ -585,6 +585,18 @@ def list_organization_members(membership=Depends(active_membership), db: Session
              "user_is_active": u.is_active} for m, u in rows]
 
 
+def _validate_organization_admin_member_change(actor_membership, target_membership, payload):
+    """Tenant admins may manage staff, but cannot appoint or administer peer org admins."""
+    target_is_admin = (target_membership.role or "").lower() == "org_admin"
+    actor_is_target = target_membership.id == actor_membership.id
+    if target_is_admin and not actor_is_target:
+        raise HTTPException(409, "Organization administrator memberships can only be changed by an authorized platform administrator")
+    if (payload.role or "").lower() == "org_admin" and not target_is_admin:
+        raise HTTPException(403, "Only an authorized platform administrator can appoint an organization administrator")
+    if actor_is_target and (not payload.is_active or payload.role != "org_admin"):
+        raise HTTPException(409, "You cannot remove your own organization administrator access")
+
+
 @router.patch("/members/{membership_id}")
 def update_organization_member(membership_id: int, payload: OrganizationMemberUpdateIn,
                                membership=Depends(active_membership), user: User=Depends(current_user),
@@ -605,16 +617,7 @@ def update_organization_member(membership_id: int, payload: OrganizationMemberUp
     ).with_for_update().first()
     if not target:
         raise HTTPException(404, "Organization member not found")
-    if target.user_id == user.id and (not payload.is_active or payload.role != "org_admin"):
-        raise HTTPException(409, "You cannot remove your own organization administrator access")
-    if target.role == "org_admin" and (not payload.is_active or payload.role != "org_admin"):
-        other_admin = db.query(Membership).filter(
-            Membership.organization_id == membership.organization_id,
-            Membership.role == "org_admin", Membership.is_active.is_(True),
-            Membership.id != target.id,
-        ).first()
-        if not other_admin:
-            raise HTTPException(409, "The organization must retain at least one active administrator")
+    _validate_organization_admin_member_change(membership, target, payload)
     scope = _validated_branch_scope(db, membership.organization_id, payload.branch_scope)
     target.role = payload.role
     target.branch_scope = scope

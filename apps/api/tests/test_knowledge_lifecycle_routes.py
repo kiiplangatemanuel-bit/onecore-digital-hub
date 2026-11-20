@@ -71,8 +71,8 @@ def test_lifecycle_migration_has_rls_and_additive_tables():
                   "knowledge_article_attachments", "knowledge_article_feedback",
                   "knowledge_article_approvals"):
         assert f'"{table}"' in source
-        assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY" in source
-        assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY" in source
+    assert 'op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")' in source
+    assert 'op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")' in source
     assert "current_setting('app.organization_id', true)" in source
     assert "knowledge_article_feedback_member_insert" in source
 

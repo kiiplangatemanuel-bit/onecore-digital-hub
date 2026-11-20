@@ -5,6 +5,7 @@ database, identity store, or permission system.
 """
 import socket
 import ssl
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
@@ -14,7 +15,7 @@ from app.core.database import get_db
 from app.core.models import AuditEvent, CustomDomain, Organization, Record, User
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.platform_commerce_models import OrganizationSubscription, SubscriptionPlan
-from app.core.security import require_root_superadmin
+from app.core.security import require_platform_roles, require_root_superadmin
 from app.api.platform_admin import tenant_entitlement_state
 
 router = APIRouter(prefix="/api/v1/admin/white-label", tags=["Superadmin white-label"])
