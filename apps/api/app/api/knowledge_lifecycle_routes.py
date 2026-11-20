@@ -460,6 +460,25 @@ def list_public_article_sources(article_id: int, db: Session = Depends(get_db)):
              "source_reference": x.source_reference, "excerpt": x.excerpt} for x in rows]
 
 
+
+
+
+@router.get("/developer/articles/{article_id}/versions")
+def list_developer_article_versions(article_id: int, membership=Depends(active_membership),
+                                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "developer":
+        raise HTTPException(403, "Developer knowledge access is required")
+    article = db.query(KnowledgeBaseArticle).filter_by(
+        id=article_id, organization_id=None, audience="developer", status="published"
+    ).first()
+    if not article:
+        raise HTTPException(404, "Developer knowledge article not found")
+    rows = db.query(KnowledgeArticleVersion).filter_by(article_id=article.id).order_by(
+        KnowledgeArticleVersion.version_number.desc()).all()
+    return [{"id": x.id, "version": x.version_number, "snapshot": x.snapshot,
+             "change_note": x.change_note, "created_at": x.created_at.isoformat()} for x in rows]
+
+
 @router.get("/developer/articles/{article_id}/sources")
 def list_developer_article_sources(article_id: int, membership=Depends(active_membership),
                                    user: User = Depends(current_user), db: Session = Depends(get_db)):
