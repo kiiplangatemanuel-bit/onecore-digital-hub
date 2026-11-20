@@ -16,6 +16,10 @@
 - [User Guide](./USER_GUIDE.md) — sign-in, workspace, HR/payroll, POS, payments, printers and troubleshooting.
 - [Administrator Guide](./ADMINISTRATOR_GUIDE.md) — organization setup, staff permissions, subscriptions, payroll approvals, hardware, AI and incident response.
 
+## Corporate knowledge system
+- [Documentation Centre](./ONECORE_DOCUMENTATION_CENTRE.md) — audience boundaries, approval lifecycle, current library inventory, RLS and release checks.
+- [Corporate Knowledge System Specification](./KNOWLEDGE_SYSTEM_PRODUCT_SPEC.md) — public, organization, developer and Superadmin spaces; tutorials, media, Kiswahili, related articles and approved-documentation assistant.
+
 ## OneCore AI knowledge foundation
 - [Knowledge Foundation](./onecore-ai/README.md) — curated platform knowledge, module/workflow maps, API/schema contracts, security, accounting, developer and hosting intelligence, learning governance and evaluation.
 - [Knowledge implementation plan](./onecore-ai/AI_KNOWLEDGE_IMPLEMENTATION_PLAN.md) — repository indexing, RAG integration, evaluations and independent product extraction milestones.
