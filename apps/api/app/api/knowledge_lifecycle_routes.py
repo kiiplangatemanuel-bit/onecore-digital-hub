@@ -416,6 +416,12 @@ def create_correction_from_feedback(feedback_id: int, payload: ReviewIn,
         raise HTTPException(404, "Knowledge feedback not found")
     if not feedback.evidence_reference.strip():
         raise HTTPException(422, "Evidence reference is required before creating a correction candidate")
+    existing_candidates = db.query(KnowledgeBaseArticle).filter_by(
+        audience="platform_internal", category="ai-correction"
+    ).all()
+    feedback_tag = "feedback:" + str(feedback.id)
+    if any(feedback_tag in (candidate.tags or []) for candidate in existing_candidates):
+        raise HTTPException(409, "A correction candidate already exists for this feedback")
     source_article = db.query(KnowledgeBaseArticle).filter_by(id=feedback.article_id).first()
     if not source_article:
         raise HTTPException(404, "Source article not found")
