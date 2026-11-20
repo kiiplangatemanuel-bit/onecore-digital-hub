@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileText, Plus, RefreshCw, Send, Sparkles, Trash2, Upload, Zap } from "lucide-react";
+import { ArrowLeft, FileText, Pause, Play, Plus, RefreshCw, Send, Sparkles, Square, Trash2, Upload, Volume2, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -13,7 +13,7 @@ import { pageHead } from "@/lib/site";
 type CapabilityMap = Record<string, boolean>;
 type AiStatus = { configured: boolean; primary_model: string | null; fallback_available: boolean; capabilities: CapabilityMap; languages: string[]; notice?: string | null };
 type AiSession = { id: number; title: string; language: string; updated_at?: string | null };
-type AiMessage = { id?: number; role: "user" | "assistant"; content: string; model?: string; usage?: { total_tokens?: number } };
+type AiMessage = { id?: number; role: "user" | "assistant"; content: string; language?: string; model?: string; usage?: { total_tokens?: number } };
 type AiUsage = { request_count: number; total_tokens: number };
 type AiResult = { session_id: number; answer: string };
 
@@ -151,6 +151,7 @@ function AiWorkspace() {
                 messages.length ? messages.map((message, index) => <article key={message.id ?? index} className={"max-w-[92%] whitespace-pre-wrap break-words rounded-xl p-4 text-sm leading-relaxed " + (message.role === "user" ? "ml-auto bg-primary/10" : "bg-muted/70")}>
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{message.role === "user" ? "You" : "OneCore AI"}</p>
                   {message.content}
+                  {message.role === "assistant" && <VoiceReadControls text={message.content} language={message.language ?? language} />}
                   {message.model && <p className="mt-2 text-xs text-muted-foreground">{message.model} · {message.usage?.total_tokens ?? 0} tokens</p>}
                 </article>) :
                 <div className="mx-auto flex max-w-xl flex-col items-center py-12 text-center">
@@ -206,4 +207,74 @@ function AiWorkspace() {
 
 function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
   return <div className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-2 break-words text-xl font-semibold">{value}</p><p className="mt-1 text-xs text-muted-foreground">{detail}</p></div>;
+}
+
+
+type VoiceStatus = "idle" | "speaking" | "paused";
+
+const speechLocales: Record<string, string> = {
+  en: "en-KE", sw: "sw-KE", fr: "fr-FR", ar: "ar-SA", so: "so-SO",
+  am: "am-ET", ha: "ha-NG", yo: "yo-NG", zu: "zu-ZA", pt: "pt-PT",
+};
+
+function VoiceReadControls({ text, language }: { text: string; language: string }) {
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>("idle");
+
+  useEffect(() => () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  const speak = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      toast.error("Voice reading is not supported by this browser. Try an updated Chrome browser.");
+      return;
+    }
+    const readable = text
+      .replace(/```[\s\S]*?```/g, " Code block omitted. ")
+      .replace(/https?:\/\/\S+/g, " link ")
+      .replace(/[#*_>`]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!readable) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(readable);
+    utterance.lang = speechLocales[language] ?? language ?? "en";
+    utterance.rate = 1;
+    utterance.onstart = () => setVoiceStatus("speaking");
+    utterance.onend = () => setVoiceStatus("idle");
+    utterance.onerror = () => setVoiceStatus("idle");
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const pauseOrResume = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      setVoiceStatus("speaking");
+    } else if (window.speechSynthesis.speaking) {
+      window.speechSynthesis.pause();
+      setVoiceStatus("paused");
+    }
+  };
+
+  const stop = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    setVoiceStatus("idle");
+  };
+
+  return <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2" aria-label="Voice reading controls">
+    {voiceStatus === "idle" ?
+      <Button type="button" size="sm" variant="outline" onClick={speak} aria-label="Read this OneCore AI answer aloud"><Volume2 className="mr-2 size-4" /> Read aloud</Button> :
+      <>
+        <Button type="button" size="sm" variant="outline" onClick={pauseOrResume}>
+          {voiceStatus === "paused" ? <><Play className="mr-2 size-4" /> Resume</> : <><Pause className="mr-2 size-4" /> Pause</>}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={stop}><Square className="mr-2 size-3" /> Stop</Button>
+      </>}
+    <span className="text-xs text-muted-foreground" aria-live="polite">
+      {voiceStatus === "speaking" ? "Reading answer aloud…" : voiceStatus === "paused" ? "Voice paused" : "Uses your device’s available speech voice"}
+    </span>
+  </div>;
 }
