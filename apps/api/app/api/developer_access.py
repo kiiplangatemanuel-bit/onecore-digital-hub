@@ -190,9 +190,10 @@ def review_developer_access_request(
     row.reviewed_by_user_id = user.id
     row.reviewed_at = now
     row.updated_at = now
+    audit_action = {"approve": "developer.access_approved", "reject": "developer.access_rejected", "suspend": "developer.access_suspended", "revoke": "developer.access_revoked"}[payload.decision]
     db.add(AuditEvent(
         actor_user_id=user.id, organization_id=row.organization_id,
-        action=f"developer.access_{payload.decision}d" if payload.decision == "approve" else f"developer.access_{payload.decision}d",
+        action=audit_action,
         resource_type="developer_access_request", resource_id=str(row.id),
         detail=f"reason={payload.reason.strip()};expires_at={row.expires_at.isoformat() if row.expires_at else ''}",
     ))
