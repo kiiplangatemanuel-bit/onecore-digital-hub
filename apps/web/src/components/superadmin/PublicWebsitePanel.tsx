@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 type Content = {id:number;section:string;title:string;slug:string;summary:string;body:string;status:string;scheduled_at?:string|null;seo_title?:string;seo_description?:string;media_id?:string|null;image_url?:string|null};
-type Media = {media_id:string;filename:string;content_type:string;created_at:string;preview_url:string};\ntype Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string};
+type Media = {media_id:string;filename:string;content_type:string;created_at:string;preview_url:string};
+type Draft = {section:string;title:string;slug:string;summary:string;body:string;seo_title:string;seo_description:string;media_id:string};
 const emptyDraft:Draft={section:"news",title:"",slug:"",summary:"",body:"",seo_title:"",seo_description:"",media_id:""};
 const sections=["homepage","pages","news","community","events","careers","docs","partners","developers","trust","status","maintenance"];
 
@@ -19,7 +20,8 @@ export function PublicWebsitePanel(){
  const [imagePreview,setImagePreview]=useState<string|null>(null);
  const [showPreview,setShowPreview]=useState(false);
  const [schedule,setSchedule]=useState<Record<number,string>>({});
- const query=useQuery({queryKey:["superadmin-public-site-content",status],queryFn:()=>apiRequest<Content[]>("/admin/public-site/content"+(status==="all"?"":"?status="+status)),retry:false});\n const mediaQuery=useQuery({queryKey:["superadmin-public-site-media"],queryFn:()=>apiRequest<Media[]>("/admin/public-site/media"),retry:false});
+ const query=useQuery({queryKey:["superadmin-public-site-content",status],queryFn:()=>apiRequest<Content[]>("/admin/public-site/content"+(status==="all"?"":"?status="+status)),retry:false});
+ const mediaQuery=useQuery({queryKey:["superadmin-public-site-media"],queryFn:()=>apiRequest<Media[]>("/admin/public-site/media"),retry:false});
  useEffect(()=>{
   if(imageFile){const url=URL.createObjectURL(imageFile);setImagePreview(url);return()=>URL.revokeObjectURL(url);}
   if(!form.media_id){setImagePreview(null);return;}
