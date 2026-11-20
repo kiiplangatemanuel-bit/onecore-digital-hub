@@ -296,6 +296,13 @@ def submit_platform_correction(
     )
     db.add(row)
     db.flush()
+    db.add(KnowledgeArticleVersion(article_id=row.id, version_number=1,
+        snapshot={"title":row.title,"summary":row.summary,"content":row.content,"category":row.category,
+                  "tags":row.tags or [],"audience":row.audience,"status":row.status},
+        change_note="Evidence-backed correction candidate created", created_by=user.id))
+    db.add(KnowledgeArticleSource(article_id=row.id, label="Correction evidence",
+        source_type="url" if payload.source_reference.lower().startswith(("https://","http://")) else "document",
+        source_reference=payload.source_reference.strip(), excerpt=payload.evidence.strip(), created_by=user.id))
     _audit(db, user, None, "knowledge_base.correction.submitted", row.id, row.title)
     db.commit()
     return _article_dict(row, include_content=True)
