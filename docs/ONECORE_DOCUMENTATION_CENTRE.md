@@ -36,7 +36,7 @@ The initial production import contains 60 repository-derived draft articles:
 - 7 developer references
 - 28 Root Superadmin-only operational and implementation references
 
-All 60 articles were imported as `pending_review`, with one version snapshot and one pending approval record each. None was published by the import. Public content remains hidden until Superadmin approval.
+All 60 articles were imported as `pending_review`, with one version snapshot, one pending approval record and one repository source citation each. None was published by the import. Public content remains hidden until Superadmin approval.
 
 ## Content governance
 
