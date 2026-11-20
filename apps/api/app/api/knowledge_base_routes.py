@@ -349,7 +349,7 @@ def platform_search(q: str = Query(min_length=1, max_length=500),
 
 @router.post("/platform/articles", status_code=201)
 def create_platform_article(payload: ArticleIn,
-                            audience: Literal["platform_internal", "platform_public", "developer"] = "platform_internal",
+                            audience: Literal["platform_internal", "platform_public", "developer", "organization"] = "platform_internal",
                             user: User = Depends(require_root_superadmin),
                             db: Session = Depends(get_db)):
     row = KnowledgeBaseArticle(
@@ -378,7 +378,7 @@ def update_platform_article(article_id: int, payload: ArticleIn,
                             db: Session = Depends(get_db)):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
-        KnowledgeBaseArticle.audience.in_([ "platform_internal", "platform_public", "developer" ]),
+        KnowledgeBaseArticle.audience.in_([ "platform_internal", "platform_public", "developer", "organization" ]),
         KnowledgeBaseArticle.organization_id.is_(None),
     ).with_for_update().first()
     if not row:
