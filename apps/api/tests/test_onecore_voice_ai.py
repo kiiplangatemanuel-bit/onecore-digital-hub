@@ -11,6 +11,10 @@ from app.api import ai_routes as routes
 class _FakeDb:
     def __init__(self):
         self.commits = 0
+    def add(self, row):
+        if not hasattr(self, "rows"):
+            self.rows = []
+        self.rows.append(row)
     def commit(self):
         self.commits += 1
 
