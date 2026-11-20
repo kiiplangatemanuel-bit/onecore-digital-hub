@@ -4,7 +4,7 @@ import { BriefcaseBusiness, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { api, apiRequest, describeApiError, isApiConfigured } from "@/lib/api";
+import { api, describeApiError, isApiConfigured } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/careers")({
@@ -21,7 +21,6 @@ function Careers() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   if (pathname !== "/careers") return <Outlet />;
   const configured = isApiConfigured();
-  const websiteContent = useQuery({ queryKey: ["public-site-careers"], queryFn: () => apiRequest<Array<{id:number;title:string;summary:string;body:string}>>("/public-site/careers"), enabled: configured, staleTime: 60_000, retry: 1 });
   const vacancies = useQuery({
     queryKey: ["careers-public-vacancies"],
     queryFn: api.listPublicVacancies,
@@ -74,7 +73,6 @@ function Careers() {
           <EmptyNotice title="No current vacancies" body="There are no published roles at the moment. Please check again later; we publish opportunities here when recruitment opens." />
         )}
       </Section>
-      {websiteContent.data?.length ? <Section eyebrow="Recruitment updates" title="Careers news"><div className="space-y-3">{websiteContent.data.map(item=><article key={item.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{item.title}</h2>{item.summary&&<p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>}<p className="mt-2 whitespace-pre-wrap text-sm">{item.body}</p></article>)}</div></Section> : null}
       <Section eyebrow="Applicant access" title="Your application, in one place">
         <p className="max-w-2xl text-sm leading-6 text-muted-foreground">Create a separate applicant account to submit applications and track their progress. Applicant access is separate from customer workspace and administrator accounts.</p>
         <div className="mt-5 flex flex-wrap gap-3">
