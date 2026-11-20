@@ -142,6 +142,23 @@ def upgrade() -> None:
                 )
             """)
         op.execute("""
+            CREATE POLICY knowledge_article_feedback_root_read
+            ON knowledge_article_feedback FOR SELECT USING (
+                EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                    AND u.platform_role = 'root_superadmin')
+            )
+        """)
+        op.execute("""
+            CREATE POLICY knowledge_article_feedback_root_update
+            ON knowledge_article_feedback FOR UPDATE USING (
+                EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                    AND u.platform_role = 'root_superadmin')
+            ) WITH CHECK (
+                EXISTS (SELECT 1 FROM users u WHERE u.id::text = current_setting('app.user_id', true)
+                    AND u.platform_role = 'root_superadmin')
+            )
+        """)
+        op.execute("""
             CREATE POLICY knowledge_article_feedback_member_insert
             ON knowledge_article_feedback FOR INSERT WITH CHECK (
                 user_id::text = current_setting('app.user_id', true)
@@ -161,6 +178,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         op.execute("DROP POLICY IF EXISTS knowledge_article_feedback_member_insert ON knowledge_article_feedback")
+        op.execute("DROP POLICY IF EXISTS knowledge_article_feedback_root_update ON knowledge_article_feedback")
+        op.execute("DROP POLICY IF EXISTS knowledge_article_feedback_root_read ON knowledge_article_feedback")
         for table in ("knowledge_article_approvals", "knowledge_article_feedback",
                       "knowledge_article_attachments", "knowledge_article_sources",
                       "knowledge_article_versions"):
