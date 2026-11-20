@@ -14,6 +14,7 @@ depends_on = None
 def upgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
+    op.execute("DROP POLICY IF EXISTS kb_article_root_superadmin_all ON public.knowledge_base_articles")
     op.execute("""
         CREATE POLICY kb_article_root_superadmin_all
         ON public.knowledge_base_articles FOR ALL TO public
@@ -38,6 +39,7 @@ def upgrade() -> None:
         "knowledge_article_sources",
         "knowledge_article_attachments",
     ):
+        op.execute(f"DROP POLICY IF EXISTS {table}_root_superadmin_all ON public.{table}")
         op.execute(f"""
             CREATE POLICY {table}_root_superadmin_all
             ON public.{table} FOR ALL TO public
