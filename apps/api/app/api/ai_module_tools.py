@@ -61,7 +61,7 @@ SENSITIVE_EXECUTION_PATTERNS = (
     r"\b(pay|send money|transfer funds|disburse)\b",
     r"\b(post|reverse)\s+(a\s+)?journal\b",
     r"\b(approve|issue|create)\s+(a\s+)?(purchase order|requisition)\b",
-    r"\b(disburse|approve)\s+(a\s+)?loan\b",
+    r"\b(disburse|approve)\b.*\bloan\b",
     r"\b(change|update|delete)\s+(employee|student|member|stock)\b",
 )
 
