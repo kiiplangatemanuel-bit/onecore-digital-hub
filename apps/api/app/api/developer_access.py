@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,7 @@ from app.core.models import AuditEvent, Membership, Organization, User
 from app.core.platform_catalog_models import TenantEntitlement
 from app.core.developer_access_models import DeveloperAccessRequest
 from app.core.security import current_user, require_platform_permission
-from app.core.tenancy import active_membership
+from app.core.security import set_verified_user_context, set_verified_organization_context
 
 router = APIRouter(prefix="/api/v1", tags=["developer access"])
 ALLOWED_REQUEST_SCOPES = {
@@ -63,10 +63,12 @@ def submit_developer_access_request(
     payload: DeveloperAccessRequestIn,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-    active=Depends(active_membership),
+    x_organization_id: int = Header(alias="X-Organization-ID", gt=0),
 ):
-    if getattr(active, "organization_id", None) != payload.organization_id:
+    if x_organization_id != payload.organization_id:
         raise HTTPException(404, "Developer access request not found")
+    set_verified_user_context(db, user.id)
+    set_verified_organization_context(db, payload.organization_id)
     membership = _active_org_membership(db, user, payload.organization_id)
     invalid = sorted(set(payload.requested_scopes) - ALLOWED_REQUEST_SCOPES)
     if invalid:
@@ -102,10 +104,12 @@ def list_my_developer_access_requests(
     organization_id: int = Query(gt=0),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-    active=Depends(active_membership),
+    x_organization_id: int = Header(alias="X-Organization-ID", gt=0),
 ):
-    if getattr(active, "organization_id", None) != organization_id:
+    if x_organization_id != organization_id:
         raise HTTPException(404, "Developer access request not found")
+    set_verified_user_context(db, user.id)
+    set_verified_organization_context(db, organization_id)
     _active_org_membership(db, user, organization_id)
     rows = db.query(DeveloperAccessRequest).filter_by(
         organization_id=organization_id
