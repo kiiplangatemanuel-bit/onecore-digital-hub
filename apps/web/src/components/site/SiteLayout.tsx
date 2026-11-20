@@ -77,8 +77,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:inWorkspace&&!!token,retry:false,staleTime:30_000});
   const activeOrg=getActiveOrganizationId();
   const orgAccess=useQuery({queryKey:["workspace-access",activeOrg],queryFn:api.workspaceAccess,enabled:inWorkspace&&!!token&&!!activeOrg&&me.isSuccess,retry:false,staleTime:15_000});
-  const displayName=String(me.data?.full_name??me.data?.name??"Workspace user");
-  const orgName=String(orgAccess.data?.organization_name??"OneCore Workspace");
+  const displayName=String(me.data?.full_name??"Workspace user");
   return (
     <div className={inWorkspace?"min-h-screen bg-[#f2f6fd] text-slate-900":"flex min-h-screen flex-col"}>
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">Skip to content</a>
