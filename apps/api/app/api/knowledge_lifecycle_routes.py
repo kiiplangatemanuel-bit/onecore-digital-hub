@@ -3,6 +3,7 @@
 All article lookups are tenant-scoped before child records are accessed.
 """
 from datetime import datetime, timezone
+from pathlib import Path
 import hashlib
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -349,7 +350,7 @@ async def upload_platform_attachment(article_id: int, file: UploadFile = File(..
     data = await file.read(MAX_FILE_BYTES + 1)
     if not data or len(data) > MAX_FILE_BYTES:
         raise HTTPException(413, "Knowledge attachments must be between 1 byte and 20 MB")
-    filename = (file.filename or "knowledge-document").replace("\\\\", "/").split("/")[-1].strip()[:255]
+    filename = (file.filename or "knowledge-document").replace("\\", "/").split("/")[-1].strip()[:255]
     if not filename or filename in {".", ".."}:
         raise HTTPException(422, "A valid attachment filename is required")
     content_type = (file.content_type or "application/octet-stream").lower()[:120]
@@ -362,7 +363,7 @@ async def upload_platform_attachment(article_id: int, file: UploadFile = File(..
         ".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
         ".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation"},
     }
-    suffix = __import__("pathlib").Path(filename).suffix.lower()
+    suffix = Path(filename).suffix.lower()
     if suffix not in allowed or content_type not in allowed[suffix]:
         raise HTTPException(415, "Supported attachments: PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX")
     _scan(data)
