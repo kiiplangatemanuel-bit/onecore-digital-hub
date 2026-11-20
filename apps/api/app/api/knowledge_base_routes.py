@@ -81,11 +81,11 @@ def _visible_query(db, membership=None, platform_admin=False):
         return q
     if membership is None:
         return q.filter(KnowledgeBaseArticle.audience == "platform_public")
-    return q.filter(or_(
-        KnowledgeBaseArticle.audience == "platform_public",
-        (KnowledgeBaseArticle.audience == "organization")
-        & (KnowledgeBaseArticle.organization_id == membership.organization_id),
-    ))
+    audiences = [KnowledgeBaseArticle.audience == "platform_public",
+        (KnowledgeBaseArticle.audience == "organization") & (KnowledgeBaseArticle.organization_id == membership.organization_id)]
+    if membership.role == "developer":
+        audiences.append(KnowledgeBaseArticle.audience == "developer")
+    return q.filter(or_(*audiences))
 
 
 def _rank(rows, query):
@@ -331,7 +331,7 @@ def platform_search(q: str = Query(min_length=1, max_length=500),
 
 @router.post("/platform/articles", status_code=201)
 def create_platform_article(payload: ArticleIn,
-                            audience: Literal["platform_internal", "platform_public"] = "platform_internal",
+                            audience: Literal["platform_internal", "platform_public", "developer"] = "platform_internal",
                             user: User = Depends(require_root_superadmin),
                             db: Session = Depends(get_db)):
     row = KnowledgeBaseArticle(
@@ -352,7 +352,7 @@ def create_platform_article(payload: ArticleIn,
 
 @router.patch("/platform/articles/{article_id}")
 def update_platform_article(article_id: int, payload: ArticleIn,
-                            audience: Literal["platform_internal", "platform_public"] = "platform_internal",
+                            audience: Literal["platform_internal", "platform_public", "developer"] = "platform_internal",
                             user: User = Depends(require_root_superadmin),
                             db: Session = Depends(get_db)):
     row = db.query(KnowledgeBaseArticle).filter(
