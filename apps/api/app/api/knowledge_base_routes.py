@@ -659,7 +659,11 @@ def _answer_from_approved_articles(question: str, language: str, rows: list, lim
     for provider in providers:
         try:
             answer, usage = _provider_chat(provider, messages)
-            used_ids = [item["id"] for item in candidates if f"[Article ID: {item['id']}]" in answer]
+            cited_ids = [int(value) for value in re.findall(r"\\[Article ID: (\\d+)\\]", answer)]
+            allowed_ids = {item["id"] for item in candidates}
+            if not cited_ids or any(value not in allowed_ids for value in cited_ids):
+                cited_ids = []
+            used_ids = list(dict.fromkeys(cited_ids))
             citations = [{
                 "article_id": item["id"], "title": item["title"],
                 "category": item["category"], "audience": item["audience"],
