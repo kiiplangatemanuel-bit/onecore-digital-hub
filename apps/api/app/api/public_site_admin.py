@@ -4,7 +4,7 @@ Uses the existing PostgreSQL portal_workflow_records table so deployments keep t
 current database architecture. Public reads expose only approved, published records.
 """
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AnyHttpUrl, BaseModel, Field
@@ -17,7 +17,6 @@ from app.core.security import require_platform_permission
 router = APIRouter(tags=["public website governance"])
 SECTIONS = {"pages", "homepage", "news", "community", "events", "careers", "docs",
             "partners", "developers", "trust", "status", "maintenance"}
-HIGH_IMPACT = {"homepage", "pages", "trust", "status", "maintenance"}
 
 class ContentIn(BaseModel):
     section: str = Field(min_length=2, max_length=32)
@@ -35,7 +34,7 @@ class ContentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
     summary: str | None = Field(default=None, max_length=1000)
     body: str | None = Field(default=None, min_length=1, max_length=100000)
-    image_url: str | None = Field(default=None, max_length=2048)
+    image_url: AnyHttpUrl | None = None
     audience: Literal["public", "organization", "superadmin"] | None = None
     seo_title: str | None = Field(default=None, max_length=200)
     seo_description: str | None = Field(default=None, max_length=320)
@@ -160,46 +159,79 @@ def withdraw_content(content_id: int, reason: str = Query(min_length=3, max_leng
     _audit(db, user, row, "public_site.content.withdrawn", reason)
     db.commit(); db.refresh(row); return _out(row)
 
+def publish_due_scheduled_content() -> int:
+    """Promote approved scheduled website items; safe to call from multiple API replicas."""
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    published = 0
+    now = datetime.now(timezone.utc)
+    try:
+        rows = db.query(PortalWorkflowRecord).filter(
+            PortalWorkflowRecord.portal_key == "website",
+            PortalWorkflowRecord.record_type == "content",
+            PortalWorkflowRecord.organization_id.is_(None),
+            PortalWorkflowRecord.status == "scheduled",
+        ).with_for_update(skip_locked=True).limit(100).all()
+        for row in rows:
+            payload = row.payload or {}
+            scheduled = payload.get("scheduled_at")
+            try:
+                due = datetime.fromisoformat(scheduled.replace("Z", "+00:00")) if scheduled else None
+                if due is not None and due.tzinfo is None:
+                    due = due.replace(tzinfo=timezone.utc)
+            except (ValueError, TypeError):
+                continue
+            if due is None or due > now:
+                continue
+            row.status = "published"
+            row.visibility = "public" if payload.get("audience", "public") == "public" else "private"
+            row.payload = {**payload, "published_at": now.isoformat(), "published_by": "scheduler"}
+            db.add(AuditEvent(organization_id=None, actor_user_id=None,
+                action="public_site.content.scheduled_published", resource_type="public_site_content",
+                resource_id=str(row.id), detail=f"section={payload.get('section')}"))
+            published += 1
+        if published:
+            db.commit()
+        else:
+            db.rollback()
+        return published
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 @router.get("/api/v1/public-site/{section}")
 def public_content(section: str, db: Session = Depends(get_db)):
-    if section not in SECTIONS: raise HTTPException(404, "Public section not found")
+    if section not in SECTIONS:
+        raise HTTPException(404, "Public section not found")
     now = datetime.now(timezone.utc)
-    rows = db.query(PortalWorkflowRecord).filter(
-        PortalWorkflowRecord.portal_key == "website",
-        PortalWorkflowRecord.record_type == "content",
-        PortalWorkflowRecord.organization_id.is_(None),
-        PortalWorkflowRecord.status.in_({"published", "scheduled"}),
+    rows = db.query(PortalWorkflowRecord).filter_by(
+        portal_key="website", record_type="content", organization_id=None,
+        visibility="public", status="published",
     ).order_by(PortalWorkflowRecord.updated_at.desc()).limit(500).all()
     output = []
     for row in rows:
-        p = row.payload or {}
-        if row.status == "scheduled":
-            scheduled = p.get("scheduled_at")
-            try:
-                due = datetime.fromisoformat(scheduled.replace("Z", "+00:00")) if scheduled else None
-                if due is not None and due.tzinfo is None: due = due.replace(tzinfo=timezone.utc)
-                if due is None or due > now: continue
-                # Promote only after the approved scheduled instant; public visibility
-                # is granted atomically with the state transition.
-                row.status = "published"
-                row.visibility = "public"
-                row.payload = {**p, "published_at": now.isoformat(), "published_by": "scheduler"}
-                db.add(AuditEvent(organization_id=None, actor_user_id=None,
-                    action="public_site.content.scheduled_published", resource_type="public_site_content",
-                    resource_id=str(row.id), detail=f"section={p.get('section')}"))
-                db.commit()
-                db.refresh(row)
-                p = row.payload or {}
-            except (ValueError, TypeError):
-                continue
-        if row.status != "published" or row.visibility != "public": continue
-        if p.get("section") != section or p.get("audience", "public") != "public": continue
-        expires = p.get("expires_at")
+        payload = row.payload or {}
+        if payload.get("section") != section or payload.get("audience", "public") != "public":
+            continue
+        expires = payload.get("expires_at")
         if expires:
             try:
                 expiry = datetime.fromisoformat(expires.replace("Z", "+00:00"))
-                if expiry.tzinfo is None: expiry = expiry.replace(tzinfo=timezone.utc)
-                if expiry <= now: continue
-            except (ValueError, TypeError): continue
-        output.append({"id": row.id, "section": p.get("section"), "title": p.get("title"),\n            "slug": p.get("slug"), "summary": p.get("summary", ""), "body": p.get("body", ""),\n            "image_url": p.get("image_url"), "seo_title": p.get("seo_title", ""),\n            "seo_description": p.get("seo_description", ""), "published_at": p.get("published_at"),\n            "updated_at": row.updated_at.isoformat()})
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry <= now:
+                    continue
+            except (ValueError, TypeError):
+                continue
+        output.append({
+            "id": row.id, "section": payload.get("section"), "title": payload.get("title"),
+            "slug": payload.get("slug"), "summary": payload.get("summary", ""),
+            "body": payload.get("body", ""), "image_url": payload.get("image_url"),
+            "seo_title": payload.get("seo_title", ""),
+            "seo_description": payload.get("seo_description", ""),
+            "published_at": payload.get("published_at"), "updated_at": row.updated_at.isoformat(),
+        })
     return output
