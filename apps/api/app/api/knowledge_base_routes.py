@@ -560,6 +560,17 @@ def platform_knowledge_status(user: User = Depends(require_root_superadmin),
     return _knowledge_status(db, query)
 
 
+@router.get("/public/articles")
+def list_public_knowledge_articles(db: Session = Depends(get_db)):
+    """List published public documentation for the unauthenticated knowledge centre."""
+    rows = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience == "platform_public",
+        KnowledgeBaseArticle.status == "published",
+    ).order_by(KnowledgeBaseArticle.category.asc(), KnowledgeBaseArticle.title.asc()).limit(500).all()
+    return [_article_dict(row, include_content=True) for row in rows]
+
+
 @router.get("/public/search")
 def public_knowledge_search(q: str = Query(min_length=1, max_length=500),
                             category: str | None = Query(default=None, max_length=80),
