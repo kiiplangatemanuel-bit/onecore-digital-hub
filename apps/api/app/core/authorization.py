@@ -143,6 +143,11 @@ MODULE_PATH_PREFIXES = (
 
 def module_for_request_path(path: str) -> str | None:
     """Resolve known operational API paths to their entitlement module."""
+    # The grouped module catalogue is membership-scoped metadata. It reports
+    # each module's effective access flags and remains visible to authenticated
+    # members, not only customer-admin users.
+    if path.rstrip("/") == "/api/v1/workspace/modules/catalog":
+        return None
     if path.startswith("/api/v1/records/"):
         parts = path.split("/")
         return parts[4] if len(parts) > 4 else None
