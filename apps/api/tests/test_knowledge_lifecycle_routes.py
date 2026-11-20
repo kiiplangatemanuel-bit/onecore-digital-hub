@@ -10,6 +10,8 @@ def test_knowledge_lifecycle_routes_are_registered():
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/submit" in paths
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/approve" in paths
     assert "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/approve" in paths
+    assert "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/publish" in paths
+    assert "/api/v1/knowledge-base/lifecycle/platform/articles/bulk-approve" in paths
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/sources" in paths
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/attachments" in paths
     assert "/api/v1/knowledge-base/lifecycle/articles/{article_id}/feedback" in paths
@@ -46,6 +48,8 @@ def test_platform_lifecycle_routes_are_root_superadmin_guarded():
     for path in (
         "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/versions",
         "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/submit",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/publish",
+        "/api/v1/knowledge-base/lifecycle/platform/articles/bulk-approve",
         "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/approve",
         "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/reject",
         "/api/v1/knowledge-base/lifecycle/platform/articles/{article_id}/sources",
@@ -55,11 +59,20 @@ def test_platform_lifecycle_routes_are_root_superadmin_guarded():
         assert "require_root_superadmin" in names
 
 
-def test_article_publication_requires_review_state():
-    assert kb.ArticleIn.model_fields["status"].annotation == __import__("typing").Literal["draft", "pending_review"]
+def test_root_superadmin_can_publish_without_another_approver():
     source = (Path(__file__).parents[1] / "app" / "api" / "knowledge_lifecycle_routes.py").read_text()
-    assert "approval.submitted_by == user.id" in source
-    assert 'article.status = "published" if approve else "rejected"' in source
+    assert 'def publish_platform_article(' in source
+    assert 'def bulk_approve_platform_articles(' in source
+    assert 'Published directly by Root Superadmin' in source
+    bulk = source[source.index('def bulk_approve_platform_articles('):]
+    assert 'approval.submitted_by == user.id' not in bulk
+    assert 'status.in_(["draft", "pending_review", "rejected"])' in bulk
+
+
+def test_platform_article_creation_cannot_submit_for_approval():
+    source = (Path(__file__).parents[1] / "app" / "api" / "knowledge_base_routes.py").read_text()
+    assert 'Root Superadmin saves platform articles as drafts and publishes directly' in source
+    assert 'if payload.status != "draft"' in source
 
 
 def test_lifecycle_migration_has_rls_and_additive_tables():
