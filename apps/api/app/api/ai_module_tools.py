@@ -57,12 +57,12 @@ class ModuleQueryIn(BaseModel):
 
 
 SENSITIVE_EXECUTION_PATTERNS = (
-    r"\\b(generate|run|process|approve|finali[sz]e)\\s+(the\\s+)?payroll\\b",
-    r"\\b(pay|send money|transfer funds|disburse)\\b",
-    r"\\b(post|reverse)\\s+(a\\s+)?journal\\b",
-    r"\\b(approve|issue|create)\\s+(a\\s+)?(purchase order|requisition)\\b",
-    r"\\b(disburse|approve)\\s+(a\\s+)?loan\\b",
-    r"\\b(change|update|delete)\\s+(employee|student|member|stock)\\b",
+    r"\b(generate|run|process|approve|finali[sz]e)\s+(the\s+)?payroll\\b",
+    r"\b(pay|send money|transfer funds|disburse)\\b",
+    r"\b(post|reverse)\s+(a\s+)?journal\\b",
+    r"\b(approve|issue|create)\s+(a\s+)?(purchase order|requisition)\\b",
+    r"\b(disburse|approve)\s+(a\s+)?loan\\b",
+    r"\b(change|update|delete)\s+(employee|student|member|stock)\\b",
 )
 
 
