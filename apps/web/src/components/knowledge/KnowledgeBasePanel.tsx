@@ -33,6 +33,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [sourceLabel,setSourceLabel] = useState("");
   const [sourceReference,setSourceReference] = useState("");
   const [managedFileId,setManagedFileId] = useState("");
+  const [availableFiles,setAvailableFiles] = useState<any[]>([]);
   const [feedbackRating,setFeedbackRating] = useState("5");
   const [feedbackComment,setFeedbackComment] = useState("");
   const [feedbackEvidence,setFeedbackEvidence] = useState("");
@@ -72,12 +73,13 @@ export function KnowledgeBasePanel({ audience }:Props) {
       const item = await apiRequest<Article>(platform?base+"/articles/"+id:"/knowledge-base/articles/"+id);
       setSelected(item);
       const prefix=platform?"/knowledge-base/lifecycle/platform/articles/":"/knowledge-base/lifecycle/articles/";
-      const [v,src,att]=await Promise.all([
+      const [v,src,att,files]=await Promise.all([
         apiRequest<any[]>(prefix+id+"/versions").catch(()=>[]),
         apiRequest<any[]>(prefix+id+"/sources").catch(()=>[]),
         apiRequest<any[]>(prefix+id+"/attachments").catch(()=>[]),
+        platform?Promise.resolve([]):apiRequest<any[]>("/knowledge-base/lifecycle/managed-files").catch(()=>[]),
       ]);
-      setVersions(v);setSources(src);setAttachments(att);
+      setVersions(v);setSources(src);setAttachments(att);setAvailableFiles(files);
     } catch(error) { toast.error(describeApiError(error)); }
   };
   const save = async (event:React.FormEvent) => {
@@ -157,9 +159,9 @@ export function KnowledgeBasePanel({ audience }:Props) {
           </section>
           <section className="space-y-2"><h4 className="text-sm font-semibold">Document attachments</h4>
             {attachments.map(x=><div key={x.id} className="rounded-md border p-2 text-xs">{x.filename} · {x.scan_status} · {x.byte_size} bytes</div>)}
-            {!platform&&<><input value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} placeholder="Existing managed file ID" className="h-9 w-full rounded-md border bg-background px-2 text-sm"/>
+            {!platform&&<><select value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm"><option value="">Select a clean managed document…</option>{availableFiles.map(file=><option key={file.id} value={String(file.id)}>{file.name} · {file.size_bytes} bytes</option>)}</select>
             <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId)}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing clean file</Button>
-            <p className="text-xs text-muted-foreground">Only clean, malware-scanned managed documents belonging to this organisation can be linked.</p></>}
+            <p className="text-xs text-muted-foreground">Only clean, malware-scanned managed documents belonging to this organisation are selectable. Files remain in the secure document service.</p></>}
             {platform&&<p className="text-xs text-muted-foreground">Global platform file upload is not enabled yet; tenant files cannot be attached to global articles.</p>}
           </section>
         </div>
