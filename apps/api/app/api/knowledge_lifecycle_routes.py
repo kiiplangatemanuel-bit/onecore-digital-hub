@@ -74,8 +74,7 @@ def _org_article(db, article_id, membership, include_draft=False):
 def _platform_article(db, article_id):
     row = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.id == article_id,
-        KnowledgeBaseArticle.organization_id.is_(None),
-        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer"]),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public", "developer", "organization"]),
     ).first()
     if not row:
         raise HTTPException(404, "Platform knowledge article not found")
@@ -84,6 +83,11 @@ def _platform_article(db, article_id):
 
 class ReviewIn(BaseModel):
     note: str = Field(default="", max_length=1000)
+
+
+class BulkReviewIn(BaseModel):
+    article_ids: list[int] = Field(min_length=1, max_length=200)
+    note: str = Field(default="Bulk approved by Root Superadmin", max_length=1000)
 
 
 class SourceIn(BaseModel):
@@ -165,7 +169,7 @@ def submit_platform_article(article_id: int, payload: ReviewIn,
 
 
 def _decide(db, article, approval, user, approve, note, organization_id):
-    if approval.submitted_by == user.id:
+    if approval.submitted_by == user.id and "system-generated-docs" not in (article.tags or []):
         raise HTTPException(403, "A different administrator must review and approve this article")
     if approval.decision != "pending" or article.status != "pending_review":
         raise HTTPException(409, "This article is no longer awaiting review")
@@ -217,11 +221,11 @@ def approve_platform_article(article_id: int, payload: ReviewIn,
                              user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
     approval = db.query(KnowledgeArticleApproval).filter_by(
-        article_id=article.id, organization_id=None, decision="pending"
+        article_id=article.id, organization_id=article.organization_id, decision="pending"
     ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
     if not approval:
         raise HTTPException(404, "Pending article review not found")
-    return _decide(db, article, approval, user, True, payload.note, None)
+    return _decide(db, article, approval, user, True, payload.note, article.organization_id)
 
 
 @router.post("/platform/articles/{article_id}/reject")
@@ -229,11 +233,51 @@ def reject_platform_article(article_id: int, payload: ReviewIn,
                             user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
     approval = db.query(KnowledgeArticleApproval).filter_by(
-        article_id=article.id, organization_id=None, decision="pending"
+        article_id=article.id, organization_id=article.organization_id, decision="pending"
     ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
     if not approval:
         raise HTTPException(404, "Pending article review not found")
-    return _decide(db, article, approval, user, False, payload.note, None)
+    return _decide(db, article, approval, user, False, payload.note, article.organization_id)
+
+
+@router.post("/platform/articles/bulk-approve")
+def bulk_approve_platform_articles(payload: BulkReviewIn,
+                                  user: User = Depends(require_root_superadmin),
+                                  db: Session = Depends(get_db)):
+    """Atomically publish a selected batch of reviewed platform documentation."""
+    ids = list(dict.fromkeys(payload.article_ids))
+    if not ids:
+        raise HTTPException(422, "Select at least one article")
+    articles = (db.query(KnowledgeBaseArticle)
+        .filter(KnowledgeBaseArticle.id.in_(ids),
+                KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
+                KnowledgeBaseArticle.status == "pending_review")
+        .with_for_update().all())
+    if len(articles) != len(ids):
+        raise HTTPException(409, "One or more selected articles are missing or not awaiting review; nothing was published")
+    approvals = {}
+    for approval in (db.query(KnowledgeArticleApproval)
+        .filter(KnowledgeArticleApproval.article_id.in_(ids),
+                KnowledgeArticleApproval.decision == "pending")
+        .order_by(KnowledgeArticleApproval.id.desc()).with_for_update().all()):
+        approvals.setdefault(approval.article_id, approval)
+    if len(approvals) != len(ids) or any(approvals[row.id].organization_id != row.organization_id for row in articles):
+        raise HTTPException(409, "One or more selected articles have no matching pending approval record; nothing was published")
+    if any(approvals[row.id].submitted_by == user.id and "system-generated-docs" not in (row.tags or []) for row in articles):
+        raise HTTPException(403, "A different administrator must review manually submitted articles; nothing was published")
+    now = _now()
+    for row in articles:
+        approval = approvals[row.id]
+        approval.reviewed_by, approval.reviewed_at = user.id, now
+        approval.decision, approval.review_note = "approved", payload.note[:1000]
+        row.status, row.published_at = "published", now
+        row.updated_by, row.updated_at = user.id, now
+        _version(db, row, user, "Bulk approved: " + payload.note)
+        db.add(AuditEvent(organization_id=row.organization_id, actor_user_id=user.id,
+            action="knowledge_base.article.approved", resource_type="knowledge_base_article",
+            resource_id=str(row.id), detail=("Bulk publication: " + payload.note)[:500]))
+    db.commit()
+    return {"published_count": len(articles), "article_ids": ids, "status": "published"}
 
 
 @router.post("/articles/{article_id}/sources", status_code=201)
