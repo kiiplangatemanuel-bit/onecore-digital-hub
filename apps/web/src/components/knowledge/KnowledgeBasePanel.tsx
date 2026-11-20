@@ -73,9 +73,10 @@ export function KnowledgeBasePanel({ audience }:Props) {
       const item = await apiRequest<Article>(platform?base+"/articles/"+id:"/knowledge-base/articles/"+id);
       setSelected(item);
       const prefix=platform?"/knowledge-base/lifecycle/platform/articles/":"/knowledge-base/lifecycle/articles/";
+      const sourcePrefix=platform?prefix:item.audience==="developer"?"/knowledge-base/lifecycle/developer/articles/":prefix;
       const [v,src,att,files]=await Promise.all([
         apiRequest<any[]>(prefix+id+"/versions").catch(()=>[]),
-        apiRequest<any[]>(prefix+id+"/sources").catch(()=>[]),
+        apiRequest<any[]>(sourcePrefix+id+"/sources").catch(()=>[]),
         apiRequest<any[]>(prefix+id+"/attachments").catch(()=>[]),
         platform?Promise.resolve([]):apiRequest<any[]>("/knowledge-base/lifecycle/managed-files").catch(()=>[]),
       ]);
@@ -166,7 +167,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
             {platform&&<p className="text-xs text-muted-foreground">Global platform file upload is not enabled yet; tenant files cannot be attached to global articles.</p>}
           </section>
         </div>
-        {!platform&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
+        {!platform&&selected.audience==="organization"&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
           <div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm"><option value="5">5 — Very helpful</option><option value="4">4 — Helpful</option><option value="3">3 — Neutral</option><option value="2">2 — Not helpful</option><option value="1">1 — Incorrect</option></select>
           <input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Feedback" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/>
           <input value={feedbackEvidence} onChange={e=>setFeedbackEvidence(e.target.value)} placeholder="Evidence reference (optional)" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/>
