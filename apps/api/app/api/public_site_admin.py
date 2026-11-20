@@ -385,7 +385,7 @@ def publish_due_scheduled_content() -> int:
 
 
 @router.get("/api/v1/public-site/{section}")
-def public_content(section: str, slug: str | None = Query(default=None, max_length=180), db: Session = Depends(get_db)):
+def public_content(section: str, db: Session = Depends(get_db), slug: str | None = Query(default=None, max_length=180)):
     if section not in SECTIONS:
         raise HTTPException(404, "Public section not found")
     now = datetime.now(timezone.utc)
