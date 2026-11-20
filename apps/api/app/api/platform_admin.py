@@ -7,7 +7,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, or_, text
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.models import AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record, SupportTicket, SupportMessage
+from app.core.models import (AuditEvent, Membership, Organization, User, OrganizationInvitation, Branch, SystemNotice, Record, SupportTicket, SupportMessage, DeveloperApiKey, DeveloperApiKeyUsage)
 from app.core.identity_models import PlatformPermissionOverride
 from app.core.platform_control_models import PlatformFeatureFlag
 from app.core.platform_operations_models import PlatformMaintenanceWindow, PlatformIncident
@@ -71,6 +71,114 @@ def _org(row, members=0):
             "is_test_tenant": row.is_test_tenant,
             "created_at": row.created_at.isoformat(), "member_count": members}
 
+
+
+@router.get("/api-management/overview")
+def platform_api_management_overview(
+    request: Request,
+    user: User = Depends(require_platform_permission("developers.read")),
+    db: Session = Depends(get_db),
+):
+    """Platform API inventory and aggregate developer-key usage; never expose credentials."""
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=24)
+    keys = db.query(DeveloperApiKey).order_by(DeveloperApiKey.created_at.desc()).limit(1000).all()
+    key_ids = [row.id for row in keys]
+    usage_query = db.query(DeveloperApiKeyUsage).filter(
+        DeveloperApiKeyUsage.occurred_at >= since
+    )
+    total_requests = usage_query.count()
+    error_requests = usage_query.filter(DeveloperApiKeyUsage.status_code >= 400).count()
+    usage_by_key = dict(
+        db.query(DeveloperApiKeyUsage.api_key_id, func.count(DeveloperApiKeyUsage.id))
+        .filter(DeveloperApiKeyUsage.api_key_id.in_(key_ids),
+                DeveloperApiKeyUsage.occurred_at >= since)
+        .group_by(DeveloperApiKeyUsage.api_key_id).all()
+    ) if key_ids else {}
+    organizations = {
+        row.id: row.name
+        for row in db.query(Organization).filter(
+            Organization.id.in_({key.organization_id for key in keys})
+        ).all()
+    } if keys else {}
+    api_routes = []
+    for route in request.app.routes:
+        path = getattr(route, "path", "")
+        methods = sorted(set(getattr(route, "methods", []) or []) - {"HEAD", "OPTIONS"})
+        if not path.startswith("/api/") or not methods:
+            continue
+        api_routes.append({
+            "path": path,
+            "methods": methods,
+            "tags": list(getattr(route, "tags", []) or []),
+            "name": str(getattr(route, "name", ""))[:160],
+        })
+    api_routes.sort(key=lambda item: (item["path"], item["methods"]))
+    return {
+        "generated_at": now.isoformat(),
+        "inventory": {"route_count": len(api_routes), "routes": api_routes},
+        "usage_last_24h": {
+            "requests": total_requests,
+            "errors": error_requests,
+            "error_rate_percent": round(error_requests / total_requests * 100, 2) if total_requests else 0.0,
+        },
+        "keys": {
+            "total": len(keys),
+            "active": sum(1 for key in keys if key.revoked_at is None and
+                          (key.expires_at is None or
+                           (key.expires_at.replace(tzinfo=timezone.utc) if key.expires_at.tzinfo is None else key.expires_at) > now)),
+            "items": [{
+                "id": key.id,
+                "organization_id": key.organization_id,
+                "organization_name": organizations.get(key.organization_id, "Unknown organization"),
+                "name": key.name,
+                "key_prefix": key.key_prefix,
+                "environment": key.environment,
+                "scopes": key.scopes or [],
+                "created_at": key.created_at.isoformat(),
+                "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+                "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None,
+                "revoked_at": key.revoked_at.isoformat() if key.revoked_at else None,
+                "requests_last_24h": usage_by_key.get(key.id, 0),
+            } for key in keys],
+        },
+        "access_policy": {
+            "source": "developer API key scopes plus approved organization access and active entitlements",
+            "supported_scopes": [
+                "organization:read", "inventory:read", "procurement:read", "invoices:read",
+                "payments:read", "procurement:suppliers:read", "finance:accounts:read",
+                "inventory:products:read", "hr:employees:read", "pos:sales:read",
+            ],
+            "write_scopes_enabled": False,
+            "rate_limit_policy": "not_configured",
+        },
+    }
+
+
+@router.post("/api-management/keys/{key_id}/revoke")
+def platform_revoke_developer_api_key(
+    key_id: int,
+    payload: dict,
+    user: User = Depends(require_platform_permission("developers.manage")),
+    db: Session = Depends(get_db),
+):
+    """Emergency platform revocation with a mandatory reason and immutable audit event."""
+    reason = str(payload.get("reason", "") if isinstance(payload, dict) else "").strip()
+    if len(reason) < 5 or len(reason) > 500:
+        raise HTTPException(422, "A revocation reason of 5-500 characters is required")
+    key = db.query(DeveloperApiKey).filter_by(id=key_id).with_for_update().first()
+    if not key:
+        raise HTTPException(404, "Developer API key not found")
+    if key.revoked_at is None:
+        key.revoked_at = datetime.now(timezone.utc)
+        db.add(AuditEvent(
+            actor_user_id=user.id, organization_id=key.organization_id,
+            action="platform.developer_api_key.revoked",
+            resource_type="developer_api_key", resource_id=str(key.id),
+            detail=f"prefix={key.key_prefix};reason={reason}",
+        ))
+        db.commit()
+    return {"id": key.id, "revoked": True, "revoked_at": key.revoked_at.isoformat()}
 
 def _user(row, membership_count=0):
     return {"id": row.id, "email": row.email, "full_name": row.full_name, "phone": row.phone,
@@ -450,6 +558,110 @@ def platform_overview(
         result["modules_by_status"] = {str(status): int(count) for status, count in db.query(
             PlatformModule.status, func.count(PlatformModule.id)
         ).group_by(PlatformModule.status).all()}
+
+    # Module adoption is calculated from effective tenant entitlements, not UI
+    # estimates. Explicit tenant overrides take precedence over active plan
+    # entitlements, matching tenant_entitlement_state() authorization semantics.
+    if "*" in permissions or "modules.read" in permissions:
+        active_org_ids = [row[0] for row in db.query(Organization.id).filter(
+            Organization.is_active.is_(True)
+        ).all()]
+        adoption_modules = db.query(PlatformModule).filter(
+            PlatformModule.status.in_(("active", "beta", "deprecated"))
+        ).order_by(PlatformModule.name.asc()).all()
+        adoption_keys = [module.module_key for module in adoption_modules]
+        module_products = {
+            product.id: product for product in db.query(PlatformProduct).filter(
+                PlatformProduct.id.in_({module.product_id for module in adoption_modules})
+            ).all()
+        } if adoption_modules else {}
+        adoption_overrides = {
+            (row.organization_id, row.entitlement_key): row
+            for row in db.query(TenantEntitlement).filter(
+                TenantEntitlement.organization_id.in_(active_org_ids),
+                TenantEntitlement.entitlement_key.in_(adoption_keys),
+            ).all()
+        } if active_org_ids and adoption_keys else {}
+        active_subscriptions = db.query(OrganizationSubscription).filter(
+            OrganizationSubscription.organization_id.in_(active_org_ids),
+            OrganizationSubscription.status.in_(("active", "trialing")),
+        ).order_by(OrganizationSubscription.created_at.desc(), OrganizationSubscription.id.desc()).all() if active_org_ids else []
+        latest_subscription_by_org = {}
+        for subscription in active_subscriptions:
+            latest_subscription_by_org.setdefault(subscription.organization_id, subscription)
+        plan_ids = {subscription.plan_id for subscription in latest_subscription_by_org.values()}
+        adoption_plans = {
+            plan.id: plan for plan in db.query(SubscriptionPlan).filter(
+                SubscriptionPlan.id.in_(plan_ids)
+            ).all()
+        } if plan_ids else {}
+
+        adoption_rows = []
+        for module in adoption_modules:
+            enabled_count = 0
+            parent_product = module_products.get(module.product_id)
+            for organization_id in active_org_ids:
+                override = adoption_overrides.get((organization_id, module.module_key))
+                if override is not None:
+                    starts = override.starts_at
+                    ends = override.expires_at
+                    if starts is not None and starts.tzinfo is None:
+                        starts = starts.replace(tzinfo=timezone.utc)
+                    if ends is not None and ends.tzinfo is None:
+                        ends = ends.replace(tzinfo=timezone.utc)
+                    if (starts is None or starts <= now) and (ends is None or ends > now) and override.enabled:
+                        enabled_count += 1
+                    continue
+
+                subscription = latest_subscription_by_org.get(organization_id)
+                if subscription is None:
+                    continue
+                starts = subscription.starts_at
+                ends = subscription.ends_at
+                if starts is not None and starts.tzinfo is None:
+                    starts = starts.replace(tzinfo=timezone.utc)
+                if ends is not None and ends.tzinfo is None:
+                    ends = ends.replace(tzinfo=timezone.utc)
+                if (starts and starts > now) or (ends and ends <= now):
+                    continue
+                plan = adoption_plans.get(subscription.plan_id)
+                if not plan or not plan.is_active:
+                    continue
+                entitlements = plan.entitlements or {}
+                raw = entitlements.get(module.module_key, False)
+                module_values = entitlements.get("modules", entitlements.get("module_keys", []))
+                if isinstance(module_values, list) and module.module_key in module_values:
+                    raw = True
+                elif isinstance(module_values, dict):
+                    raw = module_values.get(module.module_key, raw)
+                elif module_values == "*":
+                    from app.core.authorization import ALL_TENANT_MODULES
+                    raw = module.module_key in ALL_TENANT_MODULES
+                product_values = entitlements.get("products", entitlements.get("product_keys", []))
+                if parent_product:
+                    if product_values == "*" or (
+                        isinstance(product_values, list) and parent_product.product_key in product_values
+                    ):
+                        raw = True
+                    elif isinstance(product_values, dict):
+                        product_value = product_values.get(parent_product.product_key, False)
+                        if product_value is True or (
+                            isinstance(product_value, dict) and bool(product_value.get("enabled", True))
+                        ):
+                            raw = True
+                enabled = bool(raw) if isinstance(raw, bool) else (
+                    bool(raw.get("enabled", True)) if isinstance(raw, dict) else False
+                )
+                if enabled:
+                    enabled_count += 1
+            adoption_rows.append({
+                "module_key": module.module_key,
+                "name": module.name,
+                "enabled_organizations": enabled_count,
+                "eligible_organizations": len(active_org_ids),
+                "percentage": round((enabled_count / len(active_org_ids)) * 100) if active_org_ids else 0,
+            })
+        result["module_adoption"] = adoption_rows
 
     if "*" in permissions or "support.read" in permissions:
         open_support_statuses = ("open", "in_progress", "waiting_on_customer")
