@@ -532,7 +532,9 @@ def organization_knowledge_status(membership=Depends(active_membership),
     query = db.query(KnowledgeBaseArticle).filter(
         KnowledgeBaseArticle.organization_id == membership.organization_id,
         KnowledgeBaseArticle.audience == "organization")
-    return _knowledge_status(db, query)
+    result = _knowledge_status(db, query)
+    result["can_manage"] = membership.role == "org_admin"
+    return result
 
 
 @router.get("/platform/status")
