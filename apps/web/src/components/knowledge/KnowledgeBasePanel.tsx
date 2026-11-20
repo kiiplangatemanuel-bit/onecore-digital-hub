@@ -187,7 +187,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
         <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/platform/feedback/"+item.id,{method:"PATCH",body:{status:"triaged",note:"Reviewed by Root Superadmin"}});await refresh();}catch(e){toast.error(describeApiError(e));}}}>Mark triaged</Button>{item.evidence_reference&&<Button size="sm" onClick={async()=>{try{const created=await apiRequest<any>("/knowledge-base/lifecycle/platform/feedback/"+item.id+"/correction",{method:"POST",body:{note:"Candidate generated from reader evidence; independent review required"}});toast.success("Correction draft #"+created.id+" created; a different Root Superadmin must approve it");await refresh();}catch(e){toast.error(describeApiError(e));}}}>Create correction draft</Button>}<Button size="sm" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/platform/feedback/"+item.id,{method:"PATCH",body:{status:"resolved",note:"Correction review completed"}});await refresh();}catch(e){toast.error(describeApiError(e));}}}>Resolve</Button></div>
       </div>)}{!feedbackQueue.length&&<p className="text-sm text-muted-foreground">No reader feedback has been submitted.</p>}</div>
     </section>}
-    <section className="rounded-xl border bg-card p-5">
+    {(platform||knowledgeStatus?.can_manage)&&<section className="rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Article management</h3><p className="text-xs text-muted-foreground">Drafts remain private to administrators until published.</p></div><Button size="sm" variant="outline" onClick={()=>void refresh()}>Load articles</Button></div>
       <form className="mt-4 space-y-2" onSubmit={save}>
         <div className="grid gap-2 sm:grid-cols-2"><input required minLength={3} maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Article title" className="h-10 rounded-md border bg-background px-3"/><select value={category} onChange={e=>setCategory(e.target.value)} className="h-10 rounded-md border bg-background px-3">
@@ -202,6 +202,6 @@ export function KnowledgeBasePanel({ audience }:Props) {
         </div>
       </form>
       <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void openArticle(item.id)}>{item.status==="pending_review"?"Review":"Open"}</Button><Button size="sm" variant="outline" disabled={busy||item.status==="pending_review"} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
-    </section>
+    </section>}
   </div>;
 }
