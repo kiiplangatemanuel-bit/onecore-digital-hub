@@ -21,6 +21,55 @@ export const ORGANIZATION_INVITATION_ROLES = [
   "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
   "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
 ] as const;
+export const SUPERADMIN_SIDEBAR_GROUPS: { label: string; items: { id: Tab; label: string }[] }[] = [
+  {
+    label: "PLATFORM ADMINISTRATION",
+    items: [
+      { id: "organizations", label: "Organizations" },
+      { id: "modules", label: "Module Catalogue" },
+      { id: "entitlements", label: "Module Entitlements" },
+      { id: "subscriptions", label: "Subscriptions & Billing" },
+      { id: "payments", label: "Subscription Payments" },
+      { id: "plans", label: "Subscription Plans" },
+      { id: "products", label: "Products" },
+    ],
+  },
+  {
+    label: "USER & ACCESS MANAGEMENT",
+    items: [
+      { id: "users", label: "Users" },
+      { id: "roles", label: "Roles & Permissions" },
+      { id: "access", label: "My Permissions" },
+      { id: "security", label: "Security & MFA" },
+    ],
+  },
+  {
+    label: "SYSTEM MANAGEMENT",
+    items: [
+      { id: "integrations", label: "Integrations" },
+      { id: "operations", label: "Platform Operations" },
+      { id: "featureFlags", label: "Feature Flags" },
+      { id: "globalConfig", label: "Global Configuration" },
+      { id: "partners", label: "Partner Programme" },
+    ],
+  },
+  {
+    label: "MONITORING & COMPLIANCE",
+    items: [
+      { id: "audit", label: "Audit Logs" },
+      { id: "incidents", label: "Incidents" },
+    ],
+  },
+  {
+    label: "SUPPORT & COMMUNICATION",
+    items: [
+      { id: "support", label: "Support Tickets" },
+      { id: "knowledge", label: "Knowledge Base" },
+      { id: "notices", label: "Announcements" },
+    ],
+  },
+  { label: "SETTINGS", items: [{ id: "maintenance", label: "Maintenance Mode" }] },
+];
 const tabs: {id:Tab;label:string}[] = [
   {id:"overview",label:"Dashboard"},{id:"access",label:"My Permissions"},{id:"security",label:"Security & MFA"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Superadmin Roles"},{id:"support",label:"Support Tickets"},
   {id:"subscriptions",label:"Subscriptions & Billing"},{id:"payments",label:"Payment Reviews"},{id:"plans",label:"Subscription Plans"},
@@ -425,15 +474,8 @@ export function Superadmin() {
           <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-blue-300">Main</p>
             <button type="button" onClick={()=>{setTab("overview");setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm ${tab==="overview"?"bg-blue-600 font-semibold text-white shadow":"text-blue-100 hover:bg-white/10"}`}><LayoutDashboard className="size-4"/>Dashboard</button>
           </div>
-          {[
-            {label:"Platform Administration",items:["organizations","modules","entitlements","subscriptions","payments","plans"] as Tab[]},
-            {label:"User & Access Management",items:["users","roles","access","security"] as Tab[]},
-            {label:"System Management",items:["integrations","partners","globalConfig"] as Tab[]},
-            {label:"Monitoring & Compliance",items:["audit","operations","incidents","featureFlags"] as Tab[]},
-            {label:"Support & Communication",items:["support","knowledge","notices"] as Tab[]},
-            {label:"Operations & Releases",items:["maintenance","operations","incidents"] as Tab[]},
-          ].map(group=>{
-            const entries=group.items.map(id=>visibleTabs.find(item=>item.id===id)).filter((item):item is {id:Tab;label:string}=>Boolean(item))
+          {SUPERADMIN_SIDEBAR_GROUPS.map(group=>{
+            const entries=group.items.filter(item=>visibleTabs.some(visible=>visible.id===item.id))
               .filter(item=>!sidebarSearch.trim()||item.label.toLowerCase().includes(sidebarSearch.trim().toLowerCase()));
             if(!entries.length)return null;
             return <div key={group.label}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.label}</p><div className="space-y-1">{entries.map(item=><button key={group.label+"-"+item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>{setTab(item.id);setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${tab===item.id?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><span className="grid size-5 shrink-0 place-items-center"><Boxes className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></button>)}</div></div>;
@@ -489,7 +531,7 @@ export function Superadmin() {
           <div><p className="text-sm font-semibold">Platform operations</p><p className="text-xs text-muted-foreground">Live database · changes are permission-checked and audited</p></div>
           <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>}
-        
+
         {tab!=="overview"&&<div className="flex items-center justify-between gap-3">
           <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Workspace / {tabs.find(item=>item.id===tab)?.label??"Overview"}</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{tabs.find(item=>item.id===tab)?.label}</h2></div>
           <span className="hidden rounded-full border px-3 py-1 text-xs text-muted-foreground sm:inline-flex">{visibleTabs.length} authorized sections</span>

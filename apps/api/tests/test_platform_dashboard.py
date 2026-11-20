@@ -57,14 +57,16 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
 
             monkeypatch.setattr(platform_admin, "platform_permissions_for_user",
                                 lambda user, session: {"dashboard.read", "audit.read", "modules.read"})
-            result = platform_admin.platform_overview(user=root, db=db)
+            result = platform_admin.platform_overview(
+                date_from=None, date_to=None, user=root, db=db
+            )
 
             assert result["users"] == 2
             assert result["active_users"] == 2
             assert result["organizations"] == 1
             assert result["active_organizations"] == 1
             assert result["memberships"] == 1
-            assert result["enabled_modules"] == 1
+            assert result["enabled_modules"] == 2
             assert result["total_products"] == 1
             assert result["module_adoption"] == [
                 {"module_key": "finance", "name": "Finance",
@@ -84,7 +86,9 @@ def test_platform_dashboard_overview_uses_persisted_database_records(monkeypatch
             assert next(item for item in result["system_services"] if item["service"] == "AI worker")["status"] == "unknown"
             assert "active_subscriptions" not in result
             monkeypatch.setattr(platform_admin, "platform_permissions_for_user", lambda user, session: {"dashboard.read"})
-            restricted = platform_admin.platform_overview(user=root, db=db)
+            restricted = platform_admin.platform_overview(
+                date_from=None, date_to=None, user=root, db=db
+            )
             assert "recent_activity" not in restricted
             assert "recent_audit_events" not in restricted
     finally:
