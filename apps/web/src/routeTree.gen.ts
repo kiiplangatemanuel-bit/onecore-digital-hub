@@ -34,6 +34,7 @@ import { Route as SuperadminRouteImport } from './routes/superadmin'
 import { Route as SuperadminAiUsageRouteImport } from './routes/superadmin-ai-usage'
 import { Route as SuperadminApiManagementRouteImport } from './routes/superadmin-api-management'
 import { Route as SuperadminDeveloperAccessRouteImport } from './routes/superadmin-developer-access'
+import { Route as SuperadminKnowledgeBaseRouteImport } from './routes/superadmin-knowledge-base'
 import { Route as SuperadminWhiteLabelRouteImport } from './routes/superadmin-white-label'
 import { Route as SupportRouteImport } from './routes/support'
 import { Route as TrustRouteImport } from './routes/trust'
@@ -188,6 +189,11 @@ const SuperadminDeveloperAccessRoute =
     path: '/superadmin-developer-access',
     getParentRoute: () => rootRouteImport,
   } as any)
+const SuperadminKnowledgeBaseRoute = SuperadminKnowledgeBaseRouteImport.update({
+  id: '/superadmin-knowledge-base',
+  path: '/superadmin-knowledge-base',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SuperadminWhiteLabelRoute = SuperadminWhiteLabelRouteImport.update({
   id: '/superadmin-white-label',
   path: '/superadmin-white-label',
@@ -350,6 +356,7 @@ export interface FileRoutesByFullPath {
   '/superadmin-ai-usage': typeof SuperadminAiUsageRoute
   '/superadmin-api-management': typeof SuperadminApiManagementRoute
   '/superadmin-developer-access': typeof SuperadminDeveloperAccessRoute
+  '/superadmin-knowledge-base': typeof SuperadminKnowledgeBaseRoute
   '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/support': typeof SupportRouteWithChildren
   '/trust': typeof TrustRoute
@@ -402,6 +409,7 @@ export interface FileRoutesByTo {
   '/superadmin-ai-usage': typeof SuperadminAiUsageRoute
   '/superadmin-api-management': typeof SuperadminApiManagementRoute
   '/superadmin-developer-access': typeof SuperadminDeveloperAccessRoute
+  '/superadmin-knowledge-base': typeof SuperadminKnowledgeBaseRoute
   '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/support': typeof SupportRouteWithChildren
   '/trust': typeof TrustRoute
@@ -457,6 +465,7 @@ export interface FileRoutesById {
   '/superadmin-ai-usage': typeof SuperadminAiUsageRoute
   '/superadmin-api-management': typeof SuperadminApiManagementRoute
   '/superadmin-developer-access': typeof SuperadminDeveloperAccessRoute
+  '/superadmin-knowledge-base': typeof SuperadminKnowledgeBaseRoute
   '/superadmin-white-label': typeof SuperadminWhiteLabelRoute
   '/support': typeof SupportRouteWithChildren
   '/trust': typeof TrustRoute
@@ -513,6 +522,7 @@ export interface FileRouteTypes {
     | '/superadmin-ai-usage'
     | '/superadmin-api-management'
     | '/superadmin-developer-access'
+    | '/superadmin-knowledge-base'
     | '/superadmin-white-label'
     | '/support'
     | '/trust'
@@ -565,6 +575,7 @@ export interface FileRouteTypes {
     | '/superadmin-ai-usage'
     | '/superadmin-api-management'
     | '/superadmin-developer-access'
+    | '/superadmin-knowledge-base'
     | '/superadmin-white-label'
     | '/support'
     | '/trust'
@@ -619,6 +630,7 @@ export interface FileRouteTypes {
     | '/superadmin-ai-usage'
     | '/superadmin-api-management'
     | '/superadmin-developer-access'
+    | '/superadmin-knowledge-base'
     | '/superadmin-white-label'
     | '/support'
     | '/trust'
@@ -674,6 +686,7 @@ export interface RootRouteChildren {
   SuperadminAiUsageRoute: typeof SuperadminAiUsageRoute
   SuperadminApiManagementRoute: typeof SuperadminApiManagementRoute
   SuperadminDeveloperAccessRoute: typeof SuperadminDeveloperAccessRoute
+  SuperadminKnowledgeBaseRoute: typeof SuperadminKnowledgeBaseRoute
   SuperadminWhiteLabelRoute: typeof SuperadminWhiteLabelRoute
   SupportRoute: typeof SupportRouteWithChildren
   TrustRoute: typeof TrustRoute
@@ -856,6 +869,13 @@ declare module '@tanstack/react-router' {
       path: '/superadmin-developer-access'
       fullPath: '/superadmin-developer-access'
       preLoaderRoute: typeof SuperadminDeveloperAccessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/superadmin-knowledge-base': {
+      id: '/superadmin-knowledge-base'
+      path: '/superadmin-knowledge-base'
+      fullPath: '/superadmin-knowledge-base'
+      preLoaderRoute: typeof SuperadminKnowledgeBaseRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/superadmin-white-label': {
@@ -1184,6 +1204,7 @@ const rootRouteChildren: RootRouteChildren = {
   SuperadminAiUsageRoute: SuperadminAiUsageRoute,
   SuperadminApiManagementRoute: SuperadminApiManagementRoute,
   SuperadminDeveloperAccessRoute: SuperadminDeveloperAccessRoute,
+  SuperadminKnowledgeBaseRoute: SuperadminKnowledgeBaseRoute,
   SuperadminWhiteLabelRoute: SuperadminWhiteLabelRoute,
   SupportRoute: SupportRouteWithChildren,
   TrustRoute: TrustRoute,

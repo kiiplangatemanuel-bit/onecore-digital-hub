@@ -1178,7 +1178,7 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     migration_config = Config(str(root / "alembic.ini"))
     migration_config.set_main_option("script_location", str(root / "migrations"))
     migration_script = ScriptDirectory.from_config(migration_config)
-    assert migration_script.get_heads() == ["0138_platform_developer_api_admin_rls"]
+    assert migration_script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
     assert migration_script.get_revision("0097_pos_refund_branch_scope").down_revision == "0096_pos_refund_provider_reference_unique"
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page

@@ -481,6 +481,7 @@ export function Superadmin() {
             if(!entries.length)return null;
             return <div key={group.label}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.label}</p><div className="space-y-1">{entries.map(item=><button key={group.label+"-"+item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>{setTab(item.id);setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${tab===item.id?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><span className="grid size-5 shrink-0 place-items-center"><Boxes className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></button>)}</div></div>;
           })}
+          {role==="root_superadmin"&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">Knowledge Base Workspace</p><a href="/superadmin-knowledge-base" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><FileText className="size-4"/>Manage platform knowledge</a></div>}
           {role==="root_superadmin"&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">AI & Automation</p><a href="/superadmin-ai-usage" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Rocket className="size-4"/>OneCore AI Administration</a></div>}
           {(can("developers.read")||can("developers.manage"))&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">Developer & API Access</p><a href="/superadmin-developer-access" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Wrench className="size-4"/>Developer Access Reviews</a><a href="/superadmin-api-management" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Boxes className="size-4"/>Platform API Management</a></div>}
           {role==="root_superadmin"&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">Domains & Branding</p><a href="/superadmin-white-label" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Globe2 className="size-4"/>Custom Domains & Branding</a></div>}
@@ -520,7 +521,6 @@ export function Superadmin() {
     </section>
     </>}
     <Section>
-
       {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
       isPlatformAdministrator&&access.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your platform permissions…</div>:
