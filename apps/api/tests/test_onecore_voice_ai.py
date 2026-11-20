@@ -50,39 +50,40 @@ def _voice_context(monkeypatch):
     return audit
 
 
-def test_voice_transcription_uses_server_provider_and_audits_metadata_only(monkeypatch):
+@pytest.mark.parametrize(("language", "transcript"), [("en", "Good morning"), ("sw", "Habari za asubuhi")])
+def test_voice_transcription_uses_server_provider_and_audits_metadata_only(monkeypatch, language, transcript):
     audit = _voice_context(monkeypatch)
     calls = []
     monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs:
-                        calls.append((args, kwargs)) or _FakeResponse(payload={"text": "Habari za asubuhi"}))
+                        calls.append((args, kwargs)) or _FakeResponse(payload={"text": transcript}))
     upload = UploadFile(filename="voice-input.webm", file=BytesIO(b"audio-bytes"),
                         headers=Headers({"content-type": "audio/webm"}))
     result = routes.transcribe_voice(
-        file=upload, language="sw", x_branch_id="branch-1",
+        file=upload, language=language, x_branch_id="branch-1",
         membership=SimpleNamespace(organization_id=10), user=SimpleNamespace(id=20), db=_FakeDb(),
     )
-    assert result == {"text": "Habari za asubuhi", "language": "sw", "provider": "primary"}
+    assert result == {"text": transcript, "language": language, "provider": "primary"}
     assert calls[0][0][0] == "https://speech.example/v1/audio/transcriptions"
-    assert calls[0][1]["data"] == {"model": "whisper-1", "language": "sw"}
+    assert calls[0][1]["data"] == {"model": "whisper-1", "language": language}
     assert calls[0][1]["headers"]["Authorization"] == "Bearer server-secret"
     assert audit[0][0] == "onecore_ai.voice.transcribed"
-    assert "Habari za asubuhi" not in audit[0][2]
+    assert phrase not in audit[0][2]
 
 
-def test_voice_synthesis_returns_ephemeral_audio_and_selects_swahili_voice(monkeypatch):
+@pytest.mark.parametrize(("language", "expected_voice", "phrase"), [\n    ("en", "alloy", "Good morning. Your report is ready."),\n    ("sw", "shimmer", "Habari za asubuhi. Ripoti yako iko tayari."),\n])\ndef test_voice_synthesis_returns_ephemeral_audio_and_selects_language_voice(monkeypatch, language, expected_voice, phrase):
     audit = _voice_context(monkeypatch)
     calls = []
     monkeypatch.setattr(routes.httpx, "post", lambda *args, **kwargs:
                         calls.append((args, kwargs)) or _FakeResponse(content=b"ID3-audio"))
     response = routes.speak_voice(
-        payload=routes.VoiceSpeakIn(text="Habari za asubuhi", language="sw"),
+        payload=routes.VoiceSpeakIn(text=phrase, language=language),
         x_branch_id="branch-1", membership=SimpleNamespace(organization_id=10),
         user=SimpleNamespace(id=20), db=_FakeDb(),
     )
     assert response.media_type == "audio/mpeg"
     assert response.body == b"ID3-audio"
     assert calls[0][0][0] == "https://speech.example/v1/audio/speech"
-    assert calls[0][1]["json"]["voice"] == "shimmer"
+    assert calls[0][1]["json"]["voice"] == expected_voice
     assert calls[0][1]["json"]["model"] == "gpt-4o-mini-tts"
     assert audit[0][0] == "onecore_ai.voice.generated"
     assert "Habari za asubuhi" not in audit[0][2]
