@@ -35,6 +35,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const [managedFileId,setManagedFileId] = useState("");
   const [feedbackRating,setFeedbackRating] = useState("5");
   const [feedbackComment,setFeedbackComment] = useState("");
+  const [feedbackEvidence,setFeedbackEvidence] = useState("");
   const [feedbackQueue,setFeedbackQueue] = useState<any[]>([]);
 
   const base = platform ? "/knowledge-base/platform" : "/knowledge-base/organization";
@@ -112,7 +113,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
 
   return <div className="space-y-5">
     {knowledgeStatus&&<section className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3">
-      <div><p className="text-xs text-muted-foreground">Repository index</p><p className="font-semibold">{knowledgeStatus.repository_index?.available?"Available":"Not generated"}</p></div>
+      <div><p className="text-xs text-muted-foreground">Repository index</p><p className="font-semibold">{knowledgeStatus.repository_index?.available?(knowledgeStatus.repository_index?.stale?"Stale — refresh required":"Available — fresh"):"Not generated"}</p></div>
       <div><p className="text-xs text-muted-foreground">Last indexed</p><p className="text-sm font-medium">{knowledgeStatus.repository_index?.last_indexed_at?new Date(knowledgeStatus.repository_index.last_indexed_at).toLocaleString():"Not available"}</p></div>
       <div><p className="text-xs text-muted-foreground">Published articles / stale over 90 days</p><p className="font-semibold">{knowledgeStatus.published_articles??0} / {knowledgeStatus.stale_articles_over_90_days??0}</p></div>
     </section>}
@@ -164,8 +165,9 @@ export function KnowledgeBasePanel({ audience }:Props) {
         </div>
         {!platform&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
           <div className="flex flex-wrap gap-2"><select value={feedbackRating} onChange={e=>setFeedbackRating(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm"><option value="5">5 — Very helpful</option><option value="4">4 — Helpful</option><option value="3">3 — Neutral</option><option value="2">2 — Not helpful</option><option value="1">1 — Incorrect</option></select>
-          <input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Feedback or correction evidence" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/>
-          <Button size="sm" variant="outline" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/feedback",{method:"POST",body:{rating:Number(feedbackRating),comment:feedbackComment,evidence_reference:""}});setFeedbackComment("");toast.success("Feedback submitted for review");}catch(e){toast.error(describeApiError(e));}}}>Send feedback</Button></div>
+          <input value={feedbackComment} onChange={e=>setFeedbackComment(e.target.value)} placeholder="Feedback" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/>
+          <input value={feedbackEvidence} onChange={e=>setFeedbackEvidence(e.target.value)} placeholder="Evidence reference (optional)" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"/>
+          <Button size="sm" variant="outline" onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/feedback",{method:"POST",body:{rating:Number(feedbackRating),comment:feedbackComment,evidence_reference:feedbackEvidence}});setFeedbackComment("");setFeedbackEvidence("");toast.success("Feedback submitted for review");}catch(e){toast.error(describeApiError(e));}}}>Send feedback</Button></div>
         </section>}
         <section className="mt-4"><h4 className="text-sm font-semibold">Version history</h4>
           {versions.map(x=><div key={x.id} className="mt-2 rounded-md border p-2 text-xs">Version {x.version} · {new Date(x.created_at).toLocaleString()} · {x.change_note}</div>)}
@@ -195,7 +197,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
           <Button type="submit" disabled={busy||title.trim().length<3||content.trim().length<30}>{editingId?"Update article":"Save article"}</Button>{editingId&&<Button type="button" variant="outline" onClick={()=>{setEditingId(null);setTitle("");setSummary("");setContent("");setTags("");}}>Cancel edit</Button>}
         </div>
       </form>
-      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
+      <div className="mt-4 space-y-2">{articles.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.status} · {item.category} · {item.audience}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy||item.status==="pending_review"} onClick={()=>editArticle(item)}>Edit</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void archive(item.id)}>Archive</Button></div></div>)}</div>
     </section>
   </div>;
 }
