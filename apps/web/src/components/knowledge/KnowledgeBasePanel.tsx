@@ -98,7 +98,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
   const editArticle = (item:Article) => {
     setEditingId(item.id);setTitle(item.title);setSummary(item.summary||"");
     setContent(item.content||"");setCategory(item.category||"general");
-    setTags((item.tags||[]).join(", "));setStatus(item.status);
+    setTags((item.tags||[]).join(", "));setStatus(item.status==="pending_review"?"pending_review":"draft");
     setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":"platform_internal");
     setSelected(null);
     window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
