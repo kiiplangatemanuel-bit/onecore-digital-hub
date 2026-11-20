@@ -3,11 +3,14 @@
 All article lookups are tenant-scoped before child records are accessed.
 """
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException
+import hashlib
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 from typing import Literal
 from sqlalchemy.orm import Session
 from sqlalchemy import text
+from app.api.platform_commerce import _s3, _scan, MAX_FILE_BYTES
 
 from app.core.database import get_db
 from app.core.models import (
