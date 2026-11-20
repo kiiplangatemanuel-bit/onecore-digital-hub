@@ -35,6 +35,16 @@ def upgrade():
     op.create_index("uq_developer_access_pending_org", "developer_access_requests", ["organization_id"], unique=True, postgresql_where=pending_predicate, sqlite_where=pending_predicate)
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        op.execute("""
+            DO $developer_access_grants$
+            BEGIN
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'onecore_api') THEN
+                GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.developer_access_requests TO onecore_api;
+                GRANT USAGE, SELECT ON SEQUENCE public.developer_access_requests_id_seq TO onecore_api;
+              END IF;
+            END
+            $developer_access_grants$
+        """)
         op.execute("ALTER TABLE public.developer_access_requests ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.developer_access_requests FORCE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.tenant_entitlements ENABLE ROW LEVEL SECURITY")
