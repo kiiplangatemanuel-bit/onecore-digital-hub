@@ -350,6 +350,27 @@ def list_organization_attachments(article_id: int, membership=Depends(active_mem
              "managed_file_id": x.managed_file_id} for x in rows]
 
 
+@router.get("/organization/articles/{article_id}/attachments/{attachment_id}/download")
+def download_global_organization_attachment(article_id: int, attachment_id: int,
+                                           membership=Depends(active_membership),
+                                           user: User = Depends(current_user),
+                                           db: Session = Depends(get_db)):
+    article = _org_article(db, article_id, membership, include_draft=False)
+    row = db.query(KnowledgeArticleAttachment).filter_by(
+        id=attachment_id, article_id=article.id, scan_status="clean"
+    ).first()
+    if not row or not row.object_key:
+        raise HTTPException(404, "Organization knowledge attachment not found")
+    try:
+        url = _s3().generate_presigned_url("get_object", Params={
+            "Bucket": settings.s3_bucket, "Key": row.object_key,
+        }, ExpiresIn=300)
+    except Exception as exc:
+        raise HTTPException(502, "Private object storage could not issue a download link") from exc
+    return {"url": url, "filename": row.filename, "content_type": row.content_type,
+            "expires_in_seconds": 300}
+
+
 @router.post("/articles/{article_id}/feedback", status_code=201)
 def feedback_organization_article(article_id: int, payload: FeedbackIn,
                                   membership=Depends(active_membership),
