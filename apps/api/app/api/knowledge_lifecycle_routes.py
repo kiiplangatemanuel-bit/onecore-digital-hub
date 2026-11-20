@@ -1,0 +1,326 @@
+"""Lifecycle APIs for OneCore knowledge articles.
+
+All article lookups are tenant-scoped before child records are accessed.
+"""
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.models import (
+    User, KnowledgeBaseArticle, KnowledgeArticleVersion,
+    KnowledgeArticleSource, KnowledgeArticleAttachment,
+    KnowledgeArticleFeedback, KnowledgeArticleApproval, AuditEvent,
+)
+from app.core.security import current_user, require_root_superadmin
+from app.core.tenancy import active_membership
+
+router = APIRouter(prefix="/api/v1/knowledge-base/lifecycle", tags=["onecore-knowledge-lifecycle"])
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _snapshot(article):
+    return {
+        "title": article.title, "summary": article.summary, "content": article.content,
+        "category": article.category, "tags": article.tags or [],
+        "audience": article.audience, "status": article.status,
+    }
+
+
+def _version(db, article, user, note=""):
+    number = (db.query(KnowledgeArticleVersion)
+        .filter(KnowledgeArticleVersion.article_id == article.id)
+        .count()) + 1
+    row = KnowledgeArticleVersion(
+        article_id=article.id, version_number=number, snapshot=_snapshot(article),
+        change_note=note[:500], created_by=user.id,
+    )
+    db.add(row)
+    return row
+
+
+def _org_article(db, article_id, membership, include_draft=False):
+    query = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.audience == "organization",
+        KnowledgeBaseArticle.organization_id == membership.organization_id,
+    )
+    if membership.role != "org_admin" or not include_draft:
+        query = query.filter(KnowledgeBaseArticle.status == "published")
+    row = query.first()
+    if not row:
+        raise HTTPException(404, "Knowledge article not found")
+    return row
+
+
+def _platform_article(db, article_id):
+    row = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_internal", "platform_public"]),
+    ).first()
+    if not row:
+        raise HTTPException(404, "Platform knowledge article not found")
+    return row
+
+
+class ReviewIn(BaseModel):
+    note: str = Field(default="", max_length=1000)
+
+
+class SourceIn(BaseModel):
+    label: str = Field(min_length=2, max_length=180)
+    source_type: str = Field(default="url", min_length=2, max_length=32)
+    source_reference: str = Field(min_length=4, max_length=1000)
+    excerpt: str = Field(default="", max_length=2000)
+
+
+class AttachmentIn(BaseModel):
+    managed_file_id: int
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=3, max_length=120)
+    byte_size: int = Field(gt=0, le=50_000_000)
+    checksum_sha256: str = Field(default="", max_length=64)
+
+
+class FeedbackIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=2000)
+    evidence_reference: str = Field(default="", max_length=1000)
+
+
+@router.get("/articles/{article_id}/versions")
+def organization_versions(article_id: int, membership=Depends(active_membership),
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    article = _org_article(db, article_id, membership, include_draft=True)
+    rows = db.query(KnowledgeArticleVersion).filter_by(article_id=article.id).order_by(
+        KnowledgeArticleVersion.version_number.desc()).all()
+    return [{"id": x.id, "version": x.version_number, "snapshot": x.snapshot,
+             "change_note": x.change_note, "created_by": x.created_by,
+             "created_at": x.created_at.isoformat()} for x in rows]
+
+
+@router.get("/platform/articles/{article_id}/versions")
+def platform_versions(article_id: int, user: User = Depends(require_root_superadmin),
+                      db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    rows = db.query(KnowledgeArticleVersion).filter_by(article_id=article.id).order_by(
+        KnowledgeArticleVersion.version_number.desc()).all()
+    return [{"id": x.id, "version": x.version_number, "snapshot": x.snapshot,
+             "change_note": x.change_note, "created_by": x.created_by,
+             "created_at": x.created_at.isoformat()} for x in rows]
+
+
+@router.post("/articles/{article_id}/submit")
+def submit_organization_article(article_id: int, payload: ReviewIn,
+                                membership=Depends(active_membership),
+                                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organisation administrator permission required")
+    article = _org_article(db, article_id, membership, include_draft=True)
+    if article.status not in ("draft", "rejected"):
+        raise HTTPException(409, "Only drafts or rejected articles can be submitted")
+    article.status, article.updated_by, article.updated_at = "pending_review", user.id, _now()
+    _version(db, article, user, payload.note or "Submitted for review")
+    db.add(KnowledgeArticleApproval(article_id=article.id, organization_id=membership.organization_id,
+        submitted_by=user.id, decision="pending"))
+    db.add(AuditEvent(organization_id=membership.organization_id, actor_user_id=user.id,
+        action="knowledge_base.article.submitted", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=payload.note[:500]))
+    db.commit()
+    return {"id": article.id, "status": article.status}
+
+
+@router.post("/platform/articles/{article_id}/submit")
+def submit_platform_article(article_id: int, payload: ReviewIn,
+                            user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    if article.status not in ("draft", "rejected"):
+        raise HTTPException(409, "Only drafts or rejected articles can be submitted")
+    article.status, article.updated_by, article.updated_at = "pending_review", user.id, _now()
+    _version(db, article, user, payload.note or "Submitted for review")
+    db.add(KnowledgeArticleApproval(article_id=article.id, organization_id=None,
+        submitted_by=user.id, decision="pending"))
+    db.add(AuditEvent(organization_id=None, actor_user_id=user.id,
+        action="knowledge_base.platform_article.submitted", resource_type="knowledge_base_article",
+        resource_id=str(article.id), detail=payload.note[:500]))
+    db.commit()
+    return {"id": article.id, "status": article.status}
+
+
+def _decide(db, article, approval, user, approve, note, organization_id):
+    if approval.submitted_by == user.id:
+        raise HTTPException(403, "A different administrator must review and approve this article")
+    if approval.decision != "pending" or article.status != "pending_review":
+        raise HTTPException(409, "This article is no longer awaiting review")
+    approval.reviewed_by, approval.reviewed_at = user.id, _now()
+    approval.decision, approval.review_note = ("approved" if approve else "rejected"), note[:1000]
+    article.status = "published" if approve else "rejected"
+    article.published_at = _now() if approve else article.published_at
+    article.updated_by, article.updated_at = user.id, _now()
+    _version(db, article, user, ("Approved: " if approve else "Rejected: ") + note)
+    db.add(AuditEvent(organization_id=organization_id, actor_user_id=user.id,
+        action="knowledge_base.article.approved" if approve else "knowledge_base.article.rejected",
+        resource_type="knowledge_base_article", resource_id=str(article.id), detail=note[:500]))
+    db.commit()
+    return {"id": article.id, "status": article.status, "decision": approval.decision}
+
+
+@router.post("/articles/{article_id}/approve")
+def approve_organization_article(article_id: int, payload: ReviewIn,
+                                 membership=Depends(active_membership),
+                                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organisation administrator permission required")
+    article = _org_article(db, article_id, membership, include_draft=True)
+    approval = db.query(KnowledgeArticleApproval).filter_by(
+        article_id=article.id, organization_id=membership.organization_id, decision="pending"
+    ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
+    if not approval:
+        raise HTTPException(404, "Pending article review not found")
+    return _decide(db, article, approval, user, True, payload.note, membership.organization_id)
+
+
+@router.post("/articles/{article_id}/reject")
+def reject_organization_article(article_id: int, payload: ReviewIn,
+                                membership=Depends(active_membership),
+                                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organisation administrator permission required")
+    article = _org_article(db, article_id, membership, include_draft=True)
+    approval = db.query(KnowledgeArticleApproval).filter_by(
+        article_id=article.id, organization_id=membership.organization_id, decision="pending"
+    ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
+    if not approval:
+        raise HTTPException(404, "Pending article review not found")
+    return _decide(db, article, approval, user, False, payload.note, membership.organization_id)
+
+
+@router.post("/platform/articles/{article_id}/approve")
+def approve_platform_article(article_id: int, payload: ReviewIn,
+                             user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    approval = db.query(KnowledgeArticleApproval).filter_by(
+        article_id=article.id, organization_id=None, decision="pending"
+    ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
+    if not approval:
+        raise HTTPException(404, "Pending article review not found")
+    return _decide(db, article, approval, user, True, payload.note, None)
+
+
+@router.post("/platform/articles/{article_id}/reject")
+def reject_platform_article(article_id: int, payload: ReviewIn,
+                            user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    approval = db.query(KnowledgeArticleApproval).filter_by(
+        article_id=article.id, organization_id=None, decision="pending"
+    ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
+    if not approval:
+        raise HTTPException(404, "Pending article review not found")
+    return _decide(db, article, approval, user, False, payload.note, None)
+
+
+@router.post("/articles/{article_id}/sources", status_code=201)
+def add_organization_source(article_id: int, payload: SourceIn,
+                            membership=Depends(active_membership),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organisation administrator permission required")
+    article = _org_article(db, article_id, membership, include_draft=True)
+    row = KnowledgeArticleSource(article_id=article.id, label=payload.label,
+        source_type=payload.source_type, source_reference=payload.source_reference,
+        excerpt=payload.excerpt, created_by=user.id)
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id": row.id, "label": row.label, "source_type": row.source_type,
+            "source_reference": row.source_reference, "excerpt": row.excerpt}
+
+
+@router.get("/articles/{article_id}/sources")
+def list_organization_sources(article_id: int, membership=Depends(active_membership),
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    article = _org_article(db, article_id, membership, include_draft=True)
+    rows = db.query(KnowledgeArticleSource).filter_by(article_id=article.id).all()
+    return [{"id": x.id, "label": x.label, "source_type": x.source_type,
+             "source_reference": x.source_reference, "excerpt": x.excerpt} for x in rows]
+
+
+@router.post("/articles/{article_id}/attachments", status_code=201)
+def link_organization_attachment(article_id: int, payload: AttachmentIn,
+                                 membership=Depends(active_membership),
+                                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if membership.role != "org_admin":
+        raise HTTPException(403, "Organisation administrator permission required")
+    article = _org_article(db, article_id, membership, include_draft=True)
+    row = KnowledgeArticleAttachment(article_id=article.id, managed_file_id=payload.managed_file_id,
+        filename=payload.filename, content_type=payload.content_type, byte_size=payload.byte_size,
+        checksum_sha256=payload.checksum_sha256, scan_status="pending", created_by=user.id)
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id": row.id, "filename": row.filename, "scan_status": row.scan_status,
+            "managed_file_id": row.managed_file_id}
+
+
+@router.get("/articles/{article_id}/attachments")
+def list_organization_attachments(article_id: int, membership=Depends(active_membership),
+                                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    article = _org_article(db, article_id, membership, include_draft=True)
+    rows = db.query(KnowledgeArticleAttachment).filter_by(article_id=article.id).all()
+    return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
+             "byte_size": x.byte_size, "scan_status": x.scan_status,
+             "managed_file_id": x.managed_file_id} for x in rows]
+
+
+@router.post("/articles/{article_id}/feedback", status_code=201)
+def feedback_organization_article(article_id: int, payload: FeedbackIn,
+                                  membership=Depends(active_membership),
+                                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    article = _org_article(db, article_id, membership, include_draft=False)
+    row = KnowledgeArticleFeedback(article_id=article.id, organization_id=membership.organization_id,
+        user_id=user.id, rating=payload.rating, comment=payload.comment,
+        evidence_reference=payload.evidence_reference)
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id": row.id, "status": row.status}
+
+
+@router.get("/platform/articles/{article_id}/sources")
+def list_platform_sources(article_id: int, user: User = Depends(require_root_superadmin),
+                           db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    rows = db.query(KnowledgeArticleSource).filter_by(article_id=article.id).all()
+    return [{"id": x.id, "label": x.label, "source_type": x.source_type,
+             "source_reference": x.source_reference, "excerpt": x.excerpt} for x in rows]
+
+
+@router.post("/platform/articles/{article_id}/sources", status_code=201)
+def add_platform_source(article_id: int, payload: SourceIn,
+                        user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    row = KnowledgeArticleSource(article_id=article.id, label=payload.label,
+        source_type=payload.source_type, source_reference=payload.source_reference,
+        excerpt=payload.excerpt, created_by=user.id)
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id": row.id, "label": row.label, "source_reference": row.source_reference}
+
+
+@router.post("/platform/articles/{article_id}/attachments", status_code=201)
+def link_platform_attachment(article_id: int, payload: AttachmentIn,
+                             user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    row = KnowledgeArticleAttachment(article_id=article.id, managed_file_id=payload.managed_file_id,
+        filename=payload.filename, content_type=payload.content_type, byte_size=payload.byte_size,
+        checksum_sha256=payload.checksum_sha256, scan_status="pending", created_by=user.id)
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id": row.id, "filename": row.filename, "scan_status": row.scan_status}
+
+
+@router.get("/platform/articles/{article_id}/attachments")
+def list_platform_attachments(article_id: int, user: User = Depends(require_root_superadmin),
+                              db: Session = Depends(get_db)):
+    article = _platform_article(db, article_id)
+    rows = db.query(KnowledgeArticleAttachment).filter_by(article_id=article.id).all()
+    return [{"id": x.id, "filename": x.filename, "content_type": x.content_type,
+             "byte_size": x.byte_size, "scan_status": x.scan_status,
+             "managed_file_id": x.managed_file_id} for x in rows]
