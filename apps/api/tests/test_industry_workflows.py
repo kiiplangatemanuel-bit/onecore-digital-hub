@@ -90,6 +90,9 @@ def test_industry_transition_post_is_classified_as_update():
 
 
 def test_property_hotel_and_restaurant_linked_lifecycle_consistency():
+    from app.core.pos_completion_models import POSDevice
+
+    assert POSDevice.__table__.metadata is Base.metadata
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -1289,9 +1292,6 @@ def test_restaurant_menu_item_mapping_requires_exact_pos_product_quantities():
         InventoryProduct, POSAccountingLink, POSPayment, POSShift, POSSale,
         POSSaleLine,
     )
-    from app.core.sacco_loan_models import SaccoLoanApplication
-    from app.core.sacco_models import SaccoMember
-
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -1462,6 +1462,22 @@ def test_services_job_card_and_work_order_invoice_reconciliation_routes_are_regi
     assert ("/api/v1/services/{source_kind}/{source_id}/invoice", "POST") in registered
     assert ("/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation", "GET") in registered
     assert ("/api/v1/services/recurring-billing/{billing_id}/reconciliation", "GET") in registered
+
+def test_all_industry_families_expose_source_to_ledger_reconciliation_controls():
+    from app.main import app
+    paths = app.openapi()["paths"]
+    expected = (
+        "/api/v1/school/fees/learners/{learner_id}/accounting-reconciliation",
+        "/api/v1/healthcare/accounting/reconciliation/{resource_id}",
+        "/api/v1/pharmacy/reports/stock-reconciliation",
+        "/api/v1/lab/reports/billing-reconciliation",
+        "/api/v1/sacco/loan-portfolio/accounting-reconciliation",
+        "/api/v1/property/rent-invoices/{invoice_id}/reconciliation",
+        "/api/v1/hotel/folios/{folio_id}/reconciliation",
+        "/api/v1/restaurant/orders/{order_id}/accounting-reconciliation",
+        "/api/v1/services/{source_kind}/{source_id}/invoice-reconciliation",
+    )
+    assert all(path in paths for path in expected)
 
 def test_completed_service_work_order_invoices_collects_payment_and_reconciles_source_to_gl():
     from datetime import date
