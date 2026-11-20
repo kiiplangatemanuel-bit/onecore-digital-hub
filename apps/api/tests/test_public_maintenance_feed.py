@@ -20,7 +20,7 @@ def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
             now = datetime.now(timezone.utc)
             scheduled = PlatformMaintenanceWindow(
                 title="Planned maintenance", description="A short planned interruption.",
-                mode="partial_restriction", status="scheduled", scope={"services": ["Portal", "API"]},
+                mode="announcement_only", status="scheduled", scope={"services": ["Portal", "API"]},
                 timezone="Africa/Nairobi", starts_at=now + timedelta(hours=1),
                 ends_at=now + timedelta(hours=2), requires_approval=False,
                 created_by_user_id=actor.id, reason="Planned release window",
@@ -38,13 +38,20 @@ def test_public_maintenance_feed_exposes_only_scheduled_and_active_windows():
                 starts_at=now + timedelta(hours=3), ends_at=now + timedelta(hours=4),
                 requires_approval=True, created_by_user_id=actor.id, reason="Awaiting second approver",
             )
+            legacy_unapproved = PlatformMaintenanceWindow(
+                title="Legacy unapproved restriction", description="Must not be public.",
+                mode="partial_restriction", status="scheduled", scope={"services": ["Portal"]},
+                timezone="Africa/Nairobi", starts_at=now + timedelta(hours=2),
+                ends_at=now + timedelta(hours=3), requires_approval=True,
+                created_by_user_id=actor.id, reason="Legacy record without approval",
+            )
             expired = PlatformMaintenanceWindow(
                 title="Expired window", description="Already finished.", mode="announcement_only",
                 status="completed", scope={}, timezone="Africa/Nairobi",
                 starts_at=now - timedelta(hours=3), ends_at=now - timedelta(hours=2),
                 requires_approval=False, created_by_user_id=actor.id, reason="Finished",
             )
-            db.add_all([scheduled, active, pending, expired])
+            db.add_all([scheduled, active, pending, legacy_unapproved, expired])
             db.commit()
 
             notices = list_public_maintenance_notices(db=db)

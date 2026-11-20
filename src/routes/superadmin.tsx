@@ -1,22 +1,79 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, GitBranch, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, LifeBuoy, CheckCircle2, XCircle, Plug } from "lucide-react";
+import { Activity, Building2, GitBranch, RefreshCw, ShieldAlert, ShieldCheck, Users, CreditCard, FileText, Package, Bell, CheckCircle2, XCircle, LayoutDashboard, Boxes, Settings, Rocket, Plug, ScrollText, Wrench, LifeBuoy, TrendingUp, Server, Clock3, ArrowUpRight, Globe2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SiteLayout } from "@/components/site/SiteLayout";
-import { PageHero, Section, EmptyNotice } from "@/components/site/blocks";
+import { Section, EmptyNotice } from "@/components/site/blocks";
 import { api, apiRequest, describeApiError, getAccessToken } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 import { toast } from "sonner";
 import { CatalogControls } from "@/components/superadmin/CatalogControls";
 import { SupportInbox } from "@/components/superadmin/SupportInbox";
+import { IntegrationRegistryPanel } from "@/components/integrations/IntegrationRegistryPanels";
+import { KnowledgeBasePanel } from "@/components/knowledge/KnowledgeBasePanel";
 
-type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations";
+type Tab = "overview"|"access"|"security"|"organizations"|"users"|"roles"|"subscriptions"|"payments"|"plans"|"notices"|"audit"|"featureFlags"|"maintenance"|"incidents"|"products"|"modules"|"globalConfig"|"entitlements"|"support"|"partners"|"integrations"|"operations"|"knowledge";
 type Row = Record<string,unknown>;
+export const ORGANIZATION_INVITATION_ROLES = [
+  "org_admin", "branch_admin", "manager", "accountant", "staff", "viewer",
+  "hr_admin", "hr_manager", "payroll_manager", "payroll_approver",
+  "payroll_payment", "payroll_accounting", "sacco_officer", "sacco_manager",
+  "sacco_kyc_approver", "sacco_treasurer", "sacco_auditor",
+  "sacco_credit_officer", "sacco_credit_approver", "sacco_guarantor_verifier",
+] as const;
+export const SUPERADMIN_SIDEBAR_GROUPS: { label: string; items: { id: Tab; label: string }[] }[] = [
+  {
+    label: "PLATFORM ADMINISTRATION",
+    items: [
+      { id: "organizations", label: "Organizations" },
+      { id: "modules", label: "Module Catalogue" },
+      { id: "entitlements", label: "Module Entitlements" },
+      { id: "subscriptions", label: "Subscriptions & Billing" },
+      { id: "payments", label: "Subscription Payments" },
+      { id: "plans", label: "Subscription Plans" },
+      { id: "products", label: "Products" },
+    ],
+  },
+  {
+    label: "USER & ACCESS MANAGEMENT",
+    items: [
+      { id: "users", label: "Users" },
+      { id: "roles", label: "Roles & Permissions" },
+      { id: "access", label: "My Permissions" },
+      { id: "security", label: "Security & MFA" },
+    ],
+  },
+  {
+    label: "SYSTEM MANAGEMENT",
+    items: [
+      { id: "integrations", label: "Integrations" },
+      { id: "operations", label: "Platform Operations" },
+      { id: "featureFlags", label: "Feature Flags" },
+      { id: "globalConfig", label: "Global Configuration" },
+      { id: "partners", label: "Partner Programme" },
+    ],
+  },
+  {
+    label: "MONITORING & COMPLIANCE",
+    items: [
+      { id: "audit", label: "Audit Logs" },
+      { id: "incidents", label: "Incidents" },
+    ],
+  },
+  {
+    label: "SUPPORT & COMMUNICATION",
+    items: [
+      { id: "support", label: "Support Tickets" },
+      { id: "knowledge", label: "Knowledge Base" },
+      { id: "notices", label: "Announcements" },
+    ],
+  },
+  { label: "SETTINGS", items: [{ id: "maintenance", label: "Maintenance Mode" }] },
+];
 const tabs: {id:Tab;label:string}[] = [
-  {id:"overview",label:"Overview"},{id:"access",label:"My permissions"},{id:"security",label:"Security"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Platform roles"},{id:"support",label:"Support tickets"},
-  {id:"subscriptions",label:"Subscriptions"},{id:"payments",label:"Payments"},{id:"plans",label:"Plans"},
-  {id:"notices",label:"Notices"},{id:"products",label:"Products"},{id:"modules",label:"Modules & Registration"},{id:"globalConfig",label:"Global configuration"},{id:"entitlements",label:"Tenant entitlements"},{id:"partners",label:"Partner programme"},{id:"featureFlags",label:"Feature flags"},{id:"maintenance",label:"Maintenance"},{id:"incidents",label:"Incidents"},{id:"audit",label:"Audit log"},{id:"integrations",label:"Integrations"},{id:"operations",label:"Platform operations"}
+  {id:"overview",label:"Dashboard"},{id:"access",label:"My Permissions"},{id:"security",label:"Security & MFA"},{id:"organizations",label:"Organizations"},{id:"users",label:"Users"},{id:"roles",label:"Superadmin Roles"},{id:"support",label:"Support Tickets"},
+  {id:"subscriptions",label:"Subscriptions & Billing"},{id:"payments",label:"Payment Reviews"},{id:"plans",label:"Subscription Plans"},
+  {id:"notices",label:"Announcements"},{id:"products",label:"Products"},{id:"modules",label:"Module Catalogue"},{id:"globalConfig",label:"Platform Settings"},{id:"entitlements",label:"Module Entitlements"},{id:"partners",label:"Partner Programme"},{id:"featureFlags",label:"Feature Flags"},{id:"maintenance",label:"Maintenance Mode"},{id:"incidents",label:"Incident Management"},{id:"audit",label:"Audit Logs"},{id:"integrations",label:"Integrations"},{id:"operations",label:"System Monitoring"},{id:"knowledge",label:"Knowledge Base"}
 ];
 function localDateTimeValue(value:unknown):string {
   const date=new Date(String(value??""));
@@ -28,6 +85,16 @@ const PLATFORM_ADMIN_ROLES = new Set([
   "developer_api_admin", "maintenance_admin", "incident_commander", "release_manager",
   "analytics_admin", "recruitment_admin",
 ]);
+
+// Client-side routing is only a presentation guard. The API remains the
+// authority for platform permissions; an email address must never confer role.
+export function isPlatformAdministratorRole(role: string | null | undefined): boolean {
+  return typeof role === "string" && PLATFORM_ADMIN_ROLES.has(role);
+}
+
+export function isRootSuperadminRole(role: string | null | undefined): boolean {
+  return role === "root_superadmin";
+}
 const TAB_PERMISSIONS: Record<Tab, string> = {
   overview: "dashboard.read", access: "dashboard.read", security: "security.read", organizations: "organizations.read",
   users: "identity.users.read", roles: "identity.roles.read", subscriptions: "subscriptions.read",
@@ -35,28 +102,47 @@ const TAB_PERMISSIONS: Record<Tab, string> = {
   audit: "audit.read", featureFlags: "feature_flags.read", maintenance: "maintenance.read",
   incidents: "incidents.read", products: "products.read", modules: "modules.read",
   globalConfig: "global_config.read", entitlements: "tenant_entitlements.read",
-  support: "support.read", partners: "partners.read", integrations: "integrations.read", operations: "dashboard.read",
+  support: "support.read", partners: "partners.read", integrations: "integrations.read", operations: "dashboard.read", knowledge: "dashboard.read",
 };
 export const Route = createFileRoute("/superadmin")({
+  // This authenticated administration console depends on browser session state.
+  // Render it on the client so browser-only UI dependencies cannot crash SSR.
+  ssr: false,
   head: () => pageHead({ title: "Platform administration", description: "Restricted OneCore platform administration.", path: "/superadmin", noindex: true }),
   component: Superadmin,
+  errorComponent: SuperadminRouteError,
 });
 
+export function SuperadminRouteError({ error, reset }: { error: Error; reset: () => void }) {
+  // Keep this fallback independent of SiteLayout/SiteHeader: if a shared shell
+  // component caused the original render failure, reusing it here would hide
+  // the diagnostic screen behind a second render failure.
+  return <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <section role="alert" className="w-full max-w-2xl rounded-xl border border-destructive/30 bg-card p-6 shadow-sm">
+      <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Superadmin page could not be displayed</div>
+      <p className="mt-2 text-sm text-muted-foreground">The administration workspace encountered an unexpected rendering error. Your sign-in session has not been cleared. Retry the page or return to the administrator sign-in page.</p>
+      <pre className="mt-4 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-xs">{error?.message || "Unknown page error"}</pre>
+      <div className="mt-4 flex flex-wrap gap-2"><Button onClick={reset}>Try again</Button><Button variant="outline" onClick={() => window.location.assign("/superadmin")}>Reload Superadmin</Button><Button variant="ghost" onClick={() => window.location.assign("/admin/login")}>Administrator sign-in</Button></div>
+    </section>
+  </main>;
+}
+
 export function Superadmin() {
-  const token = getAccessToken();
+  const [token,setToken]=useState<string|null>(null);
   const qc = useQueryClient();
-  const [tab,setTab]=useState<Tab>(()=>{if(typeof window==="undefined")return "overview";const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;return requested&&tabs.some(item=>item.id===requested)?requested:"overview";});
+  const [tab,setTab]=useState<Tab>("overview");
+  const [sidebarOpen,setSidebarOpen]=useState(false);
+  const [sidebarSearch,setSidebarSearch]=useState("");
   const [reason,setReason]=useState("Administrative action approved");
+  const [subscriptionReason,setSubscriptionReason]=useState("");
   const [provision,setProvision]=useState({name:"",slug:"",owner_email:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",initial_branch_code:"HQ",initial_branch_name:"Head Office",initial_branch_address:"",reason:"Approved customer onboarding"});
   const [selectedOrgId,setSelectedOrgId]=useState("");
   const [organizationSearch,setOrganizationSearch]=useState("");
   const [organizationStatusFilter,setOrganizationStatusFilter]=useState("all");
   const [organizationIndustryFilter,setOrganizationIndustryFilter]=useState("all");
   const [organizationPage,setOrganizationPage]=useState(0);
-  const [profileForm,setProfileForm]=useState({name:"",industry:"general",country:"KE",currency:"KES",timezone:"Africa/Nairobi",reason:"Approved organization profile update"});
-  const [profileSaving,setProfileSaving]=useState(false);
-  const [lastInvitation,setLastInvitation]=useState("");
   const [organizationMemberEdits,setOrganizationMemberEdits]=useState<Record<string,{role:string;branch_scope:string;is_active:boolean}>>({});
+  const [lastInvitation,setLastInvitation]=useState("");
   const [branchForm,setBranchForm]=useState({code:"",name:"",address:"",reason:"Approved branch setup"});
   const [invitationForm,setInvitationForm]=useState({email:"",role:"staff",branch_scope:"*",reason:"Approved organization access"});
   const [plan,setPlan]=useState({code:"starter-monthly",name:"Starter",description:"",amount:"0",currency:"KES",interval:"monthly",entitlements:"{}"});
@@ -67,29 +153,48 @@ export function Superadmin() {
   const [maintenanceEditId,setMaintenanceEditId]=useState<number|null>(null);
   const [maintenanceScope,setMaintenanceScope]=useState<Record<string,unknown>>({});
   const [incident,setIncident]=useState({title:"",summary:"",severity:"SEV-3",impact:"",affected_services:"",event_note:"Incident detected and recorded"});
+  useEffect(()=>{setToken(getAccessToken());},[]);
+  useEffect(()=>{if(typeof window==="undefined")return;const requested=new URLSearchParams(window.location.search).get("tab") as Tab|null;if(requested&&tabs.some(item=>item.id===requested))setTab(requested);},[]);
 
   const me=useQuery({queryKey:["current-user"],queryFn:api.me,enabled:!!token,retry:false});
   const role=me.data?.platform_role??"";
-  const isPlatformAdministrator=PLATFORM_ADMIN_ROLES.has(role);
+  const isRootSuperadmin=isRootSuperadminRole(role);
+  const isPlatformAdministrator=isPlatformAdministratorRole(role);
+  useEffect(()=>{
+    if(!me.data||typeof window==="undefined")return;
+    const path=window.location.pathname.replace(/\/$/,"")||"/";
+    if(isRootSuperadmin&&path==="/admin")window.location.replace("/superadmin");
+    else if(!isRootSuperadmin&&path==="/superadmin")window.location.replace("/admin");
+  },[me.data?.id,role,isRootSuperadmin]);
   const access=useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<Row>("/admin/platform/permissions/me"),enabled:!!token&&isPlatformAdministrator&&me.isSuccess,retry:false});
   const grants=Array.isArray(access.data?.permissions)?access.data.permissions.map(String):[];
   const grantKey=grants.join(",");
   const can=(permission:string)=>grants.includes("*")||grants.includes(permission);
   const visibleTabs=useMemo(()=>{
     const effective = new Set(grantKey.split(",").filter(Boolean));
-    return isPlatformAdministrator?tabs.filter(item=>item.id==="operations" ? ["maintenance.read","incidents.read","integrations.read","security.read"].some(permission=>effective.has("*")||effective.has(permission)) : effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
+    return isPlatformAdministrator?tabs.filter(item=>item.id==="knowledge" ? isRootSuperadmin : item.id==="operations" ? ["maintenance.read","incidents.read","integrations.read","security.read"].some(permission=>effective.has("*")||effective.has(permission)) : effective.has("*")||effective.has(TAB_PERMISSIONS[item.id])):[];
   },[isPlatformAdministrator,grantKey]);
+  useEffect(()=>{
+    const selectHashTab=()=>{const requested=window.location.hash.slice(1) as Tab; if(tabs.some(item=>item.id===requested)&&visibleTabs.some(item=>item.id===requested))setTab(requested);};
+    selectHashTab();
+    window.addEventListener("hashchange",selectHashTab);
+    return ()=>window.removeEventListener("hashchange",selectHashTab);
+  },[visibleTabs]);
   useEffect(()=>{if(visibleTabs.length&&!visibleTabs.some(item=>item.id===tab))setTab(visibleTabs[0].id);},[role,tab,visibleTabs]);
-  useEffect(()=>{const selectHashTab=()=>{const requested=window.location.hash.slice(1) as Tab;if(tabs.some(item=>item.id===requested)&&visibleTabs.some(item=>item.id===requested))setTab(requested);};window.addEventListener("hashchange",selectHashTab);selectHashTab();return()=>window.removeEventListener("hashchange",selectHashTab);},[visibleTabs]);
-  useEffect(()=>{if(organizationProfile.data)setProfileForm(current=>({...current,name:String(organizationProfile.data.name??""),industry:String(organizationProfile.data.industry??"general"),country:String(organizationProfile.data.country??"KE"),currency:String(organizationProfile.data.currency??"KES"),timezone:String(organizationProfile.data.timezone??"Africa/Nairobi")}));},[organizationProfile.data]);
-  useEffect(()=>{setOrganizationMemberEdits({});},[selectedOrgId]);
   const overview=useQuery({queryKey:["superadmin-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/overview"),enabled:!!token&&can("dashboard.read"),retry:false});
-  const securityOverview=useQuery({queryKey:["superadmin-security-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/security/overview"),enabled:!!token&&tab==="security"&&can("security.read"),retry:false});
+  const dashboardOrganizations=useQuery({queryKey:["superadmin-dashboard-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=5"),enabled:!!token&&tab==="overview"&&can("organizations.read"),retry:false});
   const integrations=useQuery({queryKey:["superadmin-integrations"],queryFn:()=>apiRequest<Row>("/admin/platform/integrations/overview"),enabled:!!token&&(tab==="integrations"||tab==="operations")&&can("integrations.read"),retry:false});
   const operationsStatus=useQuery({queryKey:["superadmin-operations-status"],queryFn:()=>api.status(),enabled:!!token&&tab==="operations",retry:false,refetchInterval:30_000});
+  // Platform Operations is a permission-aware aggregation of existing operational APIs.
+  // Each request is made only when the current administrator has its server-side grant.
   const operationsMaintenance=useQuery({queryKey:["superadmin-operations-maintenance"],queryFn:()=>apiRequest<Row[]>("/admin/platform/maintenance-windows"),enabled:!!token&&tab==="operations"&&can("maintenance.read"),retry:false});
   const operationsIncidents=useQuery({queryKey:["superadmin-operations-incidents"],queryFn:()=>apiRequest<Row[]>("/admin/platform/incidents"),enabled:!!token&&tab==="operations"&&can("incidents.read"),retry:false});
-  const operationsSecurity=useQuery({queryKey:["superadmin-operations-security-events"],queryFn:()=>apiRequest<Row>("/admin/platform/security/events?limit=8"),enabled:!!token&&tab==="operations"&&can("security.read"),retry:false});
+  const operationsSecurity=useQuery({queryKey:["superadmin-operations-security-events"],queryFn:()=>apiRequest<{items:Row[];total:number}>("/admin/platform/security/events?limit=8"),enabled:!!token&&tab==="operations"&&can("security.read"),retry:false});
+  const dashboardTrend = Array.isArray(overview.data?.registration_trend) ? overview.data.registration_trend as Row[] : [];
+  const dashboardIndustries = Array.isArray(overview.data?.organizations_by_industry) ? overview.data.organizations_by_industry as Row[] : [];
+  const dashboardActivity = Array.isArray(overview.data?.recent_activity) ? overview.data.recent_activity as Row[] : [];
+  const dashboardServices = Array.isArray(overview.data?.system_services) ? overview.data.system_services as Row[] : [];
+  const securityOverview=useQuery({queryKey:["superadmin-security-overview"],queryFn:()=>apiRequest<Row>("/admin/platform/security/overview"),enabled:!!token&&tab==="security"&&can("security.read"),retry:false});
   const organizations=useQuery({queryKey:["superadmin-organizations"],queryFn:()=>apiRequest<Row[]>("/admin/platform/organizations?limit=100"),enabled:!!token&&tab==="organizations"&&can("organizations.read"),retry:false});
   const filteredOrganizations=useMemo(()=>{
     const needle=organizationSearch.trim().toLowerCase();
@@ -104,9 +209,10 @@ export function Superadmin() {
   const organizationPageRows=filteredOrganizations.slice(organizationPage*organizationPageSize,(organizationPage+1)*organizationPageSize);
   const organizationIndustryOptions=Array.from(new Set((organizations.data??[]).map(row=>String(row.industry??"general")))).sort();
 
-  const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
-  const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
-  const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<Row[]>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:false});
+  const organizationProfile=useQuery({queryKey:["superadmin-organization-profile",selectedOrgId],queryFn:()=>apiRequest<Row>(`/admin/platform/organizations/${selectedOrgId}`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
+  const organizationBranches=useQuery({queryKey:["superadmin-organization-branches",selectedOrgId],queryFn:()=>apiRequest<unknown>(`/admin/platform/organizations/${selectedOrgId}/branches`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
+  const organizationInvitations=useQuery({queryKey:["superadmin-organization-invitations",selectedOrgId],queryFn:()=>apiRequest<unknown>(`/admin/platform/organizations/${selectedOrgId}/invitations`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
+  const organizationMembers=useQuery({queryKey:["superadmin-organization-members",selectedOrgId],queryFn:()=>apiRequest<{items:Row[];total:number;has_more:boolean}>(`/admin/platform/organizations/${selectedOrgId}/members?limit=100&offset=0`),enabled:!!token&&tab==="organizations"&&!!selectedOrgId&&can("organizations.read"),retry:1});
   const users=useQuery({queryKey:["superadmin-users"],queryFn:()=>apiRequest<Row[]>("/admin/platform/users"),enabled:!!token&&(tab==="users"||tab==="roles")&&can("identity.users.read"),retry:false});
   const roles=useQuery({queryKey:["superadmin-roles"],queryFn:()=>apiRequest<Row[]>("/admin/platform/roles"),enabled:!!token&&tab==="roles"&&can("identity.roles.read"),retry:false});
   const subscriptions=useQuery({queryKey:["superadmin-subscriptions"],queryFn:()=>apiRequest<Row[]>("/admin/platform/subscriptions"),enabled:!!token&&tab==="subscriptions"&&can("subscriptions.read"),retry:false});
@@ -124,7 +230,7 @@ export function Superadmin() {
   const [tenantOrgId,setTenantOrgId]=useState("");
   const tenantEntitlements=useQuery({queryKey:["superadmin-tenant-entitlements",tenantOrgId],queryFn:()=>apiRequest<Row>("/admin/platform/organizations/"+tenantOrgId+"/entitlements"),enabled:!!token&&tab==="entitlements"&&!!tenantOrgId&&can("tenant_entitlements.read"),retry:false});
   const busy=overview.isFetching||access.isFetching||securityOverview.isFetching||operationsStatus.isFetching||operationsMaintenance.isFetching||operationsIncidents.isFetching||operationsSecurity.isFetching||integrations.isFetching||organizations.isFetching||users.isFetching||roles.isFetching||subscriptions.isFetching||subscriptionChangeRequests.isFetching||payments.isFetching||plans.isFetching||notices.isFetching||audit.isFetching||featureFlags.isFetching||maintenanceWindows.isFetching||incidents.isFetching||products.isFetching||modules.isFetching||globalConfig.isFetching||tenantEntitlements.isFetching;
-  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-security-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-subscription-change-requests","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements","superadmin-integrations","superadmin-operations-status","superadmin-operations-maintenance","superadmin-operations-incidents","superadmin-operations-security-events"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
+  async function refresh(){await qc.invalidateQueries({queryKey:["superadmin-platform-permissions"]});await qc.invalidateQueries({queryKey:["superadmin-user-permissions"]});await Promise.all(["superadmin-overview","superadmin-organizations","superadmin-users","superadmin-roles","superadmin-subscriptions","superadmin-subscription-change-requests","superadmin-payments","superadmin-plans","superadmin-notices","superadmin-audit","superadmin-feature-flags","superadmin-maintenance","superadmin-incidents","superadmin-products","superadmin-modules","superadmin-global-config","superadmin-tenant-entitlements","superadmin-integrations","superadmin-operations-status","superadmin-operations-maintenance","superadmin-operations-incidents","superadmin-operations-security-events"].map(queryKey=>qc.invalidateQueries({queryKey:[queryKey]})));}
 
   async function provisionOrganization(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -136,19 +242,6 @@ export function Superadmin() {
       toast.success(result.owner_status==="assigned"?"Organization created and existing owner assigned":"Organization created; owner invitation generated");
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
-  }
-  async function saveOrganizationProfile(event:React.FormEvent<HTMLFormElement>){
-    event.preventDefault();
-    if(!selectedOrgId||profileSaving)return;
-    const payload={name:profileForm.name.trim(),industry:profileForm.industry.trim(),country:profileForm.country.trim().toUpperCase(),currency:profileForm.currency.trim().toUpperCase(),timezone:profileForm.timezone.trim(),reason:profileForm.reason.trim()};
-    if(!payload.name||!payload.industry||! /^[A-Z]{2}$/.test(payload.country)||! /^[A-Z]{3}$/.test(payload.currency)||!payload.timezone||payload.reason.length<3){toast.error("Complete all profile fields with valid country, currency, timezone and reason values.");return;}
-    setProfileSaving(true);
-    try{
-      await apiRequest(`/admin/platform/organizations/${Number(selectedOrgId)}`,{method:"PATCH",body:payload});
-      toast.success("Organization profile updated and audited");
-      await Promise.all([qc.invalidateQueries({queryKey:["superadmin-organization-profile",selectedOrgId]}),qc.invalidateQueries({queryKey:["superadmin-organizations"]}),qc.invalidateQueries({queryKey:["superadmin-overview"]})]);
-    }catch(error){toast.error(describeApiError(error));}
-    finally{setProfileSaving(false);}
   }
 
   async function createPlatformBranch(event:React.FormEvent<HTMLFormElement>){
@@ -189,7 +282,7 @@ export function Superadmin() {
     try{
       await apiRequest(`/admin/platform/organizations/${selectedOrgId}/members/${id}`,{method:"PATCH",body:{...current,reason:reason.trim()||"Approved Superadmin organization member access update"}});
       toast.success("Organization member access updated");
-      await qc.invalidateQueries({queryKey:["superadmin-organization-profile",selectedOrgId]});
+      await qc.invalidateQueries({queryKey:["superadmin-organization-members",selectedOrgId]});
       await qc.invalidateQueries({queryKey:["superadmin-organizations"]});
     }catch(error){toast.error(describeApiError(error));}
   }
@@ -235,17 +328,6 @@ export function Superadmin() {
     }catch(error){toast.error(describeApiError(error));}
   }
 
-  async function cancelPlatformSubscription(row:Row){
-    const id=Number(row.id);
-    if(!Number.isSafeInteger(id)||id<1)return;
-    if(!window.confirm(`Cancel subscription #${id} for ${String(row.organization??row.organization_id)}? This disables renewal and does not delete payment history.`))return;
-    try{
-      await apiRequest(`/admin/platform/subscriptions/${id}/cancel`,{method:"POST",body:{reason:reason.trim()||"Approved platform subscription cancellation"}});
-      toast.success("Subscription canceled; payment history retained");
-      await refresh();
-    }catch(error){toast.error(describeApiError(error));}
-  }
-
   async function reviewSubscriptionChange(id:number,decision:"approve"|"reject",changeType:string){
     let paymentReference:string|undefined;
     if(decision==="approve"&&changeType==="upgrade"){
@@ -253,13 +335,10 @@ export function Superadmin() {
       if(!reference||reference.trim().length<4)return;
       paymentReference=reference.trim();
     }
-    const note=window.prompt(decision==="approve"?"Review decision note (required):":"Reason for rejecting this plan change (required):",reason.trim());
+    const note=window.prompt("Enter the review decision note:",reason.trim());
     if(!note||note.trim().length<3)return;
     try{
-      await apiRequest("/admin/platform/subscription-change-requests/"+id+"/review",{method:"POST",body:{
-        decision,note:note.trim(),
-        ...(decision==="approve"&&changeType==="upgrade"?{payment_method:"bank_transfer",payment_reference:paymentReference}:{}),
-      }});
+      await apiRequest("/admin/platform/subscription-change-requests/"+id+"/review",{method:"POST",body:{decision,note:note.trim(),...(decision==="approve"&&changeType==="upgrade"?{payment_method:"bank_transfer",payment_reference:paymentReference}:{})}});
       toast.success(decision==="approve"?"Plan change approved and applied":"Plan change request rejected");
       await refresh();
       await qc.invalidateQueries({queryKey:["superadmin-subscription-change-requests"]});
@@ -269,6 +348,18 @@ export function Superadmin() {
   async function reviewPayment(id:number,decision:"verified"|"rejected"){
     try{await apiRequest(`/admin/platform/subscription-payments/${id}/review`,{method:"POST",body:{decision,note:paymentNote}});toast.success("Payment review recorded");await refresh();}
     catch(error){toast.error(describeApiError(error));}
+  }
+  async function changeSubscriptionLifecycle(row:Row,action:"suspend"|"reactivate"|"cancel"){
+    const lifecycleReason=subscriptionReason.trim();
+    if(lifecycleReason.length<3){toast.error("Enter a reason of at least three characters");return;}
+    if(!window.confirm(action[0].toUpperCase()+action.slice(1)+" subscription #"+String(row.id)+" for "+String(row.organization??"this organization")+"?"))return;
+    try{
+      await apiRequest("/admin/platform/subscriptions/"+Number(row.id)+"/lifecycle",{method:"POST",body:{action,reason:lifecycleReason}});
+      toast.success("Subscription "+action+" recorded");
+      await qc.invalidateQueries({queryKey:["superadmin-subscriptions"]});
+      await qc.invalidateQueries({queryKey:["superadmin-organizations"]});
+      setSubscriptionReason("");
+    }catch(error){toast.error(describeApiError(error));}
   }
   async function createPlan(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
@@ -329,7 +420,7 @@ export function Superadmin() {
       setMaintenanceEditId(null);
       setMaintenanceScope({});
       setMaintenance({title:"",description:"",mode:"announcement_only",services:"",starts_at:"",ends_at:"",timezone:"Africa/Nairobi",reason:"Approved maintenance window"});
-      toast.success(editingId?"Maintenance window updated":role==="root_superadmin"||maintenance.mode==="announcement_only"?"Maintenance update published to OneCore users":"Maintenance window submitted for independent approval");
+      toast.success(maintenance.mode!=="announcement_only"?"Restrictive maintenance submitted for independent approval":editingId?"Announcement updated and published to OneCore users":"Announcement published to OneCore users");
       await qc.invalidateQueries({queryKey:["public-maintenance-notices"]});
       await refresh();
     }catch(error){toast.error(describeApiError(error));}
@@ -358,53 +449,106 @@ export function Superadmin() {
     catch(error){toast.error(describeApiError(error));}
   }
 
-  return <SiteLayout>
-    <PageHero eyebrow="Platform command centre" title="OneCore administration" intro="Govern platform services, customer lifecycle, subscriptions, payments, security and audit from one controlled workspace." />
+
+  const securityData=securityOverview.data;
+  const securityControls: Array<[string, boolean, string]> = [
+    ["Privileged MFA enforcement",Boolean(securityData?.mfa_enforced_for_platform_admins),"Required for every platform administrator role"],
+    ["MFA encryption key",Boolean(securityData?.mfa_encryption_key_configured),"Server-side encryption for enrolled MFA factors"],
+    ["HTTPS enforcement",Boolean(securityData?.force_https),"Reject insecure production requests"],
+    ["Trusted host allowlist",Boolean(securityData?.trusted_hosts_configured),String(Number(securityData?.trusted_host_count)||0)+" configured hostnames"],
+    ["CORS origin allowlist",Boolean(securityData?.cors_origins_configured),String(Number(securityData?.cors_origin_count)||0)+" configured origins"],
+    ["Shared login rate limiter",Boolean(securityData?.shared_login_rate_limiter),securityData?.shared_login_rate_limiter?"Redis-backed across API instances":"Process-local only; add Redis/WAF for multi-instance protection"],
+    ["Account session controls",Boolean(securityData?.session_management_enabled),"Tracked sessions and server-side revocation"],
+    ["Security audit trail",Boolean(securityData?.audit_log_enabled),"Platform actions recorded in the audit log"],
+  ];
+  return <div className="min-h-screen bg-[#f2f6fd] text-slate-900">
+    <div className="flex min-h-screen">
+      <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col bg-[#071d4b] text-white shadow-xl transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${sidebarOpen?"translate-x-0":"-translate-x-full"}`}>
+        <div className="flex h-[76px] items-center gap-3 border-b border-white/10 px-5">
+          <div className="grid size-10 place-items-center rounded-xl bg-blue-500 shadow-lg"><Boxes className="size-6 text-white"/></div>
+          <div><p className="text-lg font-bold leading-tight">OneCore</p><p className="text-[11px] text-blue-200">Digital Hub</p></div>
+          <button type="button" aria-label="Close navigation" onClick={()=>setSidebarOpen(false)} className="ml-auto rounded-md p-2 text-blue-100 hover:bg-white/10 lg:hidden">×</button>
+        </div>
+        <div className="border-b border-white/10 p-3"><div className="flex items-center gap-2 rounded-lg bg-blue-950/70 px-3 py-2 text-xs text-blue-100"><ShieldCheck className="size-4 text-emerald-300"/> Restricted platform access</div></div>
+        <nav aria-label="Superadmin navigation" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4">
+          <div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.14em] text-blue-300">Main</p>
+            <button type="button" onClick={()=>{setTab("overview");setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm ${tab==="overview"?"bg-blue-600 font-semibold text-white shadow":"text-blue-100 hover:bg-white/10"}`}><LayoutDashboard className="size-4"/>Dashboard</button>
+          </div>
+          {SUPERADMIN_SIDEBAR_GROUPS.map(group=>{
+            const entries=group.items.filter(item=>visibleTabs.some(visible=>visible.id===item.id))
+              .filter(item=>!sidebarSearch.trim()||item.label.toLowerCase().includes(sidebarSearch.trim().toLowerCase()));
+            if(!entries.length)return null;
+            return <div key={group.label}><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">{group.label}</p><div className="space-y-1">{entries.map(item=><button key={group.label+"-"+item.id} type="button" aria-current={tab===item.id?"page":undefined} onClick={()=>{setTab(item.id);setSidebarOpen(false);}} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${tab===item.id?"bg-blue-600 font-semibold text-white":"text-blue-100 hover:bg-white/10"}`}><span className="grid size-5 shrink-0 place-items-center"><Boxes className="size-4"/></span><span className="min-w-0 flex-1 truncate">{item.label}</span></button>)}</div></div>;
+          })}
+          {role==="root_superadmin"&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">AI & Automation</p><a href="/superadmin-ai-usage" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Rocket className="size-4"/>OneCore AI & Usage</a><button type="button" onClick={()=>{setTab("knowledge");setSidebarOpen(false);}} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-blue-100 hover:bg-white/10"><FileText className="size-4"/>AI Knowledge Base</button><a href="/superadmin-knowledge-base" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><FileText className="size-4"/>Knowledge Base Workspace</a></div>}
+          {(can("developers.read")||can("developers.manage"))&&<div><p className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.12em] text-blue-300">Developer tools</p><a href="/superadmin-developer-access" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Wrench className="size-4"/>Developer Console</a></div>}
+          {role==="root_superadmin"&&<a href="/superadmin-white-label" className="flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-blue-100 hover:bg-white/10"><Globe2 className="size-4"/>Custom Domains</a>}
+        </nav>
+        <div className="border-t border-white/10 p-4"><p className="text-xs font-semibold text-white">OneCore Digital Hub</p><p className="mt-1 text-[10px] text-blue-300">Secure · Scalable · Reliable</p></div>
+      </aside>
+      {sidebarOpen&&<button type="button" aria-label="Close navigation overlay" onClick={()=>setSidebarOpen(false)} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden"/>}
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-20 flex min-h-[76px] flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur sm:px-6">
+          <button type="button" aria-label="Open navigation" onClick={()=>setSidebarOpen(true)} className="rounded-lg border p-2 text-slate-600 hover:bg-slate-50 lg:hidden"><LayoutDashboard className="size-4"/></button>
+          <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-blue-600">OneCore Digital Hub</p><h1 className="truncate text-xl font-bold tracking-tight text-[#0a2458] sm:text-2xl">Superadmin Dashboard</h1><p className="hidden text-xs text-slate-500 sm:block">Complete platform control. Real-time insights. Enterprise-grade administration.</p></div>
+          <div className="relative hidden w-56 md:block"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400"/><input aria-label="Search dashboard navigation" placeholder="Search sections…" value={sidebarSearch} onChange={event=>setSidebarSearch(event.target.value)} className="h-10 w-full rounded-full border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-blue-400"/></div>
+          <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"><span className="size-2 rounded-full bg-emerald-500"/>{overview.isSuccess?"API connected":"Checking API"}</span>
+          <button type="button" aria-label="Open announcements" title="Announcements" onClick={()=>setTab("notices")} className="relative grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-blue-50"><Bell className="size-4"/><span className="absolute right-2 top-2 size-2 rounded-full bg-blue-600"/></button>
+          <div className="hidden items-center gap-2 rounded-full border border-slate-200 px-3 py-2 text-xs text-slate-600 sm:flex"><span className="grid size-7 place-items-center rounded-full bg-blue-100 font-bold text-blue-800">{String(me.data?.full_name??"S").slice(0,1).toUpperCase()}</span><span className="max-w-28 truncate">{String(me.data?.full_name??"Superadmin")}</span></div>
+        </header>
+        <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-7">
+
+    {tab!=="overview"&&<>
+    <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 px-5 py-8 text-white shadow-xl sm:px-8 sm:py-10">
+      <div className="pointer-events-none absolute -right-16 -top-24 -z-10 size-80 rounded-full bg-blue-500/20 blur-3xl"/>
+      <div className="pointer-events-none absolute -bottom-28 left-1/3 -z-10 size-72 rounded-full bg-cyan-400/10 blur-3xl"/>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-200"><ShieldCheck className="size-4"/> OneCore governance</div>
+        <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/25 bg-emerald-300/10 px-3 py-1.5 text-xs font-medium text-emerald-100"><span className="size-2 rounded-full bg-emerald-300"/> Restricted platform access</span>
+      </div>
+      <div className="mt-7 max-w-3xl">
+        <p className="text-sm font-medium text-slate-300">{role==="root_superadmin"?"Root Superadmin workspace":"Platform administrator workspace"}</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">Platform command centre</h1>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">Govern identity, customer organizations, commercial operations, security and service continuity from one audited control plane.</p>
+      </div>
+      <div className="mt-7 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">Identity: {me.data?.email??"Verifying…"}</span>
+        <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">Authority: {role||"Verifying"}</span>
+        <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">MFA protected</span>
+      </div>
+    </section>
+    </>}
     <Section>
+
       {!token?<EmptyNotice title="Administrator sign-in required" body="Sign in with an authorized platform administrator account. Customer accounts cannot access this area. The administrator sign-in address is intentionally not linked from the workspace."/>:
       me.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Verifying your privileged account…</div>:
       isPlatformAdministrator&&access.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading your platform permissions…</div>:
       me.isError||access.isError||visibleTabs.length===0?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied</div><p className="mt-2 text-sm text-muted-foreground">{access.isError?describeApiError(access.error):"This account does not have an authorized platform operations role or permission for this area. Contact the Root Superadmin if access is required."}</p></div>:
       tab==="overview"&&overview.isPending?<div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">Loading platform analytics…</div>:
       tab==="overview"&&overview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-6"><div className="flex items-center gap-2 font-semibold"><ShieldAlert className="size-5 text-destructive"/> Access denied or API unavailable</div><p className="mt-2 text-sm text-muted-foreground">{describeApiError(overview.error)}</p><p className="mt-2 text-xs text-muted-foreground">Backend platform role and MFA requirements determine access. Hiding this URL is not a security control.</p></div>:
-      <div className="space-y-6 pb-8">
-        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Live platform database · privileged operations are audited</p><Button variant="outline" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button></div>
-        <nav className="flex flex-wrap gap-2" aria-label="Platform administration sections">{visibleTabs.map(item=><button key={item.id} onClick={()=>setTab(item.id)} className={"rounded-lg border px-3 py-2 text-sm "+(tab===item.id?"border-primary bg-primary text-primary-foreground":"bg-card hover:bg-muted")}>{item.label}</button>)}</nav>
-        {tab==="access"&&<div className="rounded-2xl border border-border/80 bg-card p-5 shadow-elevated"><h2 className="font-semibold">Your platform access</h2><p className="mt-2 text-sm text-muted-foreground">Role: <span className="font-mono">{role||"unknown"}</span>. Privileged access is protected by server-verified MFA.</p>{access.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading effective permissions…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<div className="mt-4 flex flex-wrap gap-2">{grants.map(permission=><span key={permission} className="rounded-md border px-2 py-1 text-xs font-mono">{permission==="*"?"All platform permissions":permission}</span>)}</div>}</div>}
-        {tab==="overview"&&<>{overview.isPending?<p className="rounded-lg border p-5 text-sm text-muted-foreground">Loading authorized platform overview…</p>:overview.isError?<p role="alert" className="rounded-lg border p-5 text-sm text-destructive">{describeApiError(overview.error)}</p>:<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric icon={<Users className="size-5"/>} label="Users" value={overview.data.users}/>
-          <Metric icon={<Building2 className="size-5"/>} label="Organizations" value={overview.data.organizations}/>
-          {overview.data.active_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Active subscriptions" value={overview.data.active_subscriptions}/>}
-          {overview.data.pending_subscription_payments!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Pending payment reviews" value={overview.data.pending_subscription_payments}/>} 
-          <Metric icon={<CheckCircle2 className="size-5"/>} label="Active users" value={overview.data.active_users}/>
-          <Metric icon={<XCircle className="size-5"/>} label="Inactive users" value={overview.data.inactive_users}/>
-          <Metric icon={<Building2 className="size-5"/>} label="Active organizations" value={overview.data.active_organizations}/>
-          <Metric icon={<Users className="size-5"/>} label="Active memberships" value={overview.data.memberships}/>
-          <Metric icon={<Package className="size-5"/>} label="Catalogue modules" value={overview.data.total_modules}/>
-          <Metric icon={<FileText className="size-5"/>} label="Today's audit events" value={overview.data.recent_audit_events}/>
-          {overview.data.suspended_organizations!==undefined&&<Metric icon={<ShieldAlert className="size-5"/>} label="Suspended organizations" value={overview.data.suspended_organizations}/>}
-          {overview.data.pending_owner_invitations!==undefined&&<Metric icon={<Mail className="size-5"/>} label="Pending owner invitations" value={overview.data.pending_owner_invitations}/>}
-          {overview.data.active_branches!==undefined&&<Metric icon={<GitBranch className="size-5"/>} label="Active branches" value={overview.data.active_branches}/>}
-          {overview.data.expired_subscriptions!==undefined&&<Metric icon={<CreditCard className="size-5"/>} label="Expired subscription terms" value={overview.data.expired_subscriptions}/>}
-          {overview.data.security_events_last_7_days!==undefined&&<Metric icon={<ShieldCheck className="size-5"/>} label="Security-related audit events (7 days)" value={overview.data.security_events_last_7_days}/>}
-          {overview.data.open_support_tickets!==undefined&&<Metric icon={<LifeBuoy className="size-5"/>} label="Open support tickets" value={overview.data.open_support_tickets}/>}
-          {overview.data.unanswered_support_tickets!==undefined&&<Metric icon={<Bell className="size-5"/>} label="Unanswered support tickets" value={overview.data.unanswered_support_tickets}/>}
-          {overview.data.unassigned_support_tickets!==undefined&&<Metric icon={<Users className="size-5"/>} label="Unassigned support tickets" value={overview.data.unassigned_support_tickets}/>}
-          {overview.data.open_incidents!==undefined&&<Metric icon={<ShieldAlert className="size-5"/>} label="Open incidents" value={overview.data.open_incidents}/>}
-          {overview.data.scheduled_maintenance_windows!==undefined&&<Metric icon={<Activity className="size-5"/>} label="Scheduled/active maintenance" value={overview.data.scheduled_maintenance_windows}/>}
+      <div className="space-y-6">
+        {tab!=="overview"&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
+          <div><p className="text-sm font-semibold">Platform operations</p><p className="text-xs text-muted-foreground">Live database · changes are permission-checked and audited</p></div>
+          <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw className={busy?"mr-2 size-4 animate-spin":"mr-2 size-4"}/> Refresh data</Button>
         </div>}
-        {tab==="overview"&&!overview.isPending&&!overview.isError&&<div className="mt-5 grid gap-5 lg:grid-cols-2">
-          <section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Verified subscription revenue</h2><p className="mt-1 text-sm text-muted-foreground">Totals include only payments with verified status. Amounts are grouped by currency.</p>
-            {Array.isArray(overview.data.verified_subscription_revenue_by_currency)&&overview.data.verified_subscription_revenue_by_currency.length>0?<div className="mt-3 flex flex-wrap gap-3">{overview.data.verified_subscription_revenue_by_currency.map((item:Row)=><div key={String(item.currency)} className="rounded-lg bg-muted px-3 py-2"><p className="text-lg font-semibold">{String(item.currency)} {Number(item.amount).toLocaleString()}</p><p className="text-xs text-muted-foreground">{String(item.payments)} verified payments</p></div>)}</div>:<p className="mt-3 text-sm text-muted-foreground">No verified subscription payment revenue recorded.</p>}
-          </section>
-          <section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Service health</h2><p className="mt-1 text-sm text-muted-foreground">A service is healthy only when the backend has evidence for that status.</p>
-            <div className="mt-3 space-y-2">{(Array.isArray(overview.data.system_services)?overview.data.system_services:[]).map((item:Row)=><div key={String(item.service)} className="flex items-center justify-between gap-3 rounded-lg border p-3"><div><p className="text-sm font-medium">{String(item.service)}</p><p className="text-xs text-muted-foreground">{String(item.detail??"")}</p></div><span className="rounded-full bg-muted px-2 py-1 text-xs capitalize">{String(item.status)}</span></div>)}</div>
-          </section>
-          <section className="rounded-xl border bg-card p-5 lg:col-span-2"><h2 className="font-semibold">Recent security events</h2><p className="mt-1 text-sm text-muted-foreground">Events are drawn from the immutable administrative audit stream; this is not a substitute for external SIEM alerting.</p>
-            {Array.isArray(overview.data.recent_security_events)&&overview.data.recent_security_events.length>0?<div className="mt-3 overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-muted-foreground"><th className="p-2">Time</th><th className="p-2">Action</th><th className="p-2">Target</th><th className="p-2">Actor</th></tr></thead><tbody>{overview.data.recent_security_events.map((event:Row)=><tr key={String(event.id)} className="border-b"><td className="p-2 whitespace-nowrap">{event.created_at?new Date(String(event.created_at)).toLocaleString():"—"}</td><td className="p-2">{String(event.action)}</td><td className="p-2">{String(event.resource_type??"")} {String(event.resource_id??"")}</td><td className="p-2">{String(event.actor_user_id??"System")}</td></tr>)}</tbody></table></div>:<p className="mt-3 text-sm text-muted-foreground">No matching security-related audit events were recorded in the last seven days.</p>}
-          </section>
+
+        {tab!=="overview"&&<div className="flex items-center justify-between gap-3">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Workspace / {tabs.find(item=>item.id===tab)?.label??"Overview"}</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{tabs.find(item=>item.id===tab)?.label}</h2></div>
+          <span className="hidden rounded-full border px-3 py-1 text-xs text-muted-foreground sm:inline-flex">{visibleTabs.length} authorized sections</span>
         </div>}
-</>}
+        {tab==="knowledge"&&isRootSuperadmin&&<KnowledgeBasePanel audience="platform" />}
+        {tab==="access"&&<div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Your platform access</h2><p className="mt-2 text-sm text-muted-foreground">Role: <span className="font-mono">{role||"unknown"}</span>. Privileged access is protected by server-verified MFA.</p>{access.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading effective permissions…</p>:access.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(access.error)}</p>:<div className="mt-4 flex flex-wrap gap-2">{grants.map(permission=><span key={permission} className="rounded-md border px-2 py-1 text-xs font-mono">{permission==="*"?"All platform permissions":permission}</span>)}</div>}</div>}
+        {tab==="security"&&<section className="space-y-5">
+          {securityOverview.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading live platform security configuration…</p>:securityOverview.isError?<div role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(securityOverview.error)}</div>:<>
+            <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-3"><ShieldCheck className="size-5 text-primary"/><div><h2 className="font-semibold">Platform security controls</h2><p className="text-sm text-muted-foreground">Live configuration checks from the OneCore API. Secrets are never returned to this page.</p></div></div>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {securityControls.map((controls)=><article key={String(controls[0])} className="rounded-lg border p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{String(controls[0])}</h3><span className={"rounded-full px-2 py-1 text-xs "+(controls[1]?"bg-emerald-500/10 text-emerald-700":"bg-amber-500/10 text-amber-700")}>{controls[1]?"Enabled":"Needs attention"}</span></div><p className="mt-2 text-xs text-muted-foreground">{String(controls[2])}</p></article>)}
+              </div>
+              <p className="mt-4 text-xs text-muted-foreground">Environment: {String(securityOverview.data.environment||"unknown")} · Login limit: {Number(securityOverview.data.login_rate_limit_attempts)||0} attempts per {Number(securityOverview.data.login_rate_limit_window_seconds)||0} seconds.</p>
+            </div>
+            <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Security administration</h2><p className="mt-2 text-sm text-muted-foreground">Only Root Superadmin can assign or revoke subordinate platform administrator roles. Security Admin accounts receive only the security permissions granted by their role and any Root-approved overrides.</p><Button className="mt-3" variant="outline" onClick={()=>setTab("users")}>Manage administrator accounts</Button></div>
+          </>}
+        </section>}
         {tab==="organizations"&&<div className="space-y-5">
           {can("organizations.manage")&&<form onSubmit={provisionOrganization} className="rounded-xl border bg-card p-5 space-y-3">
             <h2 className="font-semibold">Provision an organization</h2>
@@ -424,20 +568,23 @@ export function Superadmin() {
           </form>}
           {lastInvitation&&<div className="rounded-lg border p-4"><p className="text-sm font-medium">One-time invitation token — copy it now</p><code className="mt-2 block break-all text-xs">{lastInvitation}</code><Button className="mt-2" size="sm" variant="outline" onClick={()=>navigator.clipboard.writeText(lastInvitation)}>Copy invitation token</Button></div>}
           <section className="rounded-xl border bg-card p-4"><h2 className="font-semibold">Search and filter organisations</h2><div className="mt-3 grid gap-3 sm:grid-cols-3"><input aria-label="Search organisations" placeholder="Name, slug, industry or ID" value={organizationSearch} onChange={event=>{setOrganizationSearch(event.target.value);setOrganizationPage(0);}} className="h-10 rounded-md border bg-background px-3 text-sm"/><select aria-label="Filter organisation status" value={organizationStatusFilter} onChange={event=>{setOrganizationStatusFilter(event.target.value);setOrganizationPage(0);}} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></select><select aria-label="Filter organisation industry" value={organizationIndustryFilter} onChange={event=>{setOrganizationIndustryFilter(event.target.value);setOrganizationPage(0);}} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="all">All industries</option>{organizationIndustryOptions.map(value=><option key={value} value={value}>{value}</option>)}</select></div><p className="mt-2 text-xs text-muted-foreground">{filteredOrganizations.length} matching organisations · page {organizationPage+1} of {Math.max(1,Math.ceil(filteredOrganizations.length/organizationPageSize))}</p></section>
-          <DataPanel title="Customer organisations" query={{...organizations,data:organizationPageRows}} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.manage")?(row)=><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button><Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Open organisation profile</Button></div>:undefined}/>
+          <DataPanel title="Customer organisations" query={{...organizations,data:organizationPageRows}} columns={["id","name","slug","industry","currency","member_count","is_active"]} action={can("organizations.read")?(row)=><div className="flex flex-wrap gap-2">{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setStatus("organizations",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>}<Button size="sm" variant="outline" onClick={()=>setSelectedOrgId(String(row.id))}>Open organization profile</Button></div>:undefined}/>
           <div className="flex justify-end gap-2"><Button size="sm" variant="outline" disabled={organizationPage===0} onClick={()=>setOrganizationPage(value=>Math.max(0,value-1))}>Previous</Button><Button size="sm" variant="outline" disabled={(organizationPage+1)*organizationPageSize>=filteredOrganizations.length} onClick={()=>setOrganizationPage(value=>value+1)}>Next</Button></div>
           {selectedOrgId&&<div className="rounded-xl border bg-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2>
-            {can("organizations.manage")&&<form onSubmit={saveOrganizationProfile} className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2"><h3 className="font-semibold sm:col-span-2">Organization profile and configuration</h3><Field label="Organization name" value={profileForm.name} onChange={v=>setProfileForm({...profileForm,name:v})}/><Field label="Industry" value={profileForm.industry} onChange={v=>setProfileForm({...profileForm,industry:v})}/><Field label="Country (ISO-2)" value={profileForm.country} onChange={v=>setProfileForm({...profileForm,country:v.toUpperCase()})}/><Field label="Currency (ISO-4217)" value={profileForm.currency} onChange={v=>setProfileForm({...profileForm,currency:v.toUpperCase()})}/><Field label="IANA timezone" value={profileForm.timezone} onChange={v=>setProfileForm({...profileForm,timezone:v})}/><Field label="Reason for change" value={profileForm.reason} onChange={v=>setProfileForm({...profileForm,reason:v})}/><Button type="submit" disabled={profileSaving||organizationProfile.isPending}>{profileSaving?"Saving profile…":"Save organization profile"}</Button>{organizationProfile.isError&&<p role="alert" className="text-sm text-destructive">{describeApiError(organizationProfile.error)}</p>}</form>}<Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Tenant lifecycle · {String(organizations.data?.find(row=>String(row.id)===selectedOrgId)?.name??selectedOrgId)}</h2><Button size="sm" variant="ghost" onClick={()=>setSelectedOrgId("")}>Close</Button></div>
+            <OrganizationProfileSummary query={organizationProfile} onRetry={()=>void organizationProfile.refetch()}/>
+
+            {can("organizations.manage")&&organizationProfile.data&&<OrganizationProfileEditor profile={organizationProfile.data} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
+            {can("organizations.manage")&&organizationProfile.data&&<OrganizationModuleActivationEditor profile={organizationProfile.data} can={can} isRoot={role==="root_superadmin"} onSaved={()=>{void organizationProfile.refetch();void organizations.refetch();}}/>}
             {can("tenant_entitlements.read")&&<section className="space-y-3 border-t pt-4"><h3 className="font-semibold">Products & modules for this organization</h3><p className="text-sm text-muted-foreground">Review the organization's effective plan and enable or disable individual licensed products and modules. Backend entitlements remain enforced on business APIs.</p><CatalogControls tab="entitlements" can={can} initialOrgId={selectedOrgId}/></section>}
             {can("organizations.manage")&&<form onSubmit={createPlatformBranch} className="grid gap-2 sm:grid-cols-4"><input required placeholder="Branch code" value={branchForm.code} onChange={e=>setBranchForm({...branchForm,code:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input required placeholder="Branch name" value={branchForm.name} onChange={e=>setBranchForm({...branchForm,name:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><input placeholder="Address" value={branchForm.address} onChange={e=>setBranchForm({...branchForm,address:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Add branch</Button></form>}
-            {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizationBranches.error)}</p>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{organizationBranches.data.map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code)} · {String(row.name)} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}</div>}
-            {can("organizations.manage")&&<form onSubmit={createPlatformInvitation} className="grid gap-2 sm:grid-cols-4"><input required type="email" placeholder="Invitee email" value={invitationForm.email} onChange={e=>setInvitationForm({...invitationForm,email:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><select value={invitationForm.role} onChange={e=>setInvitationForm({...invitationForm,role:e.target.value,branch_scope:e.target.value==="org_admin"?"*":invitationForm.branch_scope})} className="h-10 rounded-md border bg-background px-3">{["org_admin","branch_admin","manager","accountant","staff","viewer","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor","sacco_credit_officer","sacco_credit_approver","sacco_guarantor_verifier"].map(role=><option key={role} value={role}>{role}</option>)}</select><input placeholder="Branch scope (* or comma-separated IDs)" disabled={invitationForm.role==="org_admin"} value={invitationForm.branch_scope} onChange={e=>setInvitationForm({...invitationForm,branch_scope:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Create invitation</Button></form>}
-            {organizationInvitations.isPending?<p className="text-sm text-muted-foreground">Loading invitations…</p>:organizationInvitations.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizationInvitations.error)}</p>:<div className="space-y-2"><h3 className="text-sm font-medium">Invitations</h3>{organizationInvitations.data.map(row=><div key={String(row.id)} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.email)} · {String(row.role)} · expires {String(row.expires_at)}</span>{can("organizations.manage")&&!row.accepted_at&&!row.revoked_at&&<Button size="sm" variant="outline" onClick={()=>revokePlatformInvitation(row)}>Revoke</Button>}</div>)}</div>}
-            {can("organizations.manage")&&<section className="space-y-3 border-t pt-4"><div><h3 className="font-semibold">Organization members and administrators</h3><p className="mt-1 text-xs text-muted-foreground">Root/authorized platform operators can update tenant roles, active status and branch scope. Cross-tenant branch IDs are rejected; the last active organization administrator is protected.</p></div>{organizationProfile.isPending?<p className="text-sm text-muted-foreground">Loading organization members…</p>:organizationProfile.isError?<p role="alert" className="text-sm text-destructive">{describeApiError(organizationProfile.error)}</p>:<div className="space-y-3">{(Array.isArray(organizationProfile.data?.members)?organizationProfile.data.members as Row[]:[]).map(member=>{const id=String(member.id);const edit=organizationMemberEdits[id]??{role:String(member.role??"staff"),branch_scope:member.role==="org_admin"?"*":String(member.branch_scope??"*"),is_active:Boolean(member.is_active)};return <div key={id} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[minmax(160px,1.2fr)_minmax(130px,1fr)_minmax(180px,1.3fr)_auto_auto] sm:items-end"><div className="min-w-0"><p className="truncate text-sm font-medium">{String(member.full_name??"Member")}</p><p className="truncate text-xs text-muted-foreground">{String(member.email??"")}</p></div><label className="text-xs">Role<select className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.role} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,role:e.target.value,branch_scope:e.target.value==="org_admin"?"*":edit.branch_scope}}))}>{["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor","sacco_credit_officer","sacco_credit_approver","sacco_guarantor_verifier","developer"].map(role=><option key={role} value={role}>{role.replaceAll("_"," ")}</option>)}</select></label><label className="text-xs">Branch scope (* or comma-separated IDs)<input className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" disabled={edit.role==="org_admin"} value={edit.branch_scope} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,branch_scope:e.target.value}}))}/></label><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={edit.is_active} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,is_active:e.target.checked}}))}/> Active</label><Button size="sm" onClick={()=>void savePlatformOrganizationMember(member)}>Save</Button></div>})}{organizationProfile.data?.member_count_truncated===true&&<p className="text-xs text-muted-foreground">Only the first 100 members are shown in this administrative profile.</p>}</div>}</section>}
+            {organizationBranches.isPending?<p className="text-sm text-muted-foreground">Loading branches…</p>:organizationBranches.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationBranches.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationBranches.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Branches</h3>{rowsFrom(organizationBranches.data).map(row=><div key={String(row.id)} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.code??"—")} · {String(row.name??"Unnamed branch")} <span className="text-muted-foreground">({row.is_active?"active":"inactive"})</span></span>{can("organizations.manage")&&<Button size="sm" variant="outline" onClick={()=>setPlatformBranchStatus(row)}>{row.is_active?"Deactivate":"Reactivate"}</Button>}</div>)}{rowsFrom(organizationBranches.data).length===0&&<p className="text-sm text-muted-foreground">No branches have been created for this organization.</p>}</div>}
+            {can("organizations.manage")&&<form onSubmit={createPlatformInvitation} className="grid gap-2 sm:grid-cols-4"><input required type="email" placeholder="Invitee email" value={invitationForm.email} onChange={e=>setInvitationForm({...invitationForm,email:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><select value={invitationForm.role} onChange={e=>setInvitationForm({...invitationForm,role:e.target.value})} className="h-10 rounded-md border bg-background px-3">{ORGANIZATION_INVITATION_ROLES.map(role=><option key={role} value={role}>{role}</option>)}</select><input placeholder="Branch scope (* or comma-separated IDs)" value={invitationForm.branch_scope} onChange={e=>setInvitationForm({...invitationForm,branch_scope:e.target.value})} className="h-10 rounded-md border bg-background px-3"/><Button type="submit">Create invitation</Button></form>}
+            {organizationInvitations.isPending?<p className="text-sm text-muted-foreground">Loading invitations…</p>:organizationInvitations.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationInvitations.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationInvitations.refetch()}>Retry</Button></div>:<div className="space-y-2"><h3 className="text-sm font-medium">Invitations</h3>{rowsFrom(organizationInvitations.data).map(row=><div key={String(row.id)} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span>{String(row.email??"—")} · {String(row.role??"—")} · expires {String(row.expires_at??"—")}</span>{can("organizations.manage")&&!row.accepted_at&&!row.revoked_at&&<Button size="sm" variant="outline" onClick={()=>revokePlatformInvitation(row)}>Revoke</Button>}</div>)}{rowsFrom(organizationInvitations.data).length===0&&<p className="text-sm text-muted-foreground">No invitations have been created for this organization.</p>}</div>}
+            {organizationMembers.isPending?<p className="text-sm text-muted-foreground">Loading organization members…</p>:organizationMembers.isError?<div role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{describeApiError(organizationMembers.error)} <Button size="sm" variant="outline" className="ml-2" onClick={()=>void organizationMembers.refetch()}>Retry</Button></div>:<section className="space-y-3 border-t pt-4"><div><h3 className="font-semibold">Organization members and administrators</h3><p className="text-xs text-muted-foreground">Update tenant roles, active status and branch scope. Branch IDs must belong to this organization; the last active organization administrator is protected.</p><label className="block text-xs">Reason for member access change<input className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={500}/></label></div>{(organizationMembers.data?.items??[]).map(member=>{const id=String(member.id);const edit=organizationMemberEdits[id]??{role:String(member.role??"staff"),branch_scope:member.role==="org_admin"?"*":String(member.branch_scope??"*"),is_active:Boolean(member.is_active)};const roles=["org_admin","branch_admin","manager","accountant","staff","viewer","teacher","guardian","school_admin","hr_admin","hr_manager","payroll_manager","payroll_approver","payroll_payment","payroll_accounting","sacco_officer","sacco_manager","sacco_kyc_approver","sacco_treasurer","sacco_auditor","sacco_credit_officer","sacco_credit_approver","sacco_guarantor_verifier","developer"];return <div key={id} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[minmax(160px,1.2fr)_minmax(130px,1fr)_minmax(180px,1.3fr)_auto_auto] sm:items-end"><div className="min-w-0"><p className="truncate text-sm font-medium">{String(member.full_name??"Member")}</p><p className="truncate text-xs text-muted-foreground">{String(member.email??"")}</p></div><label className="text-xs">Role<select disabled={!can("organizations.manage")} className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.role} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,role:e.target.value,branch_scope:e.target.value==="org_admin"?"*":edit.branch_scope}}))}>{roles.map(role=><option key={role} value={role}>{role.replaceAll("_"," ")}</option>)}</select></label><label className="text-xs">Branch scope (* or comma-separated IDs)<input className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" disabled={!can("organizations.manage")||edit.role==="org_admin"} value={edit.branch_scope} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,branch_scope:e.target.value}}))}/></label><label className="flex items-center gap-2 text-xs"><input type="checkbox" disabled={!can("organizations.manage")} checked={edit.is_active} onChange={e=>setOrganizationMemberEdits(current=>({...current,[id]:{...edit,is_active:e.target.checked}}))}/> Active</label><Button size="sm" disabled={!can("organizations.manage")} onClick={()=>void savePlatformOrganizationMember(member)}>Save</Button></div>})}{organizationMembers.data?.has_more&&<p className="text-xs text-muted-foreground">Showing the first 100 members. The API supports pagination for additional members.</p>}{(organizationMembers.data?.items??[]).length===0&&<p className="text-sm text-muted-foreground">No organization members found.</p>}</section>}
           </div>}
         </div>}
-        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>{can("security.manage")&&row.platform_role!=="root_superadmin"&&<Button size="sm" variant="outline" onClick={()=>revokeAllSessions(row)}>Revoke all sessions</Button>}</div>:undefined}/></>}
+        {tab==="users"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for status changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Platform user accounts" query={users} columns={["id","email","full_name","platform_role","organization_count","is_active"]} action={can("identity.users.manage")?(row)=><div className="flex flex-wrap gap-2"><UserProfileAction row={row} onSave={async(full_name,phone,profileReason)=>{await apiRequest(`/admin/platform/users/${Number(row.id)}/profile`,{method:"PATCH",body:{full_name,phone,reason:profileReason}});toast.success("User profile updated");await qc.invalidateQueries({queryKey:["superadmin-users"]});}}/><Button size="sm" variant="outline" onClick={()=>setStatus("users",row)}>{row.is_active?"Suspend":"Reactivate"}</Button>{can("security.manage")&&row.platform_role!=="root_superadmin"&&<Button size="sm" variant="outline" onClick={()=>revokeAllSessions(row)}>Revoke all sessions</Button>}</div>:undefined}/></>}
         {tab==="roles"&&<div className="space-y-5">
           <div className="rounded-xl border bg-card p-5">
             <h2 className="font-semibold">Privileged platform role catalogue</h2>
@@ -448,12 +595,20 @@ export function Superadmin() {
           {me.data?.platform_role==="root_superadmin"&&<UserPermissionManager users={users.data??[]} roles={roles.data??[]} onSave={changeUserPermission}/>}
           {me.data?.platform_role!=="root_superadmin"&&<p className="text-sm text-muted-foreground">Role assignment is restricted to Root Superadmin. Your current platform role is read-only here.</p>}
         </div>}
-        {tab==="subscriptions"&&<><section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Subscription upgrade and downgrade review</h2><p className="mt-1 text-sm text-muted-foreground">Review tenant requests independently. Approval changes the subscription only after validation. Upgrade approvals require a settlement reference verified against the provider or bank record.</p>{subscriptionChangeRequests.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading requests…</p>:subscriptionChangeRequests.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(subscriptionChangeRequests.error)}</p>:!subscriptionChangeRequests.data?.items?.length?<p className="mt-3 text-sm text-muted-foreground">No pending plan changes.</p>:<div className="mt-3 space-y-3">{subscriptionChangeRequests.data.items.map(row=><article key={String(row.id)} className="rounded-lg border p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-semibold">{String(row.organization_name??"Organisation #"+row.organization_id)}</p><p className="text-sm">{String(row.current_plan_name??"Current plan")} → {String(row.requested_plan_name??"Requested plan")} <span className="ml-1 rounded bg-muted px-2 py-0.5 text-xs capitalize">{String(row.change_type)}</span></p><p className="mt-1 text-sm text-muted-foreground">{String(row.request_reason??"")}</p><p className="mt-1 text-xs text-muted-foreground">Submitted {new Date(String(row.created_at)).toLocaleString()}</p></div>{can("subscriptions.manage")&&<div className="flex gap-2"><Button size="sm" onClick={()=>reviewSubscriptionChange(Number(row.id),"approve",String(row.change_type))}>Approve</Button><Button size="sm" variant="destructive" onClick={()=>reviewSubscriptionChange(Number(row.id),"reject",String(row.change_type))}>Reject</Button></div>}</div></article>)}</div>}</section><div className="rounded-lg border bg-card p-3"><label className="text-sm">Reason for subscription lifecycle changes<input value={reason} onChange={e=>setReason(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Customer subscriptions" query={subscriptions} columns={["id","organization_id","organization","plan","status","starts_at","ends_at"]} action={can("subscriptions.manage")?(row)=>["pending_payment","active","trialing","past_due"].includes(String(row.status))?<Button size="sm" variant="destructive" onClick={()=>cancelPlatformSubscription(row)}>Cancel subscription</Button>:<span className="text-xs text-muted-foreground">No available action</span>:undefined}/></>}
+        {tab==="subscriptions"&&<section className="space-y-3 rounded-lg border bg-card p-4">
+          <div><h2 className="font-semibold">Subscription upgrade and downgrade review</h2><p className="text-sm text-muted-foreground">Review requests from organisation administrators. Upgrade approval requires a settlement reference verified against provider or bank evidence.</p></div>
+          {subscriptionChangeRequests.isLoading?<p>Loading plan change requests…</p>:subscriptionChangeRequests.isError?<p role="alert">Unable to load requests: {describeApiError(subscriptionChangeRequests.error)}</p>:!subscriptionChangeRequests.data?.items?.length?<p className="text-sm text-muted-foreground">No pending plan change requests.</p>:<div className="space-y-3">{subscriptionChangeRequests.data.items.map(row=><article key={String(row.id)} className="rounded-lg border p-3"><p className="font-semibold">{String(row.organization_name??"Organization #"+row.organization_id)}</p><p className="text-sm">{String(row.current_plan_name??"Current plan")} → {String(row.requested_plan_name??"Requested plan")} · {String(row.change_type)}</p><p className="mt-1 text-sm text-muted-foreground">{String(row.request_reason??"")}</p>{can("subscriptions.manage")&&<div className="mt-3 flex gap-2"><Button size="sm" onClick={()=>reviewSubscriptionChange(Number(row.id),"approve",String(row.change_type))}>Approve</Button><Button size="sm" variant="destructive" onClick={()=>reviewSubscriptionChange(Number(row.id),"reject",String(row.change_type))}>Reject</Button></div>}</article>)}</div>}
+        </section>}
+        {tab==="subscriptions"&&<section className="space-y-3 rounded-lg border bg-card p-4">
+          <div><h2 className="font-semibold">Customer subscriptions</h2><p className="text-sm text-muted-foreground">Lifecycle changes require a reason and are recorded in the organisation audit history.</p></div>
+          {can("subscriptions.manage")&&<label className="block text-sm">Reason for lifecycle action<input required minLength={3} maxLength={500} className="mt-1 w-full rounded-md border bg-background p-2" value={subscriptionReason} onChange={e=>setSubscriptionReason(e.target.value)}/></label>}
+          {subscriptions.isLoading?<p>Loading subscriptions…</p>:subscriptions.isError?<p role="alert">Unable to load subscriptions: {describeApiError(subscriptions.error)}</p>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["ID","Organization","Plan","Status","Start","End","Actions"].map(x=><th className="p-2 text-left" key={x}>{x}</th>)}</tr></thead><tbody>{(subscriptions.data??[]).map(row=>{const status=String(row.status??"");const suspendable=["pending_payment","active","trialing","past_due"].includes(status);const cancelable=["pending_payment","active","trialing","past_due","suspended","payment_rejected"].includes(status);return <tr key={String(row.id)} className="border-t"><td className="p-2">{String(row.id)}</td><td className="p-2">{String(row.organization??row.organization_id)}</td><td className="p-2">{String(row.plan??"")}</td><td className="p-2">{status}</td><td className="p-2">{String(row.starts_at??"—")}</td><td className="p-2">{String(row.ends_at??"—")}</td><td className="p-2">{can("subscriptions.manage")?<div className="flex flex-wrap gap-1">{suspendable&&<Button size="sm" variant="outline" onClick={()=>changeSubscriptionLifecycle(row,"suspend")}>Suspend</Button>}{status==="suspended"&&<Button size="sm" variant="outline" onClick={()=>changeSubscriptionLifecycle(row,"reactivate")}>Reactivate</Button>}{cancelable&&<Button size="sm" variant="destructive" onClick={()=>changeSubscriptionLifecycle(row,"cancel")}>Cancel</Button>}{(status==="canceled"||status==="cancelled")&&<span className="text-xs text-muted-foreground">Cancelled</span>}</div>:<span className="text-xs text-muted-foreground">Read only</span>}</td></tr>;})}</tbody></table></div>}
+        </section>}
         {tab==="payments"&&<><div className="rounded-lg border bg-card p-3"><label className="text-sm">Payment review note<input value={paymentNote} onChange={e=>setPaymentNote(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label></div><DataPanel title="Payments awaiting verification" query={payments} columns={["id","organization_id","subscription_id","amount","currency","method","external_reference","created_at"]} action={can("payments.review")?(row)=><div className="flex gap-2"><Button size="sm" onClick={()=>reviewPayment(Number(row.id),"verified")}><CheckCircle2 className="mr-1 size-4"/> Verify</Button><Button size="sm" variant="destructive" onClick={()=>reviewPayment(Number(row.id),"rejected")}><XCircle className="mr-1 size-4"/> Reject</Button></div>:undefined}/></>}
         {tab==="plans"&&<div className="space-y-5"><DataPanel title="Subscription plans" query={plans} columns={["id","code","name","amount","currency","interval","is_active"]}/><form onSubmit={createPlan} className="space-y-3 rounded-xl border bg-card p-5"><h2 className="font-semibold">Create subscription plan</h2><div className="grid gap-3 sm:grid-cols-2"><Field label="Plan code" value={plan.code} onChange={v=>setPlan({...plan,code:v})}/><Field label="Name" value={plan.name} onChange={v=>setPlan({...plan,name:v})}/><Field label="Amount" value={plan.amount} onChange={v=>setPlan({...plan,amount:v})} type="number"/><Field label="Currency" value={plan.currency} onChange={v=>setPlan({...plan,currency:v.toUpperCase()})}/><label className="text-sm">Billing interval<select value={plan.interval} onChange={e=>setPlan({...plan,interval:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label></div><label className="block text-sm">Description<input value={plan.description} onChange={e=>setPlan({...plan,description:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label><label className="block text-sm">Entitlements JSON<textarea rows={4} value={plan.entitlements} onChange={e=>setPlan({...plan,entitlements:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3 font-mono text-xs"/></label><Button type="submit"><Package className="mr-2 size-4"/> Create plan</Button></form></div>}
-        {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={can("notices.publish")?(row)=>row.status==="draft"?<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Publish notice</Button>:undefined:undefined}/>{can("notices.create")&&<form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Publish notice</Button></form>}</div>}
+        {tab==="notices"&&<div className="space-y-5"><DataPanel title="Platform notice drafts and publication history" query={notices} columns={["id","title","severity","status","created_by","approved_by","created_at"]} action={can("notices.publish")?(row)=>row.status==="draft"?(Number(row.created_by)===Number(me.data?.id)?<span className="text-xs text-muted-foreground">Awaiting a second approver</span>:<Button size="sm" onClick={()=>publishNotice(Number(row.id))}>Approve and publish</Button>):undefined:undefined}/>{can("notices.create")&&<form onSubmit={createNotice} className="space-y-3 rounded-xl border bg-card p-5"><div className="flex items-center gap-2"><Bell className="size-5 text-primary"/><h2 className="font-semibold">Create platform notice draft</h2></div><Field label="Title" value={notice.title} onChange={v=>setNotice({...notice,title:v})}/><label className="block text-sm">Message<textarea required minLength={1} maxLength={5000} rows={5} value={notice.message} onChange={e=>setNotice({...notice,message:e.target.value})} className="mt-1 w-full rounded-md border bg-background p-3"/></label><label className="block text-sm">Severity<select value={notice.severity} onChange={e=>setNotice({...notice,severity:e.target.value})} className="mt-1 h-10 w-full rounded-md border bg-background px-3"><option value="info">Information</option><option value="success">Success</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label><Button type="submit">Save notice draft</Button></form>}</div>}
 
-        {tab==="integrations"&&<section className="space-y-5">
+        {tab==="integrations"&&<section className="space-y-5"><IntegrationRegistryPanel canManage={can("integrations.manage")}/>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
             <div><h2 className="font-semibold">Platform integration readiness</h2><p className="mt-1 text-sm text-muted-foreground">Live configuration metadata from the platform API. Credentials and secret values are never displayed here.</p></div>
             <Button type="button" variant="outline" onClick={()=>void integrations.refetch()} disabled={integrations.isFetching}><RefreshCw className={integrations.isFetching?"mr-2 size-4 animate-spin":"mr-2 size-4"}/>{integrations.isFetching?"Refreshing…":"Refresh status"}</Button>
@@ -469,10 +624,10 @@ export function Superadmin() {
               const descriptions:Record<string,string>={mpesa:"Mobile money collections, callbacks and transaction references.",etims:"KRA eTIMS tax invoicing and fiscal device connectivity.",sha:"SHA/DHA AfyaLink integration credentials.",bank:"Bank connectivity and statement/payment interfaces.",email:"Transactional email delivery through Resend or SMTP.",sms:"SMS delivery provider and sender identity.",whatsapp:"WhatsApp Business messaging and webhook verification.",ai:"Configured AI model provider access."};
               return <>
                 {operationsStatus.isError?<p role="alert" className="rounded-xl border border-destructive/30 bg-card p-4 text-sm text-destructive">{describeApiError(operationsStatus.error)}</p>:operationsStatus.isPending?<p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">Checking API and database readiness…</p>:<section className="rounded-xl border bg-card p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Live API and database health</h3><p className="mt-1 text-xs text-muted-foreground">Checked against the existing API health and readiness endpoints; refreshes every 30 seconds while this section is open.</p></div><span className="rounded-full border px-3 py-1 text-xs font-semibold capitalize">{String(operationsStatus.data?.overall??"unknown")}</span></div><div className="mt-3 grid gap-2 sm:grid-cols-2">{(operationsStatus.data?.components??[]).map(component=><div key={component.name} className="flex items-center justify-between gap-2 rounded-md border p-3 text-sm"><span>{component.name}</span><span className="font-medium capitalize">{component.status}</span></div>)}</div></section>}<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  <Metric icon={<Plug className="size-5"/>} label="Supported providers" value={providers.length}/>
-                  <Metric icon={<CheckCircle2 className="size-5"/>} label="Configured" value={configured}/>
-                  <Metric icon={<Activity className="size-5"/>} label="Enabled" value={enabled}/>
-                  <Metric icon={<ShieldCheck className="size-5"/>} label="Connection verified" value={verified}/>
+                  <DashboardMetric icon={<Plug className="size-5"/>} label="Supported providers" value={providers.length} sub="Returned by platform API" tone="blue"/>
+                  <DashboardMetric icon={<CheckCircle2 className="size-5"/>} label="Configured" value={configured} sub="Required settings present" tone="green"/>
+                  <DashboardMetric icon={<Activity className="size-5"/>} label="Enabled" value={enabled} sub="Enabled in platform configuration" tone="purple"/>
+                  <DashboardMetric icon={<ShieldCheck className="size-5"/>} label="Connection verified" value={verified} sub="Passed an authenticated provider probe" tone="orange"/>
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                   {providers.map(item=>{
@@ -496,28 +651,21 @@ export function Superadmin() {
           </>}
         </section>}
         {tab==="operations"&&<section className="space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border bg-card p-4">
-            <div><h2 className="font-semibold">Platform operations</h2><p className="mt-1 text-sm text-muted-foreground">Operational records loaded from the existing OneCore API. Each panel requires its corresponding platform permission.</p></div>
-            <Button size="sm" variant="outline" onClick={()=>{void operationsStatus.refetch();void operationsMaintenance.refetch();void operationsIncidents.refetch();void operationsSecurity.refetch();void integrations.refetch();}}>Refresh operations</Button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {can("maintenance.read")&&<article className="rounded-lg border p-4"><p className="text-xs text-muted-foreground">Maintenance windows</p><p className="mt-1 text-2xl font-semibold">{operationsMaintenance.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsMaintenance.isError?"API request failed":operationsMaintenance.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("maintenance")}>Manage maintenance</Button></article>}
-            {can("incidents.read")&&<article className="rounded-lg border p-4"><p className="text-xs text-muted-foreground">Incidents</p><p className="mt-1 text-2xl font-semibold">{operationsIncidents.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsIncidents.isError?"API request failed":operationsIncidents.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("incidents")}>Manage incidents</Button></article>}
-            {can("security.read")&&<article className="rounded-lg border p-4"><p className="text-xs text-muted-foreground">Security events</p><p className="mt-1 text-2xl font-semibold">{String(operationsSecurity.data?.total??"—")}</p><p className="mt-1 text-xs text-muted-foreground">{operationsSecurity.isError?"API request failed":operationsSecurity.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("security")}>Review security</Button></article>}
-            {can("integrations.read")&&<article className="rounded-lg border p-4"><p className="text-xs text-muted-foreground">Configured integrations</p><p className="mt-1 text-2xl font-semibold">{rowsFrom(integrations.data?.providers).length||"—"}</p><p className="mt-1 text-xs text-muted-foreground">Configuration only; no provider probe is implied</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("integrations")}>Review integrations</Button></article>}
-          </div>
-          {can("maintenance.read")&&<DataPanel title="Maintenance windows" query={operationsMaintenance} columns={["id","title","mode","scope","status","starts_at","ends_at"]}/>}
-          {can("incidents.read")&&<DataPanel title="Platform incidents" query={operationsIncidents} columns={["incident_key","title","severity","status","opened_at","resolved_at"]}/>}
-          {can("security.read")&&<div className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent security events</h3>{operationsSecurity.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsSecurity.error)}</p>:operationsSecurity.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading security events…</p>:<p className="mt-2 text-sm text-muted-foreground">{String(operationsSecurity.data?.total??0)} events returned by the security API. Open Security to inspect and filter the full event history.</p>}</div>}
-        </section>}
-        {tab==="security"&&can("security.read")&&<section className="space-y-5">
-          {securityOverview.isPending?<p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">Loading live platform security configuration…</p>:securityOverview.isError?<p role="alert" className="rounded-xl border border-destructive/30 bg-card p-5 text-sm text-destructive">{describeApiError(securityOverview.error)}</p>:<div className="rounded-xl border bg-card p-5">
-            <h2 className="font-semibold">Platform security posture</h2><p className="mt-1 text-sm text-muted-foreground">Live safe configuration metadata from the OneCore API. Secret values are never returned.</p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {([["Privileged MFA enforcement",securityOverview.data?.mfa_enforced_for_platform_admins],["MFA encryption key",securityOverview.data?.mfa_encryption_key_configured],["HTTPS enforcement",securityOverview.data?.force_https],["Trusted host allowlist",securityOverview.data?.trusted_hosts_configured],["CORS origin allowlist",securityOverview.data?.cors_origins_configured],["Shared login rate limiter",securityOverview.data?.shared_login_rate_limiter],["Session management",securityOverview.data?.session_management_enabled],["Security audit trail",securityOverview.data?.audit_log_enabled]] as Array<[string,unknown]>).map(([label,value])=><article key={label} className="rounded-lg border p-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">{label}</span><span className={value===true?"text-xs font-semibold text-emerald-700":"text-xs font-semibold text-amber-700"}>{value===true?"Enabled":"Needs attention"}</span></div></article>)}
+          <div className="rounded-xl border bg-card p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><h2 className="font-semibold">Platform operations</h2><p className="mt-1 text-sm text-muted-foreground">Live operational records from the OneCore API. Each panel is loaded only when your effective platform permissions allow it.</p></div>
+              <Button size="sm" variant="outline" onClick={()=>{void operationsStatus.refetch();void operationsMaintenance.refetch();void operationsIncidents.refetch();void operationsSecurity.refetch();void integrations.refetch();}}>Refresh operations</Button>
             </div>
-            <p className="mt-4 text-xs text-muted-foreground">Environment: {String(securityOverview.data?.environment??"unknown")} · Login limit: {String(securityOverview.data?.login_rate_limit_attempts??"—")} attempts per {String(securityOverview.data?.login_rate_limit_window_seconds??"—")} seconds.</p>
-          </div>}
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {can("maintenance.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Maintenance windows</p><p className="mt-1 text-2xl font-semibold tabular-nums">{operationsMaintenance.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsMaintenance.isError?"Could not load":operationsMaintenance.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("maintenance")}>Manage maintenance</Button></article>}
+              {can("incidents.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Incident records</p><p className="mt-1 text-2xl font-semibold tabular-nums">{operationsIncidents.data?.length??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsIncidents.isError?"Could not load":operationsIncidents.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("incidents")}>Manage incidents</Button></article>}
+              {can("security.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Security events</p><p className="mt-1 text-2xl font-semibold tabular-nums">{operationsSecurity.data?.total??"—"}</p><p className="mt-1 text-xs text-muted-foreground">{operationsSecurity.isError?"Could not load":operationsSecurity.isPending?"Loading":"Live API records"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("security")}>Review security</Button></article>}
+              {can("integrations.read")&&<article className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Configured integrations</p><p className="mt-1 text-2xl font-semibold tabular-nums">{rowsFrom(integrations.data?.providers).length||"—"}</p><p className="mt-1 text-xs text-muted-foreground">{integrations.isError?"Could not load":integrations.isPending?"Loading":"Configuration inventory; not a live health probe"}</p><Button size="sm" variant="link" className="px-0" onClick={()=>setTab("integrations")}>Review integrations</Button></article>}
+            </div>
+          </div>
+          {can("maintenance.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent maintenance windows</h3>{operationsMaintenance.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsMaintenance.error)}</p>:operationsMaintenance.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading maintenance records…</p>:!operationsMaintenance.data?.length?<p className="mt-2 text-sm text-muted-foreground">No maintenance windows recorded.</p>:<div className="mt-3 space-y-2">{operationsMaintenance.data.slice(0,8).map(item=><div key={String(item.id)} className="flex flex-wrap justify-between gap-2 rounded-md border p-3 text-sm"><span className="font-medium">{String(item.title??"Maintenance window")}</span><span className="text-xs text-muted-foreground">{String(item.status??"unknown")} · {String(item.starts_at??"")}</span></div>)}</div>}</section>}
+          {can("incidents.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent incidents</h3>{operationsIncidents.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsIncidents.error)}</p>:operationsIncidents.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading incident records…</p>:!operationsIncidents.data?.length?<p className="mt-2 text-sm text-muted-foreground">No incidents recorded.</p>:<div className="mt-3 space-y-2">{operationsIncidents.data.slice(0,8).map(item=><div key={String(item.id)} className="flex flex-wrap justify-between gap-2 rounded-md border p-3 text-sm"><span className="font-medium">{String(item.title??"Incident")}</span><span className="text-xs text-muted-foreground">{String(item.severity??"")} · {String(item.status??"unknown")}</span></div>)}</div>}</section>}
+          {can("security.read")&&<section className="rounded-xl border bg-card p-4"><h3 className="font-semibold">Recent security events</h3>{operationsSecurity.isError?<p role="alert" className="mt-2 text-sm text-destructive">{describeApiError(operationsSecurity.error)}</p>:operationsSecurity.isPending?<p className="mt-2 text-sm text-muted-foreground">Loading security events…</p>:!(operationsSecurity.data?.items?.length??0)?<p className="mt-2 text-sm text-muted-foreground">No security events returned.</p>:<div className="mt-3 space-y-2">{operationsSecurity.data.items.slice(0,8).map(item=><div key={String(item.id)} className="rounded-md border p-3 text-sm"><p className="font-medium">{String(item.action??item.event_type??"Security event")}</p><p className="mt-1 text-xs text-muted-foreground">{String(item.created_at??"")} · {String(item.resource_type??"")}</p></div>)}</div>}</section>}
         </section>}
         {tab==="support"&&can("support.read")&&<SupportInbox/>}
         {(tab==="products"||tab==="modules"||tab==="globalConfig"||tab==="entitlements")&&<CatalogControls tab={tab} can={can} isRoot={role==="root_superadmin"}/>} 
@@ -569,7 +717,10 @@ export function Superadmin() {
         <p className="text-xs text-muted-foreground">Administrative state changes, subscription-plan changes and payment reviews are written to the platform audit log. Sensitive role changes and root account suspension are intentionally excluded from these general controls.</p>
       </div>}
     </Section>
-  </SiteLayout>;
+        </main>
+      </div>
+    </div>
+  </div>;
 }
 function UserRoleAction({row,roles,onSave}:{row:Row;roles:Row[];onSave:(value:string)=>void}){
   const current=String(row.platform_role??"");
@@ -614,7 +765,31 @@ function UserPermissionManager({users,roles,onSave}:{users:Row[];roles:Row[];onS
     </>}
   </div>;
 }
-function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="rounded-xl border bg-card p-5"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm">{label}</span></div><p className="mt-3 text-3xl font-semibold tabular-nums">{Number(value??0).toLocaleString()}</p></div>;}
+
+function UserProfileAction({row,onSave}:{row:Row;onSave:(full_name:string,phone:string,reason:string)=>Promise<void>}){
+ const [open,setOpen]=useState(false);
+ const [fullName,setFullName]=useState(String(row.full_name??""));
+ const [phone,setPhone]=useState(String(row.phone??""));
+ const [reason,setReason]=useState("Approved user profile correction");
+ const [saving,setSaving]=useState(false);
+ useEffect(()=>{setFullName(String(row.full_name??""));setPhone(String(row.phone??""));},[row.full_name,row.phone]);
+ return <div className="relative">
+  <Button size="sm" variant="outline" onClick={()=>setOpen(value=>!value)}>{open?"Close profile":"Edit profile"}</Button>
+  {open&&<form className="absolute right-0 z-40 mt-2 w-[min(22rem,calc(100vw-3rem))] space-y-3 rounded-xl border bg-card p-4 text-left shadow-xl" onSubmit={async event=>{event.preventDefault();if(fullName.trim().length<2||reason.trim().length<3)return;setSaving(true);try{await onSave(fullName.trim(),phone.trim(),reason.trim());setOpen(false);}catch(error){toast.error(describeApiError(error));}finally{setSaving(false);}}}>
+   <div><h3 className="font-semibold">Edit user profile</h3><p className="text-xs text-muted-foreground">{String(row.email)} · email and login credentials are not changed</p></div>
+   <label className="block text-sm">Full name<input required minLength={2} maxLength={180} value={fullName} onChange={event=>setFullName(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+   <label className="block text-sm">Phone<input maxLength={32} value={phone} onChange={event=>setPhone(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+   <label className="block text-sm">Reason<input required minLength={3} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>
+   <Button type="submit" size="sm" disabled={saving||fullName.trim().length<2||reason.trim().length<3}>{saving?"Saving…":"Save profile"}</Button>
+  </form>}
+ </div>;
+}
+
+function DashboardMetric({icon,label,value,sub,tone}:{icon:React.ReactNode;label:string;value:unknown;sub:string;tone:"blue"|"green"|"purple"|"orange"}) {
+ const tones={blue:"bg-blue-600",green:"bg-emerald-600",purple:"bg-violet-600",orange:"bg-orange-500"};
+ return <article className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 shadow-sm"><div className={"grid size-12 shrink-0 place-items-center rounded-xl text-white "+tones[tone]}>{icon}</div><div className="min-w-0"><p className="truncate text-xs text-muted-foreground">{label}</p><p className="mt-0.5 text-2xl font-bold tracking-tight tabular-nums">{typeof value==="number"?value.toLocaleString():String(value??"Unavailable")}</p><p className="truncate text-[11px] text-muted-foreground">{sub}</p></div></article>;
+}
+function Metric({icon,label,value}:{icon:React.ReactNode;label:string;value:unknown}){return <div className="group rounded-xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md"><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2 text-muted-foreground">{icon}<span className="text-sm font-medium">{label}</span></div><span className="size-2 rounded-full bg-emerald-500/70"/></div><p className="mt-5 text-3xl font-semibold tracking-tight tabular-nums">{Number(value??0).toLocaleString()}</p><div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-muted"><div className="h-full w-1/3 rounded-full bg-primary/60 transition-all group-hover:w-1/2"/></div></div>;}
 function Field({label,value,onChange,type="text"}:{label:string;value:string;onChange:(v:string)=>void;type?:string}){return <label className="block text-sm">{label}<input type={type} required value={value} onChange={e=>onChange(e.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3"/></label>;}
 function DataPanel({title,query,columns,action}:{title:string;query:{data?:Row[];isPending:boolean;isError:boolean;error:unknown};columns:string[];action?:(row:Row)=>React.ReactNode}){
   return <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{title}</h2>{query.isPending?<p className="mt-4 text-sm text-muted-foreground">Loading live platform records…</p>:query.isError?<p role="alert" className="mt-4 text-sm text-destructive">{describeApiError(query.error)}</p>:!query.data?.length?<p className="mt-4 text-sm text-muted-foreground">No records returned by the platform API.</p>:<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-muted/60"><tr>{columns.map(c=><th key={c} className="px-3 py-3 font-semibold capitalize">{c.replaceAll("_"," ")}</th>)}{action&&<th className="px-3 py-3">Action</th>}</tr></thead><tbody>{query.data.map((row,i)=><tr key={String(row.id??i)} className="border-t">{columns.map(c=><td key={c} className="max-w-[280px] truncate px-3 py-3">{row[c]==null?"—":typeof row[c]==="object"?JSON.stringify(row[c]):String(row[c])}</td>)}{action&&<td className="px-3 py-3">{action(row)}</td>}</tr>)}</tbody></table></div>}</div>;
@@ -669,4 +844,145 @@ function PartnerControls(){
       {!payouts.isPending&&!payouts.isError&&!payouts.data?.length&&<p className="rounded-xl border p-4 text-sm text-muted-foreground">No payout requests have been submitted.</p>}
     </section>
   </div>;
+}
+
+function rowsFrom(value:unknown):Row[] {
+  if(Array.isArray(value)) return value.filter((item):item is Row=>!!item&&typeof item==="object"&&!Array.isArray(item));
+  if(value&&typeof value==="object") {
+    const record=value as Record<string,unknown>;
+    for(const key of ["items","results","data","records"]) if(Array.isArray(record[key])) return rowsFrom(record[key]);
+  }
+  return [];
+}
+
+function OrganizationProfileEditor({profile,onSaved}:{profile:Row;onSaved:()=>void}) {
+  const [form,setForm]=useState({
+    name:String(profile.name??""), industry:String(profile.industry??"general"),
+    country:String(profile.country??"KE"), currency:String(profile.currency??"KES"),
+    timezone:String(profile.timezone??"Africa/Nairobi"), reason:"Approved organization profile update",
+  });
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>setForm({
+    name:String(profile.name??""), industry:String(profile.industry??"general"),
+    country:String(profile.country??"KE"), currency:String(profile.currency??"KES"),
+    timezone:String(profile.timezone??"Africa/Nairobi"), reason:"Approved organization profile update",
+  }),[profile.id,profile.name,profile.industry,profile.country,profile.currency,profile.timezone]);
+  async function submit(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    const payload={name:form.name.trim(),industry:form.industry.trim(),country:form.country.trim().toUpperCase(),currency:form.currency.trim().toUpperCase(),timezone:form.timezone.trim(),reason:form.reason.trim()};
+    if(!payload.name||payload.name.length<2||!payload.industry||payload.industry.length<2||! /^[A-Z]{2}$/.test(payload.country)||! /^[A-Z]{3}$/.test(payload.currency)||!payload.timezone||payload.reason.length<3){
+      toast.error("Enter a valid organization name, industry, ISO country and currency codes, timezone and audit reason.");
+      return;
+    }
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}`,{method:"PATCH",body:payload});
+      toast.success("Organization profile updated and audited");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
+  return <form onSubmit={submit} className="space-y-3 rounded-lg border bg-card p-4">
+    <div><h3 className="font-semibold">Edit organization profile</h3><p className="text-xs text-muted-foreground">Changes are persisted through the platform API. The organization URL slug and subscription are not changed here.</p></div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {(["name","industry","country","currency","timezone"] as const).map(key=><label key={key} className="text-xs font-medium capitalize">{key.replaceAll("_"," ")}<input required minLength={key==="name"||key==="industry"?2:undefined} maxLength={key==="country"?2:key==="currency"?3:key==="name"?200:key==="industry"?100:80} pattern={key==="country"?"[A-Za-z]{2}":key==="currency"?"[A-Za-z]{3}":undefined} autoComplete="off" value={form[key]} onChange={event=>setForm(current=>({...current,[key]:key==="country"||key==="currency"?event.target.value.toUpperCase():event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>)}
+    </div>
+    <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={form.reason} onChange={event=>setForm(current=>({...current,reason:event.target.value}))} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+    <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={saving}>{saving?"Saving…":"Save organization profile"}</Button><span className="text-xs text-muted-foreground">The URL slug and subscription are read-only here. Changes are audit logged.</span></div>
+  </form>;
+}
+
+function OrganizationModuleActivationEditor({profile,can,isRoot,onSaved}:{profile:Row;can:(permission:string)=>boolean;isRoot:boolean;onSaved:()=>void}) {
+  const moduleRows=rowsFrom(profile.modules);
+  const entitled=moduleRows.filter(item=>item.entitled===true);
+  const [enabledModules,setEnabledModules]=useState<string[]>(()=>entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
+  const [reason,setReason]=useState("Approved organization module access change");
+  const [saving,setSaving]=useState(false);
+  useEffect(()=>{
+    setEnabledModules(entitled.filter(item=>item.enabled===true).map(item=>String(item.module_key)));
+  },[profile.id,JSON.stringify(moduleRows)]);
+  async function publicationAction(item:Row,action:"publish"|"unpublish"){
+    const moduleId=Number(item.module_id);
+    if(!Number.isInteger(moduleId)||moduleId<=0){toast.error("Module catalogue ID is missing; refresh the organization profile.");return;}
+    if(reason.trim().length<3){toast.error("Enter a reason for this catalogue change.");return;}
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/modules/${moduleId}/${action}`,{
+        method:"POST",
+        body:{reason:reason.trim()},
+      });
+      toast.success(action==="publish"?"Module published directly to the platform catalogue":"Module unpublished from the platform catalogue");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
+  async function submit(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(reason.trim().length<3){toast.error("Enter a reason for the module access change.");return;}
+    setSaving(true);
+    try{
+      await apiRequest(`/admin/platform/organizations/${Number(profile.id)}/modules`,{
+        method:"PUT",body:{modules:enabledModules,reason:reason.trim()},
+      });
+      toast.success("Organization module access updated and audit logged");
+      onSaved();
+    }catch(error){toast.error(describeApiError(error));}
+    finally{setSaving(false);}
+  }
+  return <form onSubmit={submit} className="space-y-4 rounded-xl border bg-card p-4">
+    <div><h3 className="font-semibold">Module activation and access</h3><p className="mt-1 text-xs text-muted-foreground">Enable or disable modules for this organization. Only modules covered by its active subscription and published in the platform catalog can be enabled. Disabling access preserves existing business records.</p></div>
+    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      {moduleRows.map(item=>{
+        const key=String(item.module_key??"");
+        const eligible=item.entitled===true;
+        const checked=eligible&&enabledModules.includes(key);
+        return <label key={key} className={"flex items-center gap-3 rounded-lg border p-3 text-sm "+(!eligible?"opacity-60":"")}>
+          <input type="checkbox" checked={checked} disabled={!eligible||saving} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,key])].sort():current.filter(value=>value!==key))} className="size-4"/>
+          <span className="min-w-0 flex-1"><span className="block font-medium">{String(item.name??key)}</span><span className="block text-xs text-muted-foreground">{key} · {eligible?(checked?"Enabled":"Disabled"):"Not entitled / unavailable"} · Catalogue: {String(item.catalog_status??"unknown")}</span>
+            {isRoot&&can("modules.publish")&&<span className="mt-2 flex flex-wrap gap-2">
+              {["active","beta"].includes(String(item.catalog_status))
+                ? <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"unpublish");}}>Unpublish</Button>
+                : item.publication_status==="pending"
+                  ? <span className="text-xs text-amber-700">Publication is managed directly by Superadmin</span>
+                  : <Button type="button" size="sm" variant="outline" disabled={saving} onClick={event=>{event.preventDefault();void publicationAction(item,"publish");}}>Publish module</Button>}
+            </span>}
+          </span>
+        </label>;
+      })}
+      {!moduleRows.length&&<p className="text-sm text-muted-foreground">No platform modules are configured in the catalog yet.</p>}
+    </div>
+    <label className="block text-xs font-medium">Reason for change<input required minLength={3} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)} className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm"/></label>
+    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{enabledModules.length} of {entitled.length} entitled modules enabled · Subscription entitlements are unchanged</p><Button type="submit" disabled={saving||!entitled.length}>{saving?"Saving…":"Save module access"}</Button></div>
+  </form>;
+}
+
+type OrganizationProfileQuery = { data?: Row; isPending: boolean; isError: boolean; error: unknown };
+function OrganizationProfileSummary({query,onRetry}:{query:OrganizationProfileQuery;onRetry:()=>void}) {
+  if(query.isPending) return <div className="rounded-lg border p-4 text-sm text-muted-foreground" aria-live="polite">Loading organization profile from the platform API…</div>;
+  if(query.isError) return <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm text-destructive">The organization profile could not be loaded. {describeApiError(query.error)} <Button size="sm" variant="outline" className="ml-2" onClick={onRetry}>Retry profile</Button></div>;
+  const profile=query.data;
+  if(!profile) return <div role="status" className="rounded-lg border p-4 text-sm text-muted-foreground">The platform API returned no organization profile.</div>;
+  const list=(key:string):Row[]=>rowsFrom(profile[key]);
+  const owner=profile.owner&&typeof profile.owner==="object"&&!Array.isArray(profile.owner)?profile.owner as Row:null;
+  const subscription=profile.subscription&&typeof profile.subscription==="object"&&!Array.isArray(profile.subscription)?profile.subscription as Row:null;
+  const table=(title:string,rows:Row[],columns:string[]) => <section className="min-w-0 rounded-lg border p-3"><h3 className="mb-2 text-sm font-semibold">{title} <span className="font-normal text-muted-foreground">({rows.length})</span></h3>{!rows.length?<p className="text-sm text-muted-foreground">No records available.</p>:<div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead><tr>{columns.map(key=><th key={key} className="px-2 py-2 capitalize">{key.replaceAll("_"," ")}</th>)}</tr></thead><tbody>{rows.map((row,index)=><tr key={String(row.id??row.user_id??row.key??index)} className="border-t">{columns.map(key=><td key={key} className="max-w-[240px] px-2 py-2 align-top">{row[key]==null?"—":typeof row[key]==="object"?JSON.stringify(row[key]):String(row[key])}</td>)}</tr>)}</tbody></table></div>}</section>;
+  return <section className="space-y-4 rounded-xl border bg-muted/20 p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Organization profile</h3><p className="text-xs text-muted-foreground">Live profile, membership, commercial status, entitlements and audit activity</p></div><span className={"rounded-full border px-2 py-1 text-xs "+(profile.is_active?"text-emerald-700":"text-destructive")}>{profile.is_active?"Active":"Inactive"}</span></div>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {([["Organization",profile.name],["Organization ID",profile.id],["URL slug",profile.slug],["Industry",profile.industry],["Country",profile.country],["Currency",profile.currency],["Timezone",profile.timezone],["Active members",profile.member_count]] as [string,unknown][]).map(([label,value])=><div key={label} className="rounded-lg border bg-card p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 break-words text-sm font-medium">{value==null?"—":String(value)}</p></div>)}
+    </div>
+    <div className="grid gap-3 md:grid-cols-2">
+      <div className="rounded-lg border bg-card p-3"><h3 className="text-sm font-semibold">Organization owner</h3>{owner?<p className="mt-2 text-sm">{String(owner.full_name??"—")} · {String(owner.email??"—")} <span className="text-xs text-muted-foreground">({owner.is_active?"active":"inactive"})</span></p>:<p className="mt-2 text-sm text-muted-foreground">No owner account is assigned.</p>}</div>
+      <div className="rounded-lg border bg-card p-3"><h3 className="text-sm font-semibold">Current subscription</h3>{subscription?<p className="mt-2 text-sm">{String(subscription.plan_name??"Unlabelled plan")} · {String(subscription.status)} · {String(subscription.amount)} {String(subscription.currency)} / {String(subscription.billing_interval)}<span className="mt-1 block text-xs text-muted-foreground">Ends: {String(subscription.ends_at??"No end date")} · Auto-renew: {subscription.auto_renew?"Yes":"No"}</span></p>:<p className="mt-2 text-sm text-muted-foreground">No subscription record is currently active.</p>}</div>
+    </div>
+    {table("Organization administrators",list("administrators"),["full_name","email","role","is_active"])}
+    {table("Members",list("members"),["full_name","email","role","branch_scope","is_active"])}
+    {(profile.member_count_truncated===true||Number(profile.member_count??0)>list("members").length)&&<p className="text-xs text-muted-foreground">Member list is capped at 100 records. The API reports that additional members exist.</p>}
+    {table("Branches",list("branches"),["code","name","address","is_active","created_at"])}
+    {table("Subscription payments",list("payments"),["amount","currency","method","reference","status","created_at"])}
+    {table("Enabled and available modules",list("modules"),["name","module_key","product_name","catalog_status","enabled","source"])}
+    {table("Effective entitlements",list("effective_entitlements"),["key","enabled","limit","source"])}
+    {table("Manual entitlement overrides",list("entitlements"),["key","enabled","limit","source","reason","expires_at"])}
+    {table("Recent organization audit activity",list("activity"),["created_at","actor_user_id","action","resource_type","resource_id","detail"])}
+  </section>;
 }

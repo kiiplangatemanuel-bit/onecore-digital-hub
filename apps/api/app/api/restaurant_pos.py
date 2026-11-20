@@ -10,7 +10,8 @@ from app.core.schemas import POSReturnIn
 from app.core.security import current_user
 from app.core.tenancy import active_membership
 from app.core.authorization import require_permission, can_access_branch
-from app.api.industry_workflows import _assert_industry_branch\nfrom app.api.routes import _accounting_get_accounts, _accounting_make_journal
+from app.api.industry_workflows import _assert_industry_branch
+from app.api.routes import _accounting_get_accounts, _accounting_make_journal
 
 router = APIRouter(prefix="/api/v1/restaurant", tags=["restaurant POS integration"])
 

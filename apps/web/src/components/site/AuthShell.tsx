@@ -4,12 +4,12 @@ import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import hero from "@/assets/hero-infrastructure.jpg";
 
-export function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle: string; children: ReactNode; footer: ReactNode }) {
+export function AuthShell({ title, subtitle, children, footer, brand }: { title: string; subtitle: string; children: ReactNode; footer: ReactNode; brand?: { name: string; logo_url?: string; primary_color?: string } }) {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="flex flex-col px-5 py-6 md:px-10">
         <div className="flex items-center justify-between">
-          <Logo />
+          {brand?.logo_url && /^https?:\/\//i.test(brand.logo_url) ? <img src={brand.logo_url} alt={brand.name} className="max-h-12 max-w-40 object-contain"/> : brand ? <span className="text-lg font-semibold" style={{color:brand.primary_color||"#173b67"}}>{brand.name}</span> : <Logo />}
           <ThemeToggle />
         </div>
         <main id="main" className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-12">
@@ -17,9 +17,10 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
           <p className="mt-2 text-sm text-muted-foreground">{subtitle}</p>
           <div className="mt-8">{children}</div>
           <div className="mt-8 text-sm text-muted-foreground">{footer}</div>
+          {brand && <p className="mt-4 text-xs text-muted-foreground">Powered by OneCore Technologies Ltd</p>}
         </main>
         <p className="text-xs text-muted-foreground">
-          <Link to="/" className="hover:text-foreground">← Back to onecore.co.ke</Link>
+          <Link to="/" className="hover:text-foreground">← Back to {brand ? "organisation website" : "onecore.co.ke"}</Link>
         </p>
       </div>
       <div className="surface-ink relative hidden overflow-hidden lg:block">

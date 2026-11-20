@@ -3,6 +3,7 @@ import json
 import secrets
 import uuid
 import re
+import logging
 import socket
 import struct
 import httpx
@@ -22,11 +23,12 @@ from app.core.models import (
     AuditEvent, Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SystemNotice, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User,
 )
 from app.core.schemas import SupportMessageIn, SupportStatusIn, SupportTicketCreateIn, PublicSupportVerificationIn, PublicSupportResendIn, SupportReopenIn, SupportFeedbackIn
-from app.core.security import current_user, require_platform_admin, require_platform_permission
+from app.core.security import current_user, require_platform_admin, require_platform_permission, set_verified_organization_context, set_verified_branch_scope
 from app.core.authorization import can_access_branch, branch_scope_ids
 from app.core.public_rate_limit import enforce_public_write_limit
 
 router = APIRouter(prefix="/api/v1/support", tags=["support"])
+logger = logging.getLogger(__name__)
 
 
 
@@ -204,10 +206,32 @@ def _queue_support_notifications(db: Session, ticket: SupportTicket, notificatio
         ).all()
         recipient_ids.update(row[0] for row in staff)
     for recipient_id in recipient_ids:
-        db.add(SupportNotification(
-            ticket_id=ticket.id, recipient_user_id=recipient_id,
-            notification_type=notification_type, title=title[:180], message=message[:1000],
-        ))
+        if ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+            # Public guest notifications are inserted through a narrowly-scoped
+            # SECURITY DEFINER writer. It verifies the exact public ticket and
+            # active staff recipient; table RLS remains enabled for all normal access.
+            db.execute(
+                text("""
+                    SELECT public.onecore_insert_public_support_notification(
+                        :ticket_id, :ticket_number, :guest_token_hash, :recipient_user_id,
+                        :notification_type, :title, :message
+                    )
+                """),
+                {
+                    "ticket_id": ticket.id,
+                    "ticket_number": ticket.ticket_number,
+                    "guest_token_hash": ticket.guest_token_hash,
+                    "recipient_user_id": recipient_id,
+                    "notification_type": notification_type,
+                    "title": title[:180],
+                    "message": message[:1000],
+                },
+            )
+        else:
+            db.add(SupportNotification(
+                ticket_id=ticket.id, recipient_user_id=recipient_id,
+                notification_type=notification_type, title=title[:180], message=message[:1000],
+            ))
 
 
 def _create_ticket(payload: SupportTicketCreateIn, db: Session,
@@ -231,6 +255,16 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
         branch = db.query(Branch).filter_by(id=payload.branch_id, organization_id=organization.id, is_active=True).first()
         if not branch or not can_access_branch(membership, branch.id):
             raise HTTPException(403, "You do not have access to the selected branch")
+
+    # The support route authenticates the user directly rather than through
+    # active_membership. Bind the verified tenant and membership-derived branch
+    # scope before inserting the ticket and its dependent support records, or
+    # PostgreSQL's restrictive branch RLS policy correctly rejects branch rows.
+    if organization is not None and membership is not None:
+        set_verified_organization_context(db, organization.id)
+        verified_branch_scope = str(payload.branch_id) if payload.branch_id else (membership.branch_scope or "")
+        set_verified_branch_scope(db, verified_branch_scope)
+
     created_at = datetime.now(timezone.utc)
     ticket_priority = payload.priority if user and membership and membership.role in {"org_admin", "branch_admin"} else "normal"
     ticket = SupportTicket(
@@ -250,23 +284,62 @@ def _create_ticket(payload: SupportTicketCreateIn, db: Session,
     # audit_events RLS policy query support_tickets (which can deadlock against
     # concurrent ticket transactions during a rolling deployment).
     if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Reassert both guest-scoped settings on the same transaction and
+        # connection that will write the audit row. Earlier request-level
+        # settings may have been cleared by transaction boundaries or pool
+        # lifecycle hooks; never rely on context established before this
+        # ticket transaction began.
         db.execute(
-            text("SELECT set_config('app.support_guest_ticket_number', :ticket_number, true)"),
-            {"ticket_number": ticket.ticket_number},
+            text("""
+                SELECT
+                    set_config('app.support_guest_token_hash', :token_hash, true),
+                    set_config('app.support_guest_ticket_number', :ticket_number, true)
+            """),
+            {"token_hash": guest_token_hash, "ticket_number": ticket.ticket_number},
         )
     db.add(SupportMessage(
         ticket_id=ticket.id, author_user_id=user.id if user else None,
         author_name=ticket.contact_name, body=payload.message.strip(), is_staff=False,
     ))
-    _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
-    _queue_support_notifications(db, ticket, "ticket_created", "New support ticket", ticket.ticket_number + ": " + ticket.subject, requester=True)
-    db.commit()
-    # The guest transaction-local context is cleared by COMMIT. Reapply the
-    # already-hashed credential before refreshing the new row under PostgreSQL RLS.
     if guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT set_config('app.support_guest_token_hash', :token_hash, true)"),
-                   {"token_hash": guest_token_hash})
-    db.refresh(ticket)
+        # Use a narrowly-scoped SECURITY DEFINER writer. The function verifies
+        # the exact uncommitted ticket number + guest hash before inserting the
+        # public-ticket audit event, avoiding fragile GUC-based INSERT RLS.
+        db.execute(
+            text("SELECT public.onecore_insert_public_support_audit(:ticket_number, :token_hash)"),
+            {"ticket_number": ticket.ticket_number, "token_hash": guest_token_hash},
+        )
+    else:
+        _audit(db, user.id if user else None, ticket.organization_id, "support.ticket.created", ticket)
+    # Guest ticket rows are intentionally hidden by RLS unless the exact
+    # guest credential is present in transaction-local settings. SQLAlchemy
+    # expires ORM objects on commit; a refresh after COMMIT can therefore turn
+    # a successfully saved ticket into ObjectDeletedError. Keep this request's
+    # already-authorized in-memory object alive instead of widening RLS.
+    ticket_number = ticket.ticket_number
+    ticket_subject = ticket.subject
+    if guest_token_hash:
+        db.expire_on_commit = False
+    # Commit the customer's ticket, first message, and audit record before
+    # attempting notification delivery. Notification failures must never
+    # roll back a valid support request.
+    db.commit()
+    try:
+        _queue_support_notifications(
+            db, ticket, "ticket_created", "New support ticket",
+            ticket_number + ": " + ticket_subject, requester=True,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "Support ticket %s was saved, but notification enqueue failed",
+            ticket_number,
+        )
+    # Do not refresh guest rows here: their post-commit visibility is deliberately
+    # restricted by RLS. The in-memory object retains the committed scalar data.
+    if not guest_token_hash:
+        db.refresh(ticket)
     return ticket
 
 
@@ -501,15 +574,52 @@ def _queue_support_verification_email(ticket: SupportTicket, raw_token: str,
 def _issue_support_verification(ticket: SupportTicket, db: Session) -> tuple[SupportTicketVerification, str, bool]:
     now = datetime.now(timezone.utc)
     raw_token = secrets.token_urlsafe(40)
+    # _create_ticket commits before issuing the email verification. PostgreSQL
+    # transaction-local guest settings are cleared by that commit, so restore
+    # the exact guest credential on this new transaction before the INSERT.
+    # The INSERT policy checks guest_token_hash against this setting; RLS stays
+    # enabled and the value is scoped to this ticket's verification transaction.
+    if ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            text("""
+                SELECT
+                    set_config('app.support_guest_token_hash', :token_hash, true),
+                    set_config('app.support_guest_ticket_number', :ticket_number, true)
+            """),
+            {"token_hash": ticket.guest_token_hash, "ticket_number": ticket.ticket_number},
+        )
     verification = SupportTicketVerification(
         ticket_id=ticket.id, ticket_number=ticket.ticket_number, guest_token_hash=ticket.guest_token_hash or "", branch_id=ticket.branch_id,
         email=ticket.contact_email.lower(), token_hash=_hash_token(raw_token), expires_at=now + __import__("datetime").timedelta(minutes=30),
     )
-    db.add(verification)
-    db.flush()
+    if ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql":
+        # The writer validates the exact public ticket/guest hash before inserting.
+        # It returns only the new row id; no broad table privilege or RLS bypass
+        # is exposed to the API role.
+        verification.id = db.execute(
+            text("""
+                SELECT public.onecore_insert_public_support_verification(
+                    :ticket_id, :ticket_number, :guest_token_hash, :branch_id,
+                    :email, :token_hash, :expires_at
+                )
+            """),
+            {
+                "ticket_id": ticket.id,
+                "ticket_number": ticket.ticket_number,
+                "guest_token_hash": ticket.guest_token_hash,
+                "branch_id": ticket.branch_id,
+                "email": ticket.contact_email.lower(),
+                "token_hash": verification.token_hash,
+                "expires_at": verification.expires_at,
+            },
+        ).scalar_one()
+    else:
+        db.add(verification)
+        db.flush()
     queued = _queue_support_verification_email(ticket, raw_token, verification, db)
     db.commit()
-    db.refresh(verification)
+    if not (ticket.guest_token_hash and db.bind is not None and db.bind.dialect.name == "postgresql"):
+        db.refresh(verification)
     return verification, raw_token, queued
 
 
@@ -521,8 +631,27 @@ def create_public_ticket(payload: SupportTicketCreateIn, request: Request, db: S
     ticket = _create_ticket(payload, db, guest_token_hash=_hash_token(provisional_access))
     _set_guest_context(db, provisional_access)
     ticket.status = "pending_verification"
-    now = datetime.now(timezone.utc)
-    verification, _raw_token, email_queued = _issue_support_verification(ticket, db)
+    # Capture response scalars before issuing verification. A failure in the
+    # secondary transaction triggers Session.rollback(), which expires ORM
+    # state even when expire_on_commit is disabled. Guest RLS then correctly
+    # hides the committed ticket from a refresh, so reading ticket attributes
+    # in the exception handler can itself fail after the ticket was saved.
+    # Returning these already-authorized scalar values preserves the successful
+    # create response without widening guest RLS or weakening tenant isolation.
+    saved_ticket_number = ticket.ticket_number
+    saved_ticket_status = ticket.status
+    try:
+        verification, _raw_token, email_queued = _issue_support_verification(ticket, db)
+    except Exception:
+        # Ticket creation is committed before verification is issued. A failure
+        # in the secondary verification/outbox transaction must not turn a
+        # successfully-created ticket into a lost HTTP response (which makes
+        # the browser report a network error and can cause duplicate tickets).
+        db.rollback()
+        logger.exception("Support ticket %s was saved, but verification enqueue failed", saved_ticket_number)
+        return {"ticket_number": saved_ticket_number, "status": saved_ticket_status,
+                "verification_required": True,
+                "verification_delivery_status": "blocked_verification_error"}
     return {"ticket_number": ticket.ticket_number, "status": ticket.status,
             "verification_required": True,
             "verification_delivery_status": "queued" if email_queued else "blocked_missing_encryption_key",
@@ -688,8 +817,14 @@ def reply_public_ticket(
     ticket.status = "open" if ticket.status == "waiting_on_customer" else ticket.status
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, None, ticket.organization_id, "support.ticket.replied", ticket)
-    _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
+    # Persist the requester message independently from best-effort notification delivery.
     db.commit()
+    try:
+        _queue_support_notifications(db, ticket, "customer_reply", "Customer replied", ticket.ticket_number + ": " + ticket.subject)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Support notification enqueue failed after public reply %s", ticket.ticket_number)
     _set_guest_context(db, x_support_access_token)
     return _ticket_out(ticket, db, include_messages=True)
 
@@ -740,6 +875,23 @@ def list_my_tickets(
         SupportTicket.updated_at.desc()
     ).limit(limit).all()
     return [_ticket_out(row, db) for row in rows]
+
+
+@router.get("/tickets/notifications")
+def list_my_support_notifications(
+    unread_only: bool = False, limit: int = Query(default=50, ge=1, le=100),
+    user: User = Depends(current_user), db: Session = Depends(get_db),
+):
+    query = db.query(SupportNotification).filter_by(recipient_user_id=user.id)
+    if unread_only:
+        query = query.filter(SupportNotification.read_at.is_(None))
+    rows = query.order_by(SupportNotification.created_at.desc(), SupportNotification.id.desc()).limit(limit).all()
+    unread = db.query(SupportNotification).filter_by(recipient_user_id=user.id, read_at=None).count()
+    return {"unread_count": unread, "items": [
+        {"id": row.id, "ticket_id": row.ticket_id, "notification_type": row.notification_type,
+         "title": row.title, "message": row.message, "is_read": row.read_at is not None,
+         "created_at": row.created_at.isoformat()} for row in rows
+    ]}
 
 
 @router.get("/tickets/{ticket_number}")
@@ -966,23 +1118,6 @@ def list_support_queue(
     return [_ticket_out(row, db) for row in rows]
 
 
-@router.get("/tickets/notifications")
-def list_my_support_notifications(
-    unread_only: bool = False, limit: int = Query(default=50, ge=1, le=100),
-    user: User = Depends(current_user), db: Session = Depends(get_db),
-):
-    query = db.query(SupportNotification).filter_by(recipient_user_id=user.id)
-    if unread_only:
-        query = query.filter(SupportNotification.read_at.is_(None))
-    rows = query.order_by(SupportNotification.created_at.desc(), SupportNotification.id.desc()).limit(limit).all()
-    unread = db.query(SupportNotification).filter_by(recipient_user_id=user.id, read_at=None).count()
-    return {"unread_count": unread, "items": [
-        {"id": row.id, "ticket_id": row.ticket_id, "notification_type": row.notification_type,
-         "title": row.title, "message": row.message, "is_read": row.read_at is not None,
-         "created_at": row.created_at.isoformat()} for row in rows
-    ]}
-
-
 @router.post("/tickets/notifications/{notification_id}/read")
 def mark_my_support_notification_read(
     notification_id: int, user: User = Depends(current_user), db: Session = Depends(get_db),
@@ -1187,7 +1322,6 @@ def reply_as_support(
         ticket.status = "in_progress"
     ticket.updated_at = datetime.now(timezone.utc)
     _audit(db, user.id, ticket.organization_id, "support.staff.replied", ticket)
-    _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
     if ticket.created_by_user_id is not None:
         db.add(SystemNotice(
             organization_id=None, title=f"Support replied to ticket {ticket.ticket_number}",
@@ -1197,12 +1331,20 @@ def reply_as_support(
         ))
     if ticket.created_by_user_id is None:
         queued = _queue_support_email(db, ticket, "OneCore support replied to " + ticket.ticket_number,
-            "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Sign in to your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support",
+            "OneCore Support has replied to your ticket " + ticket.ticket_number + ". Open your secure ticket tracking page to read the response: " + settings.public_site_url.rstrip("/") + "/support",
             "reply-" + str(ticket.id) + "-" + uuid.uuid4().hex)
         db.add(SupportTicketEvent(ticket_id=ticket.id, actor_user_id=user.id, event_type="email_delivery",
             previous_value="", new_value="queued" if queued else "blocked_missing_encryption_key",
             reason="Encrypted support email queued for asynchronous provider delivery"))
+    # Commit the actual staff reply, audit event and requester delivery outbox first.
+    # Notification RLS failures must never roll back a reply already written by support.
     db.commit()
+    try:
+        _queue_support_notifications(db, ticket, "staff_reply", "Support replied", "OneCore Support replied to " + ticket.ticket_number, requester=True)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Support notification enqueue failed after staff reply %s", ticket.ticket_number)
     return _ticket_out(ticket, db, include_messages=True, include_internal_messages=True)
 
 

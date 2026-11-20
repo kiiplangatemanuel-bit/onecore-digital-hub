@@ -62,6 +62,19 @@ export function SiteHeader() {
   const role = user.data?.platform_role ?? "";
   const isPlatformAdmin = privilegedRoles.has(role);
   const administrationPath = role === "root_superadmin" ? "/superadmin" : "/admin";
+  const tenantBrand = useQuery({
+    queryKey:["tenant-header-brand",typeof window==="undefined"?"":window.location.hostname,organizationId],
+    queryFn:()=>apiRequest<{custom_domain:boolean;organization_id:number;organization_name:string;brand:{name:string;logo_url:string;favicon_url?:string;primary_color:string;accent_color:string}}>("/website/host-context"),
+    enabled:ready&&!!token&&user.isSuccess&&!isPlatformAdmin,
+    retry:false,staleTime:60_000,
+  });
+  useEffect(()=>{
+    const faviconUrl=tenantBrand.data?.brand?.favicon_url||"";
+    if(!/^https?:\/\//i.test(faviconUrl))return;
+    let icon=document.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
+    if(!icon){icon=document.createElement("link");icon.rel="icon";document.head.appendChild(icon);}
+    icon.href=faviconUrl;
+  },[tenantBrand.data]);
   const isApplicant = authenticated && !isPlatformAdmin && organizations.isSuccess && (organizations.data?.length ?? 0) === 0;
   const access = useQuery({queryKey:["workspace-access",organizationId],queryFn:api.workspaceAccess,enabled:ready && !!token && user.isSuccess && !!organizationId && !isPlatformAdmin,retry:false,staleTime:15_000});
   const platformPermissions = useQuery({queryKey:["superadmin-platform-permissions"],queryFn:()=>apiRequest<{permissions?:string[]}>("/admin/platform/permissions/me"),enabled:ready && !!token && user.isSuccess && isPlatformAdmin,retry:false,staleTime:15_000});
@@ -120,6 +133,7 @@ export function SiteHeader() {
       <a href="/app/reports" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Reports & analytics</a>
       <a href="/app/customer-admin#settings" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Organisation settings</a>
       <Link to="/app/support" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Support centre</Link>
+      <Link to="/app/knowledge-base" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">Knowledge base</Link>
       <a href="/account/security" onClick={()=>setOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted"><ShieldCheck className="size-4"/> Account security & devices</a>
       <p className="eyebrow mt-4 px-3 pb-1 text-muted-foreground">Business modules</p>
       {businessModules.map(key=><a key={key} href={"/app/"+key} onClick={()=>setOpen(false)} className="rounded-md px-3 py-2.5 text-sm font-medium hover:bg-muted">{moduleLabels[key]??key}</a>)}
@@ -158,7 +172,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-md">
       <div className="container-page flex h-16 items-center gap-4">
-        <Logo/>{authenticated && <div className="min-w-0 max-w-[38vw] sm:max-w-56"><p className="truncate text-xs font-semibold leading-4 text-foreground">{user.data.full_name || user.data.email}</p><p className="truncate text-[10px] leading-4 text-muted-foreground">{user.data.email} · {user.data.platform_role}</p></div>}{notificationMenu}
+        {tenantBrand.data?.custom_domain&&tenantBrand.data.brand ? (tenantBrand.data.brand.logo_url&&/^https?:\/\//i.test(tenantBrand.data.brand.logo_url)?<img src={tenantBrand.data.brand.logo_url} alt={tenantBrand.data.brand.name} className="max-h-10 max-w-40 object-contain"/>:<span className="max-w-40 truncate text-lg font-semibold" style={{color:tenantBrand.data.brand.primary_color}}>{tenantBrand.data.brand.name}</span>) : <Logo/>}{authenticated && <div className="min-w-0 max-w-[38vw] sm:max-w-56"><p className="truncate text-xs font-semibold leading-4 text-foreground">{user.data.full_name || user.data.email}</p><p className="truncate text-[10px] leading-4 text-muted-foreground">{user.data.email} · {user.data.platform_role}</p></div>}{notificationMenu}
         {!authenticated && !token && <nav aria-label="Main" className="ml-4 hidden items-center xl:flex">
           {primaryNav.map(item=><Link key={item.to} to={item.to} className={linkBase} activeProps={{className:"text-foreground"}} activeOptions={{exact:item.to==="/" }}>{item.label}</Link>)}
           <DropdownMenu><DropdownMenuTrigger className={`${linkBase} inline-flex items-center gap-1`}>Company <ChevronDown className="size-3.5"/></DropdownMenuTrigger><DropdownMenuContent align="start" className="w-72 p-1.5">{companyNav.map(item=><DropdownMenuItem key={item.to} asChild className="cursor-pointer flex-col items-start gap-0.5 px-3 py-2"><Link to={item.to}><span className="text-sm font-medium text-foreground">{item.label}</span><span className="text-xs text-muted-foreground">{item.description}</span></Link></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>

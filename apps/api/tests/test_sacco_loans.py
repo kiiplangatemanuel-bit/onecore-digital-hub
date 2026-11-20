@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, MpesaPaymentIntent, Organization, User
+from app.core.models import AccountingAccount, AccountingFiscalPeriod, AccountingJournal, AccountingJournalLine, AuditEvent, Branch, Membership, MpesaPaymentIntent, MpesaRefundIntent, Organization, User
 from app.core.sacco_models import SaccoMember
 from app.core.sacco_loan_models import (
     SaccoLoanApplication, SaccoLoanCollateral, SaccoLoanDisbursement,
@@ -32,7 +32,7 @@ def _database():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
         User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
-        AuditEvent.__table__, MpesaPaymentIntent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
+        AuditEvent.__table__, MpesaPaymentIntent.__table__, MpesaRefundIntent.__table__, AccountingAccount.__table__, AccountingFiscalPeriod.__table__, AccountingJournal.__table__,
         AccountingJournalLine.__table__, SaccoLoanAccountingMapping.__table__,
         SaccoMember.__table__, SaccoLoanProduct.__table__,
         SaccoLoanApplication.__table__, SaccoLoanGuarantor.__table__,
@@ -260,6 +260,43 @@ def test_loan_origination_requires_independent_assessment_guarantor_consent_and_
             "sacco.loan_application.created", "sacco.loan_application.assessed",
             "sacco.loan_application.decided",
         }
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_sacco_application_reconciliation_checks_disbursement_and_installment_subledger():
+    from app.api.sacco_loans import (
+        _post_sacco_disbursement_to_general_ledger,
+        reconcile_loan_portfolio_accounting,
+        reconcile_loan_disbursement_general_ledger,
+    )
+
+    engine, db = _database()
+    try:
+        org, application, requester, reviewer = _active_loan_for_repayment(db)
+        disbursement = db.query(SaccoLoanDisbursement).filter_by(
+            organization_id=org.id, application_id=application.id, status="verified",
+        ).one()
+        membership = _membership(org.id, "sacco_auditor")
+        _post_sacco_disbursement_to_general_ledger(
+            db, membership, requester, application, disbursement,
+        )
+        db.commit()
+        result = reconcile_loan_disbursement_general_ledger(
+            disbursement.id, membership=membership, db=db,
+        )
+        assert result["reconciled"] is True
+        portfolio_result = reconcile_loan_portfolio_accounting(membership, db)
+        assert portfolio_result["status"] == "reconciled"
+        assert portfolio_result["reconciled"] is True
+        assert len(portfolio_result["loans"]) == 1
+        loan_result = portfolio_result["loans"][0]
+        assert loan_result["application_id"] == application.id
+        assert loan_result["principal_disbursed"] == "10000.00"
+        assert loan_result["principal_repaid"] == "0.00"
+        assert loan_result["principal_outstanding"] == "10000.00"
+        assert loan_result["issues"] == []
     finally:
         db.close()
         engine.dispose()
@@ -1178,8 +1215,11 @@ def test_sacco_loan_routes_migration_and_workspace_are_registered():
     migration_config = Config(str(root / "alembic.ini"))
     migration_config.set_main_option("script_location", str(root / "migrations"))
     migration_script = ScriptDirectory.from_config(migration_config)
-    assert migration_script.get_heads() == ["0097_pos_refund_branch_scope"]
-    assert migration_script.get_revision("0097_pos_refund_branch_scope").down_revision == "0096_pos_refund_provider_reference_unique"
+    assert migration_script.get_heads() == ["0140_merge_platform_api_and_knowledge_heads"]
+    assert set(migration_script.get_revision("0140_merge_platform_api_and_knowledge_heads").down_revision) == {
+        "0138_platform_developer_api_admin_rls",
+        "0139_platform_knowledge_attachment_objects",
+    }
     page = (root / "app" / "web" / "sacco.html").read_text(encoding="utf-8")
     assert 'id="loanProduct"' in page and 'id="loanApplication"' in page
     assert 'id="loanDisbursement"' in page and 'id="loanDisbursementVerify"' in page
@@ -1266,12 +1306,12 @@ def test_repayment_general_ledger_reconciliation_checks_reference_date_and_line_
         engine.dispose()
 
 
-def test_sacco_application_reconciliation_checks_disbursement_and_installment_subledger():
+def test_sacco_loan_portfolio_reconciliation_matches_principal_control_account():
     from app.api.sacco_loans import (
         _post_sacco_disbursement_to_general_ledger,
-        reconcile_loan_application_accounting,
-        reconcile_loan_disbursement_general_ledger,
+        reconcile_sacco_loan_portfolio_general_ledger,
     )
+    from app.core.models import AccountingJournal, AccountingJournalLine
 
     engine, db = _database()
     try:
@@ -1279,21 +1319,151 @@ def test_sacco_application_reconciliation_checks_disbursement_and_installment_su
         disbursement = db.query(SaccoLoanDisbursement).filter_by(
             organization_id=org.id, application_id=application.id, status="verified",
         ).one()
-        membership = _membership(org.id, "sacco_auditor")
         journal = _post_sacco_disbursement_to_general_ledger(
-            db, membership, requester, application, disbursement,
+            db, _membership(org.id, "sacco_manager"), requester, application, disbursement,
         )
         db.commit()
-        result = reconcile_loan_disbursement_general_ledger(
-            disbursement.id, membership=membership, db=db,
+        assert journal.status == "posted"
+        result = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
         )
+        assert result["status"] == "reconciled"
         assert result["reconciled"] is True
-        loan_result = reconcile_loan_application_accounting(
-            application.id, membership=membership, db=db,
+        assert result["principal_subledger_outstanding"] == "10000.00"
+        assert result["principal_gl_control_balance"] == "10000.00"
+        assert result["verified_disbursement_count"] == 1
+        mapping = db.query(SaccoLoanAccountingMapping).filter_by(
+            organization_id=org.id,
+        ).one()
+        assert result["control_accounts"]["cash_clearing"]["expected_debit_minus_credit"] == "-10000.00"
+        assert result["control_accounts"]["cash_clearing"]["actual_debit_minus_credit"] == "-10000.00"
+        assert result["control_accounts"]["loan_principal_receivable"]["matches"] is True
+        assert result["control_accounts"]["loan_interest_income"]["expected_debit_minus_credit"] == "0.00"
+
+        # A cash-clearing difference must be detected independently of the principal control.
+        cash_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=journal.id,
+            account_id=mapping.cash_clearing_account_id,
+        ).one()
+        cash_line.credit = Decimal("9999.99")
+        db.flush()
+        cash_mismatch = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
         )
-        assert loan_result["status"] == "reconciled"
-        assert loan_result["principal_allocated"] == "0.00"
-        assert loan_result["verified_receipts"] == "0.00"
+        assert cash_mismatch["reconciled"] is False
+        assert "cash_clearing_gl_balance_differs_from_subledger" in cash_mismatch["issues"]
+        cash_line.credit = Decimal("10000.00")
+        db.flush()
+
+        # An unexpected interest-income balance must also fail the control check.
+        unexpected_interest = AccountingJournalLine(
+            organization_id=org.id, journal_id=journal.id,
+            account_id=mapping.loan_interest_income_account_id, branch_id=application.branch_id,
+            description="Deliberate control mismatch fixture",
+            debit=Decimal("0.00"), credit=Decimal("1.00"),
+        )
+        db.add(unexpected_interest)
+        db.flush()
+        interest_mismatch = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
+        )
+        assert interest_mismatch["reconciled"] is False
+        assert "loan_interest_income_gl_balance_differs_from_subledger" in interest_mismatch["issues"]
+        db.delete(unexpected_interest)
+        db.flush()
+
+        # Tamper the principal control posting and require the portfolio gate to fail closed.
+        principal_line = db.query(AccountingJournalLine).filter_by(
+            organization_id=org.id, journal_id=journal.id,
+        ).filter(AccountingJournalLine.debit > 0).one()
+        principal_line.debit = Decimal("9999.99")
+        db.flush()
+        mismatch = reconcile_sacco_loan_portfolio_general_ledger(
+            _membership(org.id, "sacco_auditor"), db,
+        )
+        assert mismatch["status"] == "exception"
+        assert mismatch["reconciled"] is False
+        assert "loan_principal_receivable_gl_balance_differs_from_subledger" in mismatch["issues"]
+        principal_line.debit = Decimal("10000.00")
+        db.commit()
+    finally:
+        db.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_sacco_loan_portfolio_reconciliation_route_is_registered():
+    from app.main import app
+    assert "/api/v1/sacco/loan-portfolio/general-ledger-reconciliation" in app.openapi()["paths"]
+
+
+def test_sacco_workspace_exposes_ledger_mapping_and_portfolio_reconciliation():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    web = (root / "apps/web/src/routes/app.$module.tsx").read_text(encoding="utf-8")
+    assert "/sacco/loan-accounting-mapping" in web
+    assert "/sacco/loan-portfolio/general-ledger-reconciliation" in web
+
+
+
+def test_sacco_portfolio_reconciliation_enforces_tenant_and_branch_scope():
+    from app.api.sacco_loans import (
+        reconcile_loan_portfolio_accounting, router,
+    )
+
+    assert any(
+        route.path == "/api/v1/sacco/loan-portfolio/accounting-reconciliation"
+        and "GET" in route.methods
+        for route in router.routes
+    )
+    engine, db = _database()
+    try:
+        creator, manager, _, org, borrower, _ = _seed(db, branch_id="branch-a")
+        product = _create_product(db, manager, org)
+        application = _create_application(
+            db, creator, org, borrower, product["id"]
+        )
+
+        visible = reconcile_loan_portfolio_accounting(
+            _membership(org.id, "sacco_auditor", "branch-a"), db
+        )
+        assert visible["totals"]["applications"] == 1
+        assert [row["application_id"] for row in visible["loans"]] == [
+            application["id"]
+        ]
+        assert visible["loans"][0]["branch_id"] == "branch-a"
+        assert visible["loans"][0]["currency"] == "KES"
+        assert visible["totals"]["by_currency"]["KES"]["principal_disbursed"] == "0.00"
+
+        other_branch = reconcile_loan_portfolio_accounting(
+            _membership(org.id, "sacco_auditor", "branch-b"), db
+        )
+        assert other_branch["totals"]["applications"] == 0
+        assert other_branch["loans"] == []
+
+        with pytest.raises(HTTPException) as currency_denied:
+            from app.api.sacco_loans import create_loan_product
+            create_loan_product(
+                _product_payload(code="USD-LOAN", currency="USD"),
+                manager, _membership(org.id, "sacco_manager"), db,
+            )
+        assert currency_denied.value.status_code == 409
+        currency_report = reconcile_loan_portfolio_accounting(
+            _membership(org.id, "sacco_auditor"), db
+        )
+        assert set(currency_report["totals"]["by_currency"]) == {"KES"}
+        assert currency_report["totals"]["by_currency"]["KES"]["principal_disbursed"] == "0.00"
+
+        other_org = Organization(
+            name="Other SACCO", slug="other-sacco-portfolio-scope", currency="KES"
+        )
+        db.add(other_org)
+        db.commit()
+        other_tenant = reconcile_loan_portfolio_accounting(
+            _membership(other_org.id, "sacco_auditor"), db
+        )
+        assert other_tenant["totals"]["applications"] == 0
+        assert other_tenant["loans"] == []
     finally:
         db.close()
         engine.dispose()

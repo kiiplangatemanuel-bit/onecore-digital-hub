@@ -1998,3 +1998,98 @@ class WorkflowNotificationDelivery(Base):
         Index("ix_workflow_delivery_due", "status", "next_attempt_at", "id"),
         Index("ix_workflow_delivery_org_status", "organization_id", "status"),
     )
+
+
+class KnowledgeBaseArticle(Base):
+    """Platform and tenant knowledge articles with explicit publication audiences."""
+    __tablename__ = "knowledge_base_articles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    audience: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), default="")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(80), default="general", index=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        CheckConstraint("audience IN ('platform_internal','platform_public','organization','developer')", name="ck_kb_article_audience"),
+        CheckConstraint("(audience = 'organization' AND organization_id IS NOT NULL) OR (audience <> 'organization' AND organization_id IS NULL)", name="ck_kb_article_audience_tenant"),
+        Index("ix_kb_article_org_status", "organization_id", "status"),
+    )
+
+
+class KnowledgeArticleVersion(Base):
+    """Immutable content snapshot for an article revision."""
+    __tablename__ = "knowledge_article_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    change_note: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("article_id", "version_number", name="uq_knowledge_article_version"),)
+
+
+class KnowledgeArticleSource(Base):
+    """Auditable references supporting an article's claims."""
+    __tablename__ = "knowledge_article_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(180), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False, default="url")
+    source_reference: Mapped[str] = mapped_column(String(1000), nullable=False)
+    excerpt: Mapped[str] = mapped_column(String(2000), default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class KnowledgeArticleAttachment(Base):
+    """Attachment metadata; object bytes remain in the approved managed-file store."""
+    __tablename__ = "knowledge_article_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    managed_file_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), default="")
+    scan_status: Mapped[str] = mapped_column(String(24), default="pending")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class KnowledgeArticleFeedback(Base):
+    """Tenant-scoped reader feedback and correction signals."""
+    __tablename__ = "knowledge_article_feedback"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    article_title: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    comment: Mapped[str] = mapped_column(String(2000), default="")
+    evidence_reference: Mapped[str] = mapped_column(String(1000), default="")
+    status: Mapped[str] = mapped_column(String(24), default="open")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class KnowledgeArticleApproval(Base):
+    """Maker/checker review decisions; author cannot approve their own submission."""
+    __tablename__ = "knowledge_article_approvals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("knowledge_base_articles.id", ondelete="CASCADE"), nullable=False, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
+    submitted_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    review_note: Mapped[str] = mapped_column(String(1000), default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (CheckConstraint("decision IN ('pending','approved','rejected')", name="ck_knowledge_article_approval_decision"),)

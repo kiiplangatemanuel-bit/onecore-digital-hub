@@ -73,6 +73,9 @@ def test_hr_payroll_routes_are_registered():
         "/api/v1/payroll/rule-sets/{rule_set_id}/approve", "/api/v1/payroll/runs",
         "/api/v1/payroll/runs/{run_id}/submit", "/api/v1/payroll/runs/{run_id}/approve",
         "/api/v1/payroll/runs/{run_id}/mark-paid", "/api/v1/payroll/runs/{run_id}/payslips",
+        "/api/v1/payroll/runs/{run_id}/payslips/send",
+        "/api/v1/payroll/runs/{run_id}/payslips/email-status",
+        "/api/v1/payroll/runs/{run_id}/payslips/retry-email",
         "/api/v1/payroll/accounting-mapping", "/api/v1/payroll/runs/{run_id}/post-to-accounting",
         "/api/v1/payroll/runs/{run_id}/reverse-accounting-journal",
     }
@@ -851,3 +854,21 @@ def test_employee_department_record_validation_enforces_tenant_branch_and_active
     finally:
         engine.dispose()
 
+
+
+def test_payroll_run_supports_all_eligible_without_explicit_employee_ids():
+    payload = PayrollRunIn(
+        period_start="2026-02-01", period_end="2026-02-28",
+        all_eligible=True, employee_ids=[], idempotency_key="payroll-feb-all",
+    )
+    assert payload.all_eligible is True
+    with pytest.raises(ValidationError):
+        PayrollRunIn(
+            period_start="2026-02-01", period_end="2026-02-28",
+            all_eligible=False, employee_ids=[], idempotency_key="payroll-feb-empty",
+        )
+    with pytest.raises(ValidationError):
+        PayrollRunIn(
+            period_start="2026-02-01", period_end="2026-02-28",
+            all_eligible=True, employee_ids=[1], idempotency_key="payroll-feb-mixed",
+        )

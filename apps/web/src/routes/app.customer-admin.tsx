@@ -9,6 +9,7 @@ import { apiRequest, describeApiError, getAccessToken, getActiveOrganizationId }
 import { pageHead } from "@/lib/site";
 import { toggleAllMemberBranches, toggleMemberBranchScope } from "@/lib/branch-scope";
 import { toast } from "sonner";
+import { OrganizationIntegrationsPanel } from "@/components/integrations/IntegrationRegistryPanels";
 
 type Branch = { id: string; code: string; name: string; address?: string; is_active?: boolean };
 type Invitation = { id: number; email: string; role: string; branch_scope: string; expires_at: string; accepted_at?: string | null; revoked_at?: string | null };
@@ -116,6 +117,7 @@ function OrganizationAdmin() {
         {moduleAccess.isError?<p role="alert" className="mt-3 text-sm text-destructive">{describeApiError(moduleAccess.error)}</p>:moduleAccess.isPending?<p className="mt-3 text-sm text-muted-foreground">Loading module entitlements…</p>:<><div className="mt-4 max-h-72 space-y-2 overflow-y-auto">{moduleAccess.data?.entitled_modules.map(module=><label key={module} className="flex items-center justify-between gap-3 rounded-lg border p-2 text-sm"><span>{module.replaceAll("-"," ").replaceAll("_"," ")}</span><input type="checkbox" checked={enabledModules.includes(module)} onChange={event=>setEnabledModules(current=>event.target.checked?[...new Set([...current,module])]:current.filter(item=>item!==module))}/></label>)}</div><p className="mt-2 text-xs text-muted-foreground">{moduleAccess.data?.not_entitled.length??0} modules are not included in the active subscription and cannot be activated here.</p><Button className="mt-3" disabled={saveModules.isPending} onClick={()=>saveModules.mutate()}>{saveModules.isPending?"Saving…":"Save module access"}</Button></>}
       </section>
     </div>
+    <div className="mb-8"><OrganizationIntegrationsPanel/></div>
     <div className="grid gap-4 sm:grid-cols-3 mb-8">
       <div className="rounded-xl border bg-card p-5"><GitBranch className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{branches.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Branches configured</p></div>
       <div className="rounded-xl border bg-card p-5"><Users className="size-5 text-primary"/><p className="mt-3 text-2xl font-semibold">{members.data?.length??"—"}</p><p className="text-sm text-muted-foreground">Organisation members</p></div>

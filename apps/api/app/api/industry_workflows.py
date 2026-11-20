@@ -99,6 +99,24 @@ def _kind(domain: str, resource_type: str):
 # operational state machines. Domain overrides take precedence over the
 # generic resource lifecycle map.
 DOMAIN_TRANSITIONS = {
+    "services": {
+        "job_cards": {
+            "draft": {"assigned", "cancelled"},
+            "assigned": {"in_progress", "cancelled"},
+            "in_progress": {"awaiting_review", "on_hold"},
+            "awaiting_review": {"completed", "rework"},
+            "rework": {"in_progress"},
+            "on_hold": {"in_progress", "cancelled"},
+        },
+        "work_orders": {
+            "draft": {"assigned", "cancelled"},
+            "assigned": {"in_progress", "cancelled"},
+            "in_progress": {"awaiting_review", "on_hold"},
+            "awaiting_review": {"completed", "rework"},
+            "rework": {"in_progress"},
+            "on_hold": {"in_progress", "cancelled"},
+        },
+    },
     "hotel": {
         "reservations": {
             "draft": {"confirmed", "cancelled"},
@@ -202,8 +220,8 @@ LINKED_RELATIONSHIP_FIELDS = {
     ("hotel", "maintenance"): {"room_id"},
     ("restaurant", "reservations"): {"table_id"},
     ("services", "appointments"): {"booking_id"},
-    ("services", "job_cards"): {"booking_id"},
-    ("services", "work_orders"): {"equipment_id"},
+    ("services", "job_cards"): {"booking_id", "accounting_invoice_id", "accounting_invoice_number", "accounting_journal_id", "accounting_invoice_total", "accounting_invoice_currency"},
+    ("services", "work_orders"): {"equipment_id", "accounting_invoice_id", "accounting_invoice_number", "accounting_journal_id", "accounting_invoice_total", "accounting_invoice_currency"},
     ("services", "tasks"): {"project_id"},
     ("services", "contracts"): {"quotation_id", "amendment_history"},
     ("services", "contract_amendments"): {"contract_id", "status", "decided_by", "decided_at"},

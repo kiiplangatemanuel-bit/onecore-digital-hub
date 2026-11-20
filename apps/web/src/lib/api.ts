@@ -21,6 +21,7 @@ export function resolveActiveBranchId(currentId: string | null | undefined, bran
 }
 export type WorkspaceDashboard = { organization_id: number; role: string; active_branch_id: string | null; subscription_status: string; modules: string[]; kpis: Array<{ key: string; module: string; label: string; value: number }>; pending_task_count: number; overdue_task_count: number; tasks: Array<{ id: number; title: string; module_key: string | null; due_at: string | null; branch_id: string | null; overdue: boolean }>; alerts: Array<{ key: string; severity: string; title: string; message: string; created_at: string | null; task_id?: number }>; generated_at: string };
 export type WorkspaceAccess = { organization_id: number; role: string; platform_role: string; subscription: { status: string; plan_code: string | null; ends_at: string | null }; modules: string[]; module_count: number; branch_scope: string | string[]; branches: Array<{ id: string; code: string; name: string }>; actions: string[] };
+export type WorkspaceModuleCatalog = { groups: Array<{ key: string; name: string; description: string; order: number; modules: Array<{ key: string; name: string; group: string; description: string; order: number; dependencies: string[]; platform_status: string; entitled: boolean; organization_enabled: boolean; user_can_read: boolean; available: boolean }> }>; access_model: { entitlement: string; organization_activation: string; user_permission: string; module_activation_grants_user_access: false } };
 export function getApiBaseUrl(): string | null {
   const raw = import.meta.env["VITE_ONECORE_API_URL"] as string | undefined;
   return raw ? raw.replace(/\/+$/, "") : null;
@@ -74,6 +75,18 @@ export async function publicApiRequest<T>(
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
   const headers: Record<string, string> = { Accept: "application/json" };
+  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
+  // The anonymous AI allowance is represented by a signed, opaque token in
+  // localStorage. It survives refreshes and browser restarts but carries no
+  // authentication, organisation, or branch authority.
+  if (requestPath.startsWith("/api/v1/ai/public/") && typeof window !== "undefined") {
+    try {
+      const visitorToken = window.localStorage.getItem("onecore_public_ai_visitor");
+      if (visitorToken) headers["X-OneCore-Visitor"] = visitorToken;
+    } catch {
+      // Storage may be disabled; the API will issue a new anonymous allowance.
+    }
+  }
   const request: RequestInit = {
     method: init.method ?? "GET",
     headers,
@@ -85,8 +98,14 @@ export async function publicApiRequest<T>(
     headers["Content-Type"] = "application/json";
     request.body = JSON.stringify(init.body);
   }
-  const requestPath = path.startsWith("/api/v1/") ? path : `/api/v1${path}`;
-  return parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+  const result = await parseResponse<T>(await fetch(`${base}${requestPath}`, request));
+  if (requestPath === "/api/v1/ai/public/chat" && result && typeof result === "object") {
+    const visitorToken = (result as { visitor_token?: unknown }).visitor_token;
+    if (typeof visitorToken === "string" && visitorToken.length <= 256 && typeof window !== "undefined") {
+      try { window.localStorage.setItem("onecore_public_ai_visitor", visitorToken); } catch { /* best-effort persistence */ }
+    }
+  }
+  return result;
 }
 
 export async function apiRequest<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
@@ -168,7 +187,7 @@ export async function apiUpload<T>(path: string, file: File, fields: Record<stri
 async function rootRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   const base = getApiBaseUrl();
   if (!base) throw new ApiNotConfiguredError();
-  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store" }));
+  return parseResponse<T>(await fetch(`${base}${path}`, { headers: { Accept: "application/json" }, signal, cache: "no-store", credentials: "omit" }));
 }
 /**
  * Render free instances may sleep between requests. Probe the public readiness
@@ -189,6 +208,8 @@ async function publicJsonRequest<T>(path: string, body: unknown): Promise<T> {
   if (!base) throw new ApiNotConfiguredError();
   return parseResponse<T>(await fetch(`${base}${path}`, {
     method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+    // Public requests must never carry browser cookies or implicit session credentials.
+    credentials: "omit",
     body: JSON.stringify(body), cache: "no-store",
   }));
 }
@@ -246,6 +267,7 @@ export const api = {
   me: () => apiRequest<CurrentUser>("/auth/me"),
   organizations: () => apiRequest<Organization[]>("/organizations"),
   workspaceAccess: () => apiRequest<WorkspaceAccess>("/workspace/access"),
+  workspaceModuleCatalog: () => apiRequest<WorkspaceModuleCatalog>("/workspace/modules/catalog"),
   workspaceDashboard: () => apiRequest<WorkspaceDashboard>("/workspace/dashboard"),
   registerApplicant: (body: { name: string; email: string; password: string }) => apiRequest<{ status: string; message: string }>("/auth/register-applicant", { method: "POST", body: { full_name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password } }),
   registerPartner: (body: { full_name: string; organization_name: string; email: string; password: string; partner_type: string; website?: string; overview: string }) => apiRequest<{ status: string; message: string }>("/auth/register-partner", { method: "POST", body: { ...body, full_name: body.full_name.trim(), organization_name: body.organization_name.trim(), email: body.email.trim().toLowerCase(), website: body.website?.trim() || null, overview: body.overview.trim() } }),

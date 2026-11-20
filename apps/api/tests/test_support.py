@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.database import Base
-from app.core.models import Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User, AuditEvent
+from app.core.models import Branch, Membership, Organization, SupportAttachment, SupportMessage, SupportTicket, SupportTicketVerification, SupportTicketEvent, SupportNotification, SupportEmailOutbox, User, AuditEvent
 from app.core.schemas import SupportMessageIn, SupportTicketCreateIn
 from app.api.support import _create_ticket, _guest_ticket, _user_ticket
 
@@ -935,6 +935,37 @@ def test_public_support_http_create_verify_reply_and_token_isolation(support_htt
     assert replay.status_code == 410
 
 
+def test_public_reply_persists_when_notification_enqueue_fails(support_http_api, monkeypatch):
+    import app.api.support as support
+
+    api = support_http_api
+    created = api.client.post("/api/v1/support/public/tickets", json={
+        "subject": "Public reply notification test",
+        "category": "technical",
+        "message": "Please help with the public support form.",
+        "contact_name": "Public Requester",
+        "contact_email": "public.reply@example.test",
+    })
+    assert created.status_code == 201, created.text
+    ticket_number = created.json()["ticket_number"]
+    verified = api.client.post("/api/v1/support/public/tickets/verify", json={
+        "ticket_number": ticket_number, "token": api.issued_tokens[0],
+    })
+    assert verified.status_code == 200, verified.text
+
+    def fail_notifications(*args, **kwargs):
+        raise RuntimeError("simulated notification RLS rejection")
+
+    monkeypatch.setattr(support, "_queue_support_notifications", fail_notifications)
+    response = api.client.post(
+        f"/api/v1/support/public/tickets/{ticket_number}/messages",
+        headers={"X-Support-Access-Token": verified.json()["access_token"]},
+        json={"body": "Additional details for support."},
+    )
+    assert response.status_code == 201, response.text
+    assert any(message["body"] == "Additional details for support." for message in response.json()["messages"])
+
+
 def test_authenticated_support_http_create_read_reply_and_tenant_branch_isolation(support_http_api):
     api = support_http_api
     created = api.client.post("/api/v1/support/tickets", json={
@@ -981,3 +1012,109 @@ def test_authenticated_support_http_create_read_reply_and_tenant_branch_isolatio
         headers={"X-Organization-ID": str(api.org_a.id)},
     )
     assert foreign_list.status_code == 403
+
+
+
+def test_organization_support_ticket_sets_verified_tenant_and_branch_rls_context(monkeypatch):
+    from app.api import support
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[
+        User.__table__, Organization.__table__, Membership.__table__, Branch.__table__,
+        SupportTicket.__table__, SupportMessage.__table__, SupportNotification.__table__,
+        AuditEvent.__table__,
+    ])
+    calls = []
+    monkeypatch.setattr(support, "set_verified_organization_context",
+                        lambda db, organization_id: calls.append(("organization", organization_id)))
+    monkeypatch.setattr(support, "set_verified_branch_scope",
+                        lambda db, branch_scope: calls.append(("branch_scope", branch_scope)))
+    try:
+        with Session(engine) as db:
+            org = Organization(name="Support tenant", slug="support-tenant-rls")
+            user = User(email="support-rls@example.test", full_name="Support RLS", password_hash="unused")
+            db.add_all([org, user])
+            db.flush()
+            branch = Branch(id="branch-support-rls", organization_id=org.id, code="SUP", name="Support branch")
+            membership = Membership(
+                user_id=user.id, organization_id=org.id, role="org_admin",
+                branch_scope=branch.id, is_active=True,
+            )
+            db.add_all([branch, membership])
+            db.commit()
+            payload = SupportTicketCreateIn(
+                subject="Branch-scoped support request", category="technical",
+                message="Verify branch context is bound before ticket insertion.",
+                contact_name=user.full_name, contact_email=user.email,
+                organization_id=org.id, branch_id=branch.id,
+            )
+            created = support.create_authenticated_ticket(payload, user=user, db=db)
+            assert created["branch_id"] == branch.id
+            assert calls == [("organization", org.id), ("branch_scope", branch.id)]
+    finally:
+        engine.dispose()
+
+
+def test_support_notification_static_route_precedes_ticket_number_route():
+    from app.main import app
+
+    route_entries = [
+        (index, route.path, getattr(route, "methods", set()))
+        for index, route in enumerate(app.routes)
+        if hasattr(route, "path")
+    ]
+    notifications = next(
+        index for index, path, methods in route_entries
+        if path == "/api/v1/support/tickets/notifications" and "GET" in methods
+    )
+    ticket_detail = next(
+        index for index, path, methods in route_entries
+        if path == "/api/v1/support/tickets/{ticket_number}" and "GET" in methods
+    )
+    assert notifications < ticket_detail
+
+
+
+def test_public_and_organization_support_submissions_survive_notification_enqueue_failure(
+    support_http_api, monkeypatch,
+):
+    """A notification failure must not roll back the ticket or its first message."""
+    import app.api.support as support
+
+    def fail_notifications(*args, **kwargs):
+        raise RuntimeError("simulated notification RLS rejection")
+
+    monkeypatch.setattr(support, "_queue_support_notifications", fail_notifications)
+    api = support_http_api
+
+    public = api.client.post("/api/v1/support/public/tickets", json={
+        "subject": "Public support request",
+        "category": "technical",
+        "message": "Please help with the public support form.",
+        "contact_name": "Public Requester",
+        "contact_email": "public.failure@example.test",
+    })
+    assert public.status_code == 201, public.text
+    public_number = public.json()["ticket_number"]
+    public_ticket = api.db.query(SupportTicket).filter_by(ticket_number=public_number).one()
+    assert public_ticket.guest_token_hash
+    assert api.db.query(SupportMessage).filter_by(ticket_id=public_ticket.id).count() == 1
+    assert len(api.issued_tokens) == 1
+
+    organization = api.client.post("/api/v1/support/tickets", json={
+        "subject": "Organization support request",
+        "category": "technical",
+        "message": "Please help with the organization support form.",
+        "contact_name": api.owner.full_name,
+        "contact_email": api.owner.email,
+        "organization_id": api.org_a.id,
+    })
+    assert organization.status_code == 201, organization.text
+    organization_number = organization.json()["ticket_number"]
+    organization_ticket = api.db.query(SupportTicket).filter_by(
+        ticket_number=organization_number
+    ).one()
+    assert organization_ticket.organization_id == api.org_a.id
+    assert api.db.query(SupportMessage).filter_by(
+        ticket_id=organization_ticket.id
+    ).count() == 1
