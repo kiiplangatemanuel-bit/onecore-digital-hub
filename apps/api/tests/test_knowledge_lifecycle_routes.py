@@ -157,10 +157,10 @@ def test_knowledge_assistant_rejects_uncited_answers():
 
 
 def test_global_organization_knowledge_rls_migration_is_additive():
-    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0140_global_organization_knowledge.py"
+    migration = Path(__file__).parents[1] / "migrations" / "versions" / "0145_global_organization_knowledge.py"
     source = migration.read_text()
-    assert 'revision = "0140_global_organization_knowledge"' in source
-    assert 'down_revision = "0139_platform_knowledge_attachment_objects"' in source
+    assert 'revision = "0145_global_organization_knowledge"' in source
+    assert 'down_revision = "0144_knowledge_root_superadmin_audience_rls"' in source
     assert "kb_article_global_org_select" in source
     assert "knowledge_article_attachments_global_org_select" in source
     assert "current_setting('app.organization_id', true)" in source
