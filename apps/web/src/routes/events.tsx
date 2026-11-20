@@ -4,7 +4,7 @@ import { CalendarDays, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { EmptyNotice, PageHero, Section } from "@/components/site/blocks";
-import { api, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
+import { api, apiRequest, describeApiError, isApiConfigured, type PublicPortalRecord } from "@/lib/api";
 import { pageHead } from "@/lib/site";
 
 export const Route = createFileRoute("/events")({
@@ -16,6 +16,7 @@ const field = (record: PublicPortalRecord, key: string) => record.payload[key] =
 
 function Events() {
   const configured = isApiConfigured();
+  const websiteContent = useQuery({ queryKey: ["public-site-events"], queryFn: () => apiRequest<Array<{id:number;title:string;summary:string;body:string}>>("/public-site/events"), enabled: configured, staleTime: 60_000, retry: 1 });
   const events = useQuery({
     queryKey: ["public-events"],
     queryFn: ({ signal }) => api.listPublicPortalContent("events", "event", signal),
@@ -46,6 +47,7 @@ function Events() {
           })}</div> :
           <EmptyNotice title="No upcoming events are scheduled" body="New sessions will be listed here when the OneCore team publishes them. Want a private briefing for your team? Ask us." action={<Button asChild><Link to="/support">Request a briefing</Link></Button>} />}
       </Section>
+      {websiteContent.data?.length ? <Section eyebrow="News & updates" title="Event announcements"><div className="space-y-3">{websiteContent.data.map(item=><article key={item.id} className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{item.title}</h2>{item.summary&&<p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>}<p className="mt-2 whitespace-pre-wrap text-sm">{item.body}</p></article>)}</div></Section> : null}
     </SiteLayout>
   );
 }
