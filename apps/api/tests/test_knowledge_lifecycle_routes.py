@@ -64,3 +64,22 @@ def test_lifecycle_migration_has_rls_and_additive_tables():
         assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY" in source
     assert "current_setting('app.organization_id', true)" in source
     assert "knowledge_article_feedback_member_insert" in source
+
+
+
+def test_combined_and_public_search_routes_exist():
+    paths = {route.path for route in kb.router.routes}
+    assert "/api/v1/knowledge-base/search/all" in paths
+    assert "/api/v1/knowledge-base/platform/search/all" in paths
+    assert "/api/v1/knowledge-base/public/search" in paths
+    assert "/api/v1/knowledge-base/public/articles/{article_id}" in paths
+    assert "/api/v1/knowledge-base/status" in paths
+    assert "/api/v1/knowledge-base/platform/status" in paths
+
+
+def test_developer_audience_is_in_model_and_migration():
+    model = (Path(__file__).parents[1] / "app" / "core" / "models.py").read_text()
+    migration = (Path(__file__).parents[1] / "migrations" / "versions" / "0138_knowledge_developer_audience.py").read_text()
+    assert "'developer'" in model
+    assert "audience = 'developer'" in migration
+    assert "m.role = 'developer'" in migration
