@@ -222,7 +222,7 @@ def approve_platform_article(article_id: int, payload: ReviewIn,
                              user: User = Depends(require_root_superadmin), db: Session = Depends(get_db)):
     article = _platform_article(db, article_id)
     approval = db.query(KnowledgeArticleApproval).filter_by(
-        article_id=article.id, organization_id=None, decision="pending"
+        article_id=article.id, organization_id=article.organization_id, decision="pending"
     ).order_by(KnowledgeArticleApproval.id.desc()).with_for_update().first()
     if not approval:
         raise HTTPException(404, "Pending article review not found")
@@ -252,7 +252,7 @@ def bulk_approve_platform_articles(payload: BulkReviewIn,
     articles = (db.query(KnowledgeBaseArticle)
         .filter(KnowledgeBaseArticle.id.in_(ids),
                 KnowledgeBaseArticle.organization_id.is_(None),
-                KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer"]),
+                KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
                 KnowledgeBaseArticle.status == "pending_review")
         .with_for_update().all())
     if len(articles) != len(ids):
@@ -260,12 +260,11 @@ def bulk_approve_platform_articles(payload: BulkReviewIn,
     approvals = {}
     for approval in (db.query(KnowledgeArticleApproval)
         .filter(KnowledgeArticleApproval.article_id.in_(ids),
-                KnowledgeArticleApproval.organization_id.is_(None),
                 KnowledgeArticleApproval.decision == "pending")
         .order_by(KnowledgeArticleApproval.id.desc()).with_for_update().all()):
         approvals.setdefault(approval.article_id, approval)
-    if len(approvals) != len(ids):
-        raise HTTPException(409, "One or more selected articles have no pending approval record; nothing was published")
+    if len(approvals) != len(ids) or any(approvals[row.id].organization_id != row.organization_id for row in articles):
+        raise HTTPException(409, "One or more selected articles have no matching pending approval record; nothing was published")
     if any(approvals[row.id].submitted_by == user.id and "system-generated-docs" not in (row.tags or []) for row in articles):
         raise HTTPException(403, "A different administrator must review manually submitted articles; nothing was published")
     now = _now()
