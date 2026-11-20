@@ -40,11 +40,17 @@ function AiWorkspace() {
   const [prompt, setPrompt] = useState("");
   const [language, setLanguage] = useState("en");
   const [task, setTask] = useState<(typeof tasks)[number][0]>("chat");
-  const [file, setFile] = useState<File | null>(null);\n  const [listening, setListening] = useState(false);\n  const [voiceOutput, setVoiceOutput] = useState(false);\n  const recorderRef = useRef<MediaRecorder | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [listening, setListening] = useState(false);
+  const [voiceOutput, setVoiceOutput] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const playbackRef = useRef<HTMLAudioElement | null>(null);
-  const playbackUrlRef = useRef<string | null>(null);\n  const speechRecognitionAvailable = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";\n  const browserVoiceAvailable = speechRecognitionAvailable && "speechSynthesis" in window;\n  const startVoiceInput = async () => {
+  const playbackUrlRef = useRef<string | null>(null);
+  const speechRecognitionAvailable = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
+  const browserVoiceAvailable = speechRecognitionAvailable && "speechSynthesis" in window;
+  const startVoiceInput = async () => {
     if (!speechRecognitionAvailable) { toast.error("This device or browser does not support microphone recording."); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -240,9 +246,15 @@ function AiWorkspace() {
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Task<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={task} onChange={(event) => setTask(event.target.value as typeof task)}>{tasks.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">Language<select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={language} onChange={(event) => setLanguage(event.target.value)}>{languages.filter(([code]) => supportedLanguages.includes(code)).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
               </div>
-              <div className="flex flex-wrap items-center gap-2">\n                <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !voiceConfigured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>\n                {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}\n                <Button type="button" variant="outline" disabled={!voiceConfigured} onClick={() => setVoiceOutput((value) => !value)}><VolumeX className="mr-2 size-4" /> {voiceOutput ? "Voice replies on" : "Voice replies off"}</Button>
-                {playbackRef.current && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop playback</Button>}\n                {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">This browser does not support microphone recording.</span>}
-                {!voiceConfigured && <span className="text-xs text-muted-foreground">Server voice services are not enabled by the administrator.</span>}\n              </div>\n              <label className="sr-only" htmlFor="ai-prompt">Message OneCore AI</label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" disabled={!speechRecognitionAvailable || !voiceConfigured || listening} onClick={startVoiceInput}><Mic className="mr-2 size-4" /> {listening ? "Listening…" : "Speak to OneCore"}</Button>
+                {listening && <Button type="button" variant="outline" onClick={stopVoiceInput}><MicOff className="mr-2 size-4" /> Stop listening</Button>}
+                <Button type="button" variant="outline" disabled={!voiceConfigured} onClick={() => setVoiceOutput((value) => !value)}><VolumeX className="mr-2 size-4" /> {voiceOutput ? "Voice replies on" : "Voice replies off"}</Button>
+                {playbackRef.current && <Button type="button" variant="outline" onClick={stopVoicePlayback}><VolumeX className="mr-2 size-4" /> Stop playback</Button>}
+                {!speechRecognitionAvailable && <span className="text-xs text-muted-foreground">This browser does not support microphone recording.</span>}
+                {!voiceConfigured && <span className="text-xs text-muted-foreground">Server voice services are not enabled by the administrator.</span>}
+              </div>
+              <label className="sr-only" htmlFor="ai-prompt">Message OneCore AI</label>
               <textarea id="ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={20000} rows={4} placeholder="Message OneCore AI… Avoid sharing passwords, credentials or sensitive personal data." className="w-full resize-y rounded-lg border bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">{prompt.length.toLocaleString()} / 20,000 characters · Stored in your organization database</span>
