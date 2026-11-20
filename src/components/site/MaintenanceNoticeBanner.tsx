@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, Wrench } from "lucide-react";
 import { api } from "@/lib/api";
 
-const ACK_KEY = "onecore:maintenance-notice-acknowledged:v1";
+const ACK_KEY = "onecore:maintenance-notice-acknowledged:v2";
 
 function formatWindow(value: string, timezone: string) {
   const date = new Date(value);
@@ -19,18 +19,18 @@ function formatWindow(value: string, timezone: string) {
   }
 }
 
-function readAcknowledgements(): Set<number> {
+function readAcknowledgements(): Set<string> {
   try {
     const value = sessionStorage.getItem(ACK_KEY);
     const parsed: unknown = value ? JSON.parse(value) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is number => Number.isInteger(id)) : []);
+    return new Set(Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : []);
   } catch {
     return new Set();
   }
 }
 
 export function MaintenanceNoticeBanner() {
-  const [acknowledged, setAcknowledged] = useState<Set<number>>(() => new Set());
+  const [acknowledged, setAcknowledged] = useState<Set<string>>(() => new Set());
   const [storageReady, setStorageReady] = useState(false);
   const notices = useQuery({
     queryKey: ["public-maintenance-notices"],
@@ -51,13 +51,13 @@ export function MaintenanceNoticeBanner() {
   }, []);
 
   const visibleNotices = useMemo(
-    () => (notices.data ?? []).filter((notice) => !acknowledged.has(notice.id)),
+    () => (notices.data ?? []).filter((notice) => !acknowledged.has(`${notice.id}:${notice.updated_at}`)),
     [notices.data, acknowledged],
   );
 
-  function acknowledge(noticeId: number) {
+  function acknowledge(noticeKey: string) {
     const next = new Set(acknowledged);
-    next.add(noticeId);
+    next.add(noticeKey);
     setAcknowledged(next);
     try {
       sessionStorage.setItem(ACK_KEY, JSON.stringify([...next]));
@@ -104,7 +104,7 @@ export function MaintenanceNoticeBanner() {
         </p>
         <button
           type="button"
-          onClick={() => acknowledge(notice.id)}
+          onClick={() => acknowledge(`${notice.id}:${notice.updated_at}`)}
           className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           OK, Continue
