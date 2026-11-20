@@ -559,8 +559,9 @@ def _knowledge_status(db, article_query):
 def organization_knowledge_status(membership=Depends(active_membership),
                                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     query = db.query(KnowledgeBaseArticle).filter(
-        KnowledgeBaseArticle.organization_id == membership.organization_id,
-        KnowledgeBaseArticle.audience == "organization")
+        KnowledgeBaseArticle.audience == "organization",
+        or_(KnowledgeBaseArticle.organization_id.is_(None),
+            KnowledgeBaseArticle.organization_id == membership.organization_id))
     result = _knowledge_status(db, query)
     result["can_manage"] = membership.role == "org_admin"
     return result
@@ -751,6 +752,20 @@ def platform_knowledge_assistant(payload: KnowledgeAssistantIn,
            "assistant", f"mode={answer['mode']}; question_length={len(payload.question)}")
     db.commit()
     return {"question": payload.question, **answer}
+
+
+@router.get("/platform/articles/{article_id}/related")
+def platform_related_articles(article_id: int, user: User = Depends(require_root_superadmin),
+                              db: Session = Depends(get_db)):
+    row = db.query(KnowledgeBaseArticle).filter(
+        KnowledgeBaseArticle.id == article_id,
+        KnowledgeBaseArticle.organization_id.is_(None),
+        KnowledgeBaseArticle.audience.in_(["platform_public", "platform_internal", "developer", "organization"]),
+        KnowledgeBaseArticle.status == "published",
+    ).first()
+    if not row:
+        raise HTTPException(404, "Platform knowledge article not found")
+    return {"article_id": article_id, "results": _related_articles(db, row, platform_admin=True)}
 
 
 @router.get("/public/articles/{article_id}/related")
