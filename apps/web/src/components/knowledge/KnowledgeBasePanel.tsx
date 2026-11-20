@@ -112,7 +112,7 @@ export function KnowledgeBasePanel({ audience }:Props) {
     setEditingId(item.id);setTitle(item.title);setSummary(item.summary||"");
     setContent(item.content||"");setCategory(item.category||"general");
     setTags((item.tags||[]).join(", "));setStatus(item.status==="pending_review"?"pending_review":"draft");
-    setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":"platform_internal");
+    setVisibility(item.audience==="platform_public"?"platform_public":item.audience==="developer"?"developer":item.audience==="organization"?"organization":"platform_internal");
     setSelected(null);
     window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
   };
@@ -214,9 +214,9 @@ export function KnowledgeBasePanel({ audience }:Props) {
             {!platform&&<><select value={managedFileId} onChange={e=>setManagedFileId(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm"><option value="">Select a clean managed document…</option>{availableFiles.map(file=><option key={file.id} value={String(file.id)}>{file.name} · {file.size_bytes} bytes</option>)}</select>
             <Button size="sm" variant="outline" disabled={!/^\d+$/.test(managedFileId)} onClick={async()=>{try{await apiRequest("/knowledge-base/lifecycle/articles/"+selected.id+"/attachments",{method:"POST",body:{managed_file_id:Number(managedFileId)}});setManagedFileId("");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}}}>Link existing clean file</Button>
             <p className="text-xs text-muted-foreground">Only clean, malware-scanned managed documents belonging to this organisation are selectable. Files remain in the secure document service.</p></>}
-            {platform&&<><input type="file" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx" onChange={e=>setPlatformAttachmentFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
+            {platform&&<><input type="file" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.mp4,.webm" onChange={e=>setPlatformAttachmentFile(e.target.files?.[0]||null)} className="block w-full text-xs"/>
             <Button size="sm" variant="outline" disabled={!platformAttachmentFile||busy} onClick={async()=>{if(!platformAttachmentFile)return;setBusy(true);try{await apiUpload("/knowledge-base/lifecycle/platform/articles/"+selected.id+"/attachments",platformAttachmentFile);setPlatformAttachmentFile(null);toast.success("Scanned platform document attached");await openArticle(selected.id);}catch(e){toast.error(describeApiError(e));}finally{setBusy(false);}}}>Upload scanned document</Button>
-            <p className="text-xs text-muted-foreground">PDF, TXT, Markdown, CSV, DOCX, XLSX and PPTX up to 20 MB. Upload requires configured private object storage and malware scanning.</p></>}
+            <p className="text-xs text-muted-foreground">PDF, TXT, Markdown, CSV, DOCX, XLSX, PPTX, PNG, JPEG, WebP, MP4 and WebM up to 20 MB. Media is scanned and stored privately until its article is approved for publication.</p></>}
           </section>
         </div>
         {!platform&&selected.audience==="organization"&&selected.status==="published"&&<section className="mt-4 space-y-2"><h4 className="text-sm font-semibold">Was this article helpful?</h4>
