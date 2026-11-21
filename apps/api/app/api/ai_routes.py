@@ -478,7 +478,19 @@ def speak_voice(payload: VoiceSpeakIn,
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             last_error = exc
-            log.warning("Voice synthesis provider %s failed (%s)", provider["name"], type(exc).__name__)
+            if isinstance(exc, httpx.HTTPStatusError):
+                # Log only a bounded, sanitized provider diagnostic; never log request payloads or credentials.
+                detail = re.sub(r"(?i)(key|token|authorization)\s*[:=]\s*[^,;\s]+", r"\1=[redacted]", exc.response.text[:400])
+                log.warning("Voice synthesis provider %s rejected request: status=%s detail=%s",
+                    provider["name"], exc.response.status_code, detail)
+                if exc.response.status_code == 429:
+                    retry_after = exc.response.headers.get("Retry-After", "").strip()
+                    headers = {"Retry-After": retry_after} if retry_after.isdigit() else None
+                    raise HTTPException(429,
+                        "Gemini speech generation is currently rate-limited or its API quota is exhausted. Please wait and try again; if it continues, ask your platform administrator to review the Gemini API quota.",
+                        headers=headers) from exc
+            else:
+                log.warning("Voice synthesis provider %s failed (%s)", provider["name"], type(exc).__name__)
     raise HTTPException(502, "Speech generation is temporarily unavailable.") from last_error
 
 @router.get("/sessions")
