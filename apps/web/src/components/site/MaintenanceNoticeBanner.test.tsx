@@ -78,6 +78,15 @@ describe("MaintenanceNoticeBanner", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("keeps anonymous acknowledgement in session storage rather than shared local storage", async () => {
+    renderBanner();
+    fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
+    await waitFor(() => expect(screen.queryByText("Maintenance notice")).not.toBeInTheDocument());
+    expect(window.sessionStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toContain('"1"');
+    expect(window.localStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toBeNull();
+    expect(window.sessionStorage.getItem("onecore:maintenance-notice-acknowledged:v3")).toBeNull();
+  });
+
   it("persists anonymous acknowledgement across remounts and shows a changed version", async () => {
     const first = renderBanner();
     fireEvent.click(await screen.findByRole("button", { name: "OK, Understood" }));
