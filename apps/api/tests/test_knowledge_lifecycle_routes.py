@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 from app.api import knowledge_base_routes as kb
 from app.api import knowledge_lifecycle_routes as lifecycle
@@ -187,3 +188,32 @@ def test_global_organization_attachment_download_is_registered():
     names = {getattr(dep.call, "__name__", "") for dep in paths[path].dependant.dependencies}
     assert "active_membership" in names
     assert "current_user" in names
+
+
+def test_role_tagged_organization_articles_are_filtered_by_active_membership_role():
+    article = SimpleNamespace(audience="organization", tags=["module:hr", "role:employer"])
+    employer = SimpleNamespace(role="employer")
+    employee = SimpleNamespace(role="employee")
+    shared = SimpleNamespace(audience="organization", tags=["module:finance"])
+    assert kb._role_visible(article, employer) is True
+    assert kb._role_visible(article, employee) is False
+    assert kb._role_visible(shared, employee) is True
+    assert kb._role_visible(shared, employer) is True
+
+
+def test_role_all_is_shared_but_public_audience_is_not_restricted_by_org_role_tags():
+    shared = SimpleNamespace(audience="organization", tags=["role:all"])
+    public = SimpleNamespace(audience="platform_public", tags=["role:employer"])
+    employee = SimpleNamespace(role="employee")
+    assert kb._role_visible(shared, employee) is True
+    assert kb._role_visible(public, employee) is True
+
+
+def test_superadmin_platform_library_excludes_tenant_owned_articles():
+    source = (Path(__file__).parents[1] / "app" / "api" / "knowledge_base_routes.py").read_text()
+    assert "def list_platform_articles" in source
+    listing = source[source.index("def list_platform_articles"):source.index("def ai_search_platform_knowledge")]
+    assert "KnowledgeBaseArticle.organization_id.is_(None)" in listing
+    lifecycle = (Path(__file__).parents[1] / "app" / "api" / "knowledge_lifecycle_routes.py").read_text()
+    selector = lifecycle[lifecycle.index("def _platform_article"):lifecycle.index("class ReviewIn")]
+    assert "KnowledgeBaseArticle.organization_id.is_(None)" in selector
