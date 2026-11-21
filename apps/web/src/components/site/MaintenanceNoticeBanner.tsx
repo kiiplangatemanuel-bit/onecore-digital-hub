@@ -22,7 +22,7 @@ function formatWindow(value: string, timezone: string) {
 
 function readAcknowledgements(): Map<number, string> {
   try {
-    const stored = window.localStorage.getItem(ACK_KEY);
+    const stored = window.sessionStorage.getItem(ACK_KEY);
     const parsed: unknown = stored ? JSON.parse(stored) : {};
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map();
     const validEntries = Object.entries(parsed).filter(
@@ -149,7 +149,7 @@ export function MaintenanceNoticeBanner() {
       const next = new Map(readAcknowledgements());
       next.set(noticeId, version);
       try {
-        window.localStorage.setItem(ACK_KEY, JSON.stringify(Object.fromEntries(next)));
+        window.sessionStorage.setItem(ACK_KEY, JSON.stringify(Object.fromEntries(next)));
         setGuestAcknowledgements(next);
       } catch (error) {
         console.error("OneCore maintenance notice acknowledgement could not be saved", error);
