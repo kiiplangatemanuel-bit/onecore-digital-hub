@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import { api } from "@/lib/api";
 import {
   Activity, BookOpen, Boxes, Building2, ChartNoAxesCombined,
-  Code2, CreditCard, Database, Globe2, LifeBuoy, Megaphone, Package,
+  Code2, CreditCard, Database, Globe2, LifeBuoy, LogOut, Megaphone, Package,
   Plug, Settings, ShieldCheck, Users, Webhook, Gauge,
 } from "lucide-react";
 
@@ -67,25 +68,25 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
   return (
     <div className="overflow-hidden rounded-2xl border bg-background shadow-sm">
       <div className="grid min-h-[calc(100vh-9rem)] grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)]">
-        <aside className="flex min-h-0 flex-col bg-[#102344] text-white">
-          <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
-            <span className="grid size-11 place-items-center rounded-xl bg-blue-600 text-xl font-black">◆</span>
-            <span><strong className="block text-lg leading-tight">OneCore</strong><small className="text-blue-100/75">Digital Hub</small></span>
+        <aside className="flex min-h-0 flex-col border-r border-slate-200 bg-white text-slate-900">
+          <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-5">
+            <span className="grid size-11 place-items-center rounded-xl bg-[#d92332] text-xl font-black">◆</span>
+            <span><strong className="block text-lg leading-tight">OneCore</strong><small className="text-slate-500">Digital Hub</small></span>
           </div>
           <nav aria-label="Superadmin navigation" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-4">
-            {allowed.has("overview") && <button type="button" onClick={() => activate("overview")} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold transition ${activeTab === "overview" ? "bg-blue-600 text-white shadow" : "text-blue-50 hover:bg-white/10"}`}>
+            {allowed.has("overview") && <button type="button" onClick={() => activate("overview")} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-semibold transition ${activeTab === "overview" ? "bg-[#d92332] text-white shadow-sm" : "text-slate-700 hover:bg-slate-100"}`}>
               <ChartNoAxesCombined className="size-4" /> Dashboard
             </button>}
             {groups.map((group) => {
               const items = group.items.filter((item) => allowed.has(item.tab));
               if (!items.length) return null;
               return <section key={group.title}>
-                <h2 className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.11em] text-blue-200/70">{group.title}</h2>
+                <h2 className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.11em] text-slate-400">{group.title}</h2>
                 <div className="space-y-1">
                   {items.map((item, index) => {
                     const Icon = item.icon;
                     const active = activeTab === item.tab;
-                    return <button key={group.title + item.label + index} type="button" onClick={() => activate(item.tab)} aria-current={active ? "page" : undefined} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${active ? "bg-blue-600 text-white" : "text-blue-50/90 hover:bg-white/10"}`}>
+                    return <button key={group.title + item.label + index} type="button" onClick={() => activate(item.tab)} aria-current={active ? "page" : undefined} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${active ? "bg-[#d92332] text-white" : "text-slate-700 hover:bg-slate-100"}`}>
                       <Icon className="size-4 shrink-0" /><span>{item.label}</span>
                     </button>;
                   })}
@@ -93,30 +94,30 @@ export function SuperadminWorkspaceShell({ activeTab, onTabChange, visibleTabs, 
               </section>;
             })}
           </nav>
-          <div className="border-t border-white/10 px-4 py-3 text-[11px] text-blue-100/70">Secure · Scalable · Reliable</div>
+          <div className="border-t border-slate-200 px-4 py-3 text-[11px] text-slate-500">Secure · Scalable · Reliable</div>
         </aside>
 
-        <div className="min-w-0 bg-slate-50/70">
+        <div className="min-w-0 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-white px-5 py-4">
-            <div><p className="text-xs font-semibold uppercase tracking-[.12em] text-blue-700">OneCore Digital Hub</p><h1 className="text-xl font-bold tracking-tight text-slate-900">Superadmin Dashboard</h1><p className="text-xs text-slate-500">Complete platform control. Real-time insights. Enterprise-grade administration.</p></div>
-            <div className="flex items-center gap-2"><span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">● Platform workspace</span><span className="hidden rounded-full bg-slate-100 px-3 py-1.5 text-xs text-slate-600 sm:inline">Manage · Monitor · Grow</span></div>
+            <div><p className="text-xs font-semibold uppercase tracking-[.12em] text-[#d92332]">OneCore Digital Hub</p><h1 className="text-xl font-bold tracking-tight text-slate-900">Superadmin Dashboard</h1><p className="text-xs text-slate-500">Complete platform control. Real-time insights. Enterprise-grade administration.</p></div>
+            <div className="flex items-center gap-2"><span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">● Platform workspace</span><button type="button" onClick={()=>{api.logout();window.location.assign("/");}} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#b91c2b] transition hover:bg-rose-50" aria-label="Log out"><LogOut className="size-4"/>Log out</button></div>
           </div>
           <div className="grid min-w-0 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_190px] xl:p-5">
             <main className="min-w-0 space-y-5">{children}</main>
             <aside className="hidden space-y-3 xl:block" aria-label="Key platform features">
               <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-                <div className="bg-blue-800 px-4 py-3 text-sm font-bold text-white">Key Features at a Glance</div>
+                <div className="bg-[#0b0d10] px-4 py-3 text-sm font-bold text-white">Key Features at a Glance</div>
                 <div className="divide-y">
                   {highlights.map((item) => { const Icon = item.icon; return <div key={item.title} className="flex gap-2.5 p-3">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-blue-50 text-blue-700"><Icon className="size-4"/></span>
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-rose-50 text-[#d92332]"><Icon className="size-4"/></span>
                     <div><p className="text-xs font-bold text-slate-800">{item.title}</p><p className="mt-1 text-[10px] leading-relaxed text-slate-500">{item.detail}</p></div>
                   </div>; })}
                 </div>
               </div>
             </aside>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-[#102f68] px-5 py-3 text-xs text-white">
-            <strong>OneCore Digital Hub</strong><span className="text-blue-100">A powerful, secure and scalable platform</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-5 py-3 text-xs text-slate-700">
+            <strong>OneCore Digital Hub</strong><span className="text-slate-500">A powerful, secure and scalable platform</span>
             <span className="flex items-center gap-3 text-emerald-200"><span>✓ Secure</span><span>✓ Scalable</span><span>✓ Reliable</span></span>
           </div>
         </div>
