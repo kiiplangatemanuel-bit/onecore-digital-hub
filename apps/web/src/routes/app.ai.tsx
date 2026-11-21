@@ -161,10 +161,11 @@ function AiWorkspace() {
     onSuccess: async (result) => {
       setPrompt("");
       setSessionId(result.session_id);
-      await refreshAll();
-      await client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
-      toast.success("OneCore AI response received");
+      // Start synthesis immediately: refreshing usage/session lists must not delay speech.
       if (voiceOutput && voiceConfigured) void speakText(result.answer);
+      toast.success("OneCore AI response received");
+      void refreshAll();
+      void client.invalidateQueries({ queryKey: ["ai-session", organizationId, result.session_id] });
     },
     onError: (error) => toast.error(describeApiError(error)),
   });
