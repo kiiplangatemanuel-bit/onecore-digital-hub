@@ -9,7 +9,6 @@ import { ApiError, api, apiRequest, getAccessToken, getActiveOrganizationId, set
 import { companyNav, primaryNav } from "@/lib/site";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
-import { MaintenanceNoticeBanner } from "./MaintenanceNoticeBanner";
 
 const linkBase = "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground";
 type SiteNotice = { id:number; title:string; message:string; severity:string; starts_at:string; expires_at?:string|null; created_at?:string; is_read?:boolean; read_at?:string|null };
@@ -211,7 +210,6 @@ export function SiteHeader() {
         </div>
       </div>
     </header>
-    <MaintenanceNoticeBanner />
     </>
   );
 }
